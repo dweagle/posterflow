@@ -593,6 +593,33 @@ def test_plex_upload_embed_reports_both_halves_without_unmatched():
     assert embed["description"] == "5 poster(s) and 65 artwork file(s) uploaded (live)"
 
 
+def test_plex_upload_embed_counts_what_waits_without_listing_it():
+    from modules.upload import build_plex_upload_embed
+
+    stats = _upload_stats()
+    stats["awaiting_plex"] = 3
+    stats["awaiting_items"] = [{"show": "Reacher (2022)", "part": "Season 01", "where": "4k TV Shows"}]
+    stats["artwork"]["awaiting_plex"] = 2
+
+    values = {f["name"]: f["value"] for f in build_plex_upload_embed(stats, dry_run=False)["fields"]}
+
+    assert values["Posters waiting for a season"] == "3 for seasons that are not on the server"
+    assert values["Artwork waiting for an episode"] == "2 for episodes that are not on the server"
+
+
+def test_waiting_lines_count_what_is_not_listed():
+    from services.plex_upload import waiting_lines
+
+    items = [{"show": f"Show {n}", "part": "Season 01", "where": "TV"} for n in range(1, 4)]
+
+    assert waiting_lines({"awaiting_plex": 7, "awaiting_items": items}, limit=2) == [
+        "Show 1: Season 01 (TV)",
+        "Show 2: Season 01 (TV)",
+        "and 5 more",
+    ]
+    assert waiting_lines({"awaiting_plex": 2}) == []
+
+
 def test_plex_upload_embed_names_a_server_that_did_not_answer():
     from modules.upload import build_plex_upload_embed
 

@@ -93,6 +93,22 @@ def format_unmatched_reasons(reasons: Optional[Dict[str, Any]]) -> str:
     return ", ".join(parts)
 
 
+AWAITING_LISTED = 50  # files a run keeps for the waiting list
+
+
+def waiting_lines(stats: Dict[str, Any], *, limit: int = 8) -> List[str]:
+    """One line per show for the files whose season or episode the server does not have."""
+    grouped: Dict[Tuple[str, str], List[str]] = {}
+    for item in stats.get("awaiting_items") or []:
+        grouped.setdefault((item["show"], item["where"]), []).append(item["part"])
+    shown = sorted(grouped.items())[:limit]
+    lines = [f"{show}: {', '.join(sorted(parts))} ({where})" for (show, where), parts in shown]
+    rest = int(stats.get("awaiting_plex", 0)) - sum(len(parts) for _, parts in shown)
+    if lines and rest > 0:
+        lines.append(f"and {rest:,} more")
+    return lines
+
+
 def format_outcome_breakdown(
     kind: str,
     stats: Dict[str, Any],
@@ -116,10 +132,11 @@ def format_outcome_breakdown(
         f"- {already_current:,} already current — matched a server item that already has this exact file",
     ]
     if awaiting:
-        waits_for = "season" if kind == "poster" else "episode"
+        waits_for = "a season" if kind == "poster" else "an episode"
         lines.append(
-            f"- {awaiting:,} awaiting library scan — the show matched, but the server has not scanned that {waits_for} yet"
+            f"- {awaiting:,} waiting for {waits_for} — the show matched, but the server does not have that {waits_for.split()[-1]}"
         )
+        lines.extend(f"  - {line}" for line in waiting_lines(stats))
     if unmatched:
         lines.append(f"- {unmatched:,} unmatched — no server item to apply them to:")
         lines.extend(
@@ -155,6 +172,7 @@ class AssetOutcome(NamedTuple):
     media_counts: Dict[str, int]
     seasons_missing: int = 0
     skip_reason: Optional[str] = None
+    waiting: Optional[Dict[str, str]] = None  # show, part and where, when the server lacks the season or episode
 
 
 _UNSET = object()
@@ -424,6 +442,7 @@ class PlexUploadService:
             "uploaded_files": 0,
             "already_current": 0,
             "awaiting_plex": 0,
+            "awaiting_items": [],
             "by_instance": self._by_instance,
         }
 
@@ -464,6 +483,7 @@ class PlexUploadService:
                 "uploaded_files": 0,
                 "already_current": 0,
                 "awaiting_plex": 0,
+                "awaiting_items": [],
             },
         }
 
@@ -522,6 +542,7 @@ class PlexUploadService:
                         stats["uploaded_files"] += 1
                     elif outcome.seasons_missing:
                         stats["awaiting_plex"] += 1
+                        self._note_waiting(stats, outcome)
                     else:
                         stats["already_current"] += 1
                 elif outcome.skip_reason in stats["unmatched_reasons"]:
@@ -2841,7 +2862,10 @@ class PlexUploadService:
                     f"No Season {int(asset['season_number']):02} found in {libraries_text} for {asset.get('display_name', media_key)}",
                     file=file_path,
                 )
-                return AssetOutcome(uploaded, True, len(shows), media_counts, seasons_missing=1)
+                return AssetOutcome(
+                    uploaded, True, len(shows), media_counts, seasons_missing=1,
+                    waiting=self._waiting_entry(shows, f"Season {int(asset['season_number']):02}"),
+                )
             if uploaded > 0:
                 self._note_year_discrepancy(asset, shows, asset_id_keys, file_path)
             return AssetOutcome(uploaded, True, len(shows), media_counts)
@@ -3568,7 +3592,7 @@ class PlexUploadService:
                 self._logged_missing_episode_keys.add(media_key)
                 labels = ", ".join(self._library_labels_for_items(shows)) or "the server"
                 log_debug(LogTags.UPLOADER, f"{asset_label} and maybe more of its show's cards wait: {labels} has no such episode yet", file=file_path)
-            return AssetOutcome(0, True, len(shows), {}, seasons_missing=1)
+            return AssetOutcome(0, True, len(shows), {}, seasons_missing=1, waiting=self._waiting_entry(shows, card_key(*number)))
         return AssetOutcome(uploaded, True, len(shows), {})
 
     def _log_artwork_summary(self, stats: Dict[str, Any], *, dry_run: bool) -> None:
@@ -3607,6 +3631,8 @@ class PlexUploadService:
                 if outcome.matched:
                     art["matched"] += 1
                     art["uploaded_files" if uploaded_count > 0 else "awaiting_plex" if outcome.seasons_missing else "already_current"] += 1
+                    if uploaded_count == 0 and outcome.seasons_missing:
+                        self._note_waiting(art, outcome)
                 elif outcome.skip_reason in art["unmatched_reasons"]:
                     art["unmatched_reasons"][outcome.skip_reason] += 1
                 if dry_run:
@@ -3735,6 +3761,20 @@ class PlexUploadService:
             str(getattr(client, "server_type", "") or ""),
             str(getattr(client, "instance_name", "") or ""),
         )
+
+    def _waiting_entry(self, shows: List[Any], part: str) -> Dict[str, str]:
+        # The show, the season or episode the server lacks, and the libraries it was looked for in.
+        show = shows[0]
+        return {
+            "show": f"{show.title} ({show.year})" if show.year else str(show.title),
+            "part": part,
+            "where": ", ".join(sorted({self._item_target_label(item) for item in shows})),
+        }
+
+    @staticmethod
+    def _note_waiting(stats: Dict[str, Any], outcome: AssetOutcome) -> None:
+        if outcome.waiting and len(stats["awaiting_items"]) < AWAITING_LISTED:
+            stats["awaiting_items"].append(outcome.waiting)
 
     def _item_target_label(self, item: MediaServerItem) -> str:
         """Where an upload lands: "Plex 'name' / Movies" (server, then library when known)."""

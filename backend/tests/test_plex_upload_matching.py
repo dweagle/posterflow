@@ -6,7 +6,7 @@ from pathlib import Path
 
 from models.plex_upload import PlexUploadRecord
 from models.setting import Setting
-from services.plex_upload import AssetOutcome, PlexUploadService, format_unmatched_reasons
+from services.plex_upload import AssetOutcome, PlexUploadService, format_outcome_breakdown, format_unmatched_reasons
 from plex_upload_fakes import _FakePlexItem, wrap_item
 
 
@@ -757,6 +757,8 @@ def test_upload_asset_season_missing_in_plex_returns_seasons_missing_flag(test_d
     assert outcome.uploaded == 0
     assert outcome.matched is True  # show was found in Plex
     assert outcome.seasons_missing == 1  # season not yet scanned — should trigger retry
+    assert outcome.waiting["show"] == "The Legend of Korra (2012)" and outcome.waiting["part"] == "Season 01"
+    assert outcome.waiting["where"].endswith("TV Shows")
 
 
 def test_upload_asset_season_present_in_plex_returns_zero_seasons_missing(test_db):
@@ -1013,7 +1015,7 @@ def test_format_match_detail_buckets_account_for_every_scanned_file():
     })
 
     assert detail == (
-        "5,715 file(s): 4 uploaded, 5,648 already current, 2 awaiting library scan, "
+        "5,715 file(s): 4 uploaded, 5,648 already current, 2 waiting for a season, "
         "61 unmatched (48 no server match, 9 year differs, 4 not downloaded)"
     )
 
@@ -1353,3 +1355,27 @@ def test_plex_upload_discovery_skips_tmp_folders_regardless_of_case_and_keeps_ro
     assets = PlexUploadService(test_db)._discover_local_assets(destination)
 
     assert {str(a.get("path")) for a in assets} == {str(kept_folder), str(kept_root)}
+
+
+def test_process_assets_keeps_what_waits_for_a_season(test_db, monkeypatch):
+    service = PlexUploadService(test_db)
+    entry = {"show": "Reacher (2022)", "part": "Season 01", "where": "4k TV Shows"}
+    outcomes = [
+        AssetOutcome(0, True, 1, service._empty_media_upload_counts(), seasons_missing=1, waiting=entry),
+        AssetOutcome(0, True, 1, service._empty_media_upload_counts()),
+    ]
+    monkeypatch.setattr(service, "_upload_asset", lambda *a, **k: outcomes.pop(0))
+
+    assets = [{"path": f"/tmp/{i}.jpg", "asset_type": "season"} for i in range(2)]
+    stats = service._build_run_stats(assets, [])
+    service._process_assets_for_upload(
+        local_assets=assets,
+        index={"movies": {}, "shows": {}, "collections": {}},
+        stats=stats,
+        dry_run=False,
+        arr_availability={},
+        remove_overlay_label=False,
+    )
+
+    assert stats["awaiting_plex"] == 1 and stats["awaiting_items"] == [entry]
+    assert "  - Reacher (2022): Season 01 (4k TV Shows)" in format_outcome_breakdown("poster", stats, dry_run=False)

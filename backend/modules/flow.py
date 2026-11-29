@@ -45,7 +45,7 @@ from core.job_cancel import JobCancelled, check_cancelled, is_cancel_requested, 
 from modules.sync import run_sync_all_job
 from modules.renamer import run_rename_background_job, _build_renamer_section
 from modules.border import run_border_replacer_background_job
-from modules.unmatched import run_unmatched_detection_background_job
+from modules.unmatched import build_unmatched_embed, run_unmatched_detection_background_job
 from modules.upload import run_plex_upload_background_job
 from modules.idarr import run_idarr_workflow_step
 from services.notifications import send_notification, send_workflow_summary, send_major_error_notification
@@ -840,7 +840,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
             _poster_detect_end = 99
             unmatched_child = _create_child_job(db, JOB_TYPE_UNMATCHED_DETECTION, "Workflow requested unmatched detection")
             try:
-                _promote_child_progress_to_parent(
+                unmatched_stats = _promote_child_progress_to_parent(
                     db,
                     job,
                     unmatched_child.id,
@@ -852,32 +852,8 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
                 )
                 child_ok, child_message = _get_child_result(db, unmatched_child.id)
 
-                _us: dict = {}
-                try:
-                    import json as _json2
-                    _us_raw = get_setting_value(db, "unmatched_last_stats")
-                    if _us_raw:
-                        _us = _json2.loads(_us_raw)
-                except Exception as e:
-                    log_debug(LogTags.WORKFLOW, f"Could not load unmatched_last_stats from settings: {e}")
-                _uc = int(_us.get("unmatched_count", 0))
-                _art_stats = _us.get("artwork") or {}
-                _unmatched_desc = f"{_uc:,} missing posters"
-                _unmatched_fields = [
-                    {"name": "Total", "value": str(_uc), "inline": True},
-                    {"name": "Movies", "value": str(int(_us.get("movies_missing", 0))), "inline": True},
-                    {"name": "Shows", "value": str(int(_us.get("shows_missing", 0))), "inline": True},
-                    {"name": "Seasons", "value": str(int(_us.get("seasons_missing", 0))), "inline": True},
-                    {"name": "Collections", "value": str(int(_us.get("collections_missing", 0))), "inline": True},
-                ]
-                if _art_stats:
-                    _unmatched_desc += f" · {int(_us.get('artwork_missing', 0) or 0):,} missing artwork"
-                    for _atype, _astats in _art_stats.items():
-                        _unmatched_fields.append({
-                            "name": str(_atype).capitalize(),
-                            "value": f"{int(_astats.get('missing', 0)):,} missing of {int(_astats.get('total', 0)):,}",
-                            "inline": True,
-                        })
+                # Same embed the standalone job posts
+                _um_embed = build_unmatched_embed(unmatched_stats or {})
                 results["jobs_run"].append({
                     "job": "detect_unmatched",
                     "success": child_ok,
@@ -885,8 +861,8 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
                     "embed_spec": {
                         "event_type": "success",
                         "title": "Unmatched Assets Summary",
-                        "description": _unmatched_desc,
-                        "fields": _unmatched_fields,
+                        "description": _um_embed["description"] or child_message or "Unmatched detection completed",
+                        "fields": _um_embed["fields"],
                         "color": 0x4CAF50,
                     },
                 })
@@ -944,9 +920,13 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
             "cleanup_assets": "Asset Cleanup",
         }
 
+        _failed_jobs = {i.get("job") for i in results["jobs_failed"]}
+
         # Per-step recap so the run ends with each step's main result in one place.
         log_section_start(LogTags.WORKFLOW, "Workflow Summary")
         for _run_item in results["jobs_run"]:
+            if _run_item.get("job") in _failed_jobs:
+                continue
             _label = _step_labels.get(_run_item.get("job", ""), _run_item.get("job", ""))
             _desc = (_run_item.get("embed_spec") or {}).get("description") or "completed"
             log_success(LogTags.WORKFLOW, f"{_label}: {_desc}")
@@ -1023,8 +1003,19 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
         # Append one embed per completed step, formatted exactly like standalone notifications
         for _run_item in results["jobs_run"]:
             spec = _run_item.get("embed_spec")
-            if spec:
+            if spec and _run_item.get("job") not in _failed_jobs:
                 all_embeds.append(spec)
+
+        # A failed step reports its error instead of a result
+        for _fail_item in results["jobs_failed"]:
+            _label = _step_labels.get(_fail_item.get("job", ""), _fail_item.get("job", ""))
+            all_embeds.append({
+                "event_type": "error",
+                "title": f"{_label} Failed",
+                "description": str(_fail_item.get("error", ""))[:500],
+                "fields": [],
+                "color": 0xF44336,
+            })
 
         if cleanup_embed:
             all_embeds.append(cleanup_embed)

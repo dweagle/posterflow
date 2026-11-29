@@ -2139,7 +2139,7 @@ def _search_webhook_dedupe_entries(
     }
 
 
-def _format_match_detail(stats: Dict[str, Any], *, dry_run: bool = False) -> str:
+def _format_match_detail(stats: Dict[str, Any], *, dry_run: bool = False, waits_for: str = "a season") -> str:
     """What happened to every scanned file, in buckets that sum to the scan. Shared by
     the full, webhook and single-item sites."""
     scanned = int(stats.get("scanned", 0))
@@ -2157,7 +2157,7 @@ def _format_match_detail(stats: Dict[str, Any], *, dry_run: bool = False) -> str
     if already_current:
         parts.append(f"{already_current:,} already current")
     if awaiting:
-        parts.append(f"{awaiting:,} awaiting library scan")
+        parts.append(f"{awaiting:,} waiting for {waits_for}")
     if unmatched:
         reasons_text = format_unmatched_reasons(stats.get("unmatched_reasons"))
         parts.append(f"{unmatched:,} unmatched ({reasons_text})" if reasons_text else f"{unmatched:,} unmatched")
@@ -2202,9 +2202,10 @@ def _discord_outcome_fields(
         ]
         _pad(fields)
     if awaiting:
+        waits_for = "a season" if kind == "Posters" else "an episode"
         fields.append({
-            "name": f"{kind} awaiting library scan",
-            "value": f"{awaiting:,} — the show matched, the server has not scanned the season yet",
+            "name": f"{kind} waiting for {waits_for}",
+            "value": f"{awaiting:,} for {waits_for.split()[-1]}s that are not on the server",
             "inline": False,
         })
     return fields
@@ -2437,7 +2438,7 @@ def run_plex_upload_background_job(
                 (
                     f"({'dry run' if dry_run else 'live'}): poster {match_detail}"
                     + (
-                        f" | artwork {_format_match_detail(artwork_stats, dry_run=dry_run)}"
+                        f" | artwork {_format_match_detail(artwork_stats, dry_run=dry_run, waits_for='an episode')}"
                         if artwork_scanned
                         else ""
                     )
@@ -3992,7 +3993,7 @@ def run_plex_webhook_background_job(
         wh_artwork_uploaded = int(wh_artwork.get("uploaded", 0))
         wh_artwork_by_type = wh_artwork.get("by_type") if isinstance(wh_artwork.get("by_type"), dict) else {}
         if wh_artwork_scanned:
-            match_detail += f" | artwork {_format_match_detail(wh_artwork)}"
+            match_detail += f" | artwork {_format_match_detail(wh_artwork, waits_for='an episode')}"
         # What the job matched and sent, artwork included.
         any_matched = matched_count + int(wh_artwork.get("matched", 0))
         any_uploaded = uploaded_count + wh_artwork_uploaded
@@ -4358,7 +4359,7 @@ def run_plex_single_manual_background_job(
         match_detail = _format_match_detail(stats, dry_run=dry_run)
         artwork_stats = stats.get("artwork", {}) if isinstance(stats.get("artwork"), dict) else {}
         if int(artwork_stats.get("scanned", 0)):
-            match_detail += f" | artwork {_format_match_detail(artwork_stats, dry_run=dry_run)}"
+            match_detail += f" | artwork {_format_match_detail(artwork_stats, dry_run=dry_run, waits_for='an episode')}"
         preupload_rename = preupload_summary.get("rename", {}) if isinstance(preupload_summary.get("rename", {}), dict) else {}
         preupload_border = preupload_summary.get("border", {}) if isinstance(preupload_summary.get("border", {}), dict) else {}
 

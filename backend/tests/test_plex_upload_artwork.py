@@ -943,6 +943,7 @@ def test_a_card_goes_to_its_episode_once(test_db, tmp_path, monkeypatch):
     # No such episode on the server yet: the card waits, and counts as waiting.
     waiting = svc._upload_artwork_asset(cards["S03E01.jpg"], idx, dry_run=False)
     assert waiting.matched and waiting.uploaded == 0 and waiting.seasons_missing == 1 and len(server.sent) == 1
+    assert waiting.waiting["part"] == "S03E01"
 
 
 def test_a_card_waits_on_each_server_that_has_not_scanned_its_episode(test_db, tmp_path, monkeypatch):

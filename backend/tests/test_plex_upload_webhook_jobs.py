@@ -1861,7 +1861,7 @@ def test_webhook_stops_waiting_for_an_episode_that_never_arrives(test_db, monkey
     refreshed = test_db.query(Job).filter(Job.id == job_id).first()
     assert refreshed.status == "completed"
     assert len(run_calls) == 3
-    assert "1 awaiting library scan" in refreshed.message
+    assert "1 waiting for an episode" in refreshed.message
 
 
 def test_webhook_does_not_wait_for_cards_of_episodes_the_import_did_not_name(test_db, monkeypatch):
