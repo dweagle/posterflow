@@ -29,6 +29,7 @@ from models.job import (
     format_complete_message,
     format_start_message,
     mark_job_failed,
+    throttle_progress,
     update_job_state,
 )
 from services.arr_renamer import ArrRenamer, arr_instance_names, load_arr_instances, normalize_one, tag_problem
@@ -95,7 +96,7 @@ def _plex_cleanup_ready(db: Session) -> Tuple[bool, str]:
 
 
 def _plex_cleanup(db: Session, progress: ProgressCallback, job_id: Optional[int], dry_run: bool, settings: Settings, instance: Optional[str] = None) -> str:
-    stats = PosterTools(db).plex_cleanup(kinds=settings.get("kinds"), dry_run=dry_run, progress=progress, job_id=job_id)
+    stats = PosterTools(db).plex_cleanup(kinds=settings.get("kinds"), dry_run=dry_run, progress=throttle_progress(progress), job_id=job_id)
     if stats["problems"] and len(stats["stopped"]) + len(stats["skipped"]) >= stats["instances"]:
         raise RuntimeError(" ".join(stats["problems"].values()))  # every server was given up on: the job failed
     if stats["unwritable"] and not stats["plex_pruned"]:
@@ -112,7 +113,7 @@ def _plex_cleanup(db: Session, progress: ProgressCallback, job_id: Optional[int]
 
 def _reset_posters(server_type: str) -> Execute:
     def execute(db: Session, progress: ProgressCallback, job_id: Optional[int], dry_run: bool, settings: Settings, instance: Optional[str] = None) -> str:
-        stats = PosterTools(db).reset_posters(server_type=server_type, kinds=settings.get("kinds"), dry_run=dry_run, progress=progress, job_id=job_id)
+        stats = PosterTools(db).reset_posters(server_type=server_type, kinds=settings.get("kinds"), dry_run=dry_run, progress=throttle_progress(progress), job_id=job_id)
         return f"{stats['reset']} reset, {stats['failed']} failed"
     return execute
 

@@ -2,7 +2,9 @@ from sqlalchemy import Column, Integer, String, Text
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 from datetime import datetime, timezone, timedelta
-from typing import Optional
+import time
+from typing import Callable, Optional
+from core.config import settings
 from database import Base
 from util.utc_datetime import UTCDateTime
 
@@ -177,6 +179,23 @@ def prune_job_history(
         db.commit()
 
     return int(deleted_total)
+
+
+def throttle_progress(progress: Callable[[str, int, int, str], None]) -> Callable[[str, int, int, str], None]:
+    """For per-item loops: pass a report on when its percent moved or the job socket's read interval went by."""
+    interval = settings.job_ws_poll_interval_active
+    last_percent = -1
+    last_passed = 0.0
+
+    def throttled(phase: str, current: int, total: int, message: str) -> None:
+        nonlocal last_percent, last_passed
+        percent = int((current / total) * 100) if total > 0 else 0
+        now = time.monotonic()
+        if percent != last_percent or now - last_passed >= interval:
+            last_percent, last_passed = percent, now
+            progress(phase, current, total, message)
+
+    return throttled
 
 
 def update_job_state(

@@ -344,13 +344,15 @@ class BaseSyncService:
             pending_updates: list[dict] = []
             pending_inserts: list = []
 
+            last_reported_progress = -1
             for idx, file_info in enumerate(local_files):
                 try:
                     file_name = file_info['name']
-                    if progress_callback and len(local_files) > 0:
-                        file_progress = 80 + int((idx / len(local_files)) * 15)
-                        progress_callback("updating", file_progress, 100, f"Updating database ({idx + 1}/{len(local_files)})")
                     progress = 80 + int((idx / len(local_files)) * 15)
+                    # each report commits the job row, so report once per percent step
+                    if progress_callback and progress != last_reported_progress:
+                        last_reported_progress = progress
+                        progress_callback("updating", progress, 100, f"Updating database ({idx + 1}/{len(local_files)})")
                     if progress != job.progress:
                         job.progress = progress
                         job.message = f"Updating database ({idx + 1}/{len(local_files)})"

@@ -365,3 +365,92 @@ def test_recent_jobs_snapshot_rows(test_db, monkeypatch):
     assert [(r["job_type"], r["status"]) for r in rows] == [("Sync All", "running"), ("Rename", "completed")]
     assert rows[0]["progress"] == 40
     assert rows[0]["error"] is None
+
+
+
+def _freeze_progress_clock(monkeypatch):
+    """Put throttle_progress on a clock the test moves by hand (a one-item list)."""
+    from types import SimpleNamespace
+    import models.job as job_module
+
+    clock = [100.0]
+    monkeypatch.setattr(job_module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(job_module.settings, "job_ws_poll_interval_active", 0.2)
+    return clock
+
+
+def _report_every_item(progress, items=1000):
+    for n in range(1, items + 1):
+        progress("processing", n, items, f"Item {n}")
+
+
+def test_throttle_progress_passes_one_report_per_percent_step_in_a_fast_loop(monkeypatch):
+    from models.job import throttle_progress
+
+    _freeze_progress_clock(monkeypatch)
+    passed = []
+    _report_every_item(throttle_progress(lambda phase, current, total, message: passed.append((current, message))))
+
+    assert [int((current / 1000) * 100) for current, _ in passed] == list(range(0, 101))
+    assert passed[0] == (1, "Item 1")
+    assert passed[-1] == (1000, "Item 1000")
+
+
+def test_throttle_progress_passes_a_report_once_the_read_interval_has_gone_by(monkeypatch):
+    from models.job import throttle_progress
+
+    clock = _freeze_progress_clock(monkeypatch)
+    passed = []
+    report = throttle_progress(lambda phase, current, total, message: passed.append((current, message)))
+
+    report("processing", 1, 100000, "Item 1")
+    clock[0] += 0.15
+    report("processing", 2, 100000, "Item 2")
+    clock[0] += 0.15
+    report("processing", 3, 100000, "Item 3")
+
+    assert passed == [(1, "Item 1"), (3, "Item 3")]
+
+
+def test_plex_walking_tools_pass_on_one_progress_report_per_percent_step(test_db, monkeypatch):
+    from types import SimpleNamespace
+    from modules import tools as tools_module
+
+    _freeze_progress_clock(monkeypatch)
+    cleanup_stats = {"problems": {}, "stopped": [], "skipped": [], "instances": 1, "unwritable": 0, "plex_pruned": 0, "plex_freed_bytes": 0}
+    fake = SimpleNamespace(
+        plex_cleanup=lambda progress, **kwargs: _report_every_item(progress) or cleanup_stats,
+        reset_posters=lambda progress, **kwargs: _report_every_item(progress) or {"reset": 0, "already": 0, "failed": 0},
+    )
+    monkeypatch.setattr(tools_module, "PosterTools", lambda db: fake)
+
+    for execute in (tools_module._plex_cleanup, tools_module._reset_posters("plex")):
+        passed = []
+        execute(test_db, lambda *report: passed.append(report), None, True, {"kinds": ["poster"]})
+        assert len(passed) == 101
+
+
+def test_overlays_job_writes_progress_once_per_percent_step(test_db, monkeypatch):
+    from types import SimpleNamespace
+    from models.job import JOB_TYPE_OVERLAYS, create_job
+    from modules import overlays as overlays_module
+    import services.overlays.server as server_module
+
+    _freeze_progress_clock(monkeypatch)
+    stats = {"applied": 0, "refreshed": 0, "restored": 0, "current": 1000, "no_poster": 0, "failed": 0}
+    engine = SimpleNamespace(run=lambda progress, **kwargs: _report_every_item(progress) or stats, flush=lambda: None, log_summary=lambda: None)
+    monkeypatch.setattr(server_module, "build_server_engine", lambda db: engine)
+    monkeypatch.setattr(overlays_module, "SessionLocal", lambda: test_db)
+    writes = []
+    write = overlays_module.update_job_state
+    monkeypatch.setattr(overlays_module, "update_job_state", lambda db, job, **fields: (writes.append(fields), write(db, job, **fields))[1])
+    job = create_job(test_db, job_type=JOB_TYPE_OVERLAYS, message="queued")
+    db_close = test_db.close
+    monkeypatch.setattr(test_db, "close", lambda: None)
+    try:
+        overlays_module.run_overlays_background_job(job.id, dry_run=True)
+    finally:
+        monkeypatch.setattr(test_db, "close", db_close)
+
+    assert len([fields for fields in writes if str(fields.get("message", "")).startswith("Item ")]) == 101
+    assert test_db.query(Job).filter(Job.id == job.id).one().status == "completed"

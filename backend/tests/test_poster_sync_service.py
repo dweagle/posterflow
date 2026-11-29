@@ -686,3 +686,35 @@ def test_sync_multiple_drives_names_each_drive_while_preparing(test_db, monkeypa
         "Preparing drives (2/2): PrepB",
     ]
     assert messages.index(("preparing", "Preparing drives (2/2): PrepB")) < messages.index(("syncing", "Syncing 2 drives..."))
+
+
+def test_sync_drive_reports_database_progress_once_per_percent_step(test_db, monkeypatch, tmp_path):
+    """The database pass reports each percent step once, however many files the drive holds."""
+    monkeypatch.setattr(settings, "config_dir", tmp_path / "config")
+    local_dir = tmp_path / "posters" / "MM2K" / "TrackDrive"
+    local_dir.mkdir(parents=True)
+    monkeypatch.setattr(settings, "gdrive_dir", tmp_path / "posters")
+
+    drive, job = _make_drive_and_job(test_db, drive_id="sync-progress-steps")
+    for n in range(200):
+        (local_dir / f"poster_{n:03d}.jpg").write_bytes(b"img")
+
+    service = PosterSyncService(test_db)
+    monkeypatch.setattr(
+        service.rclone,
+        "sync_folder",
+        lambda drive_id, local_path, drive_name=None, progress_callback=None, exclude_dirs=None: {
+            "success": True,
+            "files_transferred": 200,
+        },
+    )
+
+    reports = []
+    result = service.sync_drive(drive_id=drive.id, job_id=job.id,
+        progress_callback=lambda phase, current, total, message: reports.append((phase, current, message)))
+
+    assert result["success"] is True
+    assert result["added"] == 200
+    per_file = [(current, message) for phase, current, message in reports if message.startswith("Updating database (")]
+    assert [current for current, _ in per_file] == list(range(80, 95))
+    assert per_file[0][1] == "Updating database (1/200)"

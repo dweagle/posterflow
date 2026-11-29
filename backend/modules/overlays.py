@@ -22,6 +22,7 @@ from models.job import (
     format_complete_message,
     mark_job_failed,
     update_job_state,
+    throttle_progress,
     finalize_job_cancelled,
 )
 from core.job_cancel import JobCancelled, check_cancelled
@@ -86,9 +87,9 @@ def run_overlays_background_job(job_id: int, dry_run: bool = False, mode: str = 
         mode = mode if mode in ("full", "incremental", "rebuild", "restore") else "incremental"
         try:
             if mode == "restore":
-                stats = engine.restore_all(dry_run=dry_run, progress=_build_progress_callback(db, job), job_id=job_id)
+                stats = engine.restore_all(dry_run=dry_run, progress=throttle_progress(_build_progress_callback(db, job)), job_id=job_id)
             else:
-                stats = engine.run(mode=mode, dry_run=dry_run, progress=_build_progress_callback(db, job), job_id=job_id)
+                stats = engine.run(mode=mode, dry_run=dry_run, progress=throttle_progress(_build_progress_callback(db, job)), job_id=job_id)
         finally:
             if not dry_run:
                 engine.flush()
