@@ -6,6 +6,24 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-11-29
+### Added
+- Episode Cards: a new artwork type, the title card of each episode. It is off until you switch it on.
+  - Artwork drives sync cards from a `cards` folder once Episode Cards is picked in the drive's settings.
+  - Asset Renamer places them (new Episode Cards choice under Include) and Asset Upload sends them to Plex and Jellyfin, with separate switches for full runs and webhooks.
+  - Artwork Finder: a new Episode cards section adds a season's cards from TMDB or TheTVDB.
+  - Unmatched and the Dashboard count episodes missing a card. Drive Usage, Asset Search and IDarr handle cards too.
+- Overlays: card overlays put Rating, Resolution, Audio and Custom badges on episode cards.
+  - A new Episode Info overlay writes the episode number, air date and name on each card.
+  - Episodes without a PosterFlow card are left alone, unless you switch on badging the card your media server already has.
+  - Jellyfin's episode list cuts off the sides of a card. The preview shows where, and badges are kept inside it on Jellyfin.
+- Tools: the image resets and Clean up Plex uploads cover episode cards, and the Plex reset has a Check every item switch.
+
+### Changed
+- Jobs: progress is no longer saved to the database on every item, which speeds up large runs.
+  - A single drive sync of 16,000 files spends under a second on its database step, down from about 30.
+  - Reset images, Plex cleanup and Overlays runs with little to do no longer spend about a minute updating their status.
+
 ## [0.19.8] - 2026-11-26
 ### Added
 - Community Requests: makers can un-reject a request or list item, and rejecting now asks for a reason.
