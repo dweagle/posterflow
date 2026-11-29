@@ -35,7 +35,7 @@ from models.job import (
     finalize_job_cancelled,
 )
 from services.poster_borders import forget_borders
-from services.poster_renamer import PosterRenameService
+from services.poster_renamer import PosterRenameService, count_artwork_slots
 from services.notifications import send_notification, send_major_error_notification
 from services.community_reconcile import reconcile_community_lists
 from core.hooks import run_post_job_hook, HOOK_KEY_RENAMER
@@ -580,7 +580,7 @@ def _run_artwork_only_pass(db, job, config_data, media_dict, artwork_boxes, artw
         db.commit()
 
     # Files actually written this run (not resolved slots), so "placed" means placed.
-    matched_slots = sum(len(it.get("_artwork_slots") or {}) for at in matched for it in matched[at])
+    matched_slots = sum(count_artwork_slots(it.get("_artwork_slots")) for at in matched for it in matched[at])
     from services.artwork_scan import sourced_types_from_matched
     return {
         "success": True,
@@ -610,9 +610,9 @@ def _scan_artwork_boxes(db, artwork_types):
 
 
 def _artwork_slot_filter(artwork_types):
-    """The Include selection as placement-time slot names (squareart -> square)."""
+    """The Include selection as placement-time slot names (squareart -> square, card -> episodes)."""
     from util.posters.scanner import ARTWORK_TYPE_TO_NAME
-    return {ARTWORK_TYPE_TO_NAME[t] for t in artwork_types if t in ARTWORK_TYPE_TO_NAME}
+    return {ARTWORK_TYPE_TO_NAME[t] for t in artwork_types if t in ARTWORK_TYPE_TO_NAME} | ({"episodes"} if "card" in artwork_types else set())
 
 
 def run_rename_background_job(
@@ -649,7 +649,7 @@ def run_rename_background_job(
 
         include = _resolve_asset_include(db, config_data)
         do_posters = "posters" in include
-        artwork_types = [t for t in ("logo", "background", "squareart") if t in include]
+        artwork_types = [t for t in ("logo", "background", "squareart", "card") if t in include]
         if not do_posters and not artwork_types:
             log_warning(LogTags.RENAMER, "Include selection is empty — nothing to rename")
             update_job_state(db, job, status=JOB_STATUS_COMPLETED, progress=100, message="No asset types selected — nothing to rename")
@@ -792,7 +792,7 @@ def run_rename_background_job(
                     f"{mt}={int(artwork_by_media.get(mt, 0)):,}" for mt in ("movies", "series", "collections")
                 )
                 type_bits = ", ".join(
-                    f"{at}={int(artwork_by_type.get(at, 0)):,}" for at in ("logo", "background", "squareart")
+                    f"{at}={int(artwork_by_type.get(at, 0)):,}" for at in ("logo", "background", "squareart", "card")
                     if at in artwork_types
                 )
                 fields.append({

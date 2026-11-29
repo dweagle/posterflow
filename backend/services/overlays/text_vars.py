@@ -1,21 +1,22 @@
-"""Variables in a custom badge's wording, filled in per poster: `<<runtime>>`,
+"""Variables in a badge's wording, filled in per poster or episode card: `<<runtime>>`,
 `<<audience_rating%>>`, `<<originally_available[%b %d]>>`, `<<season_numberW>>` ...
 
 The names and the endings that format them follow Kometa's special text, as far as the facts
 are at hand here:
 
 - words (title, show_title, content_rating, edition): as they are, or U upper case, L lower
-  case, P title case;
+  case, P title case. On an episode card `title` is the episode's and `show_title` its show's;
 - scores (audience_rating, critic_rating, user_rating, tmdb_rating; 0 to 10): one decimal, or
   % as a percentage, # with a trailing .0 dropped, / out of five;
-- runtime (a movie's, or a show's or season's average episode) and total_runtime (a show's or
-  season's episodes together): minutes, or H the hours and M the minutes left over;
-- counts (season_number, episode_count, versions, year): the number, or 0 and 00 padded to two
-  and three digits, or W / WU / WL in words;
+- runtime (a movie's or an episode's, or a show's or season's average episode) and
+  total_runtime (a show's or season's episodes together): minutes, or H the hours and M the
+  minutes left over;
+- counts (season_number, episode_number, episode_count, versions, year): the number, or 0 and
+  00 padded to two and three digits, or W / WU / WL in words;
 - bitrate (kbps): the first file's, or H the highest, L the lowest;
-- originally_available: the release date, `[...]` giving its strftime format.
+- originally_available: the release date (an episode's air date), `[...]` giving its strftime format.
 
-A poster that has no value for a variable gets no badge from that wording.
+A poster or card that has no value for a variable gets no badge from that wording.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from .base import ItemContext, MEDIA_MOVIE
 _VAR = re.compile(r"<<([a-z_]+)(WU|WL|00|[%#/HMULPW0])?(?:\[([^\]]*)\])?>>")
 _WORDS = ("title", "show_title", "content_rating", "edition")
 _SCORES = ("audience_rating", "critic_rating", "user_rating", "tmdb_rating")
-_COUNTS = ("season_number", "episode_count", "versions", "year")
+_COUNTS = ("season_number", "episode_number", "episode_count", "versions", "year")
 _RUNTIMES = ("runtime", "total_runtime")
 NAMES = (*_WORDS, *_SCORES, *_RUNTIMES, *_COUNTS, "bitrate", "originally_available")
 _MEDIA = ("runtime", "total_runtime", "episode_count", "versions", "bitrate")  # read from the item's files
@@ -43,6 +44,10 @@ SAMPLE: Dict[str, Any] = {
     "user_rating": 9.0, "tmdb_rating": 7.6, "runtime": 127.0, "total_runtime": 610.0, "season_number": 2, "episode_count": 10, "versions": 2, "year": 2024,
     "bitrate": [12.7, 40.2], "originally_available": date(2024, 7, 19),
 }
+# What it fills in on an episode card instead.
+CARD_SAMPLE: Dict[str, Any] = {**SAMPLE, "title": "Episode Title", "episode_number": 5, "runtime": 47.0, "audience_rating": 8.4}
+for _name in ("edition", "total_runtime", "episode_count", "tmdb_rating"):
+    CARD_SAMPLE.pop(_name)
 
 
 def variables(text: str) -> List[str]:
@@ -74,25 +79,28 @@ def values(ctx: ItemContext, meta: Dict[str, Any]) -> Dict[str, Any]:
     files = [f for f in (ctx.media or []) if isinstance(f, dict)]
     minutes = [float(f.get("minutes") or 0) for f in files if float(f.get("minutes") or 0) > 0]
     movie = ctx.media_type == MEDIA_MOVIE
+    episode = ctx.is_episode
+    single = not ctx.by_episodes  # judged by its own files: a movie, an episode
     try:
         released = date.fromisoformat(str(ctx.release_date or "")[:10])
     except ValueError:
         released = None
     season = None if not ctx.is_season else "Specials" if ctx.season_number == 0 else f"Season {ctx.season_number}"
     found: Dict[str, Any] = {
-        "title": season or ctx.title,
+        "title": (ctx.episode_title or None) if episode else season or ctx.title,
         "show_title": ctx.title if not movie else None,
         "content_rating": ctx.content_rating,
         "edition": ctx.edition if movie else None,
         "audience_rating": ctx.ratings.get("audience"),
         "critic_rating": ctx.ratings.get("critic"),
         "user_rating": ctx.ratings.get("user"),
-        "tmdb_rating": tmdb.get("vote_average") if tmdb.get("vote_count") else None,
-        "runtime": (max(minutes) if movie else sum(minutes) / len(minutes)) if minutes else None,
-        "total_runtime": sum(minutes) if minutes and not movie else None,
+        "tmdb_rating": tmdb.get("vote_average") if tmdb.get("vote_count") and not episode else None,  # TMDB's score is the show's
+        "runtime": (max(minutes) if single else sum(minutes) / len(minutes)) if minutes else None,
+        "total_runtime": sum(minutes) if minutes and not single else None,
         "season_number": ctx.season_number,
-        "episode_count": len(files) if files and not movie else None,
-        "versions": len(files) if files and movie else None,
+        "episode_number": ctx.episode_number,
+        "episode_count": len(files) if files and not single else None,
+        "versions": len(files) if files and single else None,
         "year": ctx.year,
         "bitrate": [float(f.get("bitrate") or 0) for f in files if float(f.get("bitrate") or 0) > 0] or None,
         "originally_available": released,
@@ -154,6 +162,6 @@ def render(text: str, ctx: ItemContext, meta: Dict[str, Any]) -> Optional[str]:
     return fill(text, values(ctx, meta)) if "<<" in str(text or "") else str(text or "")
 
 
-def sample(text: str) -> str:
-    """A wording as the preview shows it."""
-    return fill(text, SAMPLE) or ""
+def sample(text: str, card: bool = False) -> str:
+    """A wording as the preview shows it, on a poster or on an episode card."""
+    return fill(text, CARD_SAMPLE if card else SAMPLE) or ""

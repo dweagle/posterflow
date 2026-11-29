@@ -6,6 +6,8 @@ IMAGE_KIND_POSTER = "poster"
 IMAGE_KIND_LOGO = "logo"
 IMAGE_KIND_BACKGROUND = "background"
 IMAGE_KIND_SQUAREART = "squareart"
+# An episode's card, as the tools name it. On the server it is the episode's poster image.
+IMAGE_KIND_CARD = "card"
 
 # Optional capabilities a server may support
 CAP_SQUAREART = "squareart"
@@ -33,15 +35,18 @@ class MediaServerLibrary:
 @dataclass
 class MediaServerItem:
     item_id: str
-    item_type: str  # "movie" | "show" | "season" | "collection"
+    item_type: str  # "movie" | "show" | "season" | "episode" | "collection"
     title: str
     year: Optional[int] = None
     provider_ids: Dict[str, str] = field(default_factory=dict)  # keys: tmdb, tvdb, imdb
     library_key: Optional[str] = None  # "<server_id>:<library_id>"
     library_name: Optional[str] = None
-    index: Optional[int] = None  # season number
+    index: Optional[int] = None  # season number; an episode's number in its season
     parent_title: Optional[str] = None
     parent_id: Optional[str] = None
+    show_id: Optional[str] = None  # episodes: the show's id
+    show_guid: Optional[str] = None  # episodes: the show's Plex guid (its bundle holds the episode's images)
+    season_index: Optional[int] = None  # episodes: the season number (0 = Specials)
     edition_title: Optional[str] = None
     paths: List[str] = field(default_factory=list)
     tags: List[str] = field(default_factory=list)

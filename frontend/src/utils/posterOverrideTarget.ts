@@ -1,10 +1,26 @@
-import type { ArtworkSearchType, LibraryItem, OverrideArtSlot, PosterOverride } from '../api/posterManager'
+import type { ArtworkSearchType, CardSlot, LibraryItem, OverrideArtSlot, PosterOverride } from '../api/posterManager'
 
 export type ArtSlot = OverrideArtSlot
 
 // Artwork index types → override slots (the index says "squareart", the slot is "square").
-export const ART_SLOT_OF: Record<ArtworkSearchType, ArtSlot> = { logo: 'logo', background: 'background', squareart: 'square' }
-export const ART_SLOT_LABELS: Record<ArtSlot, string> = { logo: 'Logo', background: 'Background', square: 'Square' }
+// An episode card's slot is its episode, read from the file name.
+export const ART_SLOT_OF: Record<Exclude<ArtworkSearchType, 'card'>, ArtSlot> = { logo: 'logo', background: 'background', squareart: 'square' }
+export const ART_SLOT_LABELS: Record<Exclude<ArtSlot, CardSlot>, string> = { logo: 'Logo', background: 'Background', square: 'Square' }
+
+const CARD_SLOT_RE = /^S\d+E\d+$/
+const CARD_NAME_RE = /(?:\s*-\s*|_)S(\d+)E(\d+)\s*$/i
+
+export const isCardSlot = (slot: ArtSlot | null | undefined): slot is CardSlot => Boolean(slot && CARD_SLOT_RE.test(slot))
+
+// 'S01E01' out of "Show (2020) {tvdb-1} - S01E01.jpg"; null when the name ends with no episode.
+export function cardSlotOf(name: string): CardSlot | null {
+  const m = name.replace(/\.[a-z0-9]{2,5}$/i, '').match(CARD_NAME_RE)
+  if (!m) return null
+  const pad = (n: string) => String(parseInt(n, 10)).padStart(2, '0')
+  return `S${pad(m[1])}E${pad(m[2])}` as CardSlot
+}
+
+export const artSlotLabel = (slot: ArtSlot): string => (isCardSlot(slot) ? `Card ${slot}` : ART_SLOT_LABELS[slot])
 
 // The library item (and slot) a drive file gets pinned to: a poster/season, or an artwork
 // piece. Artwork targets take their slot from each picked file's type.
@@ -31,8 +47,10 @@ export interface DrivePosterPick {
   artwork_type?: ArtworkSearchType | null
 }
 
-export const pickSlot = (pick: DrivePosterPick): ArtSlot | null =>
-  pick.artwork_type ? ART_SLOT_OF[pick.artwork_type] : null
+export const pickSlot = (pick: DrivePosterPick): ArtSlot | null => {
+  if (!pick.artwork_type) return null
+  return pick.artwork_type === 'card' ? cardSlotOf(pick.poster_name) : ART_SLOT_OF[pick.artwork_type]
+}
 
 // A note shown on a search hit: a file some override already pins.
 export interface FileBadge {
@@ -47,7 +65,7 @@ export function overrideLabel(ov: PosterOverride): string {
   if (ov.year) label += ` (${ov.year})`
   if ((ov.domain ?? 'poster') === 'artwork') {
     if (ov.scope === 'set') label += ' - Artwork set'
-    else if (ov.slot) label += ` - ${ART_SLOT_LABELS[ov.slot]}`
+    else if (ov.slot) label += ` - ${artSlotLabel(ov.slot)}`
   } else if (ov.scope === 'set') {
     label += ' - Whole set'
   } else if (ov.season != null) {
@@ -81,7 +99,7 @@ const SPECIALS_RE = /(?:\s*-\s*|_)Specials\b/i
 // "Show (2020) {tmdb-1} - background". The query keeps its "(2020)": the library search
 // reads a trailing year itself and ranks by it.
 export function parsePosterName(name: string): { query: string; season: number | null } {
-  let stem = name.replace(EXT_RE, '').replace(TAG_RE, '').replace(ARTWORK_SUFFIX_RE, '')
+  let stem = name.replace(EXT_RE, '').replace(CARD_NAME_RE, '').replace(TAG_RE, '').replace(ARTWORK_SUFFIX_RE, '')
   let season: number | null = null
   if (SPECIALS_RE.test(stem)) {
     season = 0
@@ -126,7 +144,7 @@ export function overrideTargetLabel(t: OverrideTarget, slot?: ArtSlot | null): s
   let label = t.title
   if (t.year) label += ` (${t.year})`
   if ((t.domain ?? 'poster') === 'artwork') {
-    if (slot) label += ` - ${ART_SLOT_LABELS[slot]}`
+    if (slot) label += ` - ${artSlotLabel(slot)}`
   } else if (t.media_type === 'show' && t.season != null) {
     label += t.season === 0 ? ' - Specials' : ` - Season ${t.season}`
   }

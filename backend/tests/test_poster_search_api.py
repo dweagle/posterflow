@@ -78,3 +78,21 @@ def test_poster_search_ignores_digits_inside_id_tags(client, test_db):
     assert names("tt0188345") == ["Another Show (2020) {tvdb-318835} {imdb-tt0188345}"]
     assert names("118834") == ["Some Movie (2019) {tmdb-118834}"]  # a whole id still works bare
     assert names("1188") == []  # a fragment of an id never does
+
+
+def test_artwork_search_lists_episode_cards_only_when_asked(client, test_db):
+    from models.artwork import Artwork
+    from models.artwork_drive import ArtworkDrive
+
+    root = Path("/srv/posterflow-search-test/cards")
+    test_db.add(ArtworkDrive(name="Cards", drive_id="cards-a", subscribed=True, custom_path=str(root)))
+    test_db.add_all([
+        Artwork(artwork_drive_id="cards-a", artwork_type="logo", file_name="Andor (2022).png", file_path=str(root / "logos" / "Andor (2022).png")),
+        Artwork(artwork_drive_id="cards-a", artwork_type="card", file_name="Andor (2022) - S01E01.jpg", file_path=str(root / "cards" / "Andor (2022) - S01E01.jpg")),
+    ])
+    test_db.commit()
+
+    plain = client.get("/api/stats/artwork-search", params={"q": "andor"}).json()
+    assert [i["artwork_type"] for i in plain["items"]] == ["logo"]
+    asked = client.get("/api/stats/artwork-search", params={"q": "andor", "types": "logo,background,squareart,card"}).json()
+    assert [(i["artwork_name"], i["artwork_type"]) for i in asked["items"]] == [("Andor (2022)", "logo"), ("Andor (2022) - S01E01", "card")]

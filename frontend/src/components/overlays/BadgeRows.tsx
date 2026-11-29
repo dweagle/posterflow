@@ -30,9 +30,9 @@ const newId = (taken: Set<string>): string => {
   }
 }
 
-// What a badge's conditions come to, in a few words.
-const summary = (row: OverlayBadgeRow, specs: OverlayRuleField[]): string => {
-  if (row.rules.length === 0) return 'Every poster'
+// What a badge's conditions come to, in a few words. `every` names what the overlay badges.
+const summary = (row: OverlayBadgeRow, specs: OverlayRuleField[], every: string): string => {
+  if (row.rules.length === 0) return every
   if (row.rules.length > 1) return `${row.rules.length} conditions, ${row.match === 'any' ? 'any' : 'all'}`
   const rule = row.rules[0]
   const spec = specs.find((s) => s.key === rule.field)
@@ -53,6 +53,10 @@ function BadgeRows({ field, rows, kind, onChange, selected, onSelect, idPrefix, 
   const [own, setOwn] = useState('')
   const specs = field.fields ?? []
   const image = kind === 'image'
+  // A card overlay's badges go on episode cards, measured in the card's space.
+  const card = field.canvas === 'card'
+  const space = card ? '1920x1080 card' : '1000x1500 poster'
+  const every = card ? 'Every episode' : 'Every poster'
   const max = field.max ?? 300
   const open = rows.find((r) => r.id === (selected ?? own)) ?? rows[0]
   const select = (id: string) => { setOwn(id); onSelect?.(id) }
@@ -84,11 +88,11 @@ function BadgeRows({ field, rows, kind, onChange, selected, onSelect, idPrefix, 
                 <span className="overlay-th-label">
                   {image ? 'Width' : 'Size'}
                   {info(image
-                    ? 'This badge\u2019s own width in px of a 1000x1500 poster. Leave it at 0 to use the overlay\u2019s Image width.'
-                    : 'This badge\u2019s own text size in px of a 1000x1500 poster. Leave it at 0 to use the Size from the Text card.')}
+                    ? `This badge\u2019s own width in px of a ${space}. Leave it at 0 to use the overlay\u2019s Image width.`
+                    : `This badge\u2019s own text size in px of a ${space}. Leave it at 0 to use the Size from the Text card.`)}
                 </span>
               </th>
-              <th><span className="overlay-th-label">Weight{info('The weight of this one badge inside this overlay. When a poster matches several of the badges here, the badge with the highest weight is drawn. With equal weights the first one wins. The overlay has a weight of its own beside Group, which is only compared with other overlays.')}</span></th>
+              <th><span className="overlay-th-label">Weight{info(`The weight of this one badge inside this overlay. When ${card ? 'an episode' : 'a poster'} matches several of the badges here, the badge with the highest weight is drawn. With equal weights the first one wins. The overlay has a weight of its own beside Group, which is only compared with other overlays.`)}</span></th>
               <th>Conditions</th>
               <th className="overlay-states-reset" aria-label="Remove" />
             </tr>
@@ -115,9 +119,9 @@ function BadgeRows({ field, rows, kind, onChange, selected, onSelect, idPrefix, 
                     <NumberField id={`${idPrefix}-${row.id}-weight`} ariaLabel={`${name} weight`} value={Number(row.weight) || 0} onChange={(n) => update(row.id, { weight: n })} fallback={0} min={0} max={9999} />
                   </td>
                   <td className="overlay-state-cell overlay-badge-summary" data-label="Conditions">
-                    <button type="button" className="overlay-badge-conditions" aria-expanded={isOpen} aria-label={`${name} conditions: ${summary(row, specs)}`} title={summary(row, specs)} onClick={() => select(row.id)}>
+                    <button type="button" className="overlay-badge-conditions" aria-expanded={isOpen} aria-label={`${name} conditions: ${summary(row, specs, every)}`} title={summary(row, specs, every)} onClick={() => select(row.id)}>
                       {isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                      <span>{summary(row, specs)}</span>
+                      <span>{summary(row, specs, every)}</span>
                     </button>
                   </td>
                   <td className="overlay-states-reset">
@@ -138,7 +142,7 @@ function BadgeRows({ field, rows, kind, onChange, selected, onSelect, idPrefix, 
         <RuleEditor
           key={open.id}
           title={`Conditions: ${nameOf(open, rows.indexOf(open))}`}
-          help={'Which movies and shows get this badge. With no condition, every poster this overlay covers gets it. '
+          help={(card ? 'Which episodes get this badge. With no condition, every episode this overlay covers gets it. ' : 'Which movies and shows get this badge. With no condition, every poster this overlay covers gets it. ')
             + 'Pick a value from the list, or type one and press Enter. A condition can hold several values, and any one of them is enough. '
             + 'With "is not" or "does not contain", none of them may fit. A value picked for one server or one Radarr or Sonarr instance only matches there. '
             + 'Contains, begins with, ends with and matches (regex) look at part of a name, so "contains Disney" covers every label or studio with Disney in it. '

@@ -3,7 +3,7 @@ import html
 import os
 import re
 from collections import defaultdict
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from unidecode import unidecode
 
@@ -31,12 +31,79 @@ ARTWORK_TYPE_TO_NAME: Dict[str, str] = {"logo": "logo", "background": "backgroun
 _ARTWORK_NAME_TO_TYPE: Dict[str, str] = {name: atype for atype, name in ARTWORK_TYPE_TO_NAME.items()}
 
 
+# Kometa's per-episode names: 'S01E01.jpg' in an item folder, 'Show (2020)_S01E01.jpg' flat, '_background' tails.
+_EPISODE_FILE = re.compile(r"(?:^|_)S\d+E\d+(?:[_-][a-z_]+)?$", re.IGNORECASE)
+
+# Kometa's season background names: 'Season01_background.jpg', 'Season01-fanart.jpg', flat 'Show (2020)_Season01_background.jpg'.
+_SEASON_BACKGROUND = re.compile(r"(?:^|_)Season\d+(?:_background|-(?:art|backdrop|background|fanart))$", re.IGNORECASE)
+
+
+# An episode's card and nothing else: 'S01E01.jpg', flat 'Show (2020)_S01E01.jpg'.
+_CARD_FILE = re.compile(r"(?:^|_)S(\d+)E(\d+)$", re.IGNORECASE)
+
+
+def card_key(season: int, episode: int) -> str:
+    """The name an episode's card goes by everywhere: 'S01E01'."""
+    return f"S{int(season):02d}E{int(episode):02d}"
+
+
+def card_numbers(filename: str) -> Optional[Tuple[int, int]]:
+    """(season, episode) of an episode's card file, None for any other file (its background too)."""
+    m = _CARD_FILE.search(os.path.splitext(os.path.basename(filename))[0])
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def card_flat_base(filename: str) -> Optional[str]:
+    """For a flat card '{base}_S01E01.ext' return {base}, else None (original case)."""
+    stem = os.path.splitext(os.path.basename(filename))[0]
+    m = _CARD_FILE.search(stem)
+    return stem[: m.start()] if m and m.start() else None
+
+
+def is_episode_file(filename: str) -> bool:
+    """True for an episode's own image (title card or its background), which is never a poster."""
+    return bool(_EPISODE_FILE.search(os.path.splitext(os.path.basename(filename))[0]))
+
+
+def is_season_background(filename: str) -> bool:
+    """True for a season's background, which is neither the season's poster nor its show's background."""
+    return bool(_SEASON_BACKGROUND.search(os.path.splitext(os.path.basename(filename))[0]))
+
+
+# Kometa's other names for an item's background, logo or square art in its folder; Posterflow writes none of them.
+_ITEM_ALTERNATES = {"art", "backdrop", "fanart", "clearlogo", "square_art", "squareart", "backgroundsquare"}
+
+# Their flat form, only straight after the year or an id tag: 'Show (2020)_background.jpg', 'Show {tvdb-1}-fanart.jpg'.
+_FLAT_ITEM_ALTERNATE = re.compile(
+    r"(?:\(\d{4}\)|\})(?:_background|_logo|_square|_square_art|-(?:art|backdrop|fanart|clearlogo|squareart|backgroundsquare))$",
+    re.IGNORECASE,
+)
+
+
+def is_item_alternate(filename: str, folder: Optional[str] = None) -> bool:
+    """True for an item's background, logo or square art under a name Kometa reads and Posterflow never writes.
+    `folder` is the item folder holding the file; a file named after its folder is that item's poster."""
+    stem = os.path.splitext(os.path.basename(filename))[0]
+    if folder is not None and stem.lower() in _ITEM_ALTERNATES:
+        return stem.lower() != folder.lower()
+    return bool(_FLAT_ITEM_ALTERNATE.search(stem))
+
+
+def is_side_image(filename: str, folder: Optional[str] = None) -> bool:
+    """True for an image that is neither a poster nor an item's logo, background or square art: an episode's
+    card or background, a season's background, an item's art under another name. `folder` is the item folder
+    holding the file, when it is in one."""
+    return is_episode_file(filename) or is_season_background(filename) or is_item_alternate(filename, folder)
+
+
 def artwork_type_of(filename: str) -> Optional[str]:
     """Return the internal artwork type ('logo'|'background'|'squareart') for an artwork
     file, else None. Nested ('square.png') and flat ('Title (Year) {tmdb-1}-square.png')."""
     stem = os.path.splitext(os.path.basename(filename))[0].lower()
     if stem in _ARTWORK_NAME_TO_TYPE:
         return _ARTWORK_NAME_TO_TYPE[stem]
+    if is_side_image(filename):
+        return None
     for name, atype in _ARTWORK_NAME_TO_TYPE.items():
         if stem.endswith(f"-{name}"):
             return atype
@@ -103,7 +170,7 @@ def scan_files_in_flat_folder(folder_path: str, exclude_artwork: bool = False, a
 
     for file in files:
         try:
-            if re.match(r"^\.[^.]", file):
+            if re.match(r"^\.[^.]", file) or is_side_image(file):
                 continue
             if artwork_out is not None:
                 atype = artwork_type_of(file)
@@ -142,7 +209,8 @@ def scan_files_in_flat_folder(folder_path: str, exclude_artwork: bool = False, a
     return assets_dict
 
 
-def scan_files_in_nested_folders(folder_path: str, exclude_artwork: bool = False, artwork_out: Optional[Dict[str, List[str]]] = None) -> Optional[List[Dict]]:
+def scan_files_in_nested_folders(folder_path: str, exclude_artwork: bool = False, artwork_out: Optional[Dict[str, List[str]]] = None,
+                                 placed: bool = False) -> Optional[List[Dict]]:
     """Scan a directory with subfolders representing grouped assets (e.g., per movie/series).
 
     Args:
@@ -151,6 +219,8 @@ def scan_files_in_nested_folders(folder_path: str, exclude_artwork: bool = False
       artwork_out (dict|None): When given, collect placed artwork item names per type in the
         same walk (parallel to scan_destination_artwork), so a single traversal feeds both the
         poster index and the artwork indexes.
+      placed (bool): The destination is being scanned for cleanup: a folder holding nothing but
+        episode cards still counts as its show's folder.
 
     Returns:
       Optional[List[Dict]]: List of parsed asset dictionaries from subfolders, or None on error.
@@ -171,9 +241,14 @@ def scan_files_in_nested_folders(folder_path: str, exclude_artwork: bool = False
                 # One pass: collect placed artwork per type (extension-agnostic, parallel to
                 # scan_destination_artwork) AND the poster image files (hidden excluded).
                 files = []
+                cards = []
                 present_artwork: set = set()
                 for f in os.scandir(dir_entry.path):
                     if not f.is_file():
+                        continue
+                    if is_side_image(f.name, base_name):
+                        if placed and card_numbers(f.name) and os.path.splitext(f.name)[1].lower() in ['.jpg', '.jpeg', '.png']:
+                            cards.append(f.name)
                         continue
                     if artwork_out is not None:
                         atype = artwork_type_of(f.name)
@@ -193,6 +268,7 @@ def scan_files_in_nested_folders(folder_path: str, exclude_artwork: bool = False
             if artwork_out is not None:
                 for t in present_artwork:
                     artwork_out[t].append(base_name)
+            files = files or cards
             if not files:
                 log_debug(LogTags.SCANNER, f"Skipping empty folder: {dir_entry.path}", path=dir_entry.path)
                 continue
@@ -341,7 +417,8 @@ def parse_file_group(folder_path: str, base_name: str, files: List[str]) -> Dict
         )
 
 
-def process_files(folder_path: str, exclude_artwork: bool = False, artwork_out: Optional[Dict[str, List[str]]] = None) -> Optional[List[Dict]]:
+def process_files(folder_path: str, exclude_artwork: bool = False, artwork_out: Optional[Dict[str, List[str]]] = None,
+                  placed: bool = False) -> Optional[List[Dict]]:
     """Determine folder structure and route to the appropriate scanning logic.
 
     Args:
@@ -361,7 +438,7 @@ def process_files(folder_path: str, exclude_artwork: bool = False, artwork_out: 
     if not asset_folders:
         assets_dict = scan_files_in_flat_folder(folder_path, exclude_artwork=exclude_artwork, artwork_out=artwork_out)
     else:
-        assets_dict = scan_files_in_nested_folders(folder_path, exclude_artwork=exclude_artwork, artwork_out=artwork_out)
+        assets_dict = scan_files_in_nested_folders(folder_path, exclude_artwork=exclude_artwork, artwork_out=artwork_out, placed=placed)
 
     end_time = datetime.datetime.now()
     if assets_dict:

@@ -14,14 +14,17 @@ from models.setting import get_setting, upsert_setting
 from util.constants import season_pattern
 from util.posters.assets import get_assets_files
 from util.data.normalization import normalize_titles
-from util.posters.scanner import _is_asset_folders
+from util.posters.scanner import _is_asset_folders, card_key
 from util.posters.index import create_new_empty_index, search_matches
 from util.posters.match import (
     ID_CONFLICT, NO_SHARED_ID, collection_title_variants, is_match, match_assets_to_media, media_source_refs,
 )
-from services.artwork_scan import (
-    scan_destination_artwork, build_artwork_index, assets_from_names, ARTWORK_TYPES,
-)
+from models.artwork_drive import ITEM_ARTWORK_TYPES
+from services.artwork_scan import scan_destination_artwork, build_artwork_index, assets_from_names
+
+
+# Episode cards are checked per episode, apart from the per-title artwork types.
+CARD_TYPE = "card"
 
 
 class UnmatchedAssetsService:
@@ -817,7 +820,8 @@ class UnmatchedAssetsService:
         results and per-artwork-type results are computed and stored exactly as before; only the
         scan plumbing and per-item/aggregate logging are unified."""
         start_time = time.time()
-        enabled_art = [t for t in ARTWORK_TYPES if t in (artwork_types or [])]
+        enabled_art = [t for t in ITEM_ARTWORK_TYPES if t in (artwork_types or [])]
+        want_cards = CARD_TYPE in (artwork_types or [])
         destination_dir = source_dirs[0] if source_dirs else ""
 
         try:
@@ -859,7 +863,7 @@ class UnmatchedAssetsService:
             log_step(LogTags.UNMATCHED, 1, 2, "Scanning destination assets...")
             poster_assets: List[Dict[str, Any]] = []
             prefix_index: Dict[str, Any] | None = None
-            names: Dict[str, List[str]] | None = {t: [] for t in ARTWORK_TYPES} if (enabled_art and check_posters) else None
+            names: Dict[str, List[str]] | None = {t: [] for t in ITEM_ARTWORK_TYPES} if (enabled_art and check_posters) else None
             try:
                 if check_posters:
                     poster_assets, prefix_index = get_assets_files(
@@ -1030,10 +1034,21 @@ class UnmatchedAssetsService:
             # --- Artwork finalize (store) + per-type complete lines ---
             artwork_payload: Dict[str, Any] | None = None
             artwork_summaries: Dict[str, Dict[str, Any]] = {}
-            if enabled_art:
+            cards: Dict[str, Any] | None = None
+            if want_cards:
+                try:
+                    cards = self._detect_missing_cards(media_dict)
+                    episodes = cards["summary"]["episodes"]
+                    log_success(LogTags.UNMATCHED, f"  Episode cards complete: {episodes['total'] - episodes['unmatched']:,} of {episodes['total']:,} episodes have a card, "
+                                                   f"{cards['summary']['series']['unmatched']:,} show(s) miss at least one")
+                except Exception as e:
+                    log_warning(LogTags.UNMATCHED, f"Episode cards were not checked: {e}")
+            if enabled_art or cards is not None:
                 now_iso = datetime.now(timezone.utc).isoformat()
                 artwork_payload = self.get_cached_artwork_results()
                 artwork_payload["last_run"] = now_iso
+                if cards is not None:
+                    artwork_payload[CARD_TYPE] = {**cards, "last_run": now_iso}
                 for t in enabled_art:
                     summary = self._calculate_artwork_stats(artwork_unmatched[t], media_dict)
                     artwork_payload[t] = {"summary": summary, "unmatched": artwork_unmatched[t], "last_run": now_iso}
@@ -1093,7 +1108,7 @@ class UnmatchedAssetsService:
                     log_info(LogTags.UNMATCHED, line)
 
             result: Dict[str, Any] = poster_result if check_posters else {}
-            if enabled_art:
+            if artwork_payload is not None:
                 result = {**result, "artwork": artwork_payload}
             return result
 
@@ -1446,10 +1461,96 @@ class UnmatchedAssetsService:
         """Apply the per-item ignore list to each artwork type in the cached artwork payload."""
         entries = self.get_ignore_items()
         if entries and isinstance(payload, dict):
-            for art_type in ARTWORK_TYPES:
+            for art_type in ITEM_ARTWORK_TYPES:
                 if isinstance(payload.get(art_type), dict):
                     self.filter_ignored_results(payload[art_type], entries)
+            if isinstance(payload.get(CARD_TYPE), dict):
+                self._filter_ignored_cards(payload[CARD_TYPE], entries)
         return payload
+
+    def _filter_ignored_cards(self, result: Dict[str, Any], entries: List[Dict[str, Any]]) -> None:
+        """An ignored show leaves the card numbers by what it was missing (its full episode
+        count is kept on the entry, so the totals stay exact)."""
+        wanted = self._ignore_entries_by_bucket(entries)["series"]
+        shows = (result.get("unmatched") or {}).get("series")
+        if not wanted or not isinstance(shows, list):
+            return
+        summary = result.get("summary") or {}
+
+        def dec(section: Any, total: int, unmatched: int) -> None:
+            if isinstance(section, dict):
+                section["total"] = max(0, int(section.get("total", 0)) - total)
+                section["unmatched"] = max(0, int(section.get("unmatched", 0)) - unmatched)
+                section["percent_complete"] = ((section["total"] - section["unmatched"]) / section["total"] * 100) if section["total"] else 100.0
+
+        kept = []
+        for show in shows:
+            if not any(self._ignore_entry_matches(e, show) for e in wanted):
+                kept.append(show)
+                continue
+            missing, total = len(show.get("missing_episodes") or []), int(show.get("episode_count") or 0)
+            library = (summary.get("by_library") or {}).get(show.get("instance") or "", {})
+            for section in (summary, library):
+                dec(section.get("series"), 1, 1)
+                dec(section.get("episodes"), total, missing)
+            dec(summary.get("grand_total"), total, missing)
+        result["unmatched"]["series"] = kept
+
+    # ── Episode cards: episodes with no card file ───────────────────────────────
+    def _detect_missing_cards(self, media_dict: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
+        """Per show, the episodes its media servers list that have no card file (S01E01 in the
+        show's folder). The servers decide what an episode is: a card is uploaded there."""
+        from services.plex_upload import PlexUploadService
+
+        coverage = PlexUploadService(self.db).card_coverage()
+        by_id: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+        by_title: Dict[Tuple[str, Any], List[Dict[str, Any]]] = {}
+        for row in coverage:
+            for source, value in (row["provider_ids"] or {}).items():
+                by_id.setdefault((source, str(value)), []).append(row)
+            by_title.setdefault((normalize_titles(row["title"] or ""), row["year"]), []).append(row)
+
+        def bucket(total: int, unmatched: int, **extra: int) -> Dict[str, Any]:
+            return {"total": total, "unmatched": unmatched, "percent_complete": ((total - unmatched) / total * 100) if total else 100.0, **extra}
+
+        shows: List[Dict[str, Any]] = []
+        libraries: Dict[str, Dict[str, List[int]]] = {}
+        totals = {"series": [0, 0], "episodes": [0, 0]}
+        for media in media_dict.get("series", []):
+            if not self._should_have_poster(media, "series"):
+                continue
+            ids = (("tvdb", media.get("tvdb_id")), ("imdb", media.get("imdb_id")), ("tmdb", media.get("tmdb_id") or media.get("tmdb_id_ref")))
+            rows = [row for source, value in ids if value for row in by_id.get((source, str(value)), [])]
+            if not rows and not any(value for _source, value in ids):
+                rows = by_title.get((normalize_titles(media.get("title") or ""), media.get("year")), [])
+            episodes = set().union(*(row["episodes"] for row in rows)) if rows else set()
+            if not episodes:
+                continue
+            carded = set().union(*(row["carded"] for row in rows))
+            missing = sorted(episodes - carded)
+            per_library = libraries.setdefault(str(media.get("instance") or ""), {"series": [0, 0], "episodes": [0, 0]})
+            for tally in (totals, per_library):
+                tally["series"][0] += 1
+                tally["episodes"][0] += len(episodes)
+                tally["series"][1] += 1 if missing else 0
+                tally["episodes"][1] += len(missing)
+            if missing:
+                shows.append({
+                    "title": media.get("title"), "year": media.get("year"), "missing_seasons": [], "missing_main_poster": False,
+                    "missing_episodes": [card_key(season, number) for season, number in missing], "episode_count": len(episodes),
+                    "instance": media.get("instance"), **media_source_refs(media),
+                })
+        zero = bucket(0, 0)
+        summary = {
+            "movies": {**zero, "released": 0, "unreleased": 0},
+            "series": {**bucket(*totals["series"]), "continuing": 0, "upcoming": 0},
+            "seasons": dict(zero),
+            "collections": dict(zero),
+            "episodes": bucket(*totals["episodes"]),
+            "grand_total": bucket(*totals["episodes"]),
+            "by_library": {name: {"series": bucket(*tally["series"]), "episodes": bucket(*tally["episodes"])} for name, tally in libraries.items() if name},
+        }
+        return {"summary": summary, "unmatched": {"movies": [], "series": shows, "collections": []}}
 
     def _empty_result(self) -> Dict[str, Any]:
         """Return empty result structure."""
@@ -1528,7 +1629,7 @@ class UnmatchedAssetsService:
         }
 
     def _empty_artwork_payload(self) -> Dict[str, Any]:
-        payload = {t: self._empty_artwork_type_result() for t in ARTWORK_TYPES}
+        payload = {t: self._empty_artwork_type_result() for t in (*ITEM_ARTWORK_TYPES, CARD_TYPE)}
         payload["last_run"] = None
         return payload
 

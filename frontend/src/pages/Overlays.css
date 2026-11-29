@@ -386,6 +386,11 @@
   min-width: 0;
 }
 
+/* With no pills to fill the row, only the first add button is pushed right: the second sits beside it. */
+.overlays-page .overlays-def-tabs .overlays-def-add + .btn-toolbar.overlays-def-add {
+  margin-left: 0;
+}
+
 /* The rows (name and hint, then the library boxes under their heading) fill the card;
    Remove Overlay has its own column and sits in the bottom-right corner whatever the rows
    do. Each row wraps on its own when narrow. */
@@ -478,6 +483,16 @@
   grid-template-columns: 460px minmax(0, 1fr);
 }
 
+/* A card overlay: the 16:9 sample needs more width to show its badges, so its column is the
+   large poster's. The larger preview is a step up from that and stays beside the cards. */
+.overlays-editor-body.card {
+  grid-template-columns: 460px minmax(0, 1fr);
+}
+
+.overlays-editor-body.card.large {
+  grid-template-columns: 640px minmax(0, 1fr);
+}
+
 /* Narrow: let the card's action buttons wrap again. */
 /* The editor's action row must be allowed to shrink before it can wrap; a no-shrink flex item keeps its one-line width and runs out of the panel. */
 @media (max-width: 1200px) {
@@ -492,7 +507,9 @@
 /* Single column: keep the poster at its side-by-side size instead of filling the row. */
 @media (max-width: 1200px) {
   .overlays-editor-body,
-  .overlays-editor-body.large {
+  .overlays-editor-body.large,
+  .overlays-editor-body.card,
+  .overlays-editor-body.card.large {
     grid-template-columns: 1fr;
   }
 
@@ -502,6 +519,14 @@
 
   .overlay-preview.large {
     max-width: 460px;
+  }
+
+  .overlay-preview.card {
+    max-width: 460px;
+  }
+
+  .overlay-preview.card.large {
+    max-width: 640px;
   }
 }
 
@@ -687,6 +712,10 @@
   border: 1px solid var(--hairline);
   background: var(--tint-faint);
   user-select: none;
+}
+
+.overlay-preview.card .overlay-preview-stage {
+  aspect-ratio: 16 / 9;
 }
 
 .overlay-preview-stage img {
@@ -1331,6 +1360,33 @@
   left: 0;
   right: 0;
   height: 1px;
+}
+
+/* Where a view of the canvas cuts its sides off (Jellyfin's episode list): thick dashes for the
+   usual view, round dots for the narrower one. Both are drawn as a pattern, centered on the cut,
+   with a dark edge around every mark so they read on a bright picture and on a dark one. */
+.overlay-crop-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  transform: translateX(-50%);
+  background: repeating-linear-gradient(to bottom, var(--color-warning-strong) 0 8px, transparent 8px 14px);
+  filter: drop-shadow(0 0 0.5px rgba(0, 0, 0, 0.8));
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.overlay-crop-line.faint {
+  width: 3px;
+  background: radial-gradient(circle at center, var(--color-warning-strong) 0 1.2px, transparent 1.6px) center top / 3px 8px repeat-y;
+}
+
+.overlay-crop-note {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.4;
 }
 
 .overlay-guide.active {

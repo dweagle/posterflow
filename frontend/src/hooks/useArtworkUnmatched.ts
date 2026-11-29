@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  ArtworkType,
+  ArtworkUnmatchedScope,
   ArtworkUnmatchedStats,
   UnmatchedStats,
   getArtworkUnmatchedStats,
@@ -9,7 +9,7 @@ import { useAppEvents } from '../contexts/AppEventsContext'
 
 // Reads the artwork stats the unified Detect Unmatched pass produces (detection isn't run here),
 // refreshing when that job finishes; library/ignore settings live on the page, shared with posters.
-export function useArtworkUnmatched(selectedType: ArtworkType) {
+export function useArtworkUnmatched(selectedType: ArtworkUnmatchedScope) {
   const { jobs } = useAppEvents()
 
   const [stats, setStats] = useState<ArtworkUnmatchedStats | null>(null)
@@ -34,7 +34,7 @@ export function useArtworkUnmatched(selectedType: ArtworkType) {
     jobsInitRef.current = true
   }, [jobs])
 
-  const current: UnmatchedStats | null = stats ? stats[selectedType] : null
+  const current: UnmatchedStats | null = stats ? stats[selectedType] ?? null : null
 
   return { stats: current, refetch: fetchStats }
 }

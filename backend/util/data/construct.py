@@ -59,6 +59,7 @@ ITEM_SLOTS = (SLOT_POSTER, SLOT_LOGO, SLOT_BACKGROUND, SLOT_SQUARE)
 
 
 SLOT_SEASON = "season"  # pseudo-slot used only for naming a season poster
+SLOT_EPISODE = "episode"  # pseudo-slot for naming an episode card; a box keeps them under "episodes"
 
 
 def build_slots(
@@ -67,18 +68,21 @@ def build_slots(
     background: Optional[str] = None,
     square: Optional[str] = None,
     seasons: Optional[Dict[int, str]] = None,
+    episodes: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    """One media item's source files in named slots (the 'box' everything hangs off)."""
+    """One media item's source files in named slots (the 'box' everything hangs off).
+    `episodes` holds a show's episode cards by 'S01E01'."""
     return {
         SLOT_POSTER: poster,
         SLOT_LOGO: logo,
         SLOT_BACKGROUND: background,
         SLOT_SQUARE: square,
         "seasons": dict(seasons) if seasons else {},
+        "episodes": dict(episodes) if episodes else {},
     }
 
 
-def slot_dest_name(slot: str, ext: str, folder: str, asset_folders: bool, season: Optional[int] = None) -> str:
+def slot_dest_name(slot: str, ext: str, folder: str, asset_folders: bool, season: Optional[int] = None, episode: Optional[str] = None) -> str:
     """The destination filename for a slot — the single source of truth for output naming,
     shared by every placer. Nested (asset_folders=True) drops a bare name in the item folder;
     flat prefixes the folder name with the slot's separator (poster: none, season: '_Season',
@@ -87,6 +91,8 @@ def slot_dest_name(slot: str, ext: str, folder: str, asset_folders: bool, season
     if slot == SLOT_SEASON:
         nn = f"{int(season):02d}"
         return f"Season{nn}{ext}" if asset_folders else f"{folder}_Season{nn}{ext}"
+    if slot == SLOT_EPISODE:
+        return f"{episode}{ext}" if asset_folders else f"{folder}_{episode}{ext}"
     if slot == SLOT_POSTER:
         return f"poster{ext}" if asset_folders else f"{folder}{ext}"
     # logo / background / square keep their slot name as the base (Kometa-compatible; no spaces).

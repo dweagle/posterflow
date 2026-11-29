@@ -456,7 +456,8 @@ def fetch_series_outline(*, tvdb_id: int, api_key: str, pin: str) -> dict | None
 
 
 def fetch_season_episodes(*, tvdb_id: int, season_number: int, api_key: str, pin: str) -> list[dict]:
-    """One official season's episodes as [{number, aired}], sorted by episode number."""
+    """One official season's episodes as [{number, aired, name, image}], sorted by episode number.
+    `image` is the episode's still as an absolute address, '' when TVDB has none."""
     data = _get(f"/series/{tvdb_id}/episodes/official", api_key, pin,
                 params={"page": 0, "season": season_number}, what="season episodes")
     rows: list[dict] = []
@@ -467,7 +468,8 @@ def fetch_season_episodes(*, tvdb_id: int, season_number: int, api_key: str, pin
             number = int(ep.get("number"))
         except (TypeError, ValueError):
             continue
-        rows.append({"number": number, "aired": str(ep.get("aired") or "").strip() or None})
+        rows.append({"number": number, "aired": str(ep.get("aired") or "").strip() or None,
+                     "name": str(ep.get("name") or "").strip(), "image": absolute_image_url(ep.get("image"))})
     rows.sort(key=lambda r: r["number"])
     return rows
 

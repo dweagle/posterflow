@@ -1,5 +1,5 @@
-"""Overlays: status and rating badges on the media servers' posters, composed from
-Posterflow's own poster files.
+"""Overlays: status and rating badges on the media servers' posters and episode cards,
+composed from Posterflow's own poster files.
 
 The destination folder holds the clean poster Posterflow placed for each item (what the
 renamer and border replacer produced) and the uploader pushes it to the servers. Overlays
@@ -10,7 +10,12 @@ badge that file, never the server's copy:
   edited) from the same file and uploads;
 - removing overlays uploads the clean file again.
 Items without a Posterflow poster are left alone. State per item: the badge signature, the
-source file and its hash, and the hash of the composite on the server."""
+source file and its hash, and the hash of the composite on the server.
+
+An episode's card the uploader has sent is badged like a poster. A card file that was never
+uploaded is not looked at. An episode with no uploaded card is left alone, unless
+`badge_server_cards` is on: then a card overlay badges the card the media server has for it,
+and removing it puts the server's own card back."""
 
 from __future__ import annotations
 
@@ -21,11 +26,12 @@ import os
 import re
 import tempfile
 import threading
+import time
 from contextlib import nullcontext
 from dataclasses import replace
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from PIL import Image
+from PIL import Image, ImageOps
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -40,8 +46,9 @@ from services.server_posters import PLEX_NO_POSTER, poster_key, stable_poster_ke
 from util.library_configs import media_libraries_only
 from util.media_server.client import create_media_server_client
 from util.media_server.instances import instance_type
+from util.posters.scanner import card_numbers, is_side_image
 
-from .base import ItemContext, OverlayBadge, OverlayType
+from .base import CANVAS_CARD, CANVAS_POSTER, CANVAS_SIZES, TARGET_EPISODE, ItemContext, OverlayBadge, OverlayType, canvas_of
 from .config import SETTING_TMDB_API_KEY, overlay_signature
 from .finales import FinaleLookup
 from .lookups import Lookups
@@ -51,6 +58,8 @@ from .render import join_lines, render_badges, stand_in_mark
 from .rules import Unavailable
 
 ProgressCallback = Callable[[str, int, int, str], None]
+MEDIA_NOTE_AFTER = 5.0   # seconds a library's file details may take before the log says how far the read is
+MEDIA_NOTE_EVERY = 10.0  # and how often it says so again
 _STATE_LOCK = threading.Lock()  # process-wide: two runs may flush at once (workflow + webhook)
 _ARTWORK_WORDS = ("logo", "background", "backdrop", "square")  # upload records that are not posters
 _SEASON_FILE = re.compile(r"^season\s*0*(\d+)$", re.I)  # SeasonNN.jpg beside the show's poster.jpg
@@ -58,6 +67,9 @@ _SEASON_FILE = re.compile(r"^season\s*0*(\d+)$", re.I)  # SeasonNN.jpg beside th
 # this prefix plus the server's reference to that poster. The image itself is never kept.
 _SERVER_SOURCE = "server:"
 _IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+# A badged episode card is cropped to 16:9 and kept between these widths.
+CARD_MIN_WIDTH, CARD_MAX_WIDTH = 1280, 1920
+_JPEG_QUALITY = {CANVAS_POSTER: 92, CANVAS_CARD: 88}  # a card is shown small: 88 saves a fifth of its bytes
 
 
 def configured_instances(db: Session) -> List[Dict[str, Any]]:
@@ -99,9 +111,11 @@ class ServerOverlayEngine:
             for key, otype in all_types().items()
             if config["types"].get(key, {}).get("enabled")
         ]
-        needs = [otype.needs_for(cfg["options"]) for otype, tcfg in self.active for cfg in self._type_configs(tcfg)]
+        switched_on = [(cfg, self._needs_of(otype, cfg)) for otype, tcfg in self.active for cfg in self._type_configs(tcfg)]
+        needs = [n for _cfg, n in switched_on]
         self._needs_tmdb = any("tmdb" in n for n in needs)
-        self._needs_media = any("media" in n for n in needs)  # resolution / audio badges read the items' media files
+        # Resolution / audio badges read the items' media files: only the libraries one of these overlays covers are asked for them.
+        self._media_overlays = [cfg for cfg, n in switched_on if "media" in n]
         self._links_used = any(o.get("borders") for _otype, tcfg in self.active for o in self._type_configs(tcfg))  # an overlay is linked to a holiday or border rule
         self._media: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}  # (instance, item id) → its media files, once looked up
         self._media_unread: Set[Tuple[str, str]] = set()  # items whose media files the server did not give: what they would badge is unknown
@@ -119,9 +133,11 @@ class ServerOverlayEngine:
         self._client_factory = client_factory or (lambda inst: create_media_server_client(inst))
         self._sources = sources  # tests: {(instance name, item id): poster file}; else the upload records
         self.server_sources = bool(config.get("badge_server_posters"))  # badge items without a Posterflow file too
+        self.server_cards = bool(config.get("badge_server_cards"))  # the same switch for episodes without a card file
         self.prune_plex = bool(config.get("prune_plex_uploads", True))  # tidy Plex bundles after each badge
         self._selected: Optional[Dict[str, List[Dict[str, Any]]]] = None
         self._source_index: Optional[Dict[Tuple[str, str], str]] = None
+        self._card_index: Dict[Tuple[str, str], str] = {}  # (server id, episode id) → the card file uploaded to it
         self._sha_cache: Dict[str, Tuple[float, int, str]] = {}
         self._pending: Dict[str, Optional[Dict[str, Any]]] = {}  # uploads in flight, by item key
         self.off_turn: Callable[[], Any] = nullcontext  # the uploader's: lets its other uploads run meanwhile
@@ -186,14 +202,27 @@ class ServerOverlayEngine:
     @staticmethod
     def _label(ctx: ItemContext) -> str:
         base = f"{ctx.title} ({ctx.year})" if ctx.year else ctx.title
-        if ctx.is_season:
+        if ctx.is_episode:
+            # An episode the server gives no number goes by its own title.
+            base += (f" · S{ctx.season_number or 0:02}E{ctx.episode_number:02}" if ctx.episode_number is not None
+                     else f" · {ctx.episode_title or 'unnumbered episode'}")
+        elif ctx.is_season:
             base += " · Specials" if ctx.season_number == 0 else f" · Season {ctx.season_number}"
         return base
 
     @staticmethod
-    def _texts(sig: str) -> str:
-        parts = [p.split("|")[1] for p in sig.split("\n") if "|" in p]
-        return ", ".join(parts) or "—"
+    def _noun(item: Any) -> str:
+        """What an item's image is called: an episode has a card, everything else a poster."""
+        return "card" if getattr(item, "item_type", "") == "episode" else "poster"
+
+    # A badge's line of a signature: "<type>:<key>|<text>|<back color>|<font color>", then whatever else it carries.
+    _BADGE_LINE = re.compile(r"[^|]*\|(.*)\|(?:#[0-9A-Fa-f]{6,8})?\|(?:#[0-9A-Fa-f]{6,8})?(?:\|.*)?")
+
+    @classmethod
+    def _texts(cls, sig: str) -> str:
+        """The badges' texts, for the logs. A text may hold a "|" of its own: it ends where the two colors start."""
+        lines = [(p, cls._BADGE_LINE.fullmatch(p)) for p in sig.split("\n") if "|" in p]
+        return ", ".join(found.group(1) if found else p.split("|")[1] for p, found in lines) or "—"
 
     @staticmethod
     def _log_item(message: str) -> None:
@@ -205,7 +234,7 @@ class ServerOverlayEngine:
     def _snapshot(self) -> Dict[str, int]:
         return {k: self.stats[k] for k in self._COUNTED}
 
-    _COUNT_NAMES = {"unanswered": "left as they are"}  # how a count reads in a library's line, where its key says little
+    _COUNT_NAMES = {"unanswered": "left as they are", "no_poster": "with no image to badge"}  # how a count reads in a library's line, where its key says little
 
     def _delta_text(self, before: Dict[str, int]) -> str:
         parts = [f"{self.stats[k] - before[k]} {self._COUNT_NAMES.get(k, k.replace('_', ' '))}" for k in self._COUNTED if self.stats[k] - before[k]]
@@ -219,11 +248,12 @@ class ServerOverlayEngine:
         self.metadata.log_stats()
         if not any(s[k] for k in self._COUNTED):
             return
+        cards = ("" if not self.badges_cards() else " or a card to badge" if self.server_cards else " or a Posterflow card")
         log_info(
             LogTags.OVERLAYS,
             f"Overlays: {s['applied']} applied, {s['refreshed']} refreshed, {s['restored']} restored to the clean poster, "
             f"{s['current']} already current; {s['no_badge']} item(s) with no badge by rule, {s['no_data']} without TMDB data, "
-            f"{s['no_poster']} without a {'poster to badge' if self.server_sources else 'Posterflow poster'}, {s['failed']} failed",
+            f"{s['no_poster']} without a {'poster to badge' if self.server_sources else 'Posterflow poster'}{cards}, {s['failed']} failed",
         )
         if s["unanswered"]:
             log_warning(LogTags.OVERLAYS, f"{s['unanswered']} item(s) left as they are: a source their badges read did not answer (see the warnings above)")
@@ -267,15 +297,15 @@ class ServerOverlayEngine:
         if key in self._state["items"]:
             self._drop_entry(key)
 
-    def forget_gone(self, instance_name: str, lib_key: str, items: List[Any], *, collections: bool = False) -> int:
+    def forget_gone(self, instance_name: str, lib_key: str, items: List[Any], *, collections: bool = False, episodes: bool = False) -> int:
         """Drop the badge records of items no longer in a library, given everything it lists
         now: deleted on the server, or added again under a new id (a renamed folder does that).
-        Collection records only when the listing holds the collections too."""
+        Collection and episode records only when the listing holds those too."""
         seen = {f"{instance_name}|{item.item_id}" for item in items}
         libraries = {lib_key} | {self._library_of(item, lib_key) for item in items}
         gone = [k for k, e in list(self._state["items"].items())
                 if e.get("instance") == instance_name and e.get("library") in libraries and k not in seen
-                and (collections or e.get("item_type") != "collection")]
+                and (collections or e.get("item_type") != "collection") and (episodes or e.get("item_type") != "episode")]
         for k in gone:
             self._drop_entry(k)
         return len(gone)
@@ -326,42 +356,52 @@ class ServerOverlayEngine:
 
     # ── sources: Posterflow's poster file for a server item ────────────────
     def _upload_index(self) -> Dict[Tuple[str, str], str]:
-        """(server id, item id) → the poster file the uploader last pushed there, from its records."""
+        """(server id, item id) → the poster file the uploader last pushed there, from its records.
+        The same read fills `_card_index` with the episode cards it pushed."""
         if self._source_index is None:
             index: Dict[Tuple[str, str], str] = {}
+            cards: Dict[Tuple[str, str], str] = {}
             try:
                 for rec in self.db.query(PlexUploadRecord):
-                    stem = os.path.splitext(os.path.basename(str(rec.file_path or "")))[0].lower()
+                    name = os.path.basename(str(rec.file_path or ""))
+                    stem = os.path.splitext(name)[0].lower()
                     # Season files are recorded under the SHOW's id; they are found from the show's folder instead.
                     if stem.startswith(_ARTWORK_WORDS) or _SEASON_FILE.match(stem):
+                        continue
+                    # A card is only ever an episode's file; a background is nobody's poster.
+                    is_card = card_numbers(name) is not None
+                    if not is_card and is_side_image(name, os.path.basename(os.path.dirname(str(rec.file_path)))):
                         continue
                     d = rec.to_dict()
                     keys = [str(k) for k in d.get("uploaded_to_rating_keys", [])]
                     servers = {str(lk).split(":", 1)[0] for lk in d.get("uploaded_to_library_keys", []) if ":" in str(lk)} or {""}
                     for sid in servers:
                         for rk in keys:
-                            index[(sid, rk)] = str(rec.file_path)
+                            (cards if is_card else index)[(sid, rk)] = str(rec.file_path)
             except SQLAlchemyError as exc:
                 self.db.rollback()
                 log_warning(LogTags.OVERLAYS, f"Could not read the upload records: {exc}")
-            self._source_index = index
+            self._source_index, self._card_index = index, cards
         return self._source_index
 
     def source_for(self, client: Any, item: Any, parent: Any = None) -> Optional[str]:
         """The clean poster file Posterflow placed for this item, or None when it has none. A
-        season's file is SeasonNN.<ext> in its show's folder."""
+        season's file is SeasonNN.<ext> in its show's folder. An episode's is the card the
+        uploader sent to it: a card file that was never uploaded is not one."""
         item_id = str(item.item_id)
         if self._sources is not None:
             path = self._sources.get((str(getattr(client, "instance_name", "") or ""), item_id))
             return path if path and os.path.isfile(path) else None
-        if item.item_type == "season":
+        index = self._upload_index()
+        if item.item_type == "episode":
+            index = self._card_index
+        elif item.item_type == "season":
             if parent is None or item.index is None:
                 return None
             show_file = self.source_for(client, parent)
             if not show_file:
                 return None
             return self._season_file(os.path.dirname(show_file), int(item.index))
-        index = self._upload_index()
         path = index.get((str(getattr(client, "server_id", "") or ""), item_id)) or index.get(("", item_id))
         return path if path and os.path.isfile(path) else None
 
@@ -410,9 +450,21 @@ class ServerOverlayEngine:
 
     # ── resolution (shared with the preview) ───────────────────────────────
     @staticmethod
-    def _type_configs(tcfg: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Every switched-on overlay of the type (each with its own placement/options)."""
-        return [o for o in (tcfg.get("overlays") or []) if o.get("enabled", True)]
+    def _type_configs(tcfg: Dict[str, Any], canvas: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Every switched-on overlay of the type (each with its own placement/options), or only
+        the ones that badge one canvas."""
+        return [o for o in (tcfg.get("overlays") or []) if o.get("enabled", True) and (canvas is None or canvas_of(o) == canvas)]
+
+    @staticmethod
+    def _needs_of(otype: OverlayType, overlay: Dict[str, Any]) -> tuple:
+        """What one overlay needs the engine to fetch: a card overlay may need less."""
+        return otype.card_needs(overlay["options"]) if canvas_of(overlay) == CANVAS_CARD else otype.needs_for(overlay["options"])
+
+    def _reads_media(self, instance_name: str, lib_key: str, canvas: str) -> bool:
+        """Does an overlay that reads media files cover the library, on its posters or on its
+        cards? One naming the library, or one set to all libraries."""
+        key = str(lib_key or "").rsplit("/", 1)[-1]
+        return any(canvas_of(o) == canvas and (o.get("all_libraries") or self._names_library(o, instance_name, key)) for o in self._media_overlays)
 
     @staticmethod
     def _linked_to(overlay: Dict[str, Any], border: str) -> bool:
@@ -426,14 +478,14 @@ class ServerOverlayEngine:
             str(lib).partition(":")[0] == instance and str(lib).partition(":")[2].rsplit("/", 1)[-1] == key for lib in overlay.get("libraries") or [])
 
     @staticmethod
-    def _overlay_for(tcfg: Dict[str, Any], library_id: str, border: str = "") -> Optional[Dict[str, Any]]:
+    def _overlay_for(tcfg: Dict[str, Any], library_id: str, border: str = "", canvas: str = CANVAS_POSTER) -> Optional[Dict[str, Any]]:
         """The type's overlay for an item: the one naming the item's library, else the first set
         to all libraries; None when neither exists. The overlays linked to the border its poster
-        got are asked first, then the ones with no link. Library keys compare by their last
-        segment (see _library_selected)."""
+        got are asked first, then the ones with no link. Only overlays of the item's canvas are
+        asked. Library keys compare by their last segment (see _library_selected)."""
         instance, _, key = (library_id or "").partition(":")
         key = key.rsplit("/", 1)[-1]
-        overlays = ServerOverlayEngine._type_configs(tcfg)  # an overlay switched off is as good as absent
+        overlays = ServerOverlayEngine._type_configs(tcfg, canvas)  # an overlay switched off is as good as absent
         linked = [o for o in overlays if ServerOverlayEngine._linked_to(o, border)]
         for pool in (linked, [o for o in overlays if not o.get("borders")]):
             named = next((o for o in pool if not o.get("all_libraries") and ServerOverlayEngine._names_library(o, instance, key)), None)
@@ -443,16 +495,16 @@ class ServerOverlayEngine:
         return None
 
     @staticmethod
-    def _overlays_for(otype: OverlayType, tcfg: Dict[str, Any], library_id: str, border: str = "") -> List[Dict[str, Any]]:
+    def _overlays_for(otype: OverlayType, tcfg: Dict[str, Any], library_id: str, border: str = "", canvas: str = CANVAS_POSTER) -> List[Dict[str, Any]]:
         """The type's overlays an item draws: one (see _overlay_for), or for a `multi` type every
         one set to all libraries or naming the item's library, a linked one only on a poster
         with a border it is linked to."""
         if not otype.multi:
-            one = ServerOverlayEngine._overlay_for(tcfg, library_id, border)
+            one = ServerOverlayEngine._overlay_for(tcfg, library_id, border, canvas)
             return [one] if one is not None else []
         instance, _, key = (library_id or "").partition(":")
         key = key.rsplit("/", 1)[-1]
-        return [o for o in ServerOverlayEngine._type_configs(tcfg)
+        return [o for o in ServerOverlayEngine._type_configs(tcfg, canvas)
                 if (not o.get("borders") or ServerOverlayEngine._linked_to(o, border))
                 and (o.get("all_libraries") or ServerOverlayEngine._names_library(o, instance, key))]
 
@@ -461,18 +513,18 @@ class ServerOverlayEngine:
         overlay's conditions asked that did not answer: its badge is then unknown."""
         out: List[Tuple[OverlayType, OverlayBadge, Dict[str, Any]]] = []
         relevant = [(otype, cfg) for otype, tcfg in self.active if ctx.target in otype.targets
-                    for cfg in self._overlays_for(otype, tcfg, ctx.library_id, ctx.border)]
+                    for cfg in self._overlays_for(otype, tcfg, ctx.library_id, ctx.border, ctx.canvas)]
         if not relevant:
             return out, True, False, {}
         meta: Dict[str, Any] = {}
         had_data = True
-        if any("tmdb" in otype.needs_for(cfg["options"]) for otype, cfg in relevant):  # media-only overlays ask TMDB nothing
+        if any("tmdb" in self._needs_of(otype, cfg) for otype, cfg in relevant):  # media-only overlays ask TMDB nothing
             meta = self.metadata.for_item(ctx)
             had_data = bool(meta)
         groups: Dict[Tuple[str, str], int] = {}  # a group → where its badge sits in `out`
         media_unread = tuple(ctx.rel_path.split("|", 1)) in self._media_unread
         for otype, cfg in relevant:
-            if media_unread and "media" in otype.needs_for(cfg["options"]):  # read from no files, it would say "no badge"
+            if media_unread and "media" in self._needs_of(otype, cfg):  # read from no files, it would say "no badge"
                 meta = {**meta, "unanswered": "the media server did not give its media details"}
                 continue
             try:
@@ -485,6 +537,9 @@ class ServerOverlayEngine:
                 continue
             if badge is None:
                 continue
+            crop = int(getattr(ctx.client, "card_crop", 0) or 0) if ctx.canvas == CANVAS_CARD else 0
+            if crop:  # the server shows only the card's middle: the badge is drawn inside that
+                badge = replace(badge, side_crop=crop)
             if otype.multi:  # named after its overlay (and its own name, when it has one), in the logs and the totals
                 name = str(cfg.get("name") or otype.label)
                 name = f"{name}: {badge.key}" if badge.key else name
@@ -515,7 +570,7 @@ class ServerOverlayEngine:
             # The overlay that drew the badge is the one whose placement it carries.
             overlay = next((o for o in self._type_configs(tcfg) if o.get("placement") is placement), None) if tcfg else None
             if overlay is None and tcfg:
-                overlay = self._overlay_for(tcfg, ctx.library_id, ctx.border)
+                overlay = self._overlay_for(tcfg, ctx.library_id, ctx.border, ctx.canvas)
             if overlay is not None:
                 lines.append(f"cfg:{otype.key}:{self._overlay_hashes.setdefault(id(overlay), overlay_signature(overlay))}")
         return "\n".join(lines)
@@ -550,14 +605,27 @@ class ServerOverlayEngine:
 
     # ── compose and upload ─────────────────────────────────────────────────
     @staticmethod
-    def _compose_bytes(source: Any, resolved: List[Tuple[OverlayType, OverlayBadge, Dict[str, Any]]]) -> Tuple[bytes, str]:
+    def card_base(img: Image.Image) -> Image.Image:
+        """An episode card as it is badged: cropped to 16:9 around its middle (the shape the
+        servers show a card in), between CARD_MIN_WIDTH and CARD_MAX_WIDTH wide."""
+        ref_w, ref_h = CANVAS_SIZES[CANVAS_CARD]
+        width = max(CARD_MIN_WIDTH, min(CARD_MAX_WIDTH, img.width))
+        size = (width, round(width * ref_h / ref_w))
+        return img if img.size == size else ImageOps.fit(img, size, Image.LANCZOS)
+
+    @staticmethod
+    def _compose_bytes(source: Any, resolved: List[Tuple[OverlayType, OverlayBadge, Dict[str, Any]]], canvas: str = CANVAS_POSTER) -> Tuple[bytes, str]:
         """`source` is a poster file path, or the bytes of the media server's own poster."""
         with Image.open(io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source) as img:
+            if canvas == CANVAS_CARD:
+                img.draft("RGB", CANVAS_SIZES[CANVAS_CARD])  # a JPEG twice a card's size or more is decoded smaller
             out = img.convert("RGB")
+        if canvas == CANVAS_CARD:
+            out = ServerOverlayEngine.card_base(out)
         layers = join_lines([(otype.key, badge, placement) for otype, badge, placement in resolved])  # badges that share a line become one
-        out, _rects = render_badges(out, [(badge, placement) for _key, badge, placement in layers])  # the edge band once, then every badge
+        out, _rects = render_badges(out, [(badge, placement) for _key, badge, placement in layers], CANVAS_SIZES[canvas][0])  # the edge band once, then every badge
         buf = io.BytesIO()
-        out.save(buf, format="JPEG", quality=92)
+        out.save(buf, format="JPEG", quality=_JPEG_QUALITY[canvas])
         data = buf.getvalue()
         return data, hashlib.sha1(data).hexdigest()
 
@@ -660,16 +728,17 @@ class ServerOverlayEngine:
             changed = "blank" if selected == PLEX_NO_POSTER else "replaced" if upload_sha(selected) != entry.get("composite_sha1") else ""
         if changed:
             self.lost_on_server.add(key)
-            self._log_item(f"{label} | " + ("Plex shows no poster for it" if changed == "blank" else "the poster on the server is no longer ours"))
+            noun = self._noun(item)
+            self._log_item(f"{label} | " + (f"Plex shows no {noun} for it" if changed == "blank" else f"the {noun} on the server is no longer ours"))
             return changed
         if persist:
             self._set_entry(key, {**entry, "server_key": hint})
         return ""
 
     def _server_key_after_upload(self, client: Any, item: Any) -> str:
-        """Jellyfin's image tag is a content hash: fetch it now so later listings tell a replaced
-        image at a glance. Plex is confirmed on the next listing instead (its thumb timestamp
-        alone can't be trusted)."""
+        """Jellyfin's image tag is new with every upload, the same bytes included: fetch it now
+        so later listings tell a replaced image at a glance. Plex is confirmed on the next listing
+        instead (its thumb timestamp alone can't be trusted)."""
         if getattr(client, "server_type", "") != "jellyfin":
             return ""
         try:
@@ -680,14 +749,29 @@ class ServerOverlayEngine:
         return poster_key(fresh) if fresh is not None else ""
 
     # ── the item's context: ids, ratings, and its media files when an overlay reads them ──
-    def _load_library_media(self, instance_name: str, client: Any, library_key: str, items: List[Any]) -> None:
-        """One listing per library fills in the media files of all its items."""
+    def _load_library_media(self, instance_name: str, client: Any, library_key: str, items: List[Any], label: str = "") -> None:
+        """One listing per library fills in the media files of all its items. A big library takes
+        a while: once the read runs long the log says how far it is, so it never looks stalled."""
+        label = label or f"{instance_name} library {library_key}"
+        noun = "episodes" if any(getattr(i, "item_type", "") == "show" for i in items) else "movies"
+        started = said_at = time.monotonic()
+        said = False
+
+        def on_page(read: int) -> None:
+            nonlocal said, said_at
+            now = time.monotonic()
+            if now - said_at >= (MEDIA_NOTE_EVERY if said else MEDIA_NOTE_AFTER):
+                said, said_at = True, now
+                log_info(LogTags.OVERLAYS, f"{label}: reading file details, {read:,} {noun} so far")
+
         failed = getattr(client, "failed_requests", 0)
         try:
-            by_id = client.library_media(library_key) or {}
+            by_id = client.library_media(library_key, on_page=on_page) or {}
         except Exception as exc:
             log_warning(LogTags.OVERLAYS, f"{instance_name}: could not read the media details of library {library_key}: {exc}")
             return
+        if said:
+            log_info(LogTags.OVERLAYS, f"{label}: file details read in {time.monotonic() - started:.0f}s")
         # A client that hands back what it got when a request failed (Jellyfin's): the listing is not the whole library.
         cut_short = getattr(client, "failed_requests", 0) != failed
         if cut_short:
@@ -704,7 +788,7 @@ class ServerOverlayEngine:
         ctx = ItemContext.from_server_item(item, instance_name, parent)
         if self._links_used and source:
             ctx.border = border_of(self.db, source)
-        if self._needs_media:
+        if self._reads_media(instance_name, ctx.library_key, ctx.canvas):
             key = (instance_name, str(item.item_id))
             if key not in self._media:  # outside a run (an upload): asked for this one item
                 source = client or getattr(item, "client", None)
@@ -733,6 +817,7 @@ class ServerOverlayEngine:
         ctx = self._context(instance_name, item, parent, client, source)
         label = self._label(ctx)
         key = ctx.rel_path
+        noun = self._noun(item)
         resolved, had_data, applicable, meta = self._resolve(ctx)
         entry = (self._state["items"].get(key) or {})
         if not applicable:
@@ -762,21 +847,22 @@ class ServerOverlayEngine:
                 self._log_item(f"{label} → no badge | no TMDB record ({ids}){tmdb_part}")
             if entry:
                 self._restore(instance_name, client, item, key, entry, label, dry_run, parent)
-            elif not dry_run and source and self._plex_prune_root(instance_name):
+            elif not dry_run and source and not ctx.is_episode and self._plex_prune_root(instance_name):
                 # Never badged, but Posterflow's: its bundle may hold old uploads (Asset Upload
                 # replacing posters over time). Keep just the poster Plex shows now.
                 self._prune_plex_uploads(instance_name, client, item, parent, {upload_sha(stable_poster_key(item))}, label)
             return
 
         # No Posterflow file: with the option on, the badge is composed on the server's own poster.
+        # Posters and episode cards each have their own option.
         on_server = source is None
         ref = self._server_ref(entry)
-        if on_server and not self.server_sources:
+        if on_server and not (self.server_cards if ctx.is_episode else self.server_sources):
             if ref is not None:  # badged on the server's poster while the option was on: give it back
                 self._restore(instance_name, client, item, key, entry, label, dry_run, parent)
                 return
             self.stats["no_poster"] += 1
-            self._log_item(f"{label} → {text} | no Posterflow poster, left alone"
+            self._log_item(f"{label} → {text} | no Posterflow {noun}, left alone"
                            + (" (badged by an earlier upload; its file is gone)" if entry else ""))
             return
 
@@ -788,7 +874,7 @@ class ServerOverlayEngine:
         same_source = (ref is not None) if on_server else entry.get("source_sha1") == source_sha
         # Plex shows no poster: none is selected, or it still points at our upload whose file is gone on disk.
         lost = change == "blank" or (bool(entry) and not replaced and self._upload_lost(instance_name, item, parent, str(entry.get("composite_sha1") or "")))
-        lost_why = "Plex showed no poster" if change == "blank" else "its poster file was gone from the Plex bundle"
+        lost_why = f"Plex showed no {noun}" if change == "blank" else f"its {noun} file was gone from the Plex bundle"
         if entry and not replaced and not lost and mode == "incremental" and entry.get("sig") == sig and same_source:
             self.stats["current"] += 1
             self._log_item(f"{label} → {text} | current{tmdb_part}")
@@ -814,14 +900,14 @@ class ServerOverlayEngine:
             if fetched is None:
                 self._count_states(resolved, -1)
                 self.stats["no_poster"] += 1
-                self._log_item(f"{label} → {text} | no Posterflow poster and {instance_name} has none of its own, left alone")
+                self._log_item(f"{label} → {text} | no Posterflow {noun} and {instance_name} has none of its own, left alone")
                 return
             source_path, image = _SERVER_SOURCE + fetched[0], fetched[1]
-            source_sha, source_name = hashlib.sha1(image).hexdigest(), f"{instance_name}'s own poster"
+            source_sha, source_name = hashlib.sha1(image).hexdigest(), f"{instance_name}'s own {noun}"
         else:
             source_path, image, source_name = source, source, os.path.basename(source)
         try:
-            data, composite_sha = self._compose_bytes(image, resolved)
+            data, composite_sha = self._compose_bytes(image, resolved, ctx.canvas)
         except Exception as exc:
             self.stats["failed"] += 1
             log_warning(LogTags.OVERLAYS, f"Could not compose the badge for {label} from {source_name}: {exc}")
@@ -853,8 +939,8 @@ class ServerOverlayEngine:
         else:
             self.stats["refreshed"] += 1
             was = self._texts(entry.get("sig") or "")
-            source_changed = f"{instance_name}'s own poster changed" if on_server and ref is not None else "poster file changed"
-            why = ("poster replaced on the server" if replaced else lost_why if lost
+            source_changed = f"{instance_name}'s own {noun} changed" if on_server and ref is not None else f"{noun} file changed"
+            why = (f"{noun} replaced on the server" if replaced else lost_why if lost
                    else source_changed if entry.get("source_sha1") != source_sha else "settings changed" if was == text else f"was {was}")
             if lost:
                 self.stats["reuploaded"] += 1
@@ -870,9 +956,10 @@ class ServerOverlayEngine:
         """Put the clean poster back and forget the badge: the Posterflow file is uploaded again,
         or, for a badge composed on the server's own poster, the server shows its own again."""
         was = self._texts(entry.get("sig") or "")
+        noun = self._noun(item)
         if dry_run:
             self.stats["restored"] += 1
-            self._log_item(f"{label} → clean poster | would restore (was {was})")
+            self._log_item(f"{label} → clean {noun} | would restore (was {was})")
             return
         ref = self._server_ref(entry)
         if ref is not None:
@@ -881,21 +968,21 @@ class ServerOverlayEngine:
                 ok = bool(client.restore_server_poster(item, ref))
             except Exception as exc:
                 ok = False
-                log_debug(LogTags.OVERLAYS, f"{label}: putting {instance_name}'s own poster back failed: {exc}")
+                log_debug(LogTags.OVERLAYS, f"{label}: putting {instance_name}'s own {noun} back failed: {exc}")
             if not ok:
                 self.stats["failed"] += 1
-                log_warning(LogTags.OVERLAYS, f"Failed to put {instance_name}'s own poster back on {label}")
+                log_warning(LogTags.OVERLAYS, f"Failed to put {instance_name}'s own {noun} back on {label}")
                 return
             self.stats["restored"] += 1
-            self._log_item(f"{label} → {instance_name}'s own poster | restored (was {was})")
+            self._log_item(f"{label} → {instance_name}'s own {noun} | restored (was {was})")
             self._prune_plex_uploads(instance_name, client, item, parent, None, label)  # every upload of ours can go
             self._drop_entry(key)
             return
         source = str(entry.get("source_path") or "")
         if not source or not os.path.isfile(source):
             self.stats["failed"] += 1
-            log_warning(LogTags.OVERLAYS, f"Cannot restore {label}: its poster file is gone ({source or 'unknown'}) — "
-                                          "upload a poster for it or reset the server's posters; forgetting its badge")
+            log_warning(LogTags.OVERLAYS, f"Cannot restore {label}: its {noun} file is gone ({source or 'unknown'}) — "
+                                          f"upload a {noun} for it or reset the server's {noun}s; forgetting its badge")
             self._drop_entry(key)
             return
         try:
@@ -905,7 +992,7 @@ class ServerOverlayEngine:
             log_warning(LogTags.OVERLAYS, f"Failed to restore {label} on {instance_name}: {exc}")
             return
         self.stats["restored"] += 1
-        self._log_item(f"{label} → clean poster | restored (was {was}; {os.path.basename(source)} uploaded)")
+        self._log_item(f"{label} → clean {noun} | restored (was {was}; {os.path.basename(source)} uploaded)")
         self._prune_plex_uploads(instance_name, client, item, parent, {self._sha1_of(source)}, label)
         self._drop_entry(key)
 
@@ -932,9 +1019,9 @@ class ServerOverlayEngine:
         source = source_path or upload_file
         try:
             with self.off_turn():
-                data, composite_sha = self._compose_bytes(upload_file, resolved)
+                data, composite_sha = self._compose_bytes(upload_file, resolved, ctx.canvas)
         except Exception as exc:
-            log_warning(LogTags.OVERLAYS, f"Could not badge {label} at upload ({exc}); uploading the plain poster")
+            log_warning(LogTags.OVERLAYS, f"Could not badge {label} at upload ({exc}); uploading the plain {self._noun(item)}")
             self._pending[key] = None
             return None
         fd, tmp_path = tempfile.mkstemp(suffix=".jpg")
@@ -973,7 +1060,7 @@ class ServerOverlayEngine:
             if self._badge_lines(entry.get("sig")) != self._badge_lines(sig) or entry.get("source_path") != source_path:
                 return True
             try:
-                _data, composite_sha = self._compose_bytes(source_path, resolved)
+                _data, composite_sha = self._compose_bytes(source_path, resolved, ctx.canvas)
             except Exception:
                 return True
             if composite_sha != entry.get("composite_sha1"):
@@ -1030,7 +1117,17 @@ class ServerOverlayEngine:
     # ── entry points ───────────────────────────────────────────────────────
     def _apply_to_seasons(self) -> bool:
         for otype, tcfg in self.active:
-            if "season" in otype.targets and any(cfg["options"].get("apply_to_seasons") for cfg in self._type_configs(tcfg)):
+            if "season" in otype.targets and any(cfg["options"].get("apply_to_seasons") for cfg in self._type_configs(tcfg, CANVAS_POSTER)):
+                return True
+        return False
+
+    def badges_cards(self, instance_name: str = "", lib_key: str = "") -> bool:
+        """Does a switched-on card overlay cover this library (any library when none is named)?"""
+        library_id = f"{instance_name}:{lib_key}" if instance_name and lib_key else ""
+        for otype, tcfg in self.active:
+            if TARGET_EPISODE not in otype.targets:
+                continue
+            if self._overlays_for(otype, tcfg, library_id, "", CANVAS_CARD) if library_id else self._type_configs(tcfg, CANVAS_CARD):
                 return True
         return False
 
@@ -1117,7 +1214,7 @@ class ServerOverlayEngine:
 
         instances = {inst["name"]: inst for inst in self.instances()}
         clients: Dict[str, Any] = {}
-        work: List[Tuple[str, Any, str, List[Any], Dict[str, Any]]] = []
+        work: List[Tuple[str, Any, str, List[Any], Dict[str, Any], bool]] = []
         seasons_wanted = self._apply_to_seasons()
         for name, libs in selected.items():
             instance = instances[name]
@@ -1149,22 +1246,41 @@ class ServerOverlayEngine:
                                 seasons[season.item_id] = season
                     except Exception as exc:
                         log_warning(LogTags.OVERLAYS, f"{name} library '{lib.get('title')}': could not list seasons: {exc}")
-                log_info(LogTags.OVERLAYS, f"{name} · {lib.get('title')}: {len(items)} item(s)" + (f", {len(seasons)} season(s)" if seasons else ""))
-                if self._needs_media:
-                    self._load_library_media(name, client, lib_key, items + list(seasons.values()))
-                work.append((name, client, lib_key, items + list(seasons.values()), shows))
+                # Episodes are listed while a card overlay covers the library, or to give the ones
+                # badged before their clean card back.
+                cards_wanted = self.badges_cards(name, lib_key)
+                badged_episodes = set() if cards_wanted else {
+                    k for k, e in self._state["items"].items()
+                    if e.get("instance") == name and e.get("item_type") == "episode" and e.get("library") in lib_keys}
+                episodes: List[Any] = []
+                episodes_listed = False
+                if shows and (cards_wanted or badged_episodes):
+                    try:
+                        episodes = [e for e in client.get_library_episodes(lib_key)
+                                    if e.show_id in shows and (cards_wanted or f"{name}|{e.item_id}" in badged_episodes)]
+                        episodes_listed = True
+                    except Exception as exc:
+                        log_warning(LogTags.OVERLAYS, f"{name} library '{lib.get('title')}': could not list episodes: {exc}")
+                log_info(LogTags.OVERLAYS, f"{name} · {lib.get('title')}: {len(items)} item(s)" + (f", {len(seasons)} season(s)" if seasons else "")
+                         + (f", {len(episodes)} episode(s)" if episodes else ""))
+                everything = items + list(seasons.values()) + episodes
+                # A show's and a season's poster go by their episodes' files, and so does an episode's card.
+                if self._reads_media(name, lib_key, CANVAS_POSTER) or (shows and self._reads_media(name, lib_key, CANVAS_CARD)):
+                    self._load_library_media(name, client, lib_key, everything, f"{name} · {lib.get('title')}")
+                work.append((name, client, lib_key, everything, shows, episodes_listed))
 
         total = sum(len(w[3]) for w in work)
         done = 0
-        for name, client, lib_key, items, shows in work:
+        for name, client, lib_key, items, shows, episodes_listed in work:
             before = self._snapshot()
             for item in items:
                 if job_id is not None:
                     check_cancelled(job_id)
                 done += 1
+                episode = item.item_type == "episode"
                 if progress:
-                    progress("processing", done, total, f"Overlays: {item.title}")
-                parent = shows.get(item.parent_id) if item.item_type == "season" else None
+                    progress("processing", done, total, f"Overlays: {item.parent_title} S{item.season_index or 0:02}E{item.index or 0:02}" if episode else f"Overlays: {item.title}")
+                parent = shows.get(item.show_id) if episode else shows.get(item.parent_id) if item.item_type == "season" else None
                 library = self._library_of(item, lib_key)
                 try:
                     self._process(name, client, item, library=library, source=self.source_for(client, item, parent),
@@ -1176,7 +1292,7 @@ class ServerOverlayEngine:
             log_info(LogTags.OVERLAYS, f"{name} · {lib_title}: {self._delta_text(before)}")
             # Collections are not walked, so their records are handled below.
             if not dry_run:
-                self.forget_gone(name, lib_key, items)
+                self.forget_gone(name, lib_key, items, episodes=episodes_listed)
         # Collections never carry a badge: a record one has gets its clean poster back and goes.
         badged_collections = {k: e for k, e in self._state["items"].items() if e.get("item_type") == "collection"}
         if badged_collections:

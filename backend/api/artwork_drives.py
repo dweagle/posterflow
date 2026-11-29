@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from datetime import datetime
 
 from database import get_db
-from models.artwork_drive import ArtworkDrive, ARTWORK_TYPES, ARTWORK_TYPE_SUBFOLDERS
+from models.artwork_drive import ArtworkDrive, ARTWORK_TYPES, ARTWORK_TYPE_SUBFOLDERS, ITEM_ARTWORK_TYPES
 from models.artwork import Artwork
 from models.job import Job, JOB_STATUS_PENDING, JOB_STATUSES_ACTIVE
 from models.setting import get_setting, upsert_setting
@@ -43,7 +43,7 @@ class ArtworkDriveSchema(BaseModel):
     subscribed: bool
     sync_enabled: bool
     priority: int
-    synced_types: List[str] = list(ARTWORK_TYPES)
+    synced_types: List[str] = list(ITEM_ARTWORK_TYPES)
     custom_path: str | None
     is_custom: bool
     is_deprecated: bool
@@ -55,6 +55,7 @@ class ArtworkDriveSchema(BaseModel):
     logo_count: int = 0
     background_count: int = 0
     squareart_count: int = 0
+    card_count: int = 0
 
     @field_validator('synced_types', mode='before')
     @classmethod
@@ -62,7 +63,7 @@ class ArtworkDriveSchema(BaseModel):
         """The column stores CSV; the API speaks lists. Mirrors ArtworkDrive.synced_type_list."""
         if isinstance(value, str):
             picked = {t.strip() for t in value.split(',') if t.strip()}
-            return [t for t in ARTWORK_TYPES if t in picked] or list(ARTWORK_TYPES)
+            return [t for t in ARTWORK_TYPES if t in picked] or list(ITEM_ARTWORK_TYPES)
         return value
 
     model_config = ConfigDict(from_attributes=True)
@@ -125,7 +126,8 @@ def list_artwork_drives(db: Session = Depends(get_db)) -> List[ArtworkDriveSchem
         logo = counts.get('logo', 0)
         background = counts.get('background', 0)
         squareart = counts.get('squareart', 0)
-        if drive_has_sync_counters(drive) and not (logo + background + squareart) and not drive.get_local_path(validate=False).exists():
+        card = counts.get('card', 0)
+        if drive_has_sync_counters(drive) and not (logo + background + squareart + card) and not drive.get_local_path(validate=False).exists():
             clear_drive_sync_counters(drive)
             healed.append(drive.name)
         drive_dict = {
@@ -145,10 +147,11 @@ def list_artwork_drives(db: Session = Depends(get_db)) -> List[ArtworkDriveSchem
             'last_rename_processed': drive.last_rename_processed,
             'sync_file_count': drive.sync_file_count,
             'last_files_transferred': drive.last_files_transferred,
-            'artwork_count': logo + background + squareart,
+            'artwork_count': logo + background + squareart + card,
             'logo_count': logo,
             'background_count': background,
             'squareart_count': squareart,
+            'card_count': card,
         }
         result.append(ArtworkDriveSchema(**drive_dict))
 
@@ -163,7 +166,7 @@ def _normalize_synced_types(types: List[str] | None) -> List[str]:
     """Validate a requested type selection into canonical order. At least one is required —
     a drive that syncs nothing should be unsubscribed, not silently empty."""
     if types is None:
-        return list(ARTWORK_TYPES)
+        return list(ITEM_ARTWORK_TYPES)
     picked = {str(t).strip().lower() for t in types if str(t).strip()}
     unknown = picked - set(ARTWORK_TYPES)
     if unknown:
@@ -347,7 +350,8 @@ def subscribe_artwork_drive(
         db.commit()
     db.refresh(drive)
 
-    types_note = "" if len(selected_types) == len(ARTWORK_TYPES) else f" ({', '.join(selected_types)} only)"
+    narrower = not set(ITEM_ARTWORK_TYPES) <= set(selected_types)
+    types_note = "" if selected_types == list(ITEM_ARTWORK_TYPES) else f" ({', '.join(selected_types)}{' only' if narrower else ''})"
     priority_note = ""
     if restored_to_priority:
         priority_note = " (restored to artwork priority)"

@@ -7,7 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 from urllib.parse import quote, urlparse
 
 import requests
@@ -51,6 +51,7 @@ LISTABLE_TYPES = {"logo", "background", "squareart", "poster"}
 # Sources the browser can list, and the wider set a chosen candidate may come from.
 BROWSE_SOURCES = ("tmdb", "tvdb", "fanart", "apple")
 CANDIDATE_SOURCES = ("tmdb", "gracenote", "tvdb", "fanart", "apple")
+CARD_SOURCES = ("tmdb", "tvdb")   # the sources that carry a still per episode
 
 
 def _year_or_none(v):
@@ -104,6 +105,38 @@ class AddRequest(BaseModel):
     _year = field_validator("year", mode="before")(_year_or_none)
 
 
+class EpisodeStill(BaseModel):
+    season: int
+    episode: int
+    name: str
+    air_date: Optional[str] = None
+    source: str
+    ref: str            # '' when the source has no still for the episode
+    filename: str       # the name its card gets in the scope's cards folder
+    have: bool          # that file is already there
+
+
+class EpisodeStillsResponse(BaseModel):
+    season: int
+    episodes: List[EpisodeStill]
+
+
+class AddCardRequest(BaseModel):
+    sync_target_index: int
+    title: str
+    season: int
+    episode: int
+    ref: str
+    source: str = "tmdb"
+    year: Optional[int] = None
+    tmdb_id: Optional[int] = None
+    tvdb_id: Optional[int] = None
+    imdb_id: Optional[str] = None
+    confirm_overwrite: bool = False
+
+    _year = field_validator("year", mode="before")(_year_or_none)
+
+
 class AddResponse(BaseModel):
     success: bool
     status: str        # "added" | "exists" (exists = same-named file present, needs confirm)
@@ -126,6 +159,14 @@ def _require_tmdb_key(db: Session) -> str:
         raise HTTPException(status_code=400,
                             detail="TMDB API key not configured. Set it in Settings → General → API Keys.")
     return key
+
+
+def _require_tvdb_creds(db: Session) -> tuple[str, str]:
+    key, pin = tvdb.get_tvdb_credentials(db)
+    if not key:
+        raise HTTPException(status_code=400,
+                            detail="TheTVDB API key not configured. Set it in Settings → General → API Keys.")
+    return key, pin
 
 
 def _make_item(*, title: str, media_type: str, year: Optional[int], tmdb_id: Optional[int],
@@ -215,11 +256,7 @@ def get_candidates(
         raise HTTPException(status_code=400,
                             detail="Apple TV artwork is turned off in Settings → General → API Keys.")
     if src == "tvdb":
-        tvdb_key, tvdb_pin = tvdb.get_tvdb_credentials(db)
-        if not tvdb_key:
-            raise HTTPException(status_code=400,
-                                detail="TheTVDB API key not configured. Set it in Settings → General → API Keys.")
-        tvdb_creds = (tvdb_key, tvdb_pin)
+        tvdb_creds = _require_tvdb_creds(db)
     elif src == "fanart":
         fanart_key = fanart.get_fanart_key(db)
         if not fanart_key:
@@ -274,6 +311,68 @@ def add_artwork(request: AddRequest, db: Session = Depends(get_db)) -> AddRespon
     if result["status"] == "added":
         log_user_action("Added artwork via Artwork Finder", scope=label or str(source_dir),
                         subtype=request.subtype, written=result["written"])
+    return AddResponse(success=True, source_dir=str(source_dir), **result)
+
+
+@router.get("/episodes", response_model=EpisodeStillsResponse)
+def get_episode_stills(
+    season: int,
+    title: str,
+    tmdb_id: Optional[int] = None,
+    year: Optional[int] = None,
+    tvdb_id: Optional[int] = None,
+    imdb_id: Optional[str] = None,
+    sync_target_index: Optional[int] = None,
+    source: str = "tmdb",
+    db: Session = Depends(get_db),
+) -> EpisodeStillsResponse:
+    """One season's episodes with the still TMDB or TheTVDB has for each, and whether the chosen
+    artwork scope already holds a card for the episode."""
+    src = str(source or "tmdb").strip().lower()
+    if src not in CARD_SOURCES:
+        raise HTTPException(status_code=400, detail="source must be tmdb or tvdb")
+    key = _require_tmdb_key(db) if src == "tmdb" else ""
+    tvdb_creds = _require_tvdb_creds(db) if src == "tvdb" else None
+    item = _make_item(title=title, media_type="tv", year=year, tmdb_id=tmdb_id, tvdb_id=tvdb_id, imdb_id=imdb_id)
+    cards_dir: Optional[Path] = None
+    if sync_target_index is not None:
+        from services.idarr_assets import resolve_asset_dir
+        source_dir, is_asset_drive, _label = _resolve_artwork_scope(db, sync_target_index)
+        cards_dir = resolve_asset_dir(source_dir, "card", is_asset_drive)
+    try:
+        rows = af.season_episode_stills(item, key, season, source=src, tvdb_creds=tvdb_creds)
+    except tvdb.TvdbError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+    episodes = []
+    for row in rows:
+        filename = af.build_card_filename(item, row["season"], row["episode"])
+        episodes.append(EpisodeStill(**row, filename=filename, have=bool(cards_dir and (cards_dir / filename).is_file())))
+    return EpisodeStillsResponse(season=season, episodes=episodes)
+
+
+@router.post("/add-card", response_model=AddResponse)
+def add_episode_card(request: AddCardRequest, db: Session = Depends(get_db)) -> AddResponse:
+    """Download an episode's still and write it into the selected artwork scope's cards folder,
+    named for its episode, so IDarr can upload it and the Asset Renamer can place it."""
+    if request.source not in CARD_SOURCES:
+        raise HTTPException(status_code=400, detail="source must be tmdb or tvdb")
+    if not request.ref.strip():
+        raise HTTPException(status_code=400, detail="this episode has no still to add")
+    if request.source == "tvdb" and not tvdb.is_tvdb_image_url(request.ref):
+        raise HTTPException(status_code=400, detail="that is not a TheTVDB image")
+    if request.season < 0 or request.episode < 0:
+        raise HTTPException(status_code=400, detail="season and episode must not be negative")
+    source_dir, is_asset_drive, label = _resolve_artwork_scope(db, request.sync_target_index)
+    item = _make_item(title=request.title, media_type="tv", year=request.year, tmdb_id=request.tmdb_id,
+                      tvdb_id=request.tvdb_id, imdb_id=request.imdb_id)
+    try:
+        result = af.save_episode_card(source_dir=source_dir, is_asset_drive=is_asset_drive, item=item, season=request.season,
+                                      episode=request.episode, source=request.source, ref=request.ref,
+                                      session=requests.Session(), confirm_overwrite=request.confirm_overwrite)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if result["status"] == "added":
+        log_user_action("Added an episode card via Artwork Finder", scope=label or str(source_dir), written=result["written"])
     return AddResponse(success=True, source_dir=str(source_dir), **result)
 
 

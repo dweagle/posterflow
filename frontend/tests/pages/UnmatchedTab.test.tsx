@@ -96,11 +96,11 @@ describe('UnmatchedTab (posters)', () => {
     vi.clearAllMocks()
   })
 
-  it('renders the unified header with all four asset-type switches', () => {
+  it('renders the unified header with every asset-type switch', () => {
     renderTab()
 
     expect(screen.getByText('Unmatched Assets')).toBeTruthy()
-    for (const label of ['Posters', 'Logos', 'Backdrops', 'Square Art']) {
+    for (const label of ['Posters', 'Logos', 'Backdrops', 'Square Art', 'Episode Cards']) {
       expect(screen.getByRole('button', { name: label })).toBeTruthy()
     }
   })
@@ -218,6 +218,30 @@ describe('UnmatchedTab (posters)', () => {
     expect(screen.queryByText('Series (Main Logos)')).toBeNull()
     expect(screen.getAllByText('With Logos:').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Missing Logos:').length).toBeGreaterThan(0)
+  })
+
+  // Episode cards are counted per episode: one card of their own replaces the series card.
+  it('renders episode cards as episodes missing a card, by show', async () => {
+    const user = userEvent.setup()
+    const cardStats = statsWithResults()
+    cardStats.summary.movies = { total: 0, unmatched: 0, percent_complete: 100 }
+    cardStats.summary.collections = { total: 0, unmatched: 0, percent_complete: 100 }
+    cardStats.summary.seasons = { total: 0, unmatched: 0, percent_complete: 100 }
+    cardStats.summary.series = { total: 2, unmatched: 1, percent_complete: 50 }
+    cardStats.summary.episodes = { total: 12, unmatched: 3, percent_complete: 75 }
+    cardStats.unmatched = { movies: [], collections: [], series: [
+      { title: 'Andor', year: 2022, missing_seasons: [], missing_main_poster: false, missing_episodes: ['S01E02', 'S01E03', 'S02E01'], episode_count: 10, instance: 'sonarr' },
+    ] }
+    const props = renderTab({ unmatchedStats: cardStats, typeNoun: 'Cards', scope: 'card' })
+
+    expect(screen.getByText('Episode Cards', { selector: 'h3' })).toBeTruthy()
+    expect(screen.queryByText('Series', { selector: 'h3' })).toBeNull()
+    expect(screen.getByText('3 missing')).toBeTruthy()
+    expect(screen.getByText('1 of 2')).toBeTruthy()
+    expect(screen.getByText(/Missing 3 of 10: S01E02, S01E03, S02E01/)).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: /View All 1 Shows/ }))
+    expect(props.onOpenModal).toHaveBeenCalledWith('episodes')
   })
 
   // Detection Settings is its own destination at the end of the type row, since those

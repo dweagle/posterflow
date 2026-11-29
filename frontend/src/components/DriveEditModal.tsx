@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useToast } from './Toast'
 import ArtworkTypePicker from './ArtworkTypePicker'
-import { type ArtworkType } from '../api/client'
+import { type DriveArtworkType } from '../api/client'
 import Modal from '../components/Modal'
 
 interface DriveEditModalProps {
@@ -14,12 +14,12 @@ interface DriveEditModalProps {
     sync_enabled: boolean
     custom_path: string | null
     /** Artwork drives only — present means the type picker is shown. */
-    synced_types?: ArtworkType[]
+    synced_types?: DriveArtworkType[]
   }
   /** Indexed counts per artwork type, so the picker can show what's on disk. */
-  artworkTypeCounts?: Partial<Record<ArtworkType, number>>
+  artworkTypeCounts?: Partial<Record<DriveArtworkType, number>>
   onClose: () => void
-  onSave: (driveId: number, updates: { custom_path: string | null; sync_enabled: boolean; drive_id?: string; synced_types?: ArtworkType[] }) => void
+  onSave: (driveId: number, updates: { custom_path: string | null; sync_enabled: boolean; drive_id?: string; synced_types?: DriveArtworkType[] }) => void
 }
 
 function DriveEditModal({ drive, artworkTypeCounts, onClose, onSave }: DriveEditModalProps) {
@@ -27,7 +27,7 @@ function DriveEditModal({ drive, artworkTypeCounts, onClose, onSave }: DriveEdit
   const [customPath, setCustomPath] = useState(drive.custom_path || '')
   const [driveId, setDriveId] = useState(initiallyManual ? '' : (drive.drive_id || ''))
   const [syncEnabled, setSyncEnabled] = useState(drive.sync_enabled)
-  const [syncedTypes, setSyncedTypes] = useState<ArtworkType[]>(drive.synced_types || [])
+  const [syncedTypes, setSyncedTypes] = useState<DriveArtworkType[]>(drive.synced_types || [])
   const isArtwork = drive.synced_types !== undefined
   const { showToast } = useToast()
 

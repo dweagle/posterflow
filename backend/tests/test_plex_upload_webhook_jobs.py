@@ -1645,3 +1645,242 @@ def test_webhook_settle_time_counts_the_time_spent_in_the_queue():
     assert _webhook_settle_wait_seconds(job(90), 60) == 0
     assert _webhook_settle_wait_seconds(job(-30), 60) == 60  # a clock that disagrees never stretches the wait
     assert _webhook_settle_wait_seconds(SimpleNamespace(started_at=None), 60) == 60
+
+
+# ── episode cards in the webhook job ────────────────────────────────────────
+
+_CARD_PAYLOAD = {"media_type": "series", "title": "Andor", "year": 2022, "season_number": 2, "tvdb_id": 393189,
+                 "imported_episodes": [[2, 5]]}
+
+
+def _card(season, episode):
+    return {"asset_type": "episode", "season_number": season, "episode_number": episode,
+            "path": f"/tmp/Andor (2022)/S{season:02d}E{episode:02d}.jpg"}
+
+
+def _card_upload_result(*, posters, artwork):
+    stats = dict(_single_upload_result(uploaded=0)["stats"], scanned=posters, matched=posters, already_current=posters)
+    return {"success": True, "stats": {**stats, "artwork": {"scanned": 0, "matched": 0, "uploaded": 0, "uploaded_files": 0,
+                                                             "already_current": 0, "awaiting_plex": 0, "errors": 0, "by_type": {}, **artwork}}}
+
+
+class _CardFakeService(_PendingServerFakeService):
+    _cards_of_season = staticmethod(PlexUploadService._cards_of_season)
+    cards: list = []
+    sent: set = set()
+
+    def _get_local_cards(self, _destination):
+        return list(self.cards)
+
+    def cards_awaiting_scan(self, episodes, **_target):
+        """One server: an episode is scanned in once its card has gone up."""
+        wanted = {(int(season), int(number)) for season, number in episodes}
+        return {
+            f"S{c['season_number']:02d}E{c['episode_number']:02d}": ["Plex 'plexy'"]
+            for c in self.cards if (c["season_number"], c["episode_number"]) in wanted and c["path"] not in self.sent
+        }
+
+
+def _cards_switch(test_db, on=True):
+    test_db.add(Setting(key="plex_webhook_cards", value="true" if on else "false"))
+    test_db.commit()
+
+
+def test_sonarr_payload_keeps_the_imported_episode_numbers():
+    import modules.upload as upload_module
+
+    parsed = upload_module._parse_arr_webhook_payload({
+        "eventType": "Download", "series": {"title": "Andor", "year": 2022, "tvdbId": 393189},
+        "episodes": [{"seasonNumber": 2, "episodeNumber": 5}, {"seasonNumber": 2, "episodeNumber": 6}, {"episodeNumber": 7}],
+    })
+    assert parsed["season_number"] == 2 and parsed["imported_episodes"] == [[2, 5], [2, 6]]
+
+
+def test_webhook_sends_the_cards_of_a_show_that_has_no_poster(test_db, monkeypatch):
+    import modules.upload as upload_module
+
+    _cards_switch(test_db)
+    job_id = _queue_webhook_job(test_db, monkeypatch)
+    cards = [_card(2, 5), _card(2, 6)]
+
+    class _Fake(_CardFakeService):
+        def _get_local_assets(self, _destination):
+            return []
+
+        def run_single_upload(self, **kwargs):
+            assert kwargs["include_cards"] is True
+            _Fake.sent = {c["path"] for c in cards}
+            return _card_upload_result(posters=0, artwork={"scanned": 2, "matched": 2, "uploaded": 2, "uploaded_files": 2, "by_type": {"card": 2}})
+
+    _Fake.cards, _Fake.sent = cards, set()
+    monkeypatch.setattr("modules.upload.PlexUploadService", _Fake)
+
+    upload_module.run_plex_webhook_background_job(job_id, dict(_CARD_PAYLOAD), False, False, 3, 1)
+
+    refreshed = test_db.query(Job).filter(Job.id == job_id).first()
+    assert refreshed.status == "completed"
+    assert refreshed.message.startswith("Webhook upload complete")
+    assert "artwork 2 file(s): 2 uploaded" in refreshed.message
+
+
+def _capture_notifications(monkeypatch):
+    sent: list = []
+    monkeypatch.setattr("modules.upload.send_notification", lambda _db, **kwargs: sent.append(kwargs))
+    return sent
+
+
+def test_webhook_notifies_when_only_episode_cards_went_up(test_db, monkeypatch):
+    import modules.upload as upload_module
+
+    _cards_switch(test_db)
+    job_id = _queue_webhook_job(test_db, monkeypatch)
+    sent = _capture_notifications(monkeypatch)
+    card = _card(2, 5)
+
+    class _Fake(_CardFakeService):
+        def run_single_upload(self, **_kwargs):
+            _Fake.sent = {card["path"]}
+            return _card_upload_result(posters=1, artwork={"scanned": 1, "matched": 1, "uploaded": 1, "uploaded_files": 1, "by_type": {"card": 1}})
+
+    _Fake.cards, _Fake.sent = [card], set()
+    monkeypatch.setattr("modules.upload.PlexUploadService", _Fake)
+
+    upload_module.run_plex_webhook_background_job(job_id, dict(_CARD_PAYLOAD), False, False, 3, 1)
+
+    assert [n["event_type"] for n in sent] == ["success"]
+    assert sent[0]["description"] == "Uploaded episode cards: Andor Season 02"
+    fields = {f["name"]: f["value"] for f in sent[0]["fields"]}
+    assert fields["Uploaded"] == "1 episode card" and fields["Episode cards"] == "1"
+
+
+def test_webhook_stays_quiet_when_only_other_artwork_went_up(test_db, monkeypatch):
+    import modules.upload as upload_module
+
+    _cards_switch(test_db)
+    job_id = _queue_webhook_job(test_db, monkeypatch)
+    sent = _capture_notifications(monkeypatch)
+
+    class _Fake(_CardFakeService):
+        def run_single_upload(self, **_kwargs):
+            return _card_upload_result(posters=1, artwork={"scanned": 1, "matched": 1, "uploaded": 1, "uploaded_files": 1, "by_type": {"logo": 1}})
+
+    _Fake.cards, _Fake.sent = [], set()
+    monkeypatch.setattr("modules.upload.PlexUploadService", _Fake)
+
+    upload_module.run_plex_webhook_background_job(job_id, dict(_CARD_PAYLOAD), False, False, 3, 1)
+
+    assert sent == []
+    assert test_db.query(Job).filter(Job.id == job_id).first().message.startswith("Webhook upload complete")
+
+
+def test_webhook_still_skips_a_show_with_no_poster_while_card_uploads_are_off(test_db, monkeypatch):
+    import modules.upload as upload_module
+
+    _cards_switch(test_db, on=False)
+    job_id = _queue_webhook_job(test_db, monkeypatch)
+
+    class _Fake(_CardFakeService):
+        def _get_local_assets(self, _destination):
+            return []
+
+        def run_single_upload(self, **_kwargs):
+            raise AssertionError("nothing to upload")
+
+    _Fake.cards, _Fake.sent = [_card(2, 5)], set()
+    monkeypatch.setattr("modules.upload.PlexUploadService", _Fake)
+
+    upload_module.run_plex_webhook_background_job(job_id, dict(_CARD_PAYLOAD), False, False, 3, 1)
+
+    refreshed = test_db.query(Job).filter(Job.id == job_id).first()
+    assert refreshed.status == "completed" and refreshed.message.startswith("Webhook skipped (no local assets)")
+
+
+def test_webhook_waits_for_the_imported_episode_and_then_sends_its_card(test_db, monkeypatch):
+    """Sonarr reports the import before the server scans the episode: the posters are current
+    and the card reads as cached, yet the job must wait and send the card."""
+    import modules.upload as upload_module
+
+    _cards_switch(test_db)
+    job_id = _queue_webhook_job(test_db, monkeypatch)
+    run_calls: list = []
+    card = _card(2, 5)
+
+    class _Fake(_CardFakeService):
+        def is_single_target_fully_cached(self, **_kwargs):
+            return True
+
+        def is_series_show_poster_cached(self, **_kwargs):
+            return True
+
+        def run_single_upload(self, **_kwargs):
+            run_calls.append(1)
+            if len(run_calls) < 3:
+                return _card_upload_result(posters=1, artwork={"scanned": 2, "matched": 2, "already_current": 1, "awaiting_plex": 1})
+            _Fake.sent = {card["path"]}
+            return _card_upload_result(posters=1, artwork={"scanned": 2, "matched": 2, "uploaded": 1, "uploaded_files": 1,
+                                                           "already_current": 1, "by_type": {"card": 1}})
+
+    _Fake.cards, _Fake.sent = [card, _card(2, 4)], {_card(2, 4)["path"]}
+    monkeypatch.setattr("modules.upload.PlexUploadService", _Fake)
+
+    upload_module.run_plex_webhook_background_job(job_id, dict(_CARD_PAYLOAD), False, False, 5, 1)
+
+    refreshed = test_db.query(Job).filter(Job.id == job_id).first()
+    assert refreshed.status == "completed"
+    assert len(run_calls) == 3
+    assert refreshed.message.startswith("Webhook upload complete")
+    assert "artwork 2 file(s): 1 uploaded, 1 already current" in refreshed.message
+
+
+def test_card_wait_names_the_servers_and_the_episodes():
+    import modules.upload as upload_module
+
+    assert upload_module._cards_waiting_text({"S02E05": ["Jellyfin 'main'"]}) == "Jellyfin 'main' has not scanned S02E05 yet"
+    assert upload_module._cards_waiting_text({"S02E06": ["Plex 'a'"], "S02E05": ["Jellyfin 'b'", "Plex 'a'"]}) == (
+        "Jellyfin 'b' and Plex 'a' have not scanned S02E05, S02E06 yet"
+    )
+
+
+def test_webhook_stops_waiting_for_an_episode_that_never_arrives(test_db, monkeypatch):
+    import modules.upload as upload_module
+
+    _cards_switch(test_db)
+    job_id = _queue_webhook_job(test_db, monkeypatch)
+    run_calls: list = []
+
+    class _Fake(_CardFakeService):
+        def run_single_upload(self, **_kwargs):
+            run_calls.append(1)
+            return _card_upload_result(posters=1, artwork={"scanned": 1, "matched": 1, "awaiting_plex": 1})
+
+    _Fake.cards, _Fake.sent = [_card(2, 5)], set()
+    monkeypatch.setattr("modules.upload.PlexUploadService", _Fake)
+
+    upload_module.run_plex_webhook_background_job(job_id, dict(_CARD_PAYLOAD), False, False, 3, 1)
+
+    refreshed = test_db.query(Job).filter(Job.id == job_id).first()
+    assert refreshed.status == "completed"
+    assert len(run_calls) == 3
+    assert "1 awaiting library scan" in refreshed.message
+
+
+def test_webhook_does_not_wait_for_cards_of_episodes_the_import_did_not_name(test_db, monkeypatch):
+    """A drive can hold cards for episodes that are not downloaded: only the imported one is waited for."""
+    import modules.upload as upload_module
+
+    _cards_switch(test_db)
+    job_id = _queue_webhook_job(test_db, monkeypatch)
+    run_calls: list = []
+
+    class _Fake(_CardFakeService):
+        def run_single_upload(self, **_kwargs):
+            run_calls.append(1)
+            return _card_upload_result(posters=1, artwork={"scanned": 2, "matched": 2, "already_current": 1, "awaiting_plex": 1})
+
+    _Fake.cards, _Fake.sent = [_card(2, 5), _card(2, 9)], {_card(2, 5)["path"]}
+    monkeypatch.setattr("modules.upload.PlexUploadService", _Fake)
+
+    upload_module.run_plex_webhook_background_job(job_id, dict(_CARD_PAYLOAD), False, False, 3, 1)
+
+    assert test_db.query(Job).filter(Job.id == job_id).first().status == "completed"
+    assert len(run_calls) == 1

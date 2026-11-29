@@ -35,7 +35,17 @@ from models.job import (
 from services.arr_renamer import ArrRenamer, arr_instance_names, load_arr_instances, normalize_one, tag_problem
 from services.arr_upgrader import ArrUpgrader, normalize_one as normalize_upgrade, settings_problem as upgrade_problem
 from services.plex_bundles import load_plex_metadata_paths
-from services.poster_tools import IMAGE_KINDS, JELLYFIN_IMAGE_KINDS, KIND_LABELS, WRITE_ACCESS_HINT, PosterTools, ProgressCallback, instance_names
+from services.poster_tools import (
+    RESET_DEFAULT_KINDS,
+    IMAGE_KINDS,
+    JELLYFIN_RESET_DEFAULT_KINDS,
+    JELLYFIN_IMAGE_KINDS,
+    KIND_LABELS,
+    WRITE_ACCESS_HINT,
+    PosterTools,
+    ProgressCallback,
+    instance_names,
+)
 from services.tool_profiles import describe_profile, every_profile
 from util.media_server.instances import server_type_label
 
@@ -113,8 +123,10 @@ def _plex_cleanup(db: Session, progress: ProgressCallback, job_id: Optional[int]
 
 def _reset_posters(server_type: str) -> Execute:
     def execute(db: Session, progress: ProgressCallback, job_id: Optional[int], dry_run: bool, settings: Settings, instance: Optional[str] = None) -> str:
-        stats = PosterTools(db).reset_posters(server_type=server_type, kinds=settings.get("kinds"), dry_run=dry_run, progress=throttle_progress(progress), job_id=job_id)
-        return f"{stats['reset']} reset, {stats['failed']} failed"
+        stats = PosterTools(db).reset_posters(server_type=server_type, kinds=settings.get("kinds"), dry_run=dry_run,
+                                              posterflow_only=bool(settings.get("posterflow_only")), check_all=bool(settings.get("check_all")),
+                                              progress=throttle_progress(progress), job_id=job_id)
+        return f"{stats['reset']} reset" + (f", {stats['already']} already the server's own" if stats["already"] else "") + f", {stats['failed']} failed"
     return execute
 
 
@@ -199,10 +211,10 @@ def _jellyfin_clean_image_cache(db: Session, progress: ProgressCallback, job_id:
 # Each shape is three functions: the defaults, a normalizer that coerces whatever was stored or
 # sent (raising ValueError for what no client should send), and the reason a set cannot be saved.
 
-def _kinds_settings(all_kinds: Tuple[str, ...]) -> Tuple[Callable, Callable, Callable]:
-    """An image tool: {"kinds": [...]} in the tool's order; every kind when none were ever chosen."""
+def _kinds_settings(all_kinds: Tuple[str, ...], default_kinds: Tuple[str, ...]) -> Tuple[Callable, Callable, Callable]:
+    """An image tool: {"kinds": [...]} in the tool's order; the default kinds when none were ever chosen."""
     def default(db: Session) -> Settings:
-        return {"kinds": list(all_kinds)}
+        return {"kinds": list(default_kinds)}
 
     def normalize(db: Session, raw: Any) -> Settings:
         given = raw.get("kinds") if isinstance(raw, dict) else None
@@ -217,6 +229,26 @@ def _kinds_settings(all_kinds: Tuple[str, ...]) -> Tuple[Callable, Callable, Cal
 
     def problem(settings: Settings) -> str:
         return "" if settings.get("kinds") else "Switch on at least one image type."
+
+    return default, normalize, problem
+
+
+def _reset_settings(all_kinds: Tuple[str, ...], default_kinds: Tuple[str, ...], switches: Tuple[str, ...] = ("posterflow_only",)) -> Tuple[Callable, Callable, Callable]:
+    """An image reset: the kinds and its switches, each off by default. `posterflow_only` resets
+    only Posterflow's images; `check_all` (Plex) asks the server about every item."""
+    kinds_default, kinds_normalize, problem = _kinds_settings(all_kinds, default_kinds)
+
+    def default(db: Session) -> Settings:
+        return {**kinds_default(db), **dict.fromkeys(switches, False)}
+
+    def normalize(db: Session, raw: Any) -> Settings:
+        settings = dict(kinds_normalize(db, raw))
+        for key in switches:
+            value = raw.get(key, False) if isinstance(raw, dict) else False
+            if not isinstance(value, bool):
+                raise ValueError(f"{key} must be true or false")
+            settings[key] = value
+        return settings
 
     return default, normalize, problem
 
@@ -302,7 +334,7 @@ TOOLS: Dict[str, Tool] = {tool.id: tool for tool in (
     Tool(
         id="plex_cleanup",
         label="Clean up Plex uploads",
-        description="Plex keeps every poster, background, logo and square art ever uploaded to an item. This removes the superseded ones from each movie, show, season and collection bundle in every enabled library, one image kind or all of them. The images Plex shows stay.",
+        description="Plex keeps every poster, background, logo, square art and episode card ever uploaded to an item. This removes the superseded ones from each movie, show, season, episode and collection bundle in every enabled library, one image kind or all of them. The images Plex shows stay.",
         action="plex cleanup",
         execute=_plex_cleanup,
         group="plex",
@@ -310,12 +342,12 @@ TOOLS: Dict[str, Tool] = {tool.id: tool for tool in (
         dry_run=True,
         kinds=IMAGE_KINDS,
         run_label="Clean",
-        **_with_settings(_kinds_settings(IMAGE_KINDS)),
+        **_with_settings(_kinds_settings(IMAGE_KINDS, IMAGE_KINDS)),
     ),
     Tool(
         id="plex_reset_posters",
         label="Reset Plex images",
-        description="Puts one image kind, or all of them, of every item in every enabled Plex library back to the server's own artwork. Badges and Posterflow's uploads of that kind are discarded. The next Asset Upload run pushes yours again, badged where overlays apply.",
+        description="Puts one image kind, or all of them, of every item in every enabled Plex library back to the server's own artwork. Badges and Posterflow's uploads of that kind are discarded. An item already on the server's own image is left as it is; with the Plex Metadata folder set, those are found on disk without asking Plex. Check every item asks Plex about all of them anyway, for items that show a blank image. With Only Posterflow's on, images other apps uploaded are left alone too. The next Asset Upload run pushes yours again, badged where overlays apply. Episode cards are off until you switch them on. The next Overlays run badges cards again where a card overlay applies.",
         action="plex image reset",
         execute=_reset_posters("plex"),
         group="plex",
@@ -324,7 +356,7 @@ TOOLS: Dict[str, Tool] = {tool.id: tool for tool in (
         dry_run=True,
         kinds=IMAGE_KINDS,
         run_label="Reset",
-        **_with_settings(_kinds_settings(IMAGE_KINDS)),
+        **_with_settings(_reset_settings(IMAGE_KINDS, RESET_DEFAULT_KINDS, ("posterflow_only", "check_all"))),
     ),
     Tool(
         id="jellyfin_clean_image_cache",
@@ -338,7 +370,7 @@ TOOLS: Dict[str, Tool] = {tool.id: tool for tool in (
     Tool(
         id="jellyfin_reset_posters",
         label="Reset Jellyfin images",
-        description="Deletes one image kind, or all of them, of every item in every enabled Jellyfin library and asks the server to fetch its own again from its metadata providers. Badge records are dropped. The next Asset Upload run pushes yours again, badged where overlays apply.",
+        description="Deletes one image kind, or all of them, of every item in every enabled Jellyfin library and asks the server to fetch its own again from its metadata providers. Badge records are dropped. With Only Posterflow's on, only the images Posterflow uploaded or badged are deleted. The next Asset Upload run pushes yours again, badged where overlays apply. Episode cards are off until you switch them on.",
         action="jellyfin image reset",
         execute=_reset_posters("jellyfin"),
         group="jellyfin",
@@ -347,7 +379,7 @@ TOOLS: Dict[str, Tool] = {tool.id: tool for tool in (
         dry_run=True,
         kinds=JELLYFIN_IMAGE_KINDS,
         run_label="Reset",
-        **_with_settings(_kinds_settings(JELLYFIN_IMAGE_KINDS)),
+        **_with_settings(_reset_settings(JELLYFIN_IMAGE_KINDS, JELLYFIN_RESET_DEFAULT_KINDS)),
     ),
     Tool(
         id="sonarr_rename",

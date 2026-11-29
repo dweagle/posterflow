@@ -1,6 +1,6 @@
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional, Tuple
 
 from services.sync_base import BaseSyncService
 from models.artwork_drive import ArtworkDrive, ARTWORK_TYPES, ARTWORK_TYPE_SUBFOLDERS
@@ -17,6 +17,8 @@ ARTWORK_SUBFOLDER_SUBTYPES = [(t, ARTWORK_TYPE_SUBFOLDERS[t]) for t in ARTWORK_T
 
 # Strip a trailing " - logo"/" - background"/" - squareart" suffix when parsing a title.
 _SUBTYPE_SUFFIX_RE = re.compile(r"\s*-\s*(?:logo|background|squareart)s?\s*$", re.IGNORECASE)
+# An episode card names its episode last: "Show (2020) {tvdb-1} - S01E01.jpg" (or "..._S01E01.jpg").
+_CARD_SUFFIX_RE = re.compile(r"(?:\s*-\s*|_)S(\d+)E(\d+)\s*$", re.IGNORECASE)
 _ID_TAG_RE = re.compile(r"\{[^}]*\}")
 _YEAR_PAREN_RE = re.compile(r"\(\d{4}\)")
 
@@ -61,20 +63,27 @@ def scan_artwork_keys(folder: Path, types: list[str] | None = None) -> set[str]:
     return {entry.path for _subtype, sub in _subtype_folders(folder, types) for entry in iter_file_entries(sub, ARTWORK_IMAGE_EXTENSIONS, strict=True)}
 
 
+def card_episode(file_name: str) -> Optional[Tuple[int, int]]:
+    """(season, episode) an episode card's drive name ends with, None when it names none."""
+    m = _CARD_SUFFIX_RE.search(Path(file_name).stem)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
 def artwork_group_stem(file_name: str) -> str:
-    """Filename stem minus the ' - logo' / ' - background' / ' - squareart' suffix.
+    """Filename stem minus the ' - logo' / ' - background' / ' - squareart' suffix, or a card's
+    ' - S01E01'.
 
     The key that groups ONE item's artwork files across the type subfolders. Drives name them
     "Title (Year) {ids} - logo.png" / "... - background.jpg", so a plain splitext stem differs
     per type and groups nothing.
     """
-    return _SUBTYPE_SUFFIX_RE.sub("", Path(file_name).stem).strip()
+    return _CARD_SUFFIX_RE.sub("", _SUBTYPE_SUFFIX_RE.sub("", Path(file_name).stem)).strip()
 
 
 def parse_artwork_title(file_name: str) -> str:
     """Best-effort title: filename stem minus the subtype suffix, id tags and (year)."""
     stem = Path(file_name).stem
-    stem = _SUBTYPE_SUFFIX_RE.sub("", stem)
+    stem = _CARD_SUFFIX_RE.sub("", _SUBTYPE_SUFFIX_RE.sub("", stem))
     stem = _ID_TAG_RE.sub("", stem)
     stem = _YEAR_PAREN_RE.sub("", stem)
     return re.sub(r"\s+", " ", stem).strip()
@@ -205,14 +214,14 @@ class ArtworkSyncService(BaseSyncService):
             self.db.bulk_save_objects(pending_inserts)
         self.db.commit()
 
-        by_type = {'logo': 0, 'background': 0, 'squareart': 0}
+        by_type = {t: 0 for t in ARTWORK_TYPES}
         for s in scanned:
             by_type[s['artwork_type']] = by_type.get(s['artwork_type'], 0) + 1
 
         log_debug(
             LogTags.SYNC,
             f"Artwork re-index for '{drive.name}': {len(scanned)} files "
-            f"({by_type['logo']} logos, {by_type['background']} backgrounds, {by_type['squareart']} squareart | "
+            f"({by_type['logo']} logos, {by_type['background']} backgrounds, {by_type['squareart']} squareart, {by_type['card']} episode cards | "
             f"{added} added, {updated} updated, {deleted} deleted)",
             drive=drive.name,
         )

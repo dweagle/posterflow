@@ -25,6 +25,7 @@ from core.job_queue import job_queue
 from models.job import Job, JOB_STATUS_FAILED, JOB_STATUSES_RECENT_TERMINAL, JOB_TYPE_IDARR
 from modules.idarr import run_idarr_file_upload_job
 from models.setting import Setting, get_setting, upsert_setting
+from services.artwork_sync import card_episode
 from services.rejected_keys import note_tmdb_response
 from util.data.normalization import normalize_titles
 
@@ -981,10 +982,12 @@ def store_idarr_upload(source_dir: Path, is_asset_drive: bool, filename: str, pa
         log_warning(LogTags.API, f"IDarr upload skipped (exceeds 50 MB): {filename}")
         return False
 
-    # For asset drives, route to logos/, backgrounds/ or squareart/ based on the filename
+    # For asset drives, route to cards/, logos/, backgrounds/ or squareart/ based on the filename
     if is_asset_drive:
         name_lower = filename.lower()
-        if "logo" in name_lower:
+        if card_episode(filename):
+            dest_dir = source_dir / "cards"
+        elif "logo" in name_lower:
             dest_dir = source_dir / "logos"
         elif "background" in name_lower:
             dest_dir = source_dir / "backgrounds"
@@ -1551,8 +1554,10 @@ def _resolve_authorized_idarr_source_image_path(source_path_raw: str, source_dir
 
 
 def _derive_asset_subtype(pending_entry: dict[str, Any]) -> str | None:
-    """Return 'logo', 'background' or 'squareart' from the source file path, else None."""
+    """Return 'logo', 'background', 'squareart' or 'card' from the source file path, else None."""
     file_path = str(pending_entry.get("files") or "").replace("\\", "/").lower()
+    if "/cards/" in file_path:
+        return "card"
     if "/logos/" in file_path:
         return "logo"
     if "/backgrounds/" in file_path:
@@ -1670,7 +1675,7 @@ def _build_idarr_pending_preview_url_with_fallback(
 
     for source_dir in source_dirs:
         dirs_to_scan = [source_dir]
-        for subdir_name in ("logos", "backgrounds", "squareart"):
+        for subdir_name in ("logos", "backgrounds", "squareart", "cards"):
             subdir = source_dir / subdir_name
             if subdir.is_dir():
                 dirs_to_scan.append(subdir)

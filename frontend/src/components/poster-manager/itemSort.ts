@@ -31,6 +31,15 @@ const DEFAULT_PREFS: SortPrefs = { group: 'all', field: 'title', dir: 'asc' }
 export const SLOT_LABELS: Record<string, string> = { logo: 'Logo', background: 'Background', square: 'Square' }
 export const SLOT_ORDER = ['logo', 'background', 'square']
 
+// An episode card's slot is its episode ('S01E01'), not one of the three pieces.
+const CARD_SLOT = /^S(\d+)E(\d+)$/
+export const isCardSlotName = (slot: string | null | undefined): boolean => CARD_SLOT.test(slot ?? '')
+export const cardSeasonOf = (slot: string): number => Number(CARD_SLOT.exec(slot)?.[1] ?? 0)
+export const cardEpisodeOf = (slot: string): number => Number(CARD_SLOT.exec(slot)?.[2] ?? 0)
+export const compareCardSlots = (a: string, b: string): number =>
+  cardSeasonOf(a) - cardSeasonOf(b) || cardEpisodeOf(a) - cardEpisodeOf(b)
+export const slotLabel = (slot: string): string => (isCardSlotName(slot) ? `Card ${slot}` : SLOT_LABELS[slot] ?? slot)
+
 // Strip a trailing "(YYYY)" so title comparisons ignore an appended year.
 function normTitle(title: string): string {
   return title.replace(/\s*\(\d{4}\)\s*$/, '').trim().toLowerCase()

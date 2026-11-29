@@ -14,7 +14,7 @@ from core.config import settings as app_settings
 from core.logging import LogTags, log_error, log_warning
 
 # subtype -> the subfolder IDarr scans for that artwork type (services/idarr_runner.py)
-ASSET_SUBFOLDERS = {"logo": "logos", "background": "backgrounds", "squareart": "squareart"}
+ASSET_SUBFOLDERS = {"logo": "logos", "background": "backgrounds", "squareart": "squareart", "card": "cards"}
 
 
 def resolve_asset_dir(source_dir: Path, subtype: Optional[str], is_asset_drive: bool) -> Path:

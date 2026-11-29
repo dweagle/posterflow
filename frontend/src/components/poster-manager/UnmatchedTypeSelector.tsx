@@ -1,16 +1,17 @@
 import { SlidersHorizontal } from 'lucide-react'
-import { ArtworkType } from '../../api/client'
+import { ArtworkUnmatchedScope } from '../../api/client'
 
 /** Which asset type the Unmatched tab is showing. */
-export type UnmatchedScope = 'posters' | ArtworkType
+export type UnmatchedScope = 'posters' | ArtworkUnmatchedScope
 
-export const UNMATCHED_SCOPES: UnmatchedScope[] = ['posters', 'logo', 'background', 'squareart']
+export const UNMATCHED_SCOPES: UnmatchedScope[] = ['posters', 'logo', 'background', 'squareart', 'card']
 
 const LABELS: Record<UnmatchedScope, string> = {
   posters: 'Posters',
   logo: 'Logos',
   background: 'Backdrops',
   squareart: 'Square Art',
+  card: 'Episode Cards',
 }
 
 type Props = {

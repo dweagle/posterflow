@@ -7,9 +7,11 @@ from core.logging import log_warning
 
 # Canonical artwork types and the drive subfolder each one lives in. Lives on the model
 # (not the sync service) so migrations, API and sync all read the same source.
-ARTWORK_TYPES = ("logo", "background", "squareart")
-ARTWORK_TYPE_SUBFOLDERS = {"logo": "logos", "background": "backgrounds", "squareart": "squareart"}
-ALL_ARTWORK_TYPES_CSV = ",".join(ARTWORK_TYPES)
+ARTWORK_TYPES = ("logo", "background", "squareart", "card")
+ARTWORK_TYPE_SUBFOLDERS = {"logo": "logos", "background": "backgrounds", "squareart": "squareart", "card": "cards"}
+# One file per title. An episode card is one file per episode, and a drive syncs its cards only when asked to.
+ITEM_ARTWORK_TYPES = ("logo", "background", "squareart")
+DEFAULT_SYNCED_TYPES_CSV = ",".join(ITEM_ARTWORK_TYPES)
 
 
 class ArtworkDrive(Base):
@@ -30,7 +32,7 @@ class ArtworkDrive(Base):
     priority = Column(Integer, default=0)  # Higher = syncs first / preferred source when merging
     # Which artwork types this drive syncs, comma-separated. Unselected types are filtered out
     # of the rclone transfer, so a user can take logos only, backdrops only, or any mix.
-    synced_types = Column(String, nullable=False, default=ALL_ARTWORK_TYPES_CSV, server_default=ALL_ARTWORK_TYPES_CSV)
+    synced_types = Column(String, nullable=False, default=DEFAULT_SYNCED_TYPES_CSV, server_default=DEFAULT_SYNCED_TYPES_CSV)
     custom_path = Column(String, nullable=True)  # Custom sync path for this drive
     is_custom = Column(Boolean, default=False)  # True if user-added drive
     is_deprecated = Column(Boolean, default=False)  # True if removed from preset list
@@ -47,10 +49,10 @@ class ArtworkDrive(Base):
     @property
     def synced_type_list(self) -> list[str]:
         """Artwork types this drive syncs, in canonical order. An empty/garbage value means
-        all three — a drive that syncs nothing is never what a stored value should imply."""
+        the three item types — a drive that syncs nothing is never what a stored value should imply."""
         picked = {t.strip() for t in (self.synced_types or "").split(",") if t.strip()}
         selected = [t for t in ARTWORK_TYPES if t in picked]
-        return selected or list(ARTWORK_TYPES)
+        return selected or list(ITEM_ARTWORK_TYPES)
 
     @property
     def synced_subfolders(self) -> list[str]:

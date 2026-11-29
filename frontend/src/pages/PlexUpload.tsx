@@ -59,12 +59,14 @@ type ManualSettingsSnapshot = {
   border_before_upload: boolean
   upload_delay_ms: number
   upload_artwork: boolean
+  upload_cards: boolean
 }
 
 type AutomationSettingsSnapshot = {
   webhook_enabled: boolean
   webhook_remove_overlay_label: boolean
   webhook_artwork: boolean
+  webhook_cards: boolean
   webhook_rename_then_upload: boolean
   webhook_adopt_existing_processed: boolean
   webhook_retry_attempts: number
@@ -94,7 +96,7 @@ const normalizeOverrideConfigs = (configs: PlexUploadLibraryConfig[]): PlexUploa
     .sort((left, right) => String(left.instance_name).localeCompare(String(right.instance_name)))
 }
 
-const createManualSnapshot = (dryRun: boolean, reapply: boolean, removeOverlayLabel: boolean, syncBeforeUpload: boolean, renameBeforeUpload: boolean, borderBeforeUpload: boolean, uploadDelayMs: number, uploadArtwork: boolean): ManualSettingsSnapshot => ({
+const createManualSnapshot = (dryRun: boolean, reapply: boolean, removeOverlayLabel: boolean, syncBeforeUpload: boolean, renameBeforeUpload: boolean, borderBeforeUpload: boolean, uploadDelayMs: number, uploadArtwork: boolean, uploadCards: boolean): ManualSettingsSnapshot => ({
   dry_run: Boolean(dryRun),
   reapply: Boolean(reapply),
   remove_overlay_label: Boolean(removeOverlayLabel),
@@ -103,12 +105,14 @@ const createManualSnapshot = (dryRun: boolean, reapply: boolean, removeOverlayLa
   border_before_upload: Boolean(borderBeforeUpload),
   upload_delay_ms: Number(uploadDelayMs) || 50,
   upload_artwork: Boolean(uploadArtwork),
+  upload_cards: Boolean(uploadCards),
 })
 
 const createAutomationSnapshot = (
   webhookEnabled: boolean,
   webhookRemoveOverlayLabel: boolean,
   webhookArtwork: boolean,
+  webhookCards: boolean,
   webhookRenameThenUpload: boolean,
   webhookAdoptExistingProcessed: boolean,
   webhookRetryAttempts: number,
@@ -120,6 +124,7 @@ const createAutomationSnapshot = (
   webhook_enabled: Boolean(webhookEnabled),
   webhook_remove_overlay_label: Boolean(webhookRemoveOverlayLabel),
   webhook_artwork: Boolean(webhookArtwork),
+  webhook_cards: Boolean(webhookCards),
   webhook_rename_then_upload: Boolean(webhookRenameThenUpload),
   webhook_adopt_existing_processed: Boolean(webhookAdoptExistingProcessed),
   webhook_retry_attempts: Number(webhookRetryAttempts) || 10,
@@ -150,6 +155,7 @@ function PlexUpload() {
   const [borderBeforeUpload, setBorderBeforeUpload] = useState(false)
   const [manualUploadDelayMs, setManualUploadDelayMs] = useState(50)
   const [uploadArtwork, setUploadArtwork] = useState(false)
+  const [uploadCards, setUploadCards] = useState(false)
   const [showSetupGuide, setShowSetupGuide] = useState(false)
   const [manualSettingsLoading, setManualSettingsLoading] = useState(false)
   const [manualSettingsSaving, setManualSettingsSaving] = useState(false)
@@ -161,6 +167,7 @@ function PlexUpload() {
   const [webhookEnabled, setWebhookEnabled] = useState(true)
   const [webhookRemoveOverlayLabel, setWebhookRemoveOverlayLabel] = useState(true)
   const [webhookArtwork, setWebhookArtwork] = useState(false)
+  const [webhookCards, setWebhookCards] = useState(false)
   const [webhookRenameThenUpload, setWebhookRenameThenUpload] = useState(true)
   const [webhookAdoptExistingProcessed, setWebhookAdoptExistingProcessed] = useState(true)
   const [webhookRetryAttempts, setWebhookRetryAttempts] = useState(10)
@@ -208,12 +215,13 @@ function PlexUpload() {
   const [showUnsavedModal, setShowUnsavedModal] = useState(false)
   const [pendingTabChange, setPendingTabChange] = useState<PlexUploadTab | null>(null)
   const singleSourceSearchInputRef = useRef<HTMLInputElement | null>(null)
-  const manualBaselineRef = useRef<ManualSettingsSnapshot>(createManualSnapshot(dryRun, reapply, removeOverlayLabel, syncBeforeUpload, renameBeforeUpload, borderBeforeUpload, manualUploadDelayMs, uploadArtwork))
+  const manualBaselineRef = useRef<ManualSettingsSnapshot>(createManualSnapshot(dryRun, reapply, removeOverlayLabel, syncBeforeUpload, renameBeforeUpload, borderBeforeUpload, manualUploadDelayMs, uploadArtwork, uploadCards))
   const automationBaselineRef = useRef<AutomationSettingsSnapshot>(
     createAutomationSnapshot(
       webhookEnabled,
       webhookRemoveOverlayLabel,
       webhookArtwork,
+      webhookCards,
       webhookRenameThenUpload,
       webhookAdoptExistingProcessed,
       webhookRetryAttempts,
@@ -492,6 +500,7 @@ function PlexUpload() {
       const nextWebhookEnabled = Boolean(settings.enabled)
       const nextWebhookRemoveOverlayLabel = Boolean(settings.remove_overlay_label)
       const nextWebhookArtwork = Boolean(settings.artwork)
+      const nextWebhookCards = Boolean(settings.cards)
       const nextWebhookRenameThenUpload = Boolean(settings.rename_then_upload)
       const nextWebhookAdoptExistingProcessed = Boolean(settings.adopt_existing_processed)
       const nextWebhookRetryAttempts = Number(settings.retry_attempts) || 10
@@ -501,6 +510,7 @@ function PlexUpload() {
       setWebhookEnabled(nextWebhookEnabled)
       setWebhookRemoveOverlayLabel(nextWebhookRemoveOverlayLabel)
       setWebhookArtwork(nextWebhookArtwork)
+      setWebhookCards(nextWebhookCards)
       setWebhookRenameThenUpload(nextWebhookRenameThenUpload)
       setWebhookAdoptExistingProcessed(nextWebhookAdoptExistingProcessed)
       setWebhookRetryAttempts(nextWebhookRetryAttempts)
@@ -511,6 +521,7 @@ function PlexUpload() {
         nextWebhookEnabled,
         nextWebhookRemoveOverlayLabel,
         nextWebhookArtwork,
+        nextWebhookCards,
         nextWebhookRenameThenUpload,
         nextWebhookAdoptExistingProcessed,
         nextWebhookRetryAttempts,
@@ -540,6 +551,7 @@ function PlexUpload() {
         Boolean(settings.border_before_upload ?? false),
         Number(settings.upload_delay_ms) || 50,
         Boolean(settings.upload_artwork ?? false),
+        Boolean(settings.upload_cards ?? false),
       )
 
       setDryRun(nextSnapshot.dry_run)
@@ -550,6 +562,7 @@ function PlexUpload() {
       setBorderBeforeUpload(nextSnapshot.border_before_upload)
       setManualUploadDelayMs(nextSnapshot.upload_delay_ms)
       setUploadArtwork(nextSnapshot.upload_artwork)
+      setUploadCards(nextSnapshot.upload_cards)
       manualBaselineRef.current = nextSnapshot
     } catch (error) {
       console.error('Failed to load manual Asset Upload settings:', error)
@@ -572,6 +585,7 @@ function PlexUpload() {
         border_before_upload: borderBeforeUpload,
         upload_delay_ms: manualUploadDelayMs,
         upload_artwork: uploadArtwork,
+        upload_cards: uploadCards,
       })
 
       const nextSnapshot = createManualSnapshot(
@@ -583,6 +597,7 @@ function PlexUpload() {
         Boolean(response.border_before_upload ?? false),
         Number(response.upload_delay_ms) || 50,
         Boolean(response.upload_artwork ?? false),
+        Boolean(response.upload_cards ?? false),
       )
 
       setDryRun(nextSnapshot.dry_run)
@@ -593,6 +608,7 @@ function PlexUpload() {
       setBorderBeforeUpload(nextSnapshot.border_before_upload)
       setManualUploadDelayMs(nextSnapshot.upload_delay_ms)
       setUploadArtwork(nextSnapshot.upload_artwork)
+      setUploadCards(nextSnapshot.upload_cards)
       manualBaselineRef.current = nextSnapshot
       setHasUnsavedManualSettings(false)
       showToast(savedText, 'success')
@@ -736,6 +752,7 @@ function PlexUpload() {
         automationBaselineRef.current.webhook_enabled,
         automationBaselineRef.current.webhook_remove_overlay_label,
         automationBaselineRef.current.webhook_artwork,
+        automationBaselineRef.current.webhook_cards,
         automationBaselineRef.current.webhook_rename_then_upload,
         automationBaselineRef.current.webhook_adopt_existing_processed,
         automationBaselineRef.current.webhook_retry_attempts,
@@ -810,6 +827,7 @@ function PlexUpload() {
         automationBaselineRef.current.webhook_enabled,
         automationBaselineRef.current.webhook_remove_overlay_label,
         automationBaselineRef.current.webhook_artwork,
+        automationBaselineRef.current.webhook_cards,
         automationBaselineRef.current.webhook_rename_then_upload,
         automationBaselineRef.current.webhook_adopt_existing_processed,
         automationBaselineRef.current.webhook_retry_attempts,
@@ -1073,6 +1091,7 @@ function PlexUpload() {
         enabled: webhookEnabled,
         remove_overlay_label: webhookRemoveOverlayLabel,
         artwork: webhookArtwork,
+        cards: webhookCards,
         rename_then_upload: webhookRenameThenUpload,
         adopt_existing_processed: webhookAdoptExistingProcessed,
         retry_attempts: webhookRetryAttempts,
@@ -1082,6 +1101,7 @@ function PlexUpload() {
       const nextWebhookEnabled = Boolean(response.enabled)
       const nextWebhookRemoveOverlayLabel = Boolean(response.remove_overlay_label)
       const nextWebhookArtwork = Boolean(response.artwork)
+      const nextWebhookCards = Boolean(response.cards)
       const nextWebhookRenameThenUpload = Boolean(response.rename_then_upload)
       const nextWebhookAdoptExistingProcessed = Boolean(response.adopt_existing_processed)
       const nextWebhookRetryAttempts = Number(response.retry_attempts) || 10
@@ -1091,6 +1111,7 @@ function PlexUpload() {
       setWebhookEnabled(nextWebhookEnabled)
       setWebhookRemoveOverlayLabel(nextWebhookRemoveOverlayLabel)
       setWebhookArtwork(nextWebhookArtwork)
+      setWebhookCards(nextWebhookCards)
       setWebhookRenameThenUpload(nextWebhookRenameThenUpload)
       setWebhookAdoptExistingProcessed(nextWebhookAdoptExistingProcessed)
       setWebhookRetryAttempts(nextWebhookRetryAttempts)
@@ -1101,6 +1122,7 @@ function PlexUpload() {
         nextWebhookEnabled,
         nextWebhookRemoveOverlayLabel,
         nextWebhookArtwork,
+        nextWebhookCards,
         nextWebhookRenameThenUpload,
         nextWebhookAdoptExistingProcessed,
         nextWebhookRetryAttempts,
@@ -1187,9 +1209,9 @@ function PlexUpload() {
       return
     }
 
-    const currentSnapshot = createManualSnapshot(dryRun, reapply, removeOverlayLabel, syncBeforeUpload, renameBeforeUpload, borderBeforeUpload, manualUploadDelayMs, uploadArtwork)
+    const currentSnapshot = createManualSnapshot(dryRun, reapply, removeOverlayLabel, syncBeforeUpload, renameBeforeUpload, borderBeforeUpload, manualUploadDelayMs, uploadArtwork, uploadCards)
     setHasUnsavedManualSettings(JSON.stringify(currentSnapshot) !== JSON.stringify(manualBaselineRef.current))
-  }, [manualSettingsReady, dryRun, reapply, removeOverlayLabel, syncBeforeUpload, renameBeforeUpload, borderBeforeUpload, manualUploadDelayMs, uploadArtwork])
+  }, [manualSettingsReady, dryRun, reapply, removeOverlayLabel, syncBeforeUpload, renameBeforeUpload, borderBeforeUpload, manualUploadDelayMs, uploadArtwork, uploadCards])
 
   useEffect(() => {
     if (!toggleSettingsReady) {
@@ -1200,6 +1222,7 @@ function PlexUpload() {
       webhookEnabled,
       webhookRemoveOverlayLabel,
       webhookArtwork,
+      webhookCards,
       webhookRenameThenUpload,
       webhookAdoptExistingProcessed,
       webhookRetryAttempts,
@@ -1215,6 +1238,7 @@ function PlexUpload() {
     webhookEnabled,
     webhookRemoveOverlayLabel,
     webhookArtwork,
+    webhookCards,
     webhookRenameThenUpload,
     webhookAdoptExistingProcessed,
     webhookRetryAttempts,
@@ -1267,6 +1291,7 @@ function PlexUpload() {
     setBorderBeforeUpload(baseline.border_before_upload)
     setManualUploadDelayMs(baseline.upload_delay_ms)
     setUploadArtwork(baseline.upload_artwork)
+    setUploadCards(baseline.upload_cards)
     setHasUnsavedManualSettings(false)
   }
 
@@ -1275,6 +1300,7 @@ function PlexUpload() {
     setWebhookEnabled(baseline.webhook_enabled)
     setWebhookRemoveOverlayLabel(baseline.webhook_remove_overlay_label)
     setWebhookArtwork(baseline.webhook_artwork)
+    setWebhookCards(baseline.webhook_cards)
     setWebhookRenameThenUpload(baseline.webhook_rename_then_upload)
     setWebhookAdoptExistingProcessed(baseline.webhook_adopt_existing_processed)
     setWebhookRetryAttempts(baseline.webhook_retry_attempts)
@@ -1925,6 +1951,19 @@ function PlexUpload() {
                           <span className="toggle-switch">
                             <input
                               type="checkbox"
+                              checked={webhookCards}
+                              onChange={(event) => setWebhookCards(event.target.checked)}
+                              disabled={webhookLoading || webhookSaving}
+                            />
+                            <span className="toggle-slider" />
+                          </span>
+                          <span>Upload episode cards (S01E01 files in the show folder) to their episodes</span>
+                        </label>
+
+                        <label className="plex-checkbox-row">
+                          <span className="toggle-switch">
+                            <input
+                              type="checkbox"
                               checked={webhookRenameThenUpload}
                               onChange={(event) => setWebhookRenameThenUpload(event.target.checked)}
                               disabled={webhookLoading || webhookSaving}
@@ -2032,6 +2071,19 @@ function PlexUpload() {
                           <span className="toggle-slider" />
                         </span>
                         <span>Upload artwork (logos, backgrounds, square art) alongside posters</span>
+                      </label>
+
+                      <label className="plex-checkbox-row">
+                        <span className="toggle-switch">
+                          <input
+                            type="checkbox"
+                            checked={uploadCards}
+                            onChange={(event) => setUploadCards(event.target.checked)}
+                            disabled={manualSettingsLoading || manualSettingsSaving || loading || singleUploadLoading || isJobActive}
+                          />
+                          <span className="toggle-slider" />
+                        </span>
+                        <span>Upload episode cards (S01E01 files in the show folder) to their episodes</span>
                       </label>
 
                       <div className="webhook-retry-row">

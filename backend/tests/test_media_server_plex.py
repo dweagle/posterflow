@@ -519,7 +519,7 @@ def test_unlock_images_takes_one_edit_per_library_and_item_type():
     by library and item type, every wanted kind goes in the same request, and the ids of the
     items that could not be unlocked come back."""
     client = make_client([FakeSection(1, "Movies", "movie"), FakeSection(2, "TV", "show")])
-    items = [_listed(101, 1), _listed(102, 1), _listed(201, 2, "show"), _listed(211, 2, "season"), _listed(301, 9), _listed(401, 1, "episode"),
+    items = [_listed(101, 1), _listed(102, 1), _listed(201, 2, "show"), _listed(211, 2, "season"), _listed(301, 9), _listed(401, 1, "track"),
              MediaServerItem(item_id="501", item_type="movie", title="No library")]
     failed = client.unlock_images(items, [IMAGE_KIND_POSTER, IMAGE_KIND_LOGO])
     assert failed == {"301", "401", "501"}  # an unknown library, an item type with no edit, no library at all
@@ -590,6 +590,34 @@ def test_reset_images_selects_plexs_own_image_without_fetching_the_item():
     client.server.fetchItems = lambda key, cls=None, **kw: []
     assert client.reset_images(_listed(900, 1, "collection"), [IMAGE_KIND_POSTER], unlocked=True) == {IMAGE_KIND_POSTER: True}
     assert client.server.calls == [("/library/metadata/900/thumb", "delete", None), ("/library/collections/900/refresh", "put", None)]
+
+
+def test_reset_images_leaves_an_item_already_on_plexs_own_image_as_it_is():
+    """Plex's image list says which image is shown: one of Plex's own is kept, never swapped for
+    the first one in the list. Only a shown upload is replaced."""
+    class Image:
+        def __init__(self, key, selected=False):
+            self.ratingKey, self.selected = key, selected
+
+        def select(self):
+            picked.append(self.ratingKey)
+
+    picked: list = []
+    lists = {
+        "/library/metadata/101/posters": [Image("https://m.media-amazon.com/x.jpg"), Image("metadata://posters/agent_b", selected=True)],
+        "/library/metadata/101/arts": [Image("metadata://art/agent"), Image("upload://art/ours", selected=True)],
+        "/library/metadata/101/clearLogos": [Image("metadata://clearLogos/agent"), Image("upload://clearLogos/ours")],  # nothing selected
+    }
+    client = make_client([FakeSection(1, "Movies", "movie")])
+    client.server.fetchItems = lambda key, cls=None, **kw: lists[key]
+    already: set = set()
+    done = client.reset_images(_listed(101, 1), [IMAGE_KIND_POSTER, IMAGE_KIND_BACKGROUND, IMAGE_KIND_LOGO], unlocked=True, already=already)
+    assert done == {IMAGE_KIND_POSTER: True, IMAGE_KIND_BACKGROUND: True, IMAGE_KIND_LOGO: True}
+    assert already == {IMAGE_KIND_POSTER}                                   # left as it was: no select, not the web image first in line
+    assert picked == ["metadata://art/agent", "metadata://clearLogos/agent"] and client.server.calls == []
+    # Nobody listening: the same choices.
+    picked.clear()
+    assert client.reset_images(_listed(101, 1), [IMAGE_KIND_POSTER], unlocked=True) == {IMAGE_KIND_POSTER: True} and picked == []
 
 
 def test_selected_image_key_tells_a_blank_poster_from_no_answer():
@@ -853,6 +881,24 @@ def test_media_files_read_codecs_channels_runtime_and_languages():
     SubElement(SubElement(bare, "Media", videoResolution="sd"), "Part", file="/m/Old.avi")
     old = PlexClient._media_files(bare)[0]
     assert (old["video_codec"], old["channels"], old["aspect"], old["minutes"], old["audio_languages"]) == ("", 0.0, 0.0, 0.0, [])
+
+
+def test_library_media_reports_each_full_page_while_more_are_to_come(monkeypatch):
+    client = make_client([FakeSection("2", "TV", "show")])
+    monkeypatch.setattr(type(client), "LISTING_PAGE", 2)
+    rows = [_video(300 + n, "720", f"/tv/S01E0{n}.mkv", parent=21, grandparent=20) for n in range(1, 6)]
+
+    def query(path, **kwargs):
+        start = int(path.split("X-Plex-Container-Start=")[1].split("&")[0])
+        root = Element("MediaContainer")
+        root.extend(rows[start:start + 2])
+        return root
+
+    client.server.query = query
+    heard = []
+    media = client.library_media("2", on_page=heard.append)
+    assert heard == [2, 4] and len(media["20"]) == 5       # after each full page, never after the last one
+    assert len(client.library_media("2")["20"]) == 5       # nobody listening: the same listing
 
 
 def test_library_media_lists_every_file_with_its_streams_in_one_listing():

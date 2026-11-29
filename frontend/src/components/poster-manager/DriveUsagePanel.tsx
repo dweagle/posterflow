@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { ChevronRight, Download, List } from 'lucide-react'
 import { CompareCandidate, CompareTarget, DriveUsage, FallbackItem } from '../../api/posterManager'
 import DriveUsageModal, { ALL_DRIVES_ID } from './DriveUsageModal'
-import { SLOT_LABELS } from './itemSort'
+import { slotLabel } from './itemSort'
 
 export const formatItemLine = (item: FallbackItem) => {
   // Strip trailing (YYYY) from title if year is already appended separately
@@ -11,7 +11,7 @@ export const formatItemLine = (item: FallbackItem) => {
   if (item.type === 'show' && item.season != null) {
     line += item.season === 0 ? ' - Specials' : ` - Season ${item.season}`
   }
-  if (item.slot) line += ` - ${SLOT_LABELS[item.slot] ?? item.slot}`
+  if (item.slot) line += ` - ${slotLabel(item.slot)}`
   if (item.type === 'collection') line += ' [Collection]'
   return line
 }
@@ -35,6 +35,7 @@ type DriveUsagePanelProps = {
   outrankedForDrive: (driveId: string) => FallbackItem[]
   compareForItem?: (item: FallbackItem, target: CompareTarget) => CompareCandidate[]
   availableCountFor?: (item: FallbackItem, target: CompareTarget) => number
+  cardSlotsFor?: (item: FallbackItem) => string[]
   overrideDomain?: 'poster' | 'artwork'
   onOverridesChange?: () => void
   noun?: string
@@ -51,6 +52,7 @@ export default function DriveUsagePanel({
   outrankedForDrive,
   compareForItem,
   availableCountFor,
+  cardSlotsFor,
   overrideDomain = 'poster',
   onOverridesChange,
   noun = 'poster',
@@ -244,6 +246,7 @@ export default function DriveUsagePanel({
             outrankedItems={outrankedFor(openDrive.drive_id)}
             compareForItem={compareForItem}
             availableCountFor={availableCountFor}
+            cardSlotsFor={cardSlotsFor}
             overrideDomain={overrideDomain}
             noun={noun}
             onClose={() => setOpenDrive(null)}

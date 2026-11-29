@@ -261,3 +261,63 @@ def test_destination_scan_flat(tmp_path):
 def test_destination_scan_missing_dir():
     by_type = scan_destination_artwork("/no/such/dir", asset_folders=True)
     assert by_type == {"logo": [], "background": [], "squareart": []}
+
+
+# ── episode cards: the cards/ folder of an artwork drive ────────────────────
+
+
+def _seed_cards(root, *names):
+    folder = root / "cards"
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (folder / name).write_bytes(b"img")
+
+
+def _cards_drive(db, name, path):
+    drive = _make_drive(db, name, name, path)
+    drive.synced_types = "logo,background,squareart,card"
+    db.commit()
+    return drive
+
+
+def test_scan_boxes_puts_a_shows_cards_in_its_box_by_episode(test_db, tmp_path):
+    root = tmp_path / "makerA"
+    _seed_artwork(root, logo="Andor (2022) {tvdb-393189}.png")
+    _seed_cards(root, "Andor (2022) {tvdb-393189} - S01E01.jpg", "Andor (2022) {tvdb-393189} - s1e2.jpg",
+                "Andor (2022) {tvdb-393189}_S02E01.png", "Andor (2022) {tvdb-393189}.jpg")
+    d = _cards_drive(test_db, "makerA", root)
+    _set_priority(test_db, d.id)
+
+    boxes = scan_artwork_drive_boxes(test_db)
+
+    assert len(boxes) == 1 and boxes[0]["title"] == "Andor" and boxes[0]["tvdb_id"] == 393189
+    episodes = boxes[0]["slots"]["episodes"]
+    assert sorted(episodes) == ["S01E01", "S01E02", "S02E01"]                # a file naming no episode is no card
+    assert episodes["S01E02"].endswith(os.path.join("cards", "Andor (2022) {tvdb-393189} - s1e2.jpg"))
+    assert boxes[0]["slots"]["logo"] and len(boxes[0]["files"]) == 4
+
+
+def test_a_drive_that_does_not_take_cards_scans_none(test_db, tmp_path):
+    root = tmp_path / "makerA"
+    _seed_cards(root, "Andor (2022) {tvdb-393189} - S01E01.jpg")
+    d = _make_drive(test_db, "MakerA", "makerA", root)
+    _set_priority(test_db, d.id)
+
+    assert scan_artwork_drive_boxes(test_db) == []
+
+
+def test_a_seasons_cards_all_come_from_one_drive(test_db, tmp_path):
+    first, second = tmp_path / "first", tmp_path / "second"
+    _seed_cards(first, "Andor (2022) {tvdb-393189} - S01E01.jpg")
+    _seed_cards(second, "Andor (2022) {tvdb-393189} - S01E01.jpg", "Andor (2022) {tvdb-393189} - S01E02.jpg",
+                "Andor (2022) {tvdb-393189} - S02E01.jpg")
+    a, b = _cards_drive(test_db, "first", first), _cards_drive(test_db, "second", second)
+    _set_priority(test_db, a.id, b.id)
+
+    boxes = scan_artwork_drive_boxes(test_db)
+
+    assert len(boxes) == 1
+    episodes = boxes[0]["slots"]["episodes"]
+    # Season 1 is the first drive's alone, though the second has one more of its cards; season 2 only the second has.
+    assert sorted(episodes) == ["S01E01", "S02E01"]
+    assert str(first) in episodes["S01E01"] and str(second) in episodes["S02E01"]

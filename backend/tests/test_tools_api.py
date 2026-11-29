@@ -50,17 +50,19 @@ def test_tools_catalog_is_grouped_per_server_type(client, test_db):
     tools = {t["id"]: t for g in groups.values() for t in g["tools"]}
     assert tools["plex_cleanup"]["available"] is False and "Metadata folder" in tools["plex_cleanup"]["reason"]
     assert tools["plex_reset_posters"]["available"] and tools["plex_reset_posters"]["confirm"] == "Yes, reset them"
-    assert tools["plex_reset_posters"]["kinds"] == ["poster", "background", "logo", "squareart"] == tools["plex_cleanup"]["kinds"]
+    assert tools["plex_reset_posters"]["kinds"] == ["poster", "background", "logo", "squareart", "card"] == tools["plex_cleanup"]["kinds"]
     assert (tools["plex_reset_posters"]["run_label"], tools["plex_cleanup"]["run_label"], tools["jellyfin_clean_image_cache"]["run_label"]) == ("Reset", "Clean", "Run")
-    assert tools["jellyfin_reset_posters"]["kinds"] == ["poster", "background", "logo"] and tools["jellyfin_clean_image_cache"]["kinds"] == []
+    assert tools["jellyfin_reset_posters"]["kinds"] == ["poster", "background", "logo", "card"] and tools["jellyfin_clean_image_cache"]["kinds"] == []
     cache = tools["jellyfin_clean_image_cache"]
     assert cache["available"] and cache["confirm"] is None and cache["dry_run"] is False and cache["group"] == "jellyfin"
     assert tools["jellyfin_reset_posters"]["job_type"] == JOB_TYPE_TOOLS
     # Every tool with settings has a Default profile from the first listing on; a tool without has none.
-    assert tools["plex_reset_posters"]["defaults"] == {"kinds": ["poster", "background", "logo", "squareart"]}
+    plex_reset = {"kinds": ["poster", "background", "logo", "squareart"], "posterflow_only": False, "check_all": False}
+    assert tools["plex_reset_posters"]["defaults"] == plex_reset
     [default] = tools["plex_reset_posters"]["profiles"]
-    assert default["name"] == "Default" and default["is_default"] is True and default["settings"] == {"kinds": ["poster", "background", "logo", "squareart"]}
-    assert tools["jellyfin_reset_posters"]["profiles"][0]["settings"] == {"kinds": ["poster", "background", "logo"]}
+    assert default["name"] == "Default" and default["is_default"] is True and default["settings"] == plex_reset
+    # Jellyfin has no upload folder to look in, so its reset has no Check every item.
+    assert tools["jellyfin_reset_posters"]["profiles"][0]["settings"] == {"kinds": ["poster", "background", "logo"], "posterflow_only": False}
     assert cache["profiles"] == [] and cache["defaults"] is None
     # An arr renamer keeps its profiles per instance: a Default for each one configured, none before there is one.
     [of_sonarr] = tools["sonarr_rename"]["profiles"]
@@ -99,22 +101,31 @@ def test_running_tools_gates_then_queues_jobs(client, test_db, monkeypatch):
     resp = client.post("/api/tools/plex_reset_posters/run", json={"confirm": True, "dry_run": True})
     assert resp.status_code == 200 and resp.json()["success"]
     job_id = resp.json()["job_id"]
-    assert submitted[-1] == (run_tool_background_job, job_id, job_id, "plex_reset_posters", True, {"kinds": all_kinds}, "Default", None)
+    off = {"posterflow_only": False, "check_all": False}
+    assert submitted[-1] == (run_tool_background_job, job_id, job_id, "plex_reset_posters", True, {"kinds": all_kinds, **off}, "Default", None)
     job = test_db.query(Job).filter(Job.id == job_id).one()
     assert job.job_type == JOB_TYPE_TOOLS and "image reset (default)" in job.message.lower() and "dry" in job.message.lower()
 
     # A profile of its own runs with its settings under its name.
     logos = client.post("/api/tools/plex_reset_posters/profiles", json={"name": "Logos only", "settings": {"kinds": ["logo"]}}).json()
     resp = client.post("/api/tools/plex_reset_posters/run", json={"confirm": True, "profile_id": logos["id"]})
-    assert resp.status_code == 200 and submitted[-1][3:] == ("plex_reset_posters", False, {"kinds": ["logo"]}, "Logos only", None)
+    assert resp.status_code == 200 and submitted[-1][3:] == ("plex_reset_posters", False, {"kinds": ["logo"], **off}, "Logos only", None)
     assert "(Logos only)" in test_db.query(Job).filter(Job.id == resp.json()["job_id"]).one().message
     assert client.post("/api/tools/plex_reset_posters/run", json={"confirm": True, "profile_id": 9999}).status_code == 404  # gone: the page is stale
 
     # A run can carry its own settings instead (the Overlays page cleans posters only): the
     # kinds ride along in the tool's own order and show in the job message.
     resp = client.post("/api/tools/plex_reset_posters/run", json={"confirm": True, "settings": {"kinds": ["logo", "poster"]}})
-    assert resp.status_code == 200 and submitted[-1][3:] == ("plex_reset_posters", False, {"kinds": ["poster", "logo"]}, None, None)
+    assert resp.status_code == 200 and submitted[-1][3:] == ("plex_reset_posters", False, {"kinds": ["poster", "logo"], **off}, None, None)
     assert "(posters, logos)" in test_db.query(Job).filter(Job.id == resp.json()["job_id"]).one().message
+    # Only Posterflow's goes along with the kinds; anything but true or false is refused.
+    ours = client.post("/api/tools/plex_reset_posters/run", json={"confirm": True, "settings": {"kinds": ["poster"], "posterflow_only": True}})
+    assert ours.status_code == 200 and submitted[-1][5] == {"kinds": ["poster"], "posterflow_only": True, "check_all": False}
+    assert client.post("/api/tools/plex_reset_posters/run", json={"confirm": True, "settings": {"kinds": ["poster"], "posterflow_only": "yes"}}).status_code == 400
+    # So does Check every item, a switch of the Plex reset alone.
+    every = client.post("/api/tools/plex_reset_posters/run", json={"confirm": True, "settings": {"kinds": ["poster"], "check_all": True}})
+    assert every.status_code == 200 and submitted[-1][5] == {"kinds": ["poster"], "posterflow_only": False, "check_all": True}
+    assert client.post("/api/tools/plex_reset_posters/run", json={"confirm": True, "settings": {"kinds": ["poster"], "check_all": 1}}).status_code == 400
     assert client.post("/api/tools/plex_reset_posters/run", json={"confirm": True, "settings": {"kinds": []}}).status_code == 400
     assert client.post("/api/tools/plex_reset_posters/run", json={"confirm": True, "settings": {"kinds": ["theme"]}}).status_code == 400
     assert client.post("/api/tools/jellyfin_reset_posters/run", json={"confirm": True, "settings": {"kinds": ["squareart"]}}).status_code == 400  # not a Jellyfin kind
@@ -122,7 +133,7 @@ def test_running_tools_gates_then_queues_jobs(client, test_db, monkeypatch):
     client.put("/api/tools/plex-metadata-paths", json={"paths": {"plex-srv": "/x/Metadata"}})
     resp = client.post("/api/tools/plex_cleanup/run", json={})
     assert resp.status_code == 200
-    assert submitted[-1] == (run_tool_background_job, resp.json()["job_id"], resp.json()["job_id"], "plex_cleanup", False, {"kinds": all_kinds}, "Default", None)
+    assert submitted[-1] == (run_tool_background_job, resp.json()["job_id"], resp.json()["job_id"], "plex_cleanup", False, {"kinds": [*all_kinds, "card"]}, "Default", None)
     resp = client.post("/api/tools/jellyfin_clean_image_cache/run", json={"dry_run": True, "settings": {"kinds": ["poster"]}})  # offers neither: ignored
     assert resp.status_code == 200 and submitted[-1][3:] == ("jellyfin_clean_image_cache", False, {}, None, None)
 
@@ -338,7 +349,7 @@ def test_tool_profiles_endpoints(client, test_db):
     # Image tools keep their kinds, in the tool's order, at least one of them.
     _servers(test_db, "plex")
     logos = client.post("/api/tools/plex_reset_posters/profiles", json={"name": "Logos and posters", "settings": {"kinds": ["logo", "poster"]}})
-    assert logos.status_code == 200 and logos.json()["settings"] == {"kinds": ["poster", "logo"]}
+    assert logos.status_code == 200 and logos.json()["settings"] == {"kinds": ["poster", "logo"], "posterflow_only": False, "check_all": False}
     assert client.post("/api/tools/plex_reset_posters/profiles", json={"name": "Nothing", "settings": {"kinds": []}}).json()["detail"] == "Switch on at least one image type."
     assert "Unknown image kind" in client.post("/api/tools/plex_reset_posters/profiles", json={"name": "Odd", "settings": {"kinds": ["theme"]}}).json()["detail"]
 

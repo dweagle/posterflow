@@ -229,3 +229,9 @@ def test_derive_asset_subtype_maps_each_subfolder():
     # Windows-style separators and the flat root resolve to no subtype.
     assert _derive_asset_subtype({"files": r"C:\drive\squareart\Air (2023) - squareart.jpg"}) == "squareart"
     assert _derive_asset_subtype({"files": "/drive/Air (2023).jpg"}) is None
+
+
+def test_derive_asset_subtype_knows_the_cards_folder():
+    from api.idarr import _derive_asset_subtype
+
+    assert _derive_asset_subtype({"files": "/drive/cards/Air (2023) - S01E01.jpg"}) == "card"

@@ -422,7 +422,7 @@ def _holds(spec: Field, op: str, value: Any, ctx: ItemContext, meta: Dict[str, A
     if key == "content_rating":
         return _text_hit(op, str(value), [ctx.content_rating or ""])
     if key == "title":
-        return _text_hit(op, str(value), [ctx.title])
+        return _text_hit(op, str(value), [ctx.title, ctx.episode_title])  # on a card: the show's title or the episode's
     if key in ("edition", "has_edition"):
         tags = [m.group(1).replace("-", " ") for p in [*ctx.paths, *(str(f.get("path") or "") for f in _files(ctx))] for m in _EDITION_TAG.finditer(p)]
         if key == "has_edition":
@@ -433,14 +433,14 @@ def _holds(spec: Field, op: str, value: Any, ctx: ItemContext, meta: Dict[str, A
         if not files:
             return _text_hit(op, str(value), ctx.paths)
         hits = sum(1 for f in files if _text_hit(op, str(value), [str(f.get("path") or "")]))
-        return hits > 0 if ctx.media_type == MEDIA_MOVIE else hits * 100 >= DEFAULT_PERCENT * len(files)
+        return hits > 0 if not ctx.by_episodes else hits * 100 >= DEFAULT_PERCENT * len(files)
     if key in ("released", "added", "last_aired"):
         if key == "last_aired":
             when = (tmdb.get("last_episode_to_air") or {}).get("air_date") or tmdb.get("last_air_date") if ctx.media_type != MEDIA_MOVIE else None
         else:
             when = ctx.release_date if key == "released" else ctx.added_at
         return _date_hit(op, value, _day(when), today)
-    episodes = ctx.media_type != MEDIA_MOVIE
+    episodes = ctx.by_episodes
     if key in ("resolution", "hdr"):
         found = resolution_badge(_files(ctx), episodes=episodes)
         res, flavor = found if found else ("", "")
@@ -480,7 +480,7 @@ def _holds(spec: Field, op: str, value: Any, ctx: ItemContext, meta: Dict[str, A
         "audience_rating": lambda: ctx.ratings.get("audience"),
         "critic_rating": lambda: ctx.ratings.get("critic"),
         "user_rating": lambda: ctx.ratings.get("user"),
-        "versions": lambda: len(_files(ctx)) if ctx.media_type == MEDIA_MOVIE and ctx.media is not None else None,
+        "versions": lambda: len(_files(ctx)) if not ctx.by_episodes and ctx.media is not None else None,
         "audio_language_count": lambda: len(spoken(_files(ctx), "audio", episodes=episodes)) if ctx.media is not None else None,
         "subtitle_language_count": lambda: len(spoken(_files(ctx), "subtitle", episodes=episodes)) if ctx.media is not None else None,
         "tmdb_rating": lambda: tmdb.get("vote_average") if tmdb.get("vote_count") else None,

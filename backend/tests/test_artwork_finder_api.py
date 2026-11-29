@@ -2,6 +2,7 @@
 import io
 import json
 
+import pytest
 from PIL import Image
 
 import services.artwork_finder as af
@@ -828,3 +829,109 @@ def test_tagged_download_accepts_a_fanart_ref(client, monkeypatch):
     resp = client.get("/api/artwork-finder/tmdb-download", params={
         "path": "https://evil.example.com/x.png", "role": "logo", "title": "X", "media_type": "movie"})
     assert resp.status_code == 400
+
+
+# ── episode cards ───────────────────────────────────────────────────────────
+
+_SEASON = {"episodes": [
+    {"episode_number": 1, "name": "Kassa", "air_date": "2022-09-21", "still_path": "/one.jpg"},
+    {"episode_number": 2, "name": "That Would Be Me", "air_date": "2022-09-21", "still_path": None},
+]}
+_ANDOR = {"tmdb_id": 83867, "tvdb_id": 393189, "title": "Andor", "year": 2022}
+
+
+def test_episodes_lists_a_seasons_stills_and_what_the_scope_already_holds(client, test_db, tmp_path, monkeypatch):
+    _set_tmdb_key(test_db)
+    _set_asset_scope(test_db, str(tmp_path))
+    asked = []
+    monkeypatch.setattr(af, "_tmdb_get", lambda path, key, **params: asked.append(path) or _SEASON)
+    (tmp_path / "cards").mkdir()
+    (tmp_path / "cards" / "Andor (2022) {tmdb-83867} {tvdb-393189} - S01E02.jpg").write_bytes(b"x")
+
+    resp = client.get("/api/artwork-finder/episodes", params={**_ANDOR, "season": 1, "sync_target_index": 0})
+
+    assert resp.status_code == 200, resp.text
+    assert asked == ["/tv/83867/season/1"]
+    first, second = resp.json()["episodes"]
+    assert (first["episode"], first["name"], first["ref"], first["have"]) == (1, "Kassa", "/one.jpg", False)
+    assert first["filename"] == "Andor (2022) {tmdb-83867} {tvdb-393189} - S01E01.jpg"
+    assert (second["episode"], second["ref"], second["have"]) == (2, "", True)
+
+
+_TVDB_STILL = "https://artworks.thetvdb.com/banners/episodes/393189/one.jpg"
+
+
+def test_episodes_come_from_tvdb_when_that_source_is_asked_for(client, test_db, tmp_path, monkeypatch):
+    upsert_setting(test_db, "tvdb_api_key", "tvdb-key")
+    test_db.commit()
+    asked = []
+
+    def fake_episodes(*, tvdb_id, season_number, api_key, pin):
+        asked.append((tvdb_id, season_number, api_key))
+        return [{"number": 1, "aired": "2022-09-21", "name": "Kassa", "image": _TVDB_STILL},
+                {"number": 2, "aired": None, "name": "", "image": ""}]
+
+    monkeypatch.setattr("services.tvdb.fetch_season_episodes", fake_episodes)
+    monkeypatch.setattr(af, "_tmdb_get", lambda *a, **k: pytest.fail("TMDB must not be asked"))
+
+    # No TMDB key and no TMDB id: the TVDB tab stands on its own.
+    resp = client.get("/api/artwork-finder/episodes",
+                      params={"tvdb_id": 393189, "title": "Andor", "year": 2022, "season": 1, "source": "tvdb"})
+
+    assert resp.status_code == 200, resp.text
+    assert asked == [(393189, 1, "tvdb-key")]
+    first, second = resp.json()["episodes"]
+    assert (first["episode"], first["name"], first["source"], first["ref"]) == (1, "Kassa", "tvdb", _TVDB_STILL)
+    assert first["filename"] == "Andor (2022) {tvdb-393189} - S01E01.jpg"
+    assert (second["episode"], second["ref"], second["air_date"]) == (2, "", None)
+
+
+def test_episodes_need_the_key_of_the_source_asked_for(client, test_db):
+    params = {**_ANDOR, "season": 1}
+    assert client.get("/api/artwork-finder/episodes", params={**params, "source": "tvdb"}).status_code == 400
+    assert client.get("/api/artwork-finder/episodes", params=params).status_code == 400
+    for other in ("fanart", "apple"):
+        resp = client.get("/api/artwork-finder/episodes", params={**params, "source": other})
+        assert resp.status_code == 400 and "tmdb or tvdb" in resp.json()["detail"]
+
+
+def test_add_card_takes_a_tvdb_still_and_nothing_from_another_host(client, test_db, tmp_path, monkeypatch):
+    _set_asset_scope(test_db, str(tmp_path))
+    fetched = []
+    monkeypatch.setattr("services.artwork_finder._download_bytes", lambda session, url: fetched.append(url) or _jpg_bytes())
+    body = {**_ANDOR, "sync_target_index": 0, "season": 1, "episode": 3, "source": "tvdb", "ref": _TVDB_STILL}
+
+    resp = client.post("/api/artwork-finder/add-card", json=body)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["written"] == "Andor (2022) {tmdb-83867} {tvdb-393189} - S01E03.jpg"
+    assert fetched == [_TVDB_STILL]
+    assert client.post("/api/artwork-finder/add-card", json={**body, "ref": "https://evil.example.com/x.jpg"}).status_code == 400
+    assert client.post("/api/artwork-finder/add-card", json={**body, "source": "fanart"}).status_code == 400
+    assert fetched == [_TVDB_STILL]
+
+
+def test_add_card_writes_the_episodes_still_into_the_cards_folder(client, test_db, tmp_path, monkeypatch):
+    _set_asset_scope(test_db, str(tmp_path))
+    monkeypatch.setattr("services.artwork_finder._download_bytes", lambda *a, **k: _jpg_bytes())
+    body = {**_ANDOR, "sync_target_index": 0, "season": 1, "episode": 1, "ref": "/one.jpg"}
+
+    resp = client.post("/api/artwork-finder/add-card", json=body)
+
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert (data["status"], data["subfolder"], data["written"]) == ("added", "cards", "Andor (2022) {tmdb-83867} {tvdb-393189} - S01E01.jpg")
+    with Image.open(tmp_path / "cards" / data["written"]) as im:
+        assert im.format == "JPEG" and im.size == (1920, 1080)
+    assert client.post("/api/artwork-finder/add-card", json=body).json()["status"] == "exists"
+    assert client.post("/api/artwork-finder/add-card", json={**body, "confirm_overwrite": True}).json()["archived"] is True
+    assert client.post("/api/artwork-finder/add-card", json={**body, "ref": " "}).status_code == 400
+
+
+def test_a_card_the_finder_added_is_read_as_that_episode_by_the_drive_scan(tmp_path):
+    from services.artwork_sync import artwork_group_stem, card_episode
+
+    item = af.FinderItem(title="Andor", year=2022, tmdb_id=83867, tvdb_id=393189, imdb_id=None, media_type="tv")
+    name = af.build_card_filename(item, 2, 11)
+    assert name == "Andor (2022) {tmdb-83867} {tvdb-393189} - S02E11.jpg"
+    assert card_episode(name) == (2, 11) and artwork_group_stem(name) == "Andor (2022) {tmdb-83867} {tvdb-393189}"

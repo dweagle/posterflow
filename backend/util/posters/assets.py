@@ -17,6 +17,7 @@ def get_assets_files(
     exclude_artwork: bool = False,
     artwork_out: Optional[Dict[str, List[str]]] = None,
     per_dir_callback: Optional[Callable[[int, int, str], None]] = None,
+    placed: bool = False,
 ) -> Tuple[Optional[List[Dict]], Optional[Dict[str, Any]]]:
     """Process one or more directories to extract and organize media assets.
 
@@ -30,6 +31,8 @@ def get_assets_files(
             indexes. Mutated in place — populated even when the poster result is empty.
         per_dir_callback: Optional callback(index, total, dir_name) fired before each
             source directory is scanned, for job progress reporting.
+        placed (bool): The directories are destinations scanned for cleanup: a folder holding
+            only episode cards still counts as its show's folder.
 
     Returns:
         Tuple[Optional[List[Dict]], Optional[Dict[str, Any]]]: A tuple containing a flat
@@ -49,7 +52,7 @@ def get_assets_files(
     for dir_index, source_dir in enumerate(source_dirs):
         if per_dir_callback:
             per_dir_callback(dir_index, len(source_dirs), os.path.basename(str(source_dir).rstrip("/")))
-        new_assets = process_files(source_dir, exclude_artwork=exclude_artwork, artwork_out=artwork_out)
+        new_assets = process_files(source_dir, exclude_artwork=exclude_artwork, artwork_out=artwork_out, placed=placed)
         if new_assets:
             if merge:
                 merge_assets(new_assets, final_assets, prefix_index, source_priority)
@@ -103,7 +106,7 @@ def _drive_of(path: str, source_priority: Optional[Dict[str, int]]) -> str:
                 continue
     parent = os.path.dirname(path)
     # Artwork lives in a type subfolder under its drive — name the drive, not the subfolder.
-    if os.path.basename(parent) in ("logos", "backgrounds", "squareart"):
+    if os.path.basename(parent) in ("logos", "backgrounds", "squareart", "cards"):
         parent = os.path.dirname(parent)
     return os.path.basename(parent)
 
@@ -136,9 +139,10 @@ def merge_slots(
     Per-slot (not per-box) so an item's logo can come from one drive and its square from
     another — the artwork priority rule.
 
-    Slot losers are kept on the box as ``slot_runners`` (slot -> [paths], seasons nested)
-    so the renamer's drive-usage stats can count matched-but-outranked files — poster and
-    seasons feed the poster report, logo/background/square the artwork report.
+    Slot losers are kept on the box as ``slot_runners`` (slot -> [paths], seasons and
+    episodes nested) so the renamer's drive-usage stats can count matched-but-outranked
+    files — poster and seasons feed the poster report, logo/background/square and episode
+    cards the artwork report.
     """
     def _adopt_runners() -> None:
         # Carry the incoming box's accumulated runner lists through the merge.
@@ -147,11 +151,11 @@ def merge_slots(
             return
         final_runners = final.setdefault("slot_runners", {})
         for slot, paths in new_runners.items():
-            if slot == "seasons":
-                final_seasons_r = final_runners.setdefault("seasons", {})
-                for season, season_paths in (paths or {}).items():
-                    bucket = final_seasons_r.setdefault(season, [])
-                    bucket.extend(p for p in season_paths if p not in bucket)
+            if slot in ("seasons", "episodes"):
+                final_nested = final_runners.setdefault(slot, {})
+                for key, nested_paths in (paths or {}).items():
+                    bucket = final_nested.setdefault(key, [])
+                    bucket.extend(p for p in nested_paths if p not in bucket)
             else:
                 bucket = final_runners.setdefault(slot, [])
                 bucket.extend(p for p in (paths or []) if p not in bucket)
@@ -172,6 +176,9 @@ def merge_slots(
 
     def _season_runner(season, path: str) -> None:
         final.setdefault("slot_runners", {}).setdefault("seasons", {}).setdefault(season, []).append(path)
+
+    def _card_runner(key: str, path: str) -> None:
+        final.setdefault("slot_runners", {}).setdefault("episodes", {}).setdefault(key, []).append(path)
 
     for slot in ITEM_SLOTS:
         incoming = new_slots.get(slot)
@@ -194,6 +201,26 @@ def merge_slots(
             final_seasons[season] = incoming
         else:
             _season_runner(season, incoming)
+
+    # Episode cards: a season's cards all come from ONE drive, so two makers' styles never mix in it.
+    final_episodes = final_slots.setdefault("episodes", {})
+    by_season: Dict[str, Dict[str, str]] = {}
+    for key, incoming in (new_slots.get("episodes") or {}).items():
+        by_season.setdefault(key.split("E", 1)[0], {})[key] = incoming
+    for season, cards in by_season.items():
+        held = [key for key in final_episodes if key.split("E", 1)[0] == season]
+        theirs = drive_rank(next(iter(cards.values())), source_priority)
+        ours = drive_rank(final_episodes[held[0]], source_priority) if held else None
+        if ours is not None and theirs > ours:
+            for key, incoming in cards.items():
+                _card_runner(key, incoming)
+            continue
+        if ours is not None and theirs < ours:
+            for key in held:
+                _card_runner(key, final_episodes.pop(key))
+        for key, incoming in cards.items():
+            if final_episodes.setdefault(key, incoming) != incoming:
+                _card_runner(key, incoming)
 
 
 def merge_assets(
@@ -244,10 +271,10 @@ def merge_assets(
             search_matched_assets = id_candidates + [a for a in search_matched_assets if id(a) not in seen_ids]
 
         merged = False
-        
+        new_dirs = {os.path.dirname(f) for f in new["files"]}
+
         for final in search_matched_assets:
             # Check if assets are from different directories
-            new_dirs = {os.path.dirname(f) for f in new["files"]}
             final_dirs = {os.path.dirname(f) for f in final["files"]}
             if new_dirs & final_dirs:
                 continue
@@ -288,25 +315,14 @@ def merge_assets(
                 pre_file_count = len(pre_files)
                 
                 # Merge files and track changes
-                # Priority: Keep existing files (from higher priority drives), only add new unique files
+                # Priority: Keep existing files (from higher priority drives), only add new unique files.
+                # Names are normalized once each: a show's cards make these lists hundreds long.
+                known_names = {normalize_file_names(os.path.basename(f)) for f in final["files"]}
                 for new_file in new["files"]:
-                    normalized_new_file = normalize_file_names(
-                        os.path.basename(new_file)
-                    )
-                    found_match = False
-                    
-                    for final_file in final["files"]:
-                        normalized_final_file = normalize_file_names(
-                            os.path.basename(final_file)
-                        )
-                        if normalized_final_file == normalized_new_file:
-                            # File already exists from higher priority drive - keep it, skip the new one
-                            found_match = True
-                            break
-                    
-                    if not found_match:
-                        # New unique file - add it
+                    normalized_new_file = normalize_file_names(os.path.basename(new_file))
+                    if normalized_new_file not in known_names:
                         final["files"].append(new_file)
+                        known_names.add(normalized_new_file)
 
                 # Merge season numbers for series
                 new_season_numbers = new.get("season_numbers")

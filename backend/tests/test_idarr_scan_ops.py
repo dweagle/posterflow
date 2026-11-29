@@ -267,3 +267,53 @@ def test_idarr_runner_remove_non_images_leaves_images_and_folders(test_db, tmp_p
     assert not (tmp_path / "junk.txt").exists()
     assert (tmp_path / "a.jpg").exists()
     assert (tmp_path / "nested" / "deep.txt").exists()
+
+
+# ── episode cards: the cards/ folder of an artwork drive ────────────────────
+
+def test_cards_folder_is_scanned_with_the_episode_left_out_of_the_title(test_db, tmp_path):
+    runner = IdarrRunner(test_db)
+    cards = tmp_path / "cards"
+    cards.mkdir()
+    for name in ("Andor (2022) - S01E01.jpg", "Andor (2022)_s1e2.png", "Andor (2022) {imdb-tt9253284} - S02E01.jpg", "Andor (2022).jpg"):
+        (cards / name).write_bytes(b"x")
+    (tmp_path / "logos").mkdir()
+    (tmp_path / "logos" / "Andor (2022) - logo.png").write_bytes(b"x")
+
+    assets = runner.scan_asset_drive_subfolders(tmp_path)
+
+    found = {a["file_path"].name: a for a in assets}
+    assert sorted(found) == ["Andor (2022) - S01E01.jpg", "Andor (2022) - logo.png", "Andor (2022) {imdb-tt9253284} - S02E01.jpg", "Andor (2022)_s1e2.png"]
+    card_assets = [a for a in assets if a["asset_subtype"] == "card"]
+    assert len(card_assets) == 3
+    # One title, one year, a series whatever the tags say: a show's cards resolve as one group.
+    assert {(a["title"], a["year"], a["type"], a["type_is_inferred"]) for a in card_assets} == {("Andor", 2022, "tv_series", False)}
+    assert found["Andor (2022) - logo.png"]["asset_subtype"] == "logo"
+
+
+def test_a_card_keeps_its_episode_when_it_is_renamed():
+    asset = {"asset_subtype": "card", "title": "Andor", "year": 2022, "type": "tv_series", "tmdb_id": 83867, "tvdb_id": 393189}
+    assert IdarrRunner._generate_new_filename(asset, "Andor (2022) - S01E01.png") == "Andor (2022) {tmdb-83867} {tvdb-393189} - S01E01.jpg"
+    assert IdarrRunner._generate_new_filename(asset, "andor (2022)_s1e2.jpg") == "Andor (2022) {tmdb-83867} {tvdb-393189} - S01E02.jpg"
+    assert IdarrRunner._generate_new_filename(asset, "Andor (2022) {tmdb-1} - S10E100.jpg") == "Andor (2022) {tmdb-83867} {tvdb-393189} - S10E100.jpg"
+    assert IdarrRunner._asset_subtype_log_label({**asset, "file_path": "/d/cards/Andor (2022) - S01E02.jpg"}) == " [card S01E02]"
+
+
+def test_a_shows_cards_ask_tmdb_once(test_db, tmp_path, monkeypatch):
+    runner = IdarrRunner(test_db)
+    cards = tmp_path / "cards"
+    cards.mkdir()
+    for number in range(1, 6):
+        (cards / f"Little House on the Prairie (2026) {{tmdb-283304}} - S01E{number:02d}.jpg").write_bytes(b"x")
+    calls = []
+    monkeypatch.setattr(IdarrRunner, "_tmdb_external_ids", staticmethod(lambda *, api_key, tmdb_id, asset_type: calls.append(tmdb_id) or {"imdb_id": "tt2431250", "tvdb_id": 459561}))
+    monkeypatch.setattr(IdarrRunner, "_tmdb_verify_id", staticmethod(lambda *, api_key, tmdb_id, asset_type, title, year=None: (
+        {"id": tmdb_id, "name": title, "first_air_date": f"{year}-01-01"}, asset_type, None)))
+
+    assets = runner.scan_asset_drive_subfolders(tmp_path)
+    runner._enrich_assets_with_tmdb(assets, "fake-api-key", frequency_days=14, tvdb_frequency=14)
+
+    assert len(assets) == 5 and len(calls) == 1
+    assert all(a["tvdb_id"] == 459561 and a["type"] == "tv_series" for a in assets)
+    names = sorted(runner.generate_new_filename(a, a["file_path"].name) for a in assets)
+    assert names[0] == "Little House on the Prairie (2026) {tmdb-283304} {tvdb-459561} {imdb-tt2431250} - S01E01.jpg" and len(set(names)) == 5

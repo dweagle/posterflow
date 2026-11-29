@@ -254,6 +254,20 @@ describe('PlexUpload', () => {
     expect(mockSavePlexWebhookSettings).not.toHaveBeenCalled()
   })
 
+  it('saves the episode cards switch on its own, apart from the artwork switch', async () => {
+    const user = userEvent.setup()
+    render(<PlexUpload />)
+
+    await waitFor(() => expect(document.querySelector('.upload-settings-card input')).toBeTruthy())
+    const card = document.querySelector('.upload-settings-card') as HTMLElement
+    await user.click(within(card).getByLabelText(/Upload episode cards/i))
+    await user.click(screen.getByRole('button', { name: /^Saved?$/ }))
+
+    await waitFor(() => {
+      expect(mockSavePlexManualSettings).toHaveBeenCalledWith(expect.objectContaining({ upload_cards: true, upload_artwork: false }))
+    })
+  })
+
   it('asks before leaving the settings tab with an unsaved upload setting', async () => {
     const user = userEvent.setup()
     render(<PlexUpload />)

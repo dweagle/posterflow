@@ -16,7 +16,7 @@ import SortControls from './SortControls'
 import PosterDriveSearchModal, { type InUseFile } from '../PosterDriveSearchModal'
 import { useFloatTip } from '../FloatTip'
 import { OverrideTarget, fileBaseName } from '../../utils/posterOverrideTarget'
-import { SLOT_LABELS, SLOT_ORDER, sortItems, useSortPrefs } from './itemSort'
+import { SLOT_LABELS, SLOT_ORDER, cardSeasonOf, compareCardSlots, isCardSlotName, slotLabel, sortItems, useSortPrefs } from './itemSort'
 import { useToast } from '../Toast'
 import Modal from '../Modal'
 
@@ -31,6 +31,8 @@ type DriveUsageModalProps = {
   outrankedItems: FallbackItem[]
   compareForItem?: (item: FallbackItem, target: CompareTarget) => CompareCandidate[]
   availableCountFor?: (item: FallbackItem, target: CompareTarget) => number
+  // Every episode some drive has a card for, for the compare view; the row's own cards when not given.
+  cardSlotsFor?: (item: FallbackItem) => string[]
   overrideDomain?: 'poster' | 'artwork'
   noun?: string
   onClose: () => void
@@ -52,7 +54,15 @@ const typeBadge = (type: string) => (
 // Lightbox step; season: null = main poster, N = season, undefined = artwork slot.
 type PreviewEntry = { file: string; label: string | null; slot?: string; season?: number | null; driveName?: string | null }
 
-// An item's files collapsed to one row; previewFiles = its lightbox order (poster, seasons, slots).
+// The lightbox filter and image shape a slot falls under: its own name, or 'card' for an episode card.
+const slotKind = (slot: string | null | undefined): string => (isCardSlotName(slot) ? 'card' : slot ?? '')
+const PREVIEW_FILTERS = ['all', ...SLOT_ORDER, 'card']
+const filterLabel = (f: string): string => (f === 'all' ? 'All' : f === 'card' ? 'Cards' : SLOT_LABELS[f] ?? f)
+const cardSeasonLabel = (season: number): string => (season === 0 ? 'Specials' : `S${String(season).padStart(2, '0')}`)
+// The compare view's slot for a show's episode cards, one season at a time.
+const CARDS_VIEW = 'cards'
+
+// An item's files collapsed to one row; previewFiles = its lightbox order (poster, seasons, slots, cards).
 type GroupedItem = FallbackItem & {
   seasons: number[]
   slots: string[]
@@ -62,6 +72,8 @@ type GroupedItem = FallbackItem & {
   mainDriveName: string | null
   seasonFiles: { season: number; file: string; driveName: string | null }[]
   slotFiles: { slot: string; file: string; driveName: string | null }[]
+  // Episode cards, kept apart from the three pieces: a show can have hundreds.
+  cards: { slot: string; file: string; driveName: string | null }[]
   previewFiles: PreviewEntry[]
   driveSources: { name: string; style: string | null }[]
 }
@@ -94,6 +106,7 @@ export default function DriveUsageModal({
   outrankedItems,
   compareForItem,
   availableCountFor,
+  cardSlotsFor,
   overrideDomain = 'poster',
   noun = 'poster',
   onClose,
@@ -150,7 +163,11 @@ export default function DriveUsageModal({
             existing.mainDriveName = item.drive_name ?? null
           }
         }
-        if (item.slot && !existing.slots.includes(item.slot)) {
+        if (isCardSlotName(item.slot)) {
+          if (item.file && !existing.cards.some((c) => c.slot === item.slot)) {
+            existing.cards.push({ slot: item.slot!, file: item.file, driveName: item.drive_name ?? null })
+          }
+        } else if (item.slot && !existing.slots.includes(item.slot)) {
           existing.slots.push(item.slot)
           if (item.file) existing.slotFiles.push({ slot: item.slot, file: item.file, driveName: item.drive_name ?? null })
         }
@@ -159,17 +176,19 @@ export default function DriveUsageModal({
         }
       } else {
         const isSeason = item.type === 'show' && item.season != null && !item.slot
+        const isCard = isCardSlotName(item.slot)
         const grouped: GroupedItem = {
           ...item,
           season: null,
           seasons: isSeason ? [item.season!] : [],
-          slots: item.slot ? [item.slot] : [],
+          slots: item.slot && !isCard ? [item.slot] : [],
           hasMain: item.type !== 'show' || item.season == null,
           seasonCount: 0,
           mainFile: isMainPoster && item.file ? item.file : null,
           mainDriveName: isMainPoster && item.file ? item.drive_name ?? null : null,
           seasonFiles: isSeason && item.file ? [{ season: item.season!, file: item.file, driveName: item.drive_name ?? null }] : [],
-          slotFiles: item.slot && item.file ? [{ slot: item.slot, file: item.file, driveName: item.drive_name ?? null }] : [],
+          slotFiles: item.slot && !isCard && item.file ? [{ slot: item.slot, file: item.file, driveName: item.drive_name ?? null }] : [],
+          cards: isCard && item.file ? [{ slot: item.slot!, file: item.file, driveName: item.drive_name ?? null }] : [],
           previewFiles: [],
           driveSources: item.drive_name ? [{ name: item.drive_name, style: item.drive_style ?? null }] : [],
         }
@@ -183,10 +202,12 @@ export default function DriveUsageModal({
       item.slots.sort((a, b) => SLOT_ORDER.indexOf(a) - SLOT_ORDER.indexOf(b))
       item.seasonFiles.sort((a, b) => a.season - b.season)
       item.slotFiles.sort((a, b) => SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot))
+      item.cards.sort((a, b) => compareCardSlots(a.slot, b.slot))
       const files: PreviewEntry[] = []
       if (item.mainFile) files.push({ file: item.mainFile, label: item.seasonFiles.length > 0 ? 'Poster' : null, season: null, driveName: item.mainDriveName })
       item.seasonFiles.forEach((sf) => files.push({ file: sf.file, label: sf.season === 0 ? 'Specials' : `Season ${sf.season}`, season: sf.season, driveName: sf.driveName }))
       item.slotFiles.forEach((sf) => files.push({ file: sf.file, label: SLOT_LABELS[sf.slot] ?? sf.slot, slot: sf.slot, driveName: sf.driveName }))
+      item.cards.forEach((c) => files.push({ file: c.file, label: slotLabel(c.slot), slot: c.slot, driveName: c.driveName }))
       item.previewFiles = files
     }
     return result
@@ -217,12 +238,12 @@ export default function DriveUsageModal({
     () =>
       previewTypeFilter === 'all' || overrideDomain !== 'artwork'
         ? previewSequence
-        : previewSequence.filter((e) => e.slot === previewTypeFilter),
+        : previewSequence.filter((e) => slotKind(e.slot) === previewTypeFilter),
     [previewSequence, previewTypeFilter, overrideDomain]
   )
   const preview = previewIndex != null ? activeSequence[previewIndex] ?? null : null
   const applyPreviewFilter = (f: string) => {
-    const seq = f === 'all' ? previewSequence : previewSequence.filter((e) => e.slot === f)
+    const seq = f === 'all' ? previewSequence : previewSequence.filter((e) => slotKind(e.slot) === f)
     if (seq.length === 0) return
     // Stay on the current item where possible.
     const idx = preview
@@ -240,7 +261,8 @@ export default function DriveUsageModal({
     getPosterOverrides().then(setOverrides).catch(() => {})
   }, [])
 
-  type OverrideEntry = { group: GroupedItem; season?: number | null; slot?: string | null }
+  // file: the card to pin, since a card override always names one file.
+  type OverrideEntry = { group: GroupedItem; season?: number | null; slot?: string | null; file?: string | null }
   const slotOverrideFor = (entry: OverrideEntry) =>
     overrides.find((o) =>
       (o.domain ?? 'poster') === overrideDomain &&
@@ -266,7 +288,8 @@ export default function DriveUsageModal({
       matchesItem(o, entry.group))
     setOverrideBusy(true)
     try {
-      if (existing && existing.drive_id === driveId && !existing.file) {
+      const isCard = scope === 'slot' && isCardSlotName(entry.slot)
+      if (existing && existing.drive_id === driveId && (isCard || !existing.file)) {
         await deletePosterOverride(existing.id)
         setOverrides((prev) => prev.filter((o) => o.id !== existing.id))
       } else {
@@ -281,9 +304,10 @@ export default function DriveUsageModal({
           domain: overrideDomain,
           scope,
           season: overrideDomain === 'poster' && scope === 'slot' ? entry.season ?? null : null,
-          // Stats payload slots are plain strings; the API only ever stores the three art slots.
+          // Stats payload slots are plain strings; the API stores the three art slots or a card's episode.
           slot: overrideDomain === 'artwork' && scope === 'slot' ? ((entry.slot ?? null) as OverrideArtSlot | null) : null,
           drive_id: driveId,
+          ...(isCard && entry.file ? { file: entry.file } : {}),
         })
         setOverrides((prev) => [...prev.filter((o) => o.id !== saved.id), saved])
       }
@@ -339,7 +363,7 @@ export default function DriveUsageModal({
   }, [onOverridesChange])
 
   // Side-by-side compare: this item's used file next to every drive's unused candidate.
-  const [compare, setCompare] = useState<{ item: GroupedItem; season: number | null; slot: string | null } | null>(null)
+  const [compare, setCompare] = useState<{ item: GroupedItem; season: number | null; slot: string | null; cardSeason?: number } | null>(null)
   // Big preview for a clicked compare image; Escape closes it before the compare modal.
   const [comparePreview, setComparePreview] = useState<{ file: string; label: string; slot: string | null } | null>(null)
   useEffect(() => {
@@ -399,18 +423,27 @@ export default function DriveUsageModal({
 
   const styleKey = (drive.style ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
+  const cardSlotsOf = (it: GroupedItem): string[] =>
+    [...new Set(cardSlotsFor ? cardSlotsFor(it) : it.cards.map((c) => c.slot))].sort(compareCardSlots)
+  // How many drives offer the row's pieces, and its cards, at most.
+  const pieceCompareCount = (it: GroupedItem): number =>
+    it.slotFiles.length === 0 ? 0
+      : !availableCountFor ? 2
+      : Math.max(0, ...it.slots.map((s) => availableCountFor(it, { season: null, slot: s })))
+  const cardCompareCount = (it: GroupedItem): number =>
+    it.cards.length === 0 ? 0
+      : !availableCountFor ? 2
+      : Math.max(0, ...cardSlotsOf(it).map((s) => availableCountFor(it, { season: null, slot: s })))
+
   // Row compare-button predicate: the default target, or null without 2+ candidates.
   const compareDefaultTarget = (it: GroupedItem): { season: number | null; slot: string | null } | null => {
-    const isArt = overrideDomain === 'artwork'
-    if (isArt ? it.slotFiles.length === 0 : it.mainFile == null && it.seasonFiles.length === 0) return null
-    const target = isArt
-      ? { season: null, slot: null }
-      : { season: it.mainFile != null ? null : it.seasonFiles[0]?.season ?? null, slot: null }
-    const count = !availableCountFor
-      ? 2
-      : isArt
-        ? Math.max(0, ...it.slots.map((s) => availableCountFor(it, { season: null, slot: s })))
-        : availableCountFor(it, target)
+    if (overrideDomain === 'artwork') {
+      if (pieceCompareCount(it) >= 2) return { season: null, slot: null }
+      return cardCompareCount(it) >= 2 ? { season: null, slot: CARDS_VIEW } : null
+    }
+    if (it.mainFile == null && it.seasonFiles.length === 0) return null
+    const target = { season: it.mainFile != null ? null : it.seasonFiles[0]?.season ?? null, slot: null }
+    const count = !availableCountFor ? 2 : availableCountFor(it, target)
     return count >= 2 ? target : null
   }
 
@@ -422,7 +455,7 @@ export default function DriveUsageModal({
               const badgeLabel = item.type === 'movie' ? 'Movie' : item.type === 'collection' ? 'Collection' : 'Show'
               // Card button covers the whole set (shows/artwork) or the single poster.
               const isPosterRow = item.mainFile != null || item.seasonFiles.length > 0
-              const isArtworkRow = item.slotFiles.length > 0
+              const isArtworkRow = item.slotFiles.length > 0 || item.cards.length > 0
               const overridableRow = overrideDomain === 'artwork' ? isArtworkRow : isPosterRow
               const rowScope: 'slot' | 'set' = overrideDomain === 'artwork' || item.type === 'show' ? 'set' : 'slot'
               const rowEntry = { group: item, season: null, slot: null }
@@ -457,7 +490,7 @@ export default function DriveUsageModal({
                         <span className={`unmatched-cat-badge unmatched-cat-badge--${badgeClass}`}>{badgeLabel}</span>
                       </div>
                     </div>
-                    {(item.seasons.length > 0 || item.slots.length > 0 || (isAllDrives && item.mainFile != null)) && (() => {
+                    {(item.seasons.length > 0 || item.slots.length > 0 || item.cards.length > 0 || (isAllDrives && item.mainFile != null)) && (() => {
                       // Badges grouped by source drive: {drive} [its slots/seasons] {drive} [...].
                       type BadgeEntry = { key: string; label: string; file: string | null; tip: string; cls: string }
                       const groups: { driveName: string | null; entries: BadgeEntry[] }[] = []
@@ -489,6 +522,22 @@ export default function DriveUsageModal({
                         const sf = item.slotFiles.find((f) => f.slot === s)
                         push(sf?.driveName ?? null, {
                           key: `a${s}`, label, file: sf?.file ?? null, tip: `Preview the ${label.toLowerCase()}`,
+                          cls: 'unmatched-cat-badge--artwork',
+                        })
+                      })
+                      // Cards: one badge per season and drive, opening on that season's first card.
+                      const cardSets = new Map<string, { driveName: string | null; season: number; first: string; count: number }>()
+                      item.cards.forEach((c) => {
+                        const season = cardSeasonOf(c.slot)
+                        const key = `${c.driveName ?? ''}::${season}`
+                        const set = cardSets.get(key)
+                        if (set) set.count += 1
+                        else cardSets.set(key, { driveName: c.driveName, season, first: c.file, count: 1 })
+                      })
+                      cardSets.forEach((set, key) => {
+                        const label = `${cardSeasonLabel(set.season)} cards (${set.count})`
+                        push(set.driveName, {
+                          key: `c${key}`, label, file: set.first, tip: `Preview the ${cardSeasonLabel(set.season)} episode cards`,
                           cls: 'unmatched-cat-badge--artwork',
                         })
                       })
@@ -534,7 +583,7 @@ export default function DriveUsageModal({
                     {showRowBtn && (
                       <button
                         type="button"
-                        className={`drive-usage-view-tab drive-usage-override-btn drive-usage-row-use${rowOnDrive ? ' active' : ''}`}
+                        className={`pf-subtab drive-usage-view-tab drive-usage-override-btn drive-usage-row-use${rowOnDrive ? ' active' : ''}`}
                         onClick={() => { hideRowTip(); toggleOverride(rowEntry, rowScope) }}
                         disabled={overrideBusy}
                         onPointerEnter={(e) => showRowTip(e, rowOnDrive
@@ -554,7 +603,7 @@ export default function DriveUsageModal({
                     {(overrideDomain === 'artwork' ? isArtworkRow : isPosterRow) && (
                       <button
                         type="button"
-                        className="drive-usage-view-tab drive-usage-row-use drive-usage-compare-btn"
+                        className="pf-subtab drive-usage-view-tab drive-usage-row-use drive-usage-compare-btn"
                         onClick={() => {
                           hideRowTip()
                           if (overrideDomain === 'artwork') openPicker(item, null, 'artwork')
@@ -570,21 +619,16 @@ export default function DriveUsageModal({
                       </button>
                     )}
                     {compareForItem && (overrideDomain === 'artwork' ? isArtworkRow : isPosterRow) && (() => {
-                      // Artwork opens the whole-set view; posters open on main/first season.
-                      const isArt = overrideDomain === 'artwork'
-                      const target: CompareTarget = isArt
-                        ? { season: null, slot: null }
-                        : { season: item.mainFile != null ? null : item.seasonFiles[0]?.season ?? null, slot: null }
-                      const compareCount = !availableCountFor
-                        ? 2
-                        : isArt
-                          ? Math.max(0, ...item.slots.map((s) => availableCountFor(item, { season: null, slot: s })))
-                          : availableCountFor(item, target)
-                      if (compareCount < 2) return null
+                      // Artwork opens the whole-set view, or the cards when only those compare; posters open on main/first season.
+                      const target: CompareTarget | null = compareDefaultTarget(item)
+                      if (!target) return null
+                      const compareCount = overrideDomain === 'artwork'
+                        ? Math.max(pieceCompareCount(item), cardCompareCount(item))
+                        : availableCountFor ? availableCountFor(item, target) : 2
                       return (
                         <button
                           type="button"
-                          className="drive-usage-view-tab drive-usage-row-use drive-usage-compare-btn"
+                          className="pf-subtab drive-usage-view-tab drive-usage-row-use drive-usage-compare-btn"
                           onClick={() => { hideRowTip(); setCompare({ item, season: target.season, slot: target.slot }) }}
                           onPointerEnter={(e) => showRowTip(e, `Compare ${compareCount} available ${noun}s for this item side by side`)}
                           onPointerLeave={hideRowTip}
@@ -599,7 +643,7 @@ export default function DriveUsageModal({
               )
             })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [sortedItems, visibleCount, overrides, overrideBusy, view, isAllDrives, previewSequence, drive.drive_id, drive.name, compareForItem, availableCountFor, overrideDomain, noun, showRowTip, hideRowTip, toggleOverride, openPicker])
+  ), [sortedItems, visibleCount, overrides, overrideBusy, view, isAllDrives, previewSequence, drive.drive_id, drive.name, compareForItem, availableCountFor, cardSlotsFor, overrideDomain, noun, showRowTip, hideRowTip, toggleOverride, openPicker])
 
   return (
     <>
@@ -719,7 +763,7 @@ export default function DriveUsageModal({
             <img
               src={getDriveImageUrl(preview.file)}
               alt="Poster preview"
-              className={`tmdb-poster-preview-image${preview.slot ? ` drive-usage-preview-${preview.slot}` : ''}`}
+              className={`tmdb-poster-preview-image${preview.slot ? ` drive-usage-preview-${slotKind(preview.slot)}` : ''}`}
             />
             <div className="drive-usage-preview-caption">
               <span>
@@ -732,9 +776,9 @@ export default function DriveUsageModal({
               <span className="drive-usage-preview-pos">{previewIndex + 1} / {activeSequence.length}</span>
             </div>
             {!isAllDrives && (overrideDomain === 'poster' ? preview.season !== undefined : preview.slot !== undefined) && (() => {
-              const entry = { group: preview.group, season: preview.season ?? null, slot: preview.slot ?? null }
+              const entry = { group: preview.group, season: preview.season ?? null, slot: preview.slot ?? null, file: preview.file }
               const slotNoun = overrideDomain === 'artwork'
-                ? (SLOT_LABELS[preview.slot ?? ''] ?? 'artwork').toLowerCase()
+                ? isCardSlotName(preview.slot) ? 'card' : (SLOT_LABELS[preview.slot ?? ''] ?? 'artwork').toLowerCase()
                 : 'poster'
               const slotOv = slotOverrideFor(entry)
               const setOv = setOverrideFor(entry)
@@ -748,7 +792,7 @@ export default function DriveUsageModal({
                   {showSlotBtn && (
                     <button
                       type="button"
-                      className={`drive-usage-view-tab drive-usage-override-btn drive-usage-tip${slotOnDrive ? ' active' : ''}`}
+                      className={`pf-subtab drive-usage-view-tab drive-usage-override-btn drive-usage-tip${slotOnDrive ? ' active' : ''}`}
                       onClick={() => toggleOverride(entry, 'slot')}
                       disabled={overrideBusy}
                       data-tooltip={slotOnDrive
@@ -761,7 +805,7 @@ export default function DriveUsageModal({
                   {showSetBtn && (
                     <button
                       type="button"
-                      className={`drive-usage-view-tab drive-usage-override-btn drive-usage-tip${setOnDrive ? ' active' : ''}`}
+                      className={`pf-subtab drive-usage-view-tab drive-usage-override-btn drive-usage-tip${setOnDrive ? ' active' : ''}`}
                       onClick={() => toggleOverride(entry, 'set')}
                       disabled={overrideBusy}
                       data-tooltip={setOnDrive
@@ -781,16 +825,16 @@ export default function DriveUsageModal({
           </div>
           <div className="drive-usage-preview-nav-row" onClick={(e) => e.stopPropagation()}>
             {overrideDomain === 'artwork' && (
-              <div className="drive-usage-preview-filter">
-                {['all', ...SLOT_ORDER].map((f) => (
+              <div className="pf-subtabs drive-usage-preview-filter">
+                {PREVIEW_FILTERS.map((f) => (
                   <button
                     key={f}
                     type="button"
                     className={`drive-usage-view-tab${previewTypeFilter === f ? ' active' : ''}`}
                     onClick={() => applyPreviewFilter(f)}
-                    disabled={f !== 'all' && !previewSequence.some((e) => e.slot === f)}
+                    disabled={f !== 'all' && !previewSequence.some((e) => slotKind(e.slot) === f)}
                   >
-                    {f === 'all' ? 'All' : SLOT_LABELS[f] ?? f}
+                    {filterLabel(f)}
                   </button>
                 ))}
               </div>
@@ -832,8 +876,25 @@ export default function DriveUsageModal({
         const cleanTitle = compare.item.year
           ? compare.item.title.replace(/\s*\(\d{4}\)\s*$/, '').trim()
           : compare.item.title
-        const candidates = compareForItem(compare.item, { season: compare.season, slot: compare.slot })
-        const entry = { group: compare.item, season: compare.season, slot: compare.slot }
+        const cardsView = overrideDomain === 'artwork' && compare.slot === CARDS_VIEW
+        const candidates = cardsView ? [] : compareForItem(compare.item, { season: compare.season, slot: compare.slot })
+        const entry = { group: compare.item, season: compare.season, slot: cardsView ? null : compare.slot }
+        // Cards view: one season at a time, every drive's card for each episode in a column.
+        const cardKeys = overrideDomain === 'artwork' ? cardSlotsOf(compare.item) : []
+        const cardSeasons = [...new Set(cardKeys.map(cardSeasonOf))].sort((a, b) => a - b)
+        const cardSeason = compare.cardSeason != null && cardSeasons.includes(compare.cardSeason) ? compare.cardSeason : cardSeasons[0] ?? 0
+        const seasonKeys = cardsView ? cardKeys.filter((k) => cardSeasonOf(k) === cardSeason) : []
+        const cardColumns = (() => {
+          const byDrive = new Map<string, { name: string; pieces: Map<string, { file: string; used: boolean }> }>()
+          for (const k of seasonKeys) {
+            for (const c of compareForItem(compare.item, { season: null, slot: k })) {
+              const d = byDrive.get(c.drive_id) ?? { name: c.drive_name, pieces: new Map() }
+              d.pieces.set(k, { file: c.file, used: c.used })
+              byDrive.set(c.drive_id, d)
+            }
+          }
+          return [...byDrive.entries()].map(([drive_id, d]) => ({ drive_id, ...d }))
+        })()
         // Whole-set view: every drive's pieces stacked in one column.
         const setColumns = overrideDomain !== 'artwork' ? [] : (() => {
           const byDrive = new Map<string, { name: string; pieces: Map<string, { file: string; used: boolean }> }>()
@@ -862,7 +923,9 @@ export default function DriveUsageModal({
         const setOv = setOverrideFor(entry)
         const slotNoun = compare.slot ? (SLOT_LABELS[compare.slot] ?? compare.slot).toLowerCase() : 'poster'
         const artworkSetView = overrideDomain === 'artwork' && compare.slot == null
-        const slotLabel = artworkSetView
+        const slotLabel = cardsView
+          ? `${cardSeasonLabel(cardSeason)} cards`
+          : artworkSetView
           ? 'Artwork set'
           : compare.slot
             ? SLOT_LABELS[compare.slot] ?? compare.slot
@@ -880,7 +943,7 @@ export default function DriveUsageModal({
                 {typeBadge(compare.item.type)}
                 <button
                   type="button"
-                  className="drive-usage-view-tab drive-usage-row-use drive-usage-compare-btn"
+                  className="pf-subtab drive-usage-view-tab drive-usage-row-use drive-usage-compare-btn"
                   onClick={() => {
                     hideRowTip()
                     if (overrideDomain === 'artwork') openPicker(compare.item, null, 'artwork')
@@ -896,15 +959,17 @@ export default function DriveUsageModal({
                 </button>
                 <button className="modal-close" onClick={() => setCompare(null)}>×</button>
               </div>
-              {overrideDomain === 'artwork' && compare.item.slots.length > 0 && (
-                <div className="drive-usage-compare-slots">
-                  <button
-                    type="button"
-                    className={`drive-usage-view-tab${compare.slot == null ? ' active' : ''}`}
-                    onClick={() => setCompare({ item: compare.item, season: null, slot: null })}
-                  >
-                    All
-                  </button>
+              {overrideDomain === 'artwork' && (compare.item.slots.length > 0 || cardKeys.length > 0) && (
+                <div className="pf-subtabs drive-usage-compare-slots">
+                  {compare.item.slots.length > 0 && (
+                    <button
+                      type="button"
+                      className={`drive-usage-view-tab${compare.slot == null ? ' active' : ''}`}
+                      onClick={() => setCompare({ item: compare.item, season: null, slot: null })}
+                    >
+                      All
+                    </button>
+                  )}
                   {compare.item.slots.map((s) => (
                     <button
                       key={s}
@@ -915,15 +980,38 @@ export default function DriveUsageModal({
                       {SLOT_LABELS[s] ?? s}
                     </button>
                   ))}
+                  {cardKeys.length > 0 && (
+                    <button
+                      type="button"
+                      className={`drive-usage-view-tab${cardsView ? ' active' : ''}`}
+                      onClick={() => setCompare({ item: compare.item, season: null, slot: CARDS_VIEW, cardSeason })}
+                    >
+                      Cards
+                    </button>
+                  )}
+                </div>
+              )}
+              {cardsView && (
+                <div className="pf-subtabs drive-usage-compare-slots" role="group" aria-label="Season">
+                  {cardSeasons.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      className={`drive-usage-view-tab${s === cardSeason ? ' active' : ''}`}
+                      onClick={() => setCompare({ item: compare.item, season: null, slot: CARDS_VIEW, cardSeason: s })}
+                    >
+                      {cardSeasonLabel(s)}
+                    </button>
+                  ))}
                 </div>
               )}
               {overrideDomain === 'poster' && compare.item.type !== 'show' && (
-                <div className="drive-usage-compare-slots drive-usage-compare-slots-ghost" aria-hidden="true">
+                <div className="pf-subtabs drive-usage-compare-slots drive-usage-compare-slots-ghost" aria-hidden="true">
                   <button type="button" className="drive-usage-view-tab" tabIndex={-1}>Poster</button>
                 </div>
               )}
               {overrideDomain === 'poster' && compare.item.type === 'show' && (
-                <div className="drive-usage-compare-slots">
+                <div className="pf-subtabs drive-usage-compare-slots">
                   <button
                     type="button"
                     className={`drive-usage-view-tab${compare.season == null ? ' active' : ''}`}
@@ -943,7 +1031,77 @@ export default function DriveUsageModal({
                   ))}
                 </div>
               )}
-              {artworkSetView ? (
+              {cardsView ? (
+                <div className="drive-usage-compare-row drive-usage-compare-setrow">
+                  {cardColumns.map((col) => {
+                    const setActive = setOv?.drive_id === col.drive_id
+                    return (
+                      <div key={col.drive_id} className="drive-usage-compare-col drive-usage-compare-setcol">
+                        {/* Drive and its set button on top: a season of cards is a long column. */}
+                        <div className="drive-usage-compare-label" title={col.name}>{col.name}</div>
+                        <button
+                          type="button"
+                          className={`pf-subtab drive-usage-view-tab drive-usage-override-btn${setActive ? ' active' : ''}`}
+                          onClick={() => { hideRowTip(); toggleOverride(entry, 'set', col.drive_id) }}
+                          disabled={overrideBusy}
+                          onPointerEnter={(e) => showRowTip(e, setActive
+                            ? 'Stop overriding the whole set - the next rename goes back to normal priority'
+                            : `Use ${col.name}'s artwork set - every piece and every season of cards it offers - on the next rename`)}
+                          onPointerLeave={hideRowTip}
+                        >
+                          {setActive ? '✓ Using set - Remove' : 'Use set'}
+                        </button>
+                        {seasonKeys.map((k) => {
+                          const piece = col.pieces.get(k)
+                          const pieceEntry = { group: compare.item, season: null, slot: k, file: piece?.file ?? null }
+                          const pieceActive = piece != null && slotOverrideFor(pieceEntry)?.drive_id === col.drive_id
+                          return (
+                            <div key={k} className="drive-usage-compare-piece">
+                              <span className="drive-usage-compare-piece-label">
+                                <span>
+                                  {k.slice(k.indexOf('E'))}
+                                  {piece?.used && <span className="drive-usage-compare-piece-used"> · in use</span>}
+                                </span>
+                                {piece && (!piece.used || pieceActive) && (
+                                  <button
+                                    type="button"
+                                    className={`pf-subtab drive-usage-view-tab drive-usage-override-btn drive-usage-row-use${pieceActive ? ' active' : ''}`}
+                                    onClick={() => { hideRowTip(); toggleOverride(pieceEntry, 'slot', col.drive_id) }}
+                                    disabled={overrideBusy}
+                                    aria-label={pieceActive ? `Stop using ${col.name}'s card for ${k}` : `Use ${col.name}'s card for ${k}`}
+                                    onPointerEnter={(e) => showRowTip(e, pieceActive
+                                      ? 'Stop overriding - the next rename goes back to normal priority'
+                                      : `Use ${col.name}'s card for ${k} on the next rename instead of the higher-priority drive's`)}
+                                    onPointerLeave={hideRowTip}
+                                  >
+                                    {pieceActive ? '✓ Using' : 'Use'}
+                                  </button>
+                                )}
+                              </span>
+                              {piece ? (
+                                <img
+                                  src={getDriveImageUrl(piece.file)}
+                                  alt=""
+                                  className={`drive-usage-compare-piece-img piece-card${piece.used ? ' in-use' : ''}`}
+                                  loading="lazy"
+                                  onClick={() => setComparePreview({ file: piece.file, label: `${col.name} - Card ${k}`, slot: k })}
+                                />
+                              ) : (
+                                <div className="drive-usage-compare-piece-img piece-card drive-usage-compare-empty">
+                                  not offered
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )
+                  })}
+                  {cardColumns.length === 0 && (
+                    <p className="drive-usage-hint">No episode cards found for this season on the last rename.</p>
+                  )}
+                </div>
+              ) : artworkSetView ? (
                 <div className="drive-usage-compare-row drive-usage-compare-setrow">
                   {setColumns.map((col) => {
                     const setActive = setOv?.drive_id === col.drive_id
@@ -964,7 +1122,7 @@ export default function DriveUsageModal({
                                 {piece && !piece.used && (
                                   <button
                                     type="button"
-                                    className={`drive-usage-view-tab drive-usage-override-btn drive-usage-row-use${pieceActive ? ' active' : ''}`}
+                                    className={`pf-subtab drive-usage-view-tab drive-usage-override-btn drive-usage-row-use${pieceActive ? ' active' : ''}`}
                                     onClick={() => { hideRowTip(); toggleOverride(pieceEntry, 'slot', col.drive_id) }}
                                     disabled={overrideBusy}
                                     onPointerEnter={(e) => showRowTip(e, pieceActive
@@ -995,7 +1153,7 @@ export default function DriveUsageModal({
                         <div className="drive-usage-compare-label" title={col.name}>{col.name}</div>
                         <button
                           type="button"
-                          className={`drive-usage-view-tab drive-usage-override-btn${setActive ? ' active' : ''}`}
+                          className={`pf-subtab drive-usage-view-tab drive-usage-override-btn${setActive ? ' active' : ''}`}
                           onClick={() => { hideRowTip(); toggleOverride(entry, 'set', col.drive_id) }}
                           disabled={overrideBusy}
                           onPointerEnter={(e) => showRowTip(e, setActive
@@ -1034,7 +1192,7 @@ export default function DriveUsageModal({
                       <div className="drive-usage-compare-actions">
                         <button
                           type="button"
-                          className="drive-usage-view-tab drive-usage-override-btn active"
+                          className="pf-subtab drive-usage-view-tab drive-usage-override-btn active"
                           onClick={() => { hideRowTip(); removeOverride(pinned) }}
                           disabled={overrideBusy}
                           onPointerEnter={(e) => showRowTip(e, `Picked from ${driveName} by search - click to remove and go back to normal priority`)}
@@ -1078,7 +1236,7 @@ export default function DriveUsageModal({
                         <div className="drive-usage-compare-actions">
                           <button
                             type="button"
-                            className={`drive-usage-view-tab drive-usage-override-btn${slotActive ? ' active' : ''}`}
+                            className={`pf-subtab drive-usage-view-tab drive-usage-override-btn${slotActive ? ' active' : ''}`}
                             onClick={() => { hideRowTip(); toggleOverride(entry, 'slot', c.drive_id) }}
                             disabled={overrideBusy}
                             onPointerEnter={(e) => showRowTip(e, slotActive
@@ -1091,7 +1249,7 @@ export default function DriveUsageModal({
                           {(overrideDomain === 'artwork' || compare.item.type === 'show') && (
                             <button
                               type="button"
-                              className={`drive-usage-view-tab drive-usage-override-btn${setActive ? ' active' : ''}`}
+                              className={`pf-subtab drive-usage-view-tab drive-usage-override-btn${setActive ? ' active' : ''}`}
                               onClick={() => { hideRowTip(); toggleOverride(entry, 'set', c.drive_id) }}
                               disabled={overrideBusy}
                               onPointerEnter={(e) => showRowTip(e, setActive
@@ -1145,7 +1303,7 @@ export default function DriveUsageModal({
                 <img
                   src={getDriveImageUrl(comparePreview.file)}
                   alt="Preview"
-                  className={`tmdb-poster-preview-image${comparePreview.slot ? ` drive-usage-preview-${comparePreview.slot}` : ''}`}
+                  className={`tmdb-poster-preview-image${comparePreview.slot ? ` drive-usage-preview-${slotKind(comparePreview.slot)}` : ''}`}
                 />
                 <div className="drive-usage-preview-caption">
                   <span>{comparePreview.label}</span>

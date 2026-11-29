@@ -444,6 +444,21 @@ def test_reset_images_deletes_each_kind_and_refreshes_once(monkeypatch):
     assert [(c["method"], c["path"]) for c in session.calls if c["path"].startswith("/Items/5")] == [("DELETE", "/Items/5/Images/Primary")]
 
 
+def test_library_media_reports_each_page_while_more_are_to_come(monkeypatch):
+    monkeypatch.setattr(jf, "PAGE_SIZE", 2)
+    rows = [{"Id": f"e{n}", "Type": "Episode", "SeriesId": "s1", "SeasonId": "se1", "Path": f"/tv/S01E0{n}.mkv",
+             "MediaStreams": [{"Type": "Video", "Width": 1920, "Height": 1080}]} for n in range(1, 6)]
+
+    def items(params, _d):
+        start = int(params.get("startIndex", 0))
+        return {"Items": rows[start:start + 2], "TotalRecordCount": len(rows)}
+
+    client, _session = make_client(monkeypatch, {"/Items": items})
+    heard = []
+    media = client.library_media("srv123:lib1", on_page=heard.append)
+    assert heard == [2, 4] and len(media["s1"]) == 5       # after each page, never after the last one
+
+
 def test_library_media_reads_resolution_range_and_audio_from_the_streams(monkeypatch):
     from util.media_server.types import MediaServerItem
 

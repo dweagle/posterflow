@@ -462,21 +462,6 @@
   margin: 0;
 }
 
-/* Badge naming a drive's artwork subset. .drive-meta is a stretch flex column, so it needs
-   align-self + fit-content to stay as wide as its text instead of filling the card. */
-.artwork-type-badge {
-  align-self: center;
-  width: fit-content;
-  margin: var(--sp-6) auto 0;
-  padding: var(--sp-2) var(--sp-8);
-  border: 1px solid rgba(var(--rgb-warning-strong), 0.35);
-  border-radius: var(--radius-sm);
-  background-color: rgba(var(--rgb-warning-strong), 0.15);
-  color: var(--color-warning);
-  font-size: var(--text-xs);
-  text-align: center;
-}
-
 .artwork-empty {
   display: flex;
   flex-direction: column;

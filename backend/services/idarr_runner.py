@@ -72,6 +72,8 @@ COLLECTION_REGEX = re.compile(r"collection", re.IGNORECASE)
 SEASON_REGEX = re.compile(r"(?:\s*-\s*Season\s*\d+|_Season\d{1,2}|\s*-\s*Specials|_Specials)", re.IGNORECASE)
 SEASON_SUFFIX_REGEX = re.compile(r"(?:\s*-\s*Season\s*\d+|_Season\d{1,2}|\s*-\s*Specials|_Specials)", re.IGNORECASE)
 ASSET_SUBTYPE_SUFFIX_REGEX = re.compile(r"\s*-\s*(?:logo|background|squareart)s?\s*$", re.IGNORECASE)
+# An episode card ends with its episode: "Show (2020) - S01E01" (also "_S01E01", "S1E1").
+CARD_SUFFIX_REGEX = re.compile(r"(?:\s*-\s*|_)S(\d+)E(\d+)\s*$", re.IGNORECASE)
 ID_TAG_BLOCK_REGEX = re.compile(r"\{(?:tmdb|tvdb|imdb)-[^}]+\}", re.IGNORECASE)
 SETTING_MAKER_IDARR_IGNORED_TITLES = "maker_tools_idarr_ignored_titles"
 
@@ -228,7 +230,7 @@ class IdarrRunner:
 
     @staticmethod
     def _format_artwork_subtypes(labels: set[str]) -> str:
-        order = {"logo": 0, "background": 1, "squareart": 2}
+        order = {"logo": 0, "background": 1, "squareart": 2, "card": 3}
         return ", ".join(sorted(labels, key=lambda s: order.get(s, 99)))
 
     @staticmethod
@@ -751,14 +753,18 @@ class IdarrRunner:
         return self._scan_assets(source_dir, only_filenames=only_filenames)
 
     @staticmethod
-    def _parse_asset_no_season_hint(file_path: Path) -> dict[str, Any]:
+    def _parse_asset_no_season_hint(file_path: Path, card: bool = False) -> dict[str, Any]:
         """Like _parse_asset but omits the season-suffix regex as a type hint.
 
         Used for asset drive files (logos, backgrounds) where filenames never carry
         season suffixes, so SEASON_REGEX would only produce false positives.
         Type detection relies solely on ID tags (tvdb → tv_series) and TMDB lookup.
+        An episode card (`card`) is a series' file whatever its tags say, and its episode suffix
+        is no part of the title, so a show's cards share one title and resolve once.
         """
         stem = repair_year_parens(file_path.stem)
+        if card:
+            stem = CARD_SUFFIX_REGEX.sub("", stem).strip()
         lower_stem = stem.lower()
 
         tmdb_match = TMDB_ID_REGEX.search(lower_stem)
@@ -777,14 +783,14 @@ class IdarrRunner:
         # Strip " - logo" / " - background" subtype labels from the title
         clean_title = ASSET_SUBTYPE_SUFFIX_REGEX.sub("", clean_title).strip()
 
-        # No SEASON_REGEX hint — only a TVDB tag marks the file as a series
-        is_series = bool(tvdb_match)
+        # No SEASON_REGEX hint — only a TVDB tag marks the file as a series, or its being a card
+        is_series = bool(tvdb_match) or card
         # A missing year is the only collection hint left, so an IMDb tag has to veto it:
         # TMDB collections carry no IMDb id, so {imdb-tt…} means a movie/series whose filename
         # simply lost its (YYYY) — otherwise it lands on the collection tab and gets renamed as one.
         is_collection = year is None and not is_series and not imdb_match
 
-        if COLLECTION_REGEX.search(lower_stem) or is_collection:
+        if not card and (COLLECTION_REGEX.search(lower_stem) or is_collection):
             asset_type = "collection"
             type_is_inferred = False
         elif is_series:
@@ -811,16 +817,20 @@ class IdarrRunner:
             "has_id": has_id,
         }
 
-    def _scan_assets_for_asset_drive(self, source_dir: Path, only_filenames: set[str] | None = None) -> list[dict[str, Any]]:
+    def _scan_assets_for_asset_drive(self, source_dir: Path, only_filenames: set[str] | None = None, cards: bool = False) -> list[dict[str, Any]]:
         """Scan a flat directory with asset-drive matching rules (no season-suffix hints).
 
         Applies cache hints per file for ID enrichment but skips season grouping
         entirely — each file is an independent logo or background for a single title.
+        With `cards` the folder holds episode cards: a file naming no episode is left out.
         """
         assets: list[dict[str, Any]] = []
 
         for entry in self._flat_source_images(source_dir, only_filenames):
-            assets.append(self._parse_asset_no_season_hint(entry))
+            if cards and not CARD_SUFFIX_REGEX.search(repair_year_parens(entry.stem)):
+                log_debug(LogTags.IDARR, f"Skipping '{entry.name}' in cards/: its name ends with no episode (S01E01)", file=entry.name)
+                continue
+            assets.append(self._parse_asset_no_season_hint(entry, card=cards))
 
         if only_filenames is None:
             cache_rows = self._load_all_cache_rows("index build")
@@ -915,8 +925,8 @@ class IdarrRunner:
                         if candidate_imdb.startswith("tt"):
                             asset_imdb_id = candidate_imdb
 
-            # Re-determine type using enriched IDs (no season regex)
-            is_series = bool(asset_tvdb_id)
+            # Re-determine type using enriched IDs (no season regex); a card is always its show's
+            is_series = bool(asset_tvdb_id) or cards
             is_collection = year is None and not is_series
 
             if is_series:
@@ -954,23 +964,24 @@ class IdarrRunner:
         return assets
 
     def scan_asset_drive_subfolders(self, source_dir: Path, only_filenames: set[str] | None = None) -> list[dict[str, Any]]:
-        """Scan logos/, backgrounds/ and squareart/ subfolders of an asset drive.
+        """Scan logos/, backgrounds/, squareart/ and cards/ subfolders of an asset drive.
 
         Each returned asset dict includes an ``asset_subtype`` key set to
-        ``"logo"``, ``"background"`` or ``"squareart"`` based on which subfolder
+        ``"logo"``, ``"background"``, ``"squareart"`` or ``"card"`` based on which subfolder
         the file came from.
         """
         assets: list[dict[str, Any]] = []
-        for subtype, subfolder_name in [("logo", "logos"), ("background", "backgrounds"), ("squareart", "squareart")]:
+        for subtype, subfolder_name in [("logo", "logos"), ("background", "backgrounds"), ("squareart", "squareart"), ("card", "cards")]:
             subfolder = source_dir / subfolder_name
             if not subfolder.exists() or not subfolder.is_dir():
-                log_info(
+                # Cards are optional: a folder without them is the usual case and says nothing.
+                (log_debug if subtype == "card" else log_info)(
                     LogTags.IDARR,
                     f"Asset drive subfolder '{subfolder_name}' not found, skipping",
                     path=str(subfolder),
                 )
                 continue
-            subfolder_assets = self._scan_assets_for_asset_drive(subfolder, only_filenames=only_filenames)
+            subfolder_assets = self._scan_assets_for_asset_drive(subfolder, only_filenames=only_filenames, cards=subtype == "card")
             for asset in subfolder_assets:
                 asset["asset_subtype"] = subtype
             assets.extend(subfolder_assets)
@@ -2287,7 +2298,7 @@ class IdarrRunner:
             if season_label:
                 grouped_season_labels_by_key.setdefault(grouped_cache_key, set()).add(season_label)
             _grp_subtype = str(asset.get("asset_subtype") or "").strip().lower()
-            if _grp_subtype in ("logo", "background", "squareart"):
+            if _grp_subtype in ("logo", "background", "squareart", "card"):
                 grouped_subtype_labels_by_key.setdefault(grouped_cache_key, set()).add(_grp_subtype)
 
         total_items = len(assets)
@@ -3128,7 +3139,7 @@ class IdarrRunner:
         if is_asset_drive:
             dirs_to_scan = [
                 source_dir / subtype
-                for subtype in ("logos", "backgrounds", "squareart")
+                for subtype in ("logos", "backgrounds", "squareart", "cards")
                 if (source_dir / subtype).is_dir()
             ]
         else:
@@ -4453,6 +4464,9 @@ class IdarrRunner:
         # " [logo]"/" [background]"/" [squareart]" for asset-drive files, else "" — disambiguates the
         # same title logged once per artwork type on asset drives.
         subtype = str(asset.get("asset_subtype") or "").strip().lower()
+        if subtype == "card":
+            episode = CARD_SUFFIX_REGEX.search(Path(str(asset.get("file_path") or "")).stem)
+            return f" [card S{int(episode.group(1)):02d}E{int(episode.group(2)):02d}]" if episode else " [card]"
         return f" [{subtype}]" if subtype in ("logo", "background", "squareart") else ""
 
     @staticmethod
@@ -4472,6 +4486,11 @@ class IdarrRunner:
         elif asset_subtype == "squareart":
             ext = ".jpg"
             asset_subtype_label = " - squareart"
+        elif asset_subtype == "card":
+            # A card keeps its episode as its label, written the one way the renamer reads.
+            ext = ".jpg"
+            episode = CARD_SUFFIX_REGEX.search(old_stem)
+            asset_subtype_label = f" - S{int(episode.group(1)):02d}E{int(episode.group(2)):02d}" if episode else ""
         else:
             asset_subtype_label = ""
 
@@ -4740,7 +4759,7 @@ class IdarrRunner:
                 if img.mode != "RGBA":
                     img = img.convert("RGBA")
                 img.save(file_path, "PNG")
-            elif asset_subtype in ("background", "squareart"):
+            elif asset_subtype in ("background", "squareart", "card"):
                 if img.mode in ("RGBA", "LA", "P"):
                     background = Image.new("RGB", img.size, (0, 0, 0))
                     converted = img.convert("RGBA") if img.mode == "P" else img
@@ -5405,7 +5424,7 @@ class IdarrRunner:
         if is_asset_drive:
             log_info(
                 LogTags.IDARR,
-                f"Asset drive mode: scanning logos/, backgrounds/ and squareart/ subfolders of: {source_dir}{_scan_note}",
+                f"Asset drive mode: scanning logos/, backgrounds/, squareart/ and cards/ subfolders of: {source_dir}{_scan_note}",
                 source_dir=str(source_dir),
             )
             _notify_progress("scanning", 9, f"Scanning asset drive subfolders{_scan_note}: {source_dir}")

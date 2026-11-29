@@ -39,6 +39,7 @@ from util.posters.scanner import (
     ARTWORK_TYPE_TO_NAME,
     _is_asset_folders,
     is_artwork_file,
+    is_side_image,
     parse_file_group,
     parse_folder_group,
 )
@@ -857,7 +858,7 @@ def _placed_folder_report(
                 f.name for f in os.scandir(path)
                 if f.is_file() and not f.name.startswith(".")
                 and os.path.splitext(f.name)[1].lower() in _IMAGE_EXTS
-                and not is_artwork_file(f.name)
+                and not is_artwork_file(f.name) and not is_side_image(f.name, os.path.basename(path))
             )
         except OSError:
             return []
@@ -903,7 +904,7 @@ def _placed_folder_report(
         layout = "flat"
         groups: Dict[str, List[str]] = {}
         for entry in entries:
-            if not entry.is_file() or entry.name.startswith(".") or is_artwork_file(entry.name):
+            if not entry.is_file() or entry.name.startswith(".") or is_artwork_file(entry.name) or is_side_image(entry.name):
                 continue
             if os.path.splitext(entry.name)[1].lower() not in _IMAGE_EXTS:
                 continue

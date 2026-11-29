@@ -611,8 +611,9 @@ def test_fetch_season_episodes_asks_for_one_season_and_sorts(monkeypatch):
     def fake_get(path, api_key, pin, params=None, *, what="data"):
         seen.update(path=path, params=params)
         return {"episodes": [
-            {"number": 2, "seasonNumber": 38, "aired": "2026-10-04"},
-            {"number": 1, "seasonNumber": 38, "aired": "2026-09-27"},
+            {"number": 2, "seasonNumber": 38, "aired": "2026-10-04", "name": " Two ", "image": "/banners/episodes/2.jpg"},
+            {"number": 1, "seasonNumber": 38, "aired": "2026-09-27", "name": "One",
+             "image": "https://artworks.thetvdb.com/banners/episodes/1.jpg"},
             {"number": 3, "seasonNumber": 38, "aired": ""},
             {"number": None},
             "junk",
@@ -622,9 +623,9 @@ def test_fetch_season_episodes_asks_for_one_season_and_sorts(monkeypatch):
     rows = tvdb_service.fetch_season_episodes(tvdb_id=71663, season_number=38, api_key="k", pin="")
     assert seen == {"path": "/series/71663/episodes/official", "params": {"page": 0, "season": 38}}
     assert rows == [
-        {"number": 1, "aired": "2026-09-27"},
-        {"number": 2, "aired": "2026-10-04"},
-        {"number": 3, "aired": None},
+        {"number": 1, "aired": "2026-09-27", "name": "One", "image": "https://artworks.thetvdb.com/banners/episodes/1.jpg"},
+        {"number": 2, "aired": "2026-10-04", "name": "Two", "image": "https://artworks.thetvdb.com/banners/episodes/2.jpg"},
+        {"number": 3, "aired": None, "name": "", "image": ""},
     ]
 
 

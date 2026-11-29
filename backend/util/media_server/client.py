@@ -1,6 +1,6 @@
 import traceback
 from abc import ABC, abstractmethod
-from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 from util.media_server.types import (
     MediaServerInfo,
@@ -14,6 +14,7 @@ class MediaServerClient(ABC):
 
     server_type: str = ""
     capabilities: FrozenSet[str] = frozenset()
+    card_crop: int = 0  # px of a 1920x1080 episode card the server's episode list cuts off each side
 
     def __init__(self) -> None:
         self.connect_status = False
@@ -68,6 +69,19 @@ class MediaServerClient(ABC):
     def get_library_seasons(self, library_key: str) -> List[MediaServerItem]:
         """Every season in a show library in one call (group by parent_id); avoids per-show fetches."""
         ...
+
+    def get_library_episodes(self, library_key: str) -> List[MediaServerItem]:
+        """Every episode in a show library in one listing, each with its show's id (`show_id`),
+        its season number (`season_index`) and its own number (`index`). Nothing by default."""
+        return []
+
+    def find_episode(self, show: MediaServerItem, season_index: int, index: int) -> Optional[MediaServerItem]:
+        """One episode of a show by its season and episode number; None when the show has none."""
+        return None
+
+    def get_episodes(self, show: MediaServerItem) -> List[MediaServerItem]:
+        """Every episode of one show that has a file, in one listing. Nothing by default."""
+        return []
 
     def get_item(self, item_id: str) -> Optional[MediaServerItem]:
         """One item by its server id (e.g. a webhook rating key); None when missing/unsupported."""
@@ -182,9 +196,11 @@ class MediaServerClient(ABC):
         """Put one image kind (poster/background/logo/squareart) back to the server's own. No-op by default."""
         return False
 
-    def reset_images(self, item: MediaServerItem, kinds: List[str], *, unlocked: bool = False) -> Dict[str, bool]:
+    def reset_images(self, item: MediaServerItem, kinds: List[str], *, unlocked: bool = False,
+                     already: Optional[Set[str]] = None) -> Dict[str, bool]:
         """Put several image kinds of one item back to the server's own: {kind: done}. `unlocked`
-        says unlock_images already ran for the item."""
+        says unlock_images already ran for the item. A server that can tell the item already
+        shows its own image of a kind leaves it and adds the kind to `already`."""
         return {kind: self.reset_image(item, kind) for kind in kinds}
 
     def unlock_images(self, items: List[MediaServerItem], kinds: List[str]) -> Set[str]:
@@ -192,14 +208,16 @@ class MediaServerClient(ABC):
         Returns the ids of the items it could not unlock. Nothing to unlock by default."""
         return set()
 
-    def library_media(self, library_key: str) -> Dict[str, List[Dict[str, Any]]]:
+    def library_media(self, library_key: str, on_page: Optional[Callable[[int], None]] = None) -> Dict[str, List[Dict[str, Any]]]:
         """Item id → the media files behind it (resolution, HDR, Dolby Vision, path, audio track
-        titles: see services/overlays/media.py), for every movie, show and season of a library.
-        A show's and a season's files are their episodes'. Nothing by default."""
+        titles: see services/overlays/media.py), for every movie, show, season and episode of a
+        library. A show's and a season's files are their episodes'. A long listing comes in
+        pages: `on_page` hears how many movies or episodes are read so far, while more are to
+        come. Nothing by default."""
         return {}
 
     def item_media(self, item: MediaServerItem) -> List[Dict[str, Any]]:
-        """The media files behind one movie, show or season (as library_media gives them)."""
+        """The media files behind one movie, show, season or episode (as library_media gives them)."""
         return []
 
     def server_poster(self, item: MediaServerItem, ref: str = "") -> Optional[Tuple[str, bytes]]:

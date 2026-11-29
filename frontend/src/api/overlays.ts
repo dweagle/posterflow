@@ -73,11 +73,16 @@ export interface OverlayField {
   key: string
   label: string
   help?: string
+  // Set on a field that belongs to one canvas: a card overlay's own version of a field.
+  canvas?: 'poster' | 'card'
   // Sub-heading the field is grouped under (fields with the same section render together).
   section?: string
-  // While the Text card shows, the field is drawn in its top row, by itself, instead of in its
-  // own section (a style picker that brings the Text card up stays where it was).
-  in_text_card?: boolean
+  // kind === 'pair': two small number fields that share ONE cell, instead of a row of their own.
+  compact?: boolean
+  // While the Text card shows, the field is drawn there instead of in its own section. true = in
+  // its top row, by itself (a style picker that brings the Text card up stays where it was);
+  // 'cell' = in the free cell beside the text color (one small control, the card grows by nothing).
+  in_text_card?: boolean | 'cell'
   // Key of a top-level toggle option; the field is dimmed while that toggle is off.
   depends_on?: string
   // Only rendered while every listed option holds that value (a setting that matters for one style only).
@@ -147,14 +152,19 @@ export interface OverlayPlacement {
   gradient_mode: 'linear' | 'center' // gradient box: along the angle, or solid middle fading out to the box edges
   gradient_angle: number // linear: CSS-style degrees (0 = to top, 90 = to right)
   gradient_spread: number // center: how far the glow reaches past the box, reference px
-  // band: solid side `offset` px in from the top or bottom poster edge, fading to clear over its height; side insets narrow it (reference px)
+  // band: solid side `offset` px in from its edge, fading to clear over its height; side insets narrow it (reference px)
   gradient_band_offset: number
   gradient_band_height: number
   gradient_band_left: number
   gradient_band_right: number
   // band: how it fades out. linear = a straight fade; soft = eases out toward its end.
   gradient_band_curve: 'linear' | 'soft'
+  // band on an episode card only: the edge it starts at. A poster's band is always at the top.
+  gradient_band_edge?: 'top' | 'bottom'
 }
+
+// What an overlay badges: posters (measured in 1000x1500) or episode cards (1920x1080).
+export type OverlayCanvas = 'poster' | 'card'
 
 export interface OverlayTypeInfo {
   key: string
@@ -162,6 +172,11 @@ export interface OverlayTypeInfo {
   description: string
   order: number
   targets: string[]
+  // What an overlay of the type can badge. A type with 'card' brings the fields and the
+  // starting placement of a card overlay.
+  canvases?: OverlayCanvas[]
+  card_schema?: OverlayField[] | null
+  card_placement?: OverlayPlacement | null
   needs: string[]
   // Shared placement fields this type sets per state, so the page hides them; 'text' and
   // 'backdrop' hide those whole panels (an image badge has no text to style).
@@ -198,6 +213,9 @@ export interface OverlayDefinition {
   libraries: string[]
   // Linked to these holidays and border rules ("holiday:<name>" / "rule:<name>"), it is used only on posters with their border.
   borders: string[]
+  // Unset = posters. A card overlay badges episode cards and is told apart from the poster
+  // overlays everywhere: a library may be named by one of each.
+  canvas?: OverlayCanvas
   placement: OverlayPlacement
   options: Record<string, unknown>
 }
@@ -217,6 +235,8 @@ export interface OverlaysConfig {
   // Also badge items Posterflow has no poster file for, on the media server's own poster.
   // Nothing is saved: removing those badges puts the server's own poster back.
   badge_server_posters: boolean
+  // The same for episode cards: badge episodes Posterflow has uploaded no card to, on the server's own card.
+  badge_server_cards: boolean
   // After a badge goes up, remove the superseded uploads from the item's Plex bundle
   // (needs the Plex Metadata folder from the Tools page).
   prune_plex_uploads: boolean
@@ -239,6 +259,8 @@ export interface OverlaysConfigResponse {
   // Items currently carrying a badge on a server (per the overlay state).
   badged_count: number
   borders: OverlayBorderChoice[]
+  // Each media server's kind ('plex' | 'jellyfin'), by instance name.
+  server_types?: Record<string, string>
 }
 
 export interface OverlayFont {
@@ -259,9 +281,11 @@ export const saveOverlaysConfig = async (config: OverlaysConfig): Promise<{ succ
 export const getOverlayFonts = async (): Promise<{ fonts: OverlayFont[] }> => getData('/api/overlays/fonts')
 
 
+export const canvasOf = (overlay: { canvas?: OverlayCanvas } | null | undefined): OverlayCanvas => (overlay?.canvas === 'card' ? 'card' : 'poster')
+
 export interface OverlayPreviewResult {
   blob: Blob
-  // Badge rectangle in 1000x1500 poster space (all zeros when nothing was drawn).
+  // Badge rectangle in the canvas's own space (all zeros when nothing was drawn).
   rect: { x: number; y: number; w: number; h: number }
   text: string
   // The other layers that drew a badge, with their rectangles, so those can be dragged too.
@@ -294,6 +318,8 @@ export const fetchOverlayPreview = async (params: {
   base?: OverlayPreviewBase
   // With 'bordered': the key of the holiday or border rule whose border the sample gets.
   border?: string
+  // 'card' draws the sample episode card instead of the sample poster.
+  canvas?: OverlayCanvas
   others?: OverlayPreviewLayer[]
 }): Promise<OverlayPreviewResult> => {
   const resp = await client.post('/api/overlays/preview', params, { responseType: 'blob' })

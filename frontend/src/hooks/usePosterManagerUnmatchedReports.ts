@@ -171,6 +171,20 @@ export const usePosterManagerUnmatchedReports = ({
       })
     }
 
+    const showsMissingCards = unmatchedStats.unmatched.series?.filter(s => (s.missing_episodes?.length ?? 0) > 0) || []
+    if (showsMissingCards.length > 0) {
+      content += `\n${'='.repeat(70)}\n`
+      content += `SHOWS WITH EPISODES MISSING A CARD (${showsMissingCards.length})\n`
+      content += `${'='.repeat(70)}\n\n`
+      showsMissingCards.forEach((item, idx) => {
+        content += `${idx + 1}. ${item.title}`
+        if (item.year) content += ` (${item.year})`
+        if (item.instance) content += ` [${item.instance}]`
+        content += `\n`
+        content += `   Missing ${item.missing_episodes!.length} of ${item.episode_count ?? item.missing_episodes!.length}: ${item.missing_episodes!.join(', ')}\n\n`
+      })
+    }
+
     if (unmatchedStats.unmatched.collections && unmatchedStats.unmatched.collections.length > 0) {
       content += `\n${'='.repeat(70)}\n`
       content += `COLLECTIONS WITHOUT ${NOUN} (${unmatchedStats.unmatched.collections.length})\n`

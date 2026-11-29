@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import {
   getArtworkDrives, subscribeArtworkDrive, unsubscribeArtworkDrive, syncArtworkDrive, syncAllArtworkDrives,
   updateArtworkDrive, createCustomArtworkDrive, deleteArtworkDrive, reloadArtworkDrives,
-  ArtworkDrive, ARTWORK_TYPES, ARTWORK_TYPE_LABELS, type ArtworkType, getApiErrorMessage,
+  ArtworkDrive, ARTWORK_TYPES, ARTWORK_TYPE_LABELS, DEFAULT_SYNCED_TYPES, type DriveArtworkType, getApiErrorMessage,
 } from '../api/client'
 import AddCustomDriveModal from './AddCustomDriveModal'
 import ArtworkSubscribeModal from './ArtworkSubscribeModal'
@@ -32,13 +32,16 @@ type CustomDriveModalInput = {
   sync_enabled: boolean
 }
 
-type DriveUpdates = { custom_path: string | null; sync_enabled: boolean; drive_id?: string; synced_types?: ArtworkType[] }
+type DriveUpdates = { custom_path: string | null; sync_enabled: boolean; drive_id?: string; synced_types?: DriveArtworkType[] }
 
 // Indexed count for one artwork type, so a type being switched off can say what it will delete.
-const typeCount = (drive: ArtworkDrive, type: ArtworkType): number =>
-  type === 'logo' ? drive.logo_count : type === 'background' ? drive.background_count : drive.squareart_count
+const typeCount = (drive: ArtworkDrive, type: DriveArtworkType): number =>
+  type === 'logo' ? drive.logo_count : type === 'background' ? drive.background_count : type === 'card' ? drive.card_count : drive.squareart_count
 
-const typeCounts = (drive: ArtworkDrive): Partial<Record<ArtworkType, number>> =>
+// A subscribe is worth a note only when the pick leaves out one of the usual three.
+const isNarrowPick = (types: DriveArtworkType[]): boolean => DEFAULT_SYNCED_TYPES.some(t => !types.includes(t))
+
+const typeCounts = (drive: ArtworkDrive): Partial<Record<DriveArtworkType, number>> =>
   Object.fromEntries(ARTWORK_TYPES.map(t => [t, typeCount(drive, t)]))
 
 // Panel for artwork drives (logos / backdrops / square art). Mirrors the poster-drive
@@ -60,7 +63,7 @@ function ArtworkDrivesPanel() {
   const [subscribePrompt, setSubscribePrompt] = useState<{ driveId: number; driveName: string; askPriority: boolean } | null>(null)
   // Subscribe All asks the priority question once for the batch; types stay per-drive
   const [bulkPriorityPrompt, setBulkPriorityPrompt] = useState<{ show: boolean; driveIds: number[] }>({ show: false, driveIds: [] })
-  const [typeRemoval, setTypeRemoval] = useState<{ driveId: number; driveName: string; updates: DriveUpdates; removed: ArtworkType[]; fileCount: number } | null>(null)
+  const [typeRemoval, setTypeRemoval] = useState<{ driveId: number; driveName: string; updates: DriveUpdates; removed: DriveArtworkType[]; fileCount: number } | null>(null)
   const { showToast } = useToast()
   const { jobs, newDrives, refreshNewDrives } = useAppEvents()
   const newArtworkIds = new Set(newDrives.artwork.map(d => d.drive_id))
@@ -129,7 +132,7 @@ function ArtworkDrivesPanel() {
     })
   }
 
-  const resolveSubscribePrompt = (types: ArtworkType[], addToPriority: boolean, dontAskAgain: boolean) => {
+  const resolveSubscribePrompt = (types: DriveArtworkType[], addToPriority: boolean, dontAskAgain: boolean) => {
     const prompt = subscribePrompt
     setSubscribePrompt(null)
     if (!prompt) return
@@ -139,7 +142,7 @@ function ArtworkDrivesPanel() {
     void doSubscribe(prompt.driveId, add, types)
   }
 
-  const doSubscribe = async (driveId: number, addToPriority: boolean, types?: ArtworkType[]) => {
+  const doSubscribe = async (driveId: number, addToPriority: boolean, types?: DriveArtworkType[]) => {
     try {
       const result = await subscribeArtworkDrive(driveId, addToPriority, types)
       fetchDrives()
@@ -154,7 +157,7 @@ function ArtworkDrivesPanel() {
           'info',
         )
       }
-      if (types && types.length < ARTWORK_TYPES.length) {
+      if (types && isNarrowPick(types)) {
         showToast(`Syncing ${types.map(t => ARTWORK_TYPE_LABELS[t].toLowerCase()).join(' + ')} only.`, 'info')
       }
       if (result?.scan_job_id) {
@@ -502,12 +505,8 @@ function ArtworkDrivesPanel() {
             {drive.synced_types.includes('logo') && <span>{drive.logo_count.toLocaleString()} logos</span>}
             {drive.synced_types.includes('background') && <span>{drive.background_count.toLocaleString()} backdrops</span>}
             {drive.synced_types.includes('squareart') && <span>{drive.squareart_count.toLocaleString()} square art</span>}
+            {drive.synced_types.includes('card') && <span>{drive.card_count.toLocaleString()} episode cards</span>}
           </div>
-        )}
-        {drive.synced_types.length < ARTWORK_TYPES.length && (
-          <span className="artwork-type-badge" title="This drive only syncs the artwork types listed">
-            {drive.synced_types.map(t => ARTWORK_TYPE_LABELS[t]).join(' + ')} only
-          </span>
         )}
         <p className="last-synced">
           {drive.last_synced
@@ -553,7 +552,7 @@ function ArtworkDrivesPanel() {
         title="Artwork Drives"
         description={
           <>
-            Subscribe to Google Drives that hold <strong>logos, backdrops, and square art</strong>. Managed separately from posters. Each drive should contain <code>logos/</code>, <code>backgrounds/</code>, and <code>squareart/</code> folders. Set drive priority on <strong>Asset Manager → Drive Priority</strong> (Artwork scope).
+            Subscribe to Google Drives that hold <strong>logos, backdrops, square art, and episode cards</strong>. Managed separately from posters. Each drive should contain <code>logos/</code>, <code>backgrounds/</code>, and <code>squareart/</code> folders. A drive can also carry a <code>cards/</code> folder of episode cards. Set drive priority on <strong>Asset Manager → Drive Priority</strong> (Artwork scope).
           </>
         }
       >
@@ -612,7 +611,7 @@ function ArtworkDrivesPanel() {
         <div className="artwork-empty">
           <HardDriveDownload size={32} />
           <p>No artwork drives yet.</p>
-          <p>Add a <strong>Custom</strong> drive that contains <code>logos/</code>, <code>backgrounds/</code>, and <code>squareart/</code> folders to get started.</p>
+          <p>Add a <strong>Custom</strong> drive that contains <code>logos/</code>, <code>backgrounds/</code>, <code>squareart/</code> or <code>cards/</code> folders to get started.</p>
         </div>
       ) : filter === 'all' ? (
         // Grouped: presets first, custom drives below (matches the poster drive layout)

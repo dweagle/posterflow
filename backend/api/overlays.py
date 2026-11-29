@@ -4,6 +4,7 @@ import io
 import json
 import re
 import traceback
+from pathlib import Path
 from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
@@ -19,7 +20,7 @@ from models.job import JOB_TYPE_OVERLAYS, create_job, format_start_message
 from models.setting import get_setting_value
 from modules.overlays import run_overlays_background_job
 from services.overlays import images as overlay_images, sharing
-from services.overlays.base import normalize_placement
+from services.overlays.base import CANVAS_CARD, CANVAS_POSTER, CANVAS_SIZES, normalize_placement
 from services.overlays.config import SETTING_TMDB_API_KEY, load_config, save_config
 from services.overlays.lookups import rule_values
 from services.overlays.registry import describe_types, get_type
@@ -49,6 +50,7 @@ class OverlayPreviewRequest(BaseModel):
     placement: Dict[str, Any] = {}
     options: Dict[str, Any] = {}
     base: str = "plain"  # "plain" | "bordered" (sample poster through the saved border settings)
+    canvas: str = CANVAS_POSTER  # "poster" | "card": what the overlay badges, so what the sample is
     border: str = ""  # with "bordered": the holiday or border rule whose border the sample gets ("holiday:<name>" / "rule:<name>")
     others: List[OverlayPreviewLayer] = []
 
@@ -80,6 +82,8 @@ def get_overlays_config(db: Session = Depends(get_db)) -> Dict[str, Any]:
         "badged_count": engine.badged_count(),
         # The holidays and border rules of the Border Replacer an overlay can be linked to.
         "borders": border_choices(db),
+        # What kind of server each instance is: a card overlay that reaches Jellyfin shows where its episode list cuts a card.
+        "server_types": {inst["name"]: inst["type"] for inst in engine.instances()},
     }
 
 
@@ -380,38 +384,57 @@ def _apply_saved_borders(db: Session, base, border: str = ""):
     return _render_bordered_image(base, style_band_width(style_opts, width), _hex_to_rgb(colors[0] if colors else "#000000"), style_opts)
 
 
+_SAMPLE_CARD = Path(__file__).resolve().parents[1] / "assets" / "overlay_preview_card.jpg"
+
+
+def _load_card_base():
+    """The sample episode card, 1920x1080: the bundled sample picture, else a plain placeholder."""
+    from PIL import Image
+
+    size = CANVAS_SIZES[CANVAS_CARD]
+    try:
+        with Image.open(_SAMPLE_CARD) as src:
+            return ServerOverlayEngine.card_base(src.convert("RGB")).resize(size)
+    except Exception:
+        return Image.new("RGB", size, (40, 40, 40))
+
+
 @router.post("/preview")
 def overlay_preview(payload: OverlayPreviewRequest, db: Session = Depends(get_db)) -> Response:
-    """Render the sample poster with one overlay state. The badge rectangle (1000x1500
-    space) comes back in X-Overlay-Rect so the page can offer a drag handle; the other layers'
-    rectangles come back in X-Overlay-Layers, so those badges can be dragged too."""
+    """Render the sample poster (or the sample episode card, for a card overlay) with one
+    overlay state. The badge rectangle, in the canvas's own space, comes back in X-Overlay-Rect
+    so the page can offer a drag handle; the other layers' rectangles come back in
+    X-Overlay-Layers, so those badges can be dragged too."""
     from api.poster_manager import _load_preview_base
 
     otype = get_type(payload.type)
     if otype is None:
         raise HTTPException(status_code=404, detail="Unknown overlay type")
-    placement = normalize_placement(payload.placement, otype.default_placement())
+    canvas = CANVAS_CARD if payload.canvas == CANVAS_CARD else CANVAS_POSTER
+    if canvas not in otype.canvases():
+        raise HTTPException(status_code=400, detail=f"{otype.label} does not badge {'episode cards' if canvas == CANVAS_CARD else 'posters'}")
+    placement = normalize_placement(payload.placement, otype.placement_for(canvas), canvas)
     options = otype.normalize_options(payload.options)
     variants = otype.variants(options)
     variant = payload.variant or (variants[0]["key"] if variants else "")
-    badge = otype.resolve_variant(variant, options) if payload.enabled else None
+    badge = otype.preview_badge(variant, options, canvas) if payload.enabled else None
 
-    base = _load_preview_base(db)
+    base = _load_card_base() if canvas == CANVAS_CARD else _load_preview_base(db)
     rect = (0, 0, 0, 0)
     try:
-        if payload.base == "bordered":
+        if payload.base == "bordered" and canvas == CANVAS_POSTER:
             base = _apply_saved_borders(db, base, payload.border)
         # The other overlays under the edited one, then the edited one on top; the edge band once for all.
         layers = []
         layer_ids: Dict[int, str] = {}  # id(badge) → the id its layer was sent with
         for layer in payload.others:
             other = get_type(layer.type)
-            if other is None or (other.key == otype.key and not other.multi):
+            if other is None or canvas not in other.canvases() or (other.key == otype.key and not other.multi):
                 continue
-            o_placement = normalize_placement(layer.placement, other.default_placement())
+            o_placement = normalize_placement(layer.placement, other.placement_for(canvas), canvas)
             o_options = other.normalize_options(layer.options)
             o_variants = other.variants(o_options)
-            o_badge = other.resolve_variant(layer.variant or (o_variants[0]["key"] if o_variants else ""), o_options)
+            o_badge = other.preview_badge(layer.variant or (o_variants[0]["key"] if o_variants else ""), o_options, canvas)
             if o_badge is not None:
                 layers.append((other.key, o_badge, o_placement))
                 layer_ids[id(o_badge)] = layer.id or other.key
@@ -419,7 +442,7 @@ def overlay_preview(payload: OverlayPreviewRequest, db: Session = Depends(get_db
             layers.append((otype.key, badge, placement))
         # A badge that shares another type's line has no rectangle of its own: that type's covers the line.
         layers = join_lines(layers)
-        base, rects = render_badges(base, [(b, p) for _key, b, p in layers])
+        base, rects = render_badges(base, [(b, p) for _key, b, p in layers], CANVAS_SIZES[canvas][0])
         # In the order the badges are drawn. A layer joined onto a line is a new badge: its type names it.
         drawn = [(layer_ids.get(id(b), "" if b is badge or key == otype.key else key), key, r) for (key, b, _p), r in zip(layers, rects)]
         rect = next((r for layer_id, _key, r in drawn if not layer_id), rect)
@@ -438,7 +461,7 @@ def overlay_preview(payload: OverlayPreviewRequest, db: Session = Depends(get_db
             "X-Overlay-Rect": ",".join(str(v) for v in rect),
             "X-Overlay-Layers": json.dumps(others_drawn, separators=(",", ":")),
             # Percent-encoded: a header carries plain ASCII only, and a badge's text may be anything.
-            "X-Overlay-Text": quote(badge.text if badge else "", safe=" ,/:+()'"),
+            "X-Overlay-Text": quote(badge.plain_text if badge else "", safe=" ,/:+()'"),
         },
     )
 

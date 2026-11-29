@@ -1029,3 +1029,77 @@ def test_season_list_names_specials_and_sorts():
     assert UnmatchedAssetsService._season_list([5, 0, 2]) == " [Specials, 2, 5]"
     assert UnmatchedAssetsService._season_list([]) == ""
 
+
+
+# ── Episode cards: episodes with no card file ───────────────────────────────
+
+
+def _card_series(title, year, tvdb_id, instance="sonarr"):
+    return {"type": "series", "title": title, "year": year, "tvdb_id": tvdb_id, "imdb_id": None, "tmdb_id_ref": None, "status": "continuing",
+            "has_episodes": True, "instance": instance, "seasons": [{"season_number": 1, "season_has_episodes": True}],
+            "normalized_title": title.lower(), "alternate_titles": [], "normalized_alternate_titles": [], "folder": f"/tv/{title} ({year})"}
+
+
+def _coverage(monkeypatch, rows):
+    from services.plex_upload import PlexUploadService
+    monkeypatch.setattr(PlexUploadService, "card_coverage", lambda self: rows)
+
+
+def test_missing_cards_are_counted_per_episode(test_db, tmp_path, monkeypatch):
+    dest = tmp_path / "assets"
+    dest.mkdir()
+    media = {"movies": [], "collections": [], "series": [_card_series("Andor", 2022, 393189), _card_series("Loki", 2021, 362472), _card_series("Not On Server", 2020, 5)]}
+    _coverage(monkeypatch, [
+        {"title": "Andor", "year": 2022, "provider_ids": {"tvdb": "393189"}, "episodes": {(1, 1), (1, 2), (2, 1)}, "carded": {(1, 1), (9, 9)}},
+        # the same show on a second server: its episodes and cards count once
+        {"title": "Andor", "year": 2022, "provider_ids": {"tvdb": "393189"}, "episodes": {(1, 1), (1, 2)}, "carded": {(1, 1)}},
+        {"title": "Loki", "year": 2021, "provider_ids": {"tvdb": "362472"}, "episodes": {(1, 1)}, "carded": {(1, 1)}},
+    ])
+
+    result = UnmatchedAssetsService(test_db).detect_unmatched(media, [str(dest)], check_posters=False, artwork_types=["card"])
+
+    card = result["artwork"]["card"]
+    assert card["summary"]["episodes"] == {"total": 4, "unmatched": 2, "percent_complete": 50.0}
+    assert card["summary"]["grand_total"] == card["summary"]["episodes"]
+    assert (card["summary"]["series"]["total"], card["summary"]["series"]["unmatched"]) == (2, 1)      # a show with no episodes on a server is not counted
+    assert card["summary"]["by_library"]["sonarr"]["episodes"]["unmatched"] == 2
+    shows = card["unmatched"]["series"]
+    assert [(s["title"], s["missing_episodes"], s["episode_count"], s["tvdb_id"]) for s in shows] == [("Andor", ["S01E02", "S02E01"], 3, 393189)]
+    assert card["last_run"] and UnmatchedAssetsService(test_db).get_cached_artwork_results()["card"]["summary"]["episodes"]["total"] == 4
+
+
+def test_an_ignored_show_leaves_the_card_numbers(test_db, tmp_path, monkeypatch):
+    dest = tmp_path / "assets"
+    dest.mkdir()
+    media = {"movies": [], "collections": [], "series": [_card_series("Andor", 2022, 393189), _card_series("Loki", 2021, 362472)]}
+    _coverage(monkeypatch, [
+        {"title": "Andor", "year": 2022, "provider_ids": {"tvdb": "393189"}, "episodes": {(1, 1), (1, 2)}, "carded": set()},
+        {"title": "Loki", "year": 2021, "provider_ids": {"tvdb": "362472"}, "episodes": {(1, 1)}, "carded": set()},
+    ])
+    service = UnmatchedAssetsService(test_db)
+    service.detect_unmatched(media, [str(dest)], check_posters=False, artwork_types=["card"])
+    monkeypatch.setattr(service, "get_ignore_items", lambda: [{"media_type": "series", "title": "Andor", "year": 2022, "tvdb_id": 393189}])
+
+    card = service.filter_ignored_artwork_results(service.get_cached_artwork_results())["card"]
+
+    assert [s["title"] for s in card["unmatched"]["series"]] == ["Loki"]
+    assert card["summary"]["episodes"] == {"total": 1, "unmatched": 1, "percent_complete": 0.0}
+    assert (card["summary"]["series"]["total"], card["summary"]["series"]["unmatched"]) == (1, 1)
+
+
+def test_a_card_check_that_cannot_reach_the_servers_keeps_the_last_numbers(test_db, tmp_path, monkeypatch):
+    from services.plex_upload import PlexUploadService
+    dest = tmp_path / "assets"
+    dest.mkdir()
+    media = {"movies": [], "collections": [], "series": [_card_series("Andor", 2022, 393189)]}
+    _coverage(monkeypatch, [{"title": "Andor", "year": 2022, "provider_ids": {"tvdb": "393189"}, "episodes": {(1, 1)}, "carded": set()}])
+    service = UnmatchedAssetsService(test_db)
+    service.detect_unmatched(media, [str(dest)], check_posters=False, artwork_types=["card"])
+
+    def down(self):
+        raise RuntimeError("no media server answered")
+    monkeypatch.setattr(PlexUploadService, "card_coverage", down)
+    again = service.detect_unmatched(media, [str(dest)], check_posters=False, artwork_types=["card"])
+
+    assert "artwork" not in again
+    assert service.get_cached_artwork_results()["card"]["summary"]["episodes"]["total"] == 1

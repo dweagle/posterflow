@@ -144,3 +144,23 @@ def test_artwork_file_override_crud(client, test_db, tmp_path):
     # A poster-drive file is outside the artwork drive's folder; set scope can't carry a file.
     assert client.post("/api/posterflow/overrides", json={**base, "file": str(poster_side)}).status_code == 400
     assert client.post("/api/posterflow/overrides", json={**base, "scope": "set", "file": str(pick)}).status_code == 400
+
+
+def test_an_episode_card_is_pinned_as_one_file_to_one_episode(client, test_db, tmp_path):
+    from models.artwork_drive import ArtworkDrive
+
+    root = tmp_path / "art"
+    (root / "cards").mkdir(parents=True)
+    card = root / "cards" / "Show One (2020) - S01E02.jpg"
+    card.write_bytes(b"x")
+    test_db.add(ArtworkDrive(name="Art", drive_id="art-1", subscribed=True, custom_path=str(root)))
+    test_db.commit()
+    base = {"media_type": "show", "tmdb_id": 77, "title": "Show One", "year": 2020, "domain": "artwork", "scope": "slot", "drive_id": "art-1"}
+
+    created = client.post("/api/posterflow/overrides", json={**base, "slot": "S01E02", "file": str(card)})
+    assert created.status_code == 200 and created.json()["slot"] == "S01E02" and created.json()["file"] == str(card)
+    other = client.post("/api/posterflow/overrides", json={**base, "slot": "S01E03", "file": str(card)})
+    assert other.json()["id"] != created.json()["id"]                       # each episode is its own pin
+    assert client.post("/api/posterflow/overrides", json={**base, "slot": "S01E02"}).status_code == 400              # no file
+    assert client.post("/api/posterflow/overrides", json={**base, "media_type": "movie", "slot": "S01E02", "file": str(card)}).status_code == 400
+    assert client.post("/api/posterflow/overrides", json={**base, "slot": "episode", "file": str(card)}).status_code == 400

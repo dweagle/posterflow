@@ -714,6 +714,63 @@ def save_candidate(*, source_dir: Path, is_asset_drive: bool, item: FinderItem, 
     }
 
 
+# ------------------------------------------------------------------ episode cards
+
+
+def build_card_filename(item: FinderItem, season: int, episode: int) -> str:
+    """An episode card's on-disk name, via IDarr's writer: 'Show (2020) {ids} - S01E01.jpg'."""
+    from services.idarr_runner import IdarrRunner
+    asset = {**item.to_asset("card"), "type": "tv_series"}
+    return IdarrRunner._generate_new_filename(asset, f"seed - S{int(season):02d}E{int(episode):02d}.jpg")
+
+
+def season_episode_stills(item: FinderItem, api_key: str, season: int, *, source: str = "tmdb",
+                          tvdb_creds: Optional[tuple[str, str]] = None) -> list[dict]:
+    """A season's episodes with the still the source shows for each: [{season, episode, name,
+    air_date, source, ref}]. `ref` is '' for an episode the source has no still for. A TMDB ref
+    is a file path; a TVDB ref is the image's full address."""
+    if source == "tvdb":
+        return _tvdb_episode_stills(item, season, tvdb_creds)
+    data = _tmdb_get(f"/tv/{int(item.tmdb_id)}/season/{int(season)}", api_key) if item.tmdb_id else None
+    episodes = []
+    for row in (data or {}).get("episodes") or []:
+        number = row.get("episode_number")
+        if isinstance(number, int):
+            episodes.append({
+                "season": int(season), "episode": number, "name": str(row.get("name") or ""),
+                "air_date": row.get("air_date") or None, "source": "tmdb", "ref": str(row.get("still_path") or ""),
+            })
+    return episodes
+
+
+def _tvdb_episode_stills(item: FinderItem, season: int, tvdb_creds: Optional[tuple[str, str]]) -> list[dict]:
+    """TheTVDB's episodes of one season, in the same shape as the TMDB list."""
+    api_key, pin = tvdb_creds or ("", "")
+    if not api_key or not item.tvdb_id:
+        return []
+    rows = tvdb_service.fetch_season_episodes(tvdb_id=int(item.tvdb_id), season_number=int(season), api_key=api_key, pin=pin)
+    return [{"season": int(season), "episode": row["number"], "name": row.get("name") or "",
+             "air_date": row.get("aired"), "source": "tvdb", "ref": row.get("image") or ""} for row in rows]
+
+
+def save_episode_card(*, source_dir: Path, is_asset_drive: bool, item: FinderItem, season: int, episode: int,
+                      source: str, ref: str, session: requests.Session, confirm_overwrite: bool = False) -> dict:
+    """Download an episode's still and write it into the scope's cards folder under its episode's
+    name. Same answer shape and overwrite rule as `save_candidate`."""
+    from services.idarr_assets import ASSET_SUBFOLDERS, place_asset_file, resolve_asset_dir
+
+    filename = build_card_filename(item, season, episode)
+    subfolder = ASSET_SUBFOLDERS["card"] if is_asset_drive else ""
+    dest = resolve_asset_dir(source_dir, "card", is_asset_drive) / filename
+    if dest.exists() and not confirm_overwrite:
+        return {"status": "exists", "written": filename, "subfolder": subfolder, "archived": False}
+    data = _download_bytes(session, _resolve_url(source, ref))
+    if not data:
+        raise ValueError("could not download the selected image")
+    result = place_asset_file(source_dir, "card", filename, prepare_artwork_payload(data, "card"), is_asset_drive=is_asset_drive)
+    return {"status": "added", "written": filename, "subfolder": subfolder, "archived": result["archived"]}
+
+
 # ------------------------------------------------------------------ local picker folder
 
 PICKER_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}

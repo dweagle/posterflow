@@ -125,11 +125,21 @@ def test_checking_message_passes_the_rclone_count_through(test_db, monkeypatch, 
 
 # --- Per-drive artwork type selection ---
 
-def test_drive_synced_types_default_to_all_and_exclude_nothing(test_db, tmp_path):
+def test_drive_synced_types_default_to_the_item_types_and_leave_cards_out(test_db, tmp_path):
     drive, _ = _drive_and_job(test_db, tmp_path / "artwork" / "MakerA")
 
     assert drive.synced_type_list == ["logo", "background", "squareart"]
-    assert drive.excluded_subfolders == []
+    assert drive.excluded_subfolders == ["cards"]
+    assert ArtworkSyncService(test_db)._remote_exclude_dirs(drive) == ["cards"]
+
+
+def test_a_drive_takes_episode_cards_once_asked_to(test_db, tmp_path):
+    drive, _ = _drive_and_job(test_db, tmp_path / "artwork" / "MakerA")
+    drive.synced_types = "logo,background,squareart,card"
+    test_db.commit()
+
+    assert drive.synced_type_list == ["logo", "background", "squareart", "card"]
+    assert drive.synced_subfolders == ["logos", "backgrounds", "squareart", "cards"]
     assert ArtworkSyncService(test_db)._remote_exclude_dirs(drive) == []
 
 
@@ -139,7 +149,7 @@ def test_logos_only_drive_excludes_the_other_subfolders_from_rclone(test_db, tmp
     test_db.commit()
 
     assert drive.synced_type_list == ["logo"]
-    assert ArtworkSyncService(test_db)._remote_exclude_dirs(drive) == ["backgrounds", "squareart"]
+    assert ArtworkSyncService(test_db)._remote_exclude_dirs(drive) == ["backgrounds", "squareart", "cards"]
 
 
 def test_sync_indexes_only_the_drives_selected_types(test_db, monkeypatch, tmp_path):
@@ -166,7 +176,7 @@ def test_sync_indexes_only_the_drives_selected_types(test_db, monkeypatch, tmp_p
     result = service.sync_drive(drive.id, job.id)
 
     assert result["success"] is True
-    assert captured["exclude_dirs"] == ["backgrounds", "squareart"]
+    assert captured["exclude_dirs"] == ["backgrounds", "squareart", "cards"]
     rows = test_db.query(Artwork).filter(Artwork.artwork_drive_id == "maker-a").all()
     assert [r.artwork_type for r in rows] == ["logo"]
 

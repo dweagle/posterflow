@@ -150,6 +150,7 @@ const baseConfig = () => ({
   all_libraries: true,
   libraries: [],
   badge_server_posters: false,
+  badge_server_cards: false,
   prune_plex_uploads: true,
   types: {
     status: { enabled: false, overlays: [{ name: 'Airing Status', enabled: true, all_libraries: true, libraries: [], borders: [], placement: { ...placement }, options: JSON.parse(JSON.stringify(statusType.default_options)) }] },
@@ -546,7 +547,7 @@ describe('Overlays', () => {
     renderPage()
     await screen.findByRole('heading', { level: 2, name: 'Airing Status' })
     await user.click(screen.getByRole('button', { name: /Clean Up Plex/ }))
-    await waitFor(() => expect(mockRunTool).toHaveBeenCalledWith('plex_cleanup', { settings: { kinds: ['poster'] } }))
+    await waitFor(() => expect(mockRunTool).toHaveBeenCalledWith('plex_cleanup', { settings: { kinds: ['poster', 'card'] } }))
     expect(mockShowToast).toHaveBeenCalledWith('Plex Cleanup started (Job ID: 11)', 'success')
     await user.click(screen.getByRole('button', { name: /Reset Posters/ }))
     expect(mockRunTool).toHaveBeenCalledTimes(1)  // needs the confirmation first
@@ -566,6 +567,17 @@ describe('Overlays', () => {
     expect(box.checked).toBe(true)
     await user.click(screen.getAllByRole('button', { name: /^Save$/ })[0])
     await waitFor(() => expect(mockSaveOverlaysConfig.mock.calls[0][0]).toMatchObject({ badge_server_posters: true }))
+  })
+
+  it('has the same switch for episode cards, off unless asked for, saved on its own', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('heading', { level: 2, name: 'Airing Status' })
+    const box = screen.getByLabelText('Badge episodes with no Posterflow card') as HTMLInputElement
+    expect(box.checked).toBe(false)
+    await user.click(box)
+    await user.click(screen.getAllByRole('button', { name: /^Save$/ })[0])
+    await waitFor(() => expect(mockSaveOverlaysConfig.mock.calls[0][0]).toMatchObject({ badge_server_cards: true, badge_server_posters: false }))
   })
 
   it('cleans up Plex uploads after badging unless switched off, and saves the choice', async () => {
@@ -880,6 +892,221 @@ describe('Overlays', () => {
     await user.click(screen.getByRole('button', { name: /Add Overlay/ }))
     expect(overlayTabs().getByRole('tab', { name: 'Airing Status', selected: true })).toBeTruthy()
     expect(await screen.findByRole('slider', { name: /Badge position/ })).toBeTruthy()
+  })
+
+  describe('card overlays', () => {
+    const libraryConfigs = [{ instance_name: 'srv', libraries: [
+      { key: '1', title: 'Movies', type: 'movie', enabled: true },
+      { key: '2', title: 'TV Shows', type: 'show', enabled: true },
+    ] }]
+    // A type that badges posters and episode cards: a card overlay has its own fields and starting placement.
+    const cardRating = {
+      ...ratingType,
+      targets: ['movie', 'show', 'season', 'episode'],
+      canvases: ['poster', 'card'],
+      schema: [...ratingType.schema, { kind: 'toggle', key: 'apply_to_seasons', label: 'Season posters too', section: 'Seasons' }],
+      card_schema: [
+        { kind: 'select', key: 'source', label: 'Source', section: 'Source', options: [{ value: 'server_audience', label: 'Audience rating (Plex / Jellyfin)' }] },
+        { kind: 'number', key: 'hide_below', label: 'Hide below', min: 0, max: 10, step: 0.1, section: 'Number' },
+      ],
+      card_placement: { ...ratingType.default_placement, horizontal_align: 'left', horizontal_offset: 35, vertical_offset: 35 },
+    }
+    const episodeInfo = {
+      ...statusType, key: 'episode_info', label: 'Episode Info', targets: ['episode'], canvases: ['card'], needs: [],
+      schema: [],
+      card_schema: [
+        { kind: 'select', key: 'number', label: 'Format', section: 'Episode number', show_when: { custom: 'false' }, options: [{ value: 's00e00', label: 'S02E05' }, { value: 'none', label: 'No number' }] },
+        { kind: 'text', key: 'text', label: 'Wording', section: 'Episode number', show_when: { custom: 'true' } },
+        { kind: 'toggle', key: 'custom', label: 'Custom wording', section: 'Episode number' },
+        { kind: 'toggle', key: 'capitals', label: 'All capitals', section: 'Episode number', in_text_card: 'cell' },
+        { kind: 'select', key: 'name', label: 'Position', section: 'Episode name', disabled_when: { custom: 'true' }, disabled_help: 'Custom wording is on',
+          options: [{ value: 'off', label: 'Not shown' }, { value: 'after', label: 'After the number' }, { value: 'below', label: 'Below the number' }] },
+        { kind: 'select', key: 'separator', label: 'Between them', section: 'Episode name', disabled_when: { custom: 'true' }, show_when: { name: ['after', 'before'], number: ['s00e00'] }, options: [{ value: 'dot', label: 'Dot ( · )' }] },
+        { kind: 'number', key: 'name_gap', label: 'Spacing', section: 'Episode name', min: -100, max: 300, disabled_when: { custom: 'true' }, show_when: { name: ['after', 'before', 'below'] } },
+        { kind: 'pair', key: 'name_length', label: 'Long names', section: 'Episode name', compact: true, show_when: { name: ['after', 'before', 'below'] }, pair: [
+          { kind: 'number', key: 'name_split', label: 'Split at', min: 0, max: 120, disabled_when: { custom: 'true' } },
+          { kind: 'number', key: 'name_limit', label: 'Cut at', min: 0, max: 120, disabled_when: { custom: 'true' } },
+        ] },
+        { kind: 'toggle', key: 'specials', label: 'Specials too', section: 'Specials' },
+      ],
+      card_placement: { ...placement, horizontal_align: 'right', vertical_align: 'bottom' },
+      variants: [{ key: 'episode', label: 'An episode' }],
+      default_options: { number: 's00e00', name: 'off', separator: 'dot', name_gap: 0, name_split: 30, name_limit: 0, capitals: false, specials: true, custom: false, text: 'S<<season_number0>>E<<episode_number0>>' },
+    }
+    const cardConfig = () => {
+      const cfg = baseConfig()
+      cfg.types.rating.overlays[0] = { ...cfg.types.rating.overlays[0], all_libraries: false, libraries: ['srv:2'] }
+      return { ...cfg, types: { ...cfg.types, episode_info: { enabled: false, overlays: [] } } }
+    }
+    const openRating = async (user: ReturnType<typeof userEvent.setup>) => {
+      mockGetOverlayTypes.mockResolvedValue({ types: [statusType, cardRating, episodeInfo] })
+      mockGetOverlaysConfig.mockResolvedValue({ config: cardConfig(), has_tmdb_key: true, library_configs: libraryConfigs, badged_count: 0 })
+      renderPage()
+      await screen.findByRole('heading', { level: 2, name: 'Airing Status' })
+      await user.click(screen.getByRole('tab', { name: /Rating/ }))
+    }
+    const panel = () => screen.getByRole('group', { name: 'Overlay name and libraries' })
+
+    it('adds a card overlay with its own fields, placement and TV libraries', async () => {
+      const user = userEvent.setup()
+      await openRating(user)
+      // The poster overlay: the poster's fields, both kinds of library, a border link.
+      expect(screen.getByLabelText('Season posters too')).toBeTruthy()
+      expect(within(panel()).getByLabelText(/Movies/)).toBeTruthy()
+      expect(within(panel()).getByText('Border Link')).toBeTruthy()
+      await waitFor(() => expect(mockFetchOverlayPreview.mock.calls.at(-1)?.[0]).toMatchObject({ type: 'rating', canvas: 'poster' }))
+
+      await user.click(screen.getByRole('button', { name: /Add Card Overlay/ }))
+      const overlayTabs = within(screen.getByRole('tablist', { name: 'Rating overlays' }))
+      expect(overlayTabs.getByRole('tab', { name: 'Rating Cards', selected: true })).toBeTruthy()
+      expect(overlayTabs.getByLabelText('Rating Cards: badges episode cards')).toBeTruthy()
+      // A card overlay: the card's fields, TV libraries only, nothing to link a border to.
+      expect(screen.queryByLabelText('Season posters too')).toBeNull()
+      expect(screen.getByLabelText('Hide below')).toBeTruthy()
+      expect(within(panel()).queryByLabelText(/Movies/)).toBeNull()
+      expect(within(panel()).queryByText('Border Link')).toBeNull()
+      expect(within(panel()).getByText(/Badges the episode cards of every selected TV library/)).toBeTruthy()
+      // It is previewed on the sample card, from the type's card placement, with no poster overlay drawn under it.
+      await waitFor(() => expect(mockFetchOverlayPreview.mock.calls.at(-1)?.[0]).toMatchObject({ type: 'rating', canvas: 'card', base: 'plain', others: [] }))
+      expect(mockFetchOverlayPreview.mock.calls.at(-1)?.[0].placement.horizontal_align).toBe('left')
+      expect(screen.getByText('Sample episode card')).toBeTruthy()
+      expect(screen.queryByLabelText(/Use my border settings/)).toBeNull()
+      expect(screen.getByText('Offsets are pixels on a 1920×1080 card.')).toBeTruthy()
+      // The TV library the poster overlay names is still free for a card overlay.
+      await user.click(within(panel()).getByLabelText('All libraries'))
+      const tv = within(panel()).getByLabelText(/TV Shows/) as HTMLInputElement
+      expect(tv.disabled).toBe(false)
+      await user.click(tv)
+
+      await user.click(screen.getAllByRole('button', { name: /^Save$/ })[0])
+      await waitFor(() => expect(mockSaveOverlaysConfig).toHaveBeenCalledTimes(1))
+      const [poster, card] = mockSaveOverlaysConfig.mock.calls[0][0].types.rating.overlays
+      expect(poster.canvas).toBeUndefined()
+      expect(card).toMatchObject({ name: 'Rating Cards', canvas: 'card', all_libraries: false, libraries: ['srv:2'], borders: [] })
+    })
+
+    it('drags a card badge in the card\u2019s own space', async () => {
+      const user = userEvent.setup()
+      await openRating(user)
+      await user.click(screen.getByRole('button', { name: /Add Card Overlay/ }))
+      mockFetchOverlayPreview.mockResolvedValue({ blob: new Blob(['x']), rect: { x: 35, y: 965, w: 200, h: 80 }, text: '8.4' })
+      await waitFor(() => expect(mockFetchOverlayPreview.mock.calls.at(-1)?.[0].canvas).toBe('card'))
+      const handle = await screen.findByRole('slider', { name: /Badge position/ })
+      fireEvent.load(screen.getByAltText(/Overlay preview/))
+      // A 500px wide image is 500/1920 of the card: 250px across is 960 reference px.
+      fireEvent.pointerDown(handle, { clientX: 0, clientY: 0, pointerId: 1, altKey: true })
+      fireEvent.pointerMove(handle, { clientX: 250, clientY: 0, pointerId: 1, altKey: true })
+      fireEvent.pointerUp(handle, { clientX: 250, clientY: 0, pointerId: 1, altKey: true })
+      await waitFor(() => expect(mockFetchOverlayPreview.mock.calls.at(-1)?.[0].placement.horizontal_offset).toBe(995))  // left aligned: 35 + 960
+    })
+
+    it('shows where Jellyfin\u2019s episode list cuts a card, on a card overlay that reaches a Jellyfin library', async () => {
+      const user = userEvent.setup()
+      const both = [...libraryConfigs, { instance_name: 'jelly', libraries: [{ key: 'tv', title: 'Jelly TV', type: 'show', enabled: true }] }]
+      mockGetOverlayTypes.mockResolvedValue({ types: [statusType, cardRating, episodeInfo] })
+      mockGetOverlaysConfig.mockResolvedValue({ config: cardConfig(), has_tmdb_key: true, library_configs: both, badged_count: 0, server_types: { srv: 'plex', jelly: 'jellyfin' } })
+      renderPage()
+      await screen.findByRole('heading', { level: 2, name: 'Airing Status' })
+      await user.click(screen.getByRole('tab', { name: /Rating/ }))
+      const lines = () => document.querySelectorAll('.overlay-crop-line')
+      // A poster overlay: a poster is not cropped.
+      expect(screen.queryByText(/Jellyfin\u2019s episode list shows only the middle of a card/)).toBeNull()
+      await user.click(screen.getByRole('button', { name: /Add Card Overlay/ }))
+      mockFetchOverlayPreview.mockResolvedValue({ blob: new Blob(['x']), rect: { x: 35, y: 35, w: 300, h: 100 }, text: '8.4' })
+      expect(await screen.findByText(/Jellyfin\u2019s episode list shows only the middle of a card/)).toBeTruthy()
+      await screen.findByRole('slider', { name: /Badge position/ })
+      fireEvent.load(screen.getByAltText(/Overlay preview/))
+      // 500px wide for 1920: the dashed pair at 150 px from each side, the dotted pair at 218.
+      await waitFor(() => expect(lines()).toHaveLength(4))
+      const at = Array.from(lines()).map((el) => Math.round(parseFloat((el as HTMLElement).style.left) * 1920 / 500))
+      expect(at).toEqual([150, 1770, 218, 1702])
+      expect(Array.from(lines()).map((el) => el.classList.contains('faint'))).toEqual([false, false, true, true])
+
+      // Dragged to about there, the badge snaps just inside the dashed line: left aligned, 150 + the usual margin.
+      const handle = screen.getByRole('slider', { name: /Badge position/ })
+      fireEvent.pointerDown(handle, { clientX: 0, clientY: 0, pointerId: 1 })
+      fireEvent.pointerMove(handle, { clientX: 40, clientY: 0, pointerId: 1 })   // 40px is 154 reference px: x 35 to 189, by the anchor at 185
+      fireEvent.pointerUp(handle, { clientX: 40, clientY: 0, pointerId: 1 })
+      await waitFor(() => expect(mockFetchOverlayPreview.mock.calls.at(-1)?.[0].placement).toMatchObject({ horizontal_align: 'left', horizontal_offset: 185 }))
+
+      // Named for the Plex library alone, it reaches no Jellyfin card: no lines, no note.
+      await user.click(within(panel()).getByLabelText('All libraries'))
+      await user.click(within(panel()).getByLabelText(/TV Shows/))
+      await waitFor(() => expect(lines()).toHaveLength(0))
+      expect(screen.queryByText(/Jellyfin\u2019s episode list/)).toBeNull()
+      await user.click(within(panel()).getByLabelText(/Jelly TV/))
+      await waitFor(() => expect(lines()).toHaveLength(4))
+    })
+
+    it('offers only card overlays on a type that badges cards alone', async () => {
+      const user = userEvent.setup()
+      await openRating(user)
+      await user.click(screen.getByRole('tab', { name: /Episode Info/ }))
+      expect(screen.queryByRole('button', { name: /Add Overlay/ })).toBeNull()
+      await user.click(screen.getByRole('button', { name: /Add Card Overlay/ }))
+      const overlayTabs = within(screen.getByRole('tablist', { name: 'Episode Info overlays' }))
+      expect(overlayTabs.getByRole('tab', { name: 'Episode Info', selected: true })).toBeTruthy()   // no "Cards" in the name: it badges nothing else
+      await waitFor(() => expect(mockFetchOverlayPreview.mock.calls.at(-1)?.[0]).toMatchObject({ type: 'episode_info', canvas: 'card' }))
+    })
+
+    it('sets an episode badge up from choices, with the wording box only when asked for', async () => {
+      const user = userEvent.setup()
+      await openRating(user)
+      await user.click(screen.getByRole('tab', { name: /Episode Info/ }))
+      await user.click(screen.getByRole('button', { name: /Add Card Overlay/ }))
+
+      // Three boxes: the number, the name, the specials.
+      const box = (title: string) => screen.getByRole('heading', { level: 3, name: title }).parentElement as HTMLElement
+      expect(within(box('Episode number')).getByLabelText('Format', { selector: 'button' })).toBeTruthy()
+      expect(within(box('Episode name')).getByLabelText('Position', { selector: 'button' })).toBeTruthy()
+      expect(within(box('Specials')).getByRole('checkbox', { name: 'Specials too' })).toBeTruthy()
+      // All capitals is text styling: it sits in the Text box, right after the text color, and is not in the number's box.
+      expect(within(box('Text')).getByRole('checkbox', { name: 'All capitals' })).toBeTruthy()
+      expect(box('Text').querySelector('.overlay-panel-lead')).toBeNull()
+      expect(document.getElementById('pl-font_color')?.closest('.field-group')?.nextElementSibling?.contains(screen.getByRole('checkbox', { name: 'All capitals' }))).toBe(true)
+      expect(within(box('Episode number')).queryByRole('checkbox', { name: 'All capitals' })).toBeNull()
+      await user.click(screen.getByRole('checkbox', { name: 'All capitals' }))
+      await waitFor(() => expect(mockFetchOverlayPreview.mock.calls.at(-1)?.[0].options).toMatchObject({ capitals: true }))
+
+      // The number is picked, not typed: no wording box, and no separator while there is no name.
+      expect(pickerOptions('Format')).toEqual(['S02E05', 'No number'])
+      expect(screen.queryByLabelText('Wording')).toBeNull()
+      expect(screen.queryByLabelText('Between them')).toBeNull()
+
+      pick('Position', 'After the number')
+      expect(picker('Between them')).toBeTruthy()
+      await waitFor(() => expect(mockFetchOverlayPreview.mock.calls.at(-1)?.[0].options).toMatchObject({ number: 's00e00', name: 'after' }))
+      pick('Position', 'Below the number')
+      expect(screen.queryByLabelText('Between them')).toBeNull()                    // a name on its own line has nothing to stand between
+      await waitFor(() => expect(mockFetchOverlayPreview.mock.calls.at(-1)?.[0].options).toMatchObject({ name: 'below' }))
+
+      // The spacing takes a negative number, and an emptied field goes back to 0, not to its lowest value.
+      const spacing = screen.getByLabelText('Spacing') as HTMLInputElement
+      await user.clear(spacing)
+      await user.type(spacing, '-15')
+      await waitFor(() => expect(mockFetchOverlayPreview.mock.calls.at(-1)?.[0].options).toMatchObject({ name_gap: -15 }))
+      await user.clear(spacing)
+      await user.tab()
+      expect(spacing.value).toBe('0')
+
+      // Where a long name splits and where it is cut: two small numbers in one cell.
+      const splitAt = screen.getByLabelText('Split at') as HTMLInputElement
+      const cutAt = screen.getByLabelText('Cut at') as HTMLInputElement
+      expect(splitAt.value).toBe('30')
+      expect(cutAt.value).toBe('0')
+      expect(splitAt.closest('.overlay-field-pair.compact')).toBe(cutAt.closest('.overlay-field-pair.compact'))
+      expect(splitAt.closest('.overlay-field-pair.compact')).not.toBeNull()
+      await user.clear(splitAt)
+      await user.type(splitAt, '12')
+      await waitFor(() => expect(mockFetchOverlayPreview.mock.calls.at(-1)?.[0].options).toMatchObject({ name_split: 12 }))
+
+      // Custom wording swaps the format for the box; the name's settings stay, grayed out.
+      await user.click(screen.getByRole('checkbox', { name: 'Custom wording' }))
+      expect((screen.getByLabelText('Wording') as HTMLInputElement).value).toBe('S<<season_number0>>E<<episode_number0>>')
+      expect(screen.queryByLabelText('Format')).toBeNull()
+      expect(picker('Position').disabled).toBe(true)
+      expect((screen.getByLabelText('Split at') as HTMLInputElement).disabled).toBe(true)
+    })
   })
 
   it('warns when a TMDB-backed overlay is enabled without a key', async () => {

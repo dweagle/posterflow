@@ -507,3 +507,146 @@ def test_webhook_preupload_adopt_existing_skips_when_destination_has_target_asse
 
     assert rename_called["value"] is False
     assert summary.get("fast_path_skipped") is True
+
+
+# ── episode cards: placed from the artwork index before the upload ──────────
+
+def _cards_setup(test_db, tmp_path, *, include=("posters", "card")):
+    import json as _json
+    from models.artwork import Artwork
+    from models.artwork_drive import ArtworkDrive
+    from models.setting import upsert_setting
+
+    dest = tmp_path / "assets"
+    (dest / "Andor (2022) {tvdb-393189}").mkdir(parents=True)
+    (dest / "Andor (2022) {tvdb-393189}" / "poster.jpg").write_bytes(b"poster")
+    drives = []
+    for name, cards in (("first", {"S02E01": b"first-s2e1"}), ("second", {"S01E01": b"second-s1e1", "S02E01": b"second-s2e1", "S02E02": b"second-s2e2"})):
+        root = tmp_path / name / "cards"
+        root.mkdir(parents=True)
+        drive = ArtworkDrive(name=name, drive_id=name, subscribed=True, custom_path=str(tmp_path / name), synced_types="logo,background,squareart,card")
+        test_db.add(drive)
+        test_db.flush()
+        drives.append(drive)
+        for key, raw in cards.items():
+            path = root / f"Andor (2022) {{tvdb-393189}} - {key}.jpg"
+            path.write_bytes(raw)
+            test_db.add(Artwork(artwork_drive_id=name, artwork_type="card", file_name=path.name, file_path=str(path), title="Andor", year=2022, tvdb_id=393189))
+    upsert_setting(test_db, "artwork_drive_priority", _json.dumps({"drive_ids": [d.id for d in drives]}))
+    upsert_setting(test_db, "poster_destination", str(dest))
+    upsert_setting(test_db, "asset_renamer_include", _json.dumps(list(include)))
+    test_db.commit()
+    return dest
+
+
+def test_indexed_cards_take_each_season_from_one_drive(test_db, tmp_path):
+    from services.artwork_scan import indexed_cards_for_show
+
+    _cards_setup(test_db, tmp_path)
+    cards = indexed_cards_for_show(test_db, title="Andor", year=2022, tvdb_id=393189)
+    assert sorted(cards) == ["S01E01", "S02E01"]                       # season 2 is the first drive's alone
+    assert "first" in cards["S02E01"] and "second" in cards["S01E01"]
+    assert sorted(indexed_cards_for_show(test_db, title="Andor", year=2022, tvdb_id=393189, season=1)) == ["S01E01"]
+    assert indexed_cards_for_show(test_db, title="Other", year=2022, tvdb_id=1) == {}
+
+
+def _card_override(test_db, **fields):
+    from models.poster_override import PosterOverride
+
+    test_db.add(PosterOverride(media_type="show", title="Andor", year=2022, domain="artwork", **fields))
+    test_db.commit()
+
+
+def test_indexed_cards_follow_the_drive_picked_as_the_shows_artwork_set(test_db, tmp_path):
+    from services.artwork_scan import indexed_cards_for_show
+
+    _cards_setup(test_db, tmp_path)
+    _card_override(test_db, scope="set", drive_id="second")
+    cards = indexed_cards_for_show(test_db, title="Andor", year=2022, tvdb_id=393189)
+    assert sorted(cards) == ["S01E01", "S02E01", "S02E02"]             # every season the picked drive offers is its own
+    assert all("/second/" in path for path in cards.values())
+
+
+def test_indexed_cards_take_a_pinned_card_over_the_seasons_drive(test_db, tmp_path):
+    from services.artwork_scan import indexed_cards_for_show
+
+    _cards_setup(test_db, tmp_path)
+    _card_override(test_db, scope="slot", slot="S02E02", drive_id="second", file="cards/Andor (2022) {tvdb-393189} - S02E02.jpg")
+    _card_override(test_db, scope="slot", slot="S02E01", drive_id="second", file="cards/gone.jpg")
+    cards = indexed_cards_for_show(test_db, title="Andor", year=2022, tvdb_id=393189)
+    assert sorted(cards) == ["S01E01", "S02E01", "S02E02"]
+    assert "/second/" in cards["S02E02"]                # the pin, though season 2 is the first drive's
+    assert "/first/" in cards["S02E01"]                 # a pin whose file is gone changes nothing
+    assert sorted(indexed_cards_for_show(test_db, title="Andor", year=2022, tvdb_id=393189, season=1)) == ["S01E01"]
+
+
+def test_indexed_cards_find_a_shows_pick_by_tmdb_id_before_its_title(test_db, tmp_path):
+    from models.poster_override import PosterOverride
+    from services.artwork_scan import indexed_cards_for_show
+
+    _cards_setup(test_db, tmp_path)
+    test_db.add(PosterOverride(media_type="show", title="Andor: A Star Wars Story", year=2022, tmdb_id=83867, domain="artwork", scope="set", drive_id="second"))
+    test_db.add(PosterOverride(media_type="show", title="Other", year=2022, domain="artwork", scope="set", drive_id="second"))
+    test_db.commit()
+
+    assert "/second/" in indexed_cards_for_show(test_db, title="Andor", year=2022, tvdb_id=393189, tmdb_id=83867)["S02E01"]
+    # With no TMDB id to go by, the pick saved under another title is not found, and neither is another show's.
+    assert "/first/" in indexed_cards_for_show(test_db, title="Andor", year=2022, tvdb_id=393189)["S02E01"]
+
+
+def test_indexed_cards_match_by_any_shared_id_and_by_title_only_with_no_id(test_db, tmp_path):
+    from models.artwork import Artwork
+    from services.artwork_scan import indexed_cards_for_show
+
+    _cards_setup(test_db, tmp_path)
+    root = tmp_path / "first" / "cards"
+    for name, ids in (
+        ("Andor (2022) {tmdb-83867} - S03E01.jpg", {"tmdb_id": 83867}),   # tagged with the other id the show has
+        ("Andor (2022) - S04E01.jpg", {}),                                # no id: title and year decide
+        ("Andor (2022) {tvdb-111} - S05E01.jpg", {"tvdb_id": 111}),       # another show of the same name
+        ("Andor (2022) {imdb-tt999} - S06E01.jpg", {"imdb_id": "tt999"}), # no id in common with the show
+        ("Andor (1999) - S07E01.jpg", {"year": 1999}),                    # no id, another year
+    ):
+        (root / name).write_bytes(b"card")
+        test_db.add(Artwork(artwork_drive_id="first", artwork_type="card", file_name=name, file_path=str(root / name),
+                            title="Andor", **{"year": 2022, **ids}))
+    test_db.commit()
+
+    cards = indexed_cards_for_show(test_db, title="Andor", year=2022, tvdb_id=393189, tmdb_id=83867)
+    assert sorted(cards) == ["S01E01", "S02E01", "S03E01", "S04E01"]
+
+
+def test_webhook_places_the_imported_seasons_cards(test_db, tmp_path):
+    import modules.upload as plex_upload_module
+    from services.plex_upload import PlexUploadService
+
+    dest = _cards_setup(test_db, tmp_path)
+    service = PlexUploadService(test_db, upload_delay_ms=0)
+    payload = {"media_type": "series", "title": "Andor", "year": 2022, "tvdb_id": 393189, "tmdb_id": None, "imdb_id": None, "season_number": 2}
+
+    assert plex_upload_module._place_webhook_cards(test_db, service, payload) == 1
+    folder = dest / "Andor (2022) {tvdb-393189}"
+    assert sorted(p.name for p in folder.iterdir()) == ["S02E01.jpg", "poster.jpg"] and (folder / "S02E01.jpg").read_bytes() == b"first-s2e1"
+    assert plex_upload_module._place_webhook_cards(test_db, service, payload) == 0     # already there
+
+
+def test_webhook_places_no_cards_while_the_cards_type_is_off(test_db, tmp_path):
+    import modules.upload as plex_upload_module
+    from services.plex_upload import PlexUploadService
+
+    dest = _cards_setup(test_db, tmp_path, include=("posters", "logo"))
+    payload = {"media_type": "series", "title": "Andor", "year": 2022, "tvdb_id": 393189, "season_number": 2}
+    assert plex_upload_module._place_webhook_cards(test_db, PlexUploadService(test_db, upload_delay_ms=0), payload) == 0
+    assert [p.name for p in (dest / "Andor (2022) {tvdb-393189}").iterdir()] == ["poster.jpg"]
+
+
+def test_webhook_uses_the_arrs_folder_for_a_show_with_nothing_placed(test_db, tmp_path):
+    import modules.upload as plex_upload_module
+    from services.plex_upload import PlexUploadService
+
+    dest = _cards_setup(test_db, tmp_path)
+    (dest / "Andor (2022) {tvdb-393189}" / "poster.jpg").unlink()
+    (dest / "Andor (2022) {tvdb-393189}").rmdir()
+    payload = {"media_type": "series", "title": "Andor", "year": 2022, "tvdb_id": 393189, "season_number": 1, "series_folder": "Andor (2022) {tvdb-393189}"}
+    assert plex_upload_module._place_webhook_cards(test_db, PlexUploadService(test_db, upload_delay_ms=0), payload) == 1
+    assert [p.name for p in (dest / "Andor (2022) {tvdb-393189}").iterdir()] == ["S01E01.jpg"]

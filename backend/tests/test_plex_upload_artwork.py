@@ -5,6 +5,7 @@ from pathlib import Path
 from models.setting import Setting
 from services.plex_upload import PlexUploadService
 from plex_upload_fakes import reset_wrap_calls, uploads, wrap_item
+from util.media_server.types import MediaServerItem
 
 
 class _FakeArtItem:
@@ -809,3 +810,282 @@ def test_upload_artwork_sees_an_idless_item_by_folder_name(test_db, tmp_path):
     asset = {**arts[0], "media_key": "inception"}
     outcome = svc._upload_artwork_asset(asset, idx, dry_run=True)
     assert outcome.uploaded == 2
+
+
+# ── isolation: an episode's card or a season's background is never a poster or artwork ──
+
+def test_discover_skips_episode_cards_in_a_show_folder(test_db, tmp_path):
+    show = tmp_path / "Andor (2022) {tvdb-393189}"
+    show.mkdir()
+    for name in ("poster.jpg", "Season01.jpg", "S01E01.jpg", "S01E02.jpg", "S01E01_background.jpg", "S01E01-background.jpg",
+                 "Season01_background.jpg", "Season01-background.jpg", "Season01-fanart.jpg"):
+        (show / name).write_bytes(b"p")
+    svc = _svc(test_db)
+    assert [(Path(a["path"]).name, a["asset_type"]) for a in svc._discover_local_assets(tmp_path)] == [
+        ("poster.jpg", "main"), ("Season01.jpg", "season"),
+    ]
+    assert svc._discover_local_artwork(tmp_path) == []
+
+
+def test_discover_flat_skips_episode_cards(test_db, tmp_path):
+    for name in ("Andor (2022).jpg", "Andor (2022)_Season01.jpg", "Andor (2022)_S01E01.jpg", "Andor (2022)_S01E01-background.jpg",
+                 "Andor (2022)_Season01_background.jpg", "Andor (2022)_Season01-background.jpg"):
+        (tmp_path / name).write_bytes(b"p")
+    svc = _svc(test_db)
+    assert sorted(Path(a["path"]).name for a in svc._discover_local_assets(tmp_path)) == [
+        "Andor (2022).jpg", "Andor (2022)_Season01.jpg",
+    ]
+    assert svc._discover_local_artwork(tmp_path) == []
+
+
+def test_discover_skips_art_under_another_name(test_db, tmp_path):
+    show = tmp_path / "Andor (2022) {tvdb-393189}"
+    show.mkdir()
+    for name in ("poster.jpg", "fanart.jpg", "art.jpg", "backdrop.jpg", "clearlogo.png", "square_art.jpg"):
+        (show / name).write_bytes(b"p")
+    other_poster_name = tmp_path / "Severance (2022) {tvdb-371980}"
+    other_poster_name.mkdir()
+    (other_poster_name / "cover.jpg").write_bytes(b"p")
+    svc = _svc(test_db)
+    assert sorted(Path(a["path"]).name for a in svc._discover_local_assets(tmp_path)) == ["cover.jpg", "poster.jpg"]
+    assert svc._discover_local_artwork(tmp_path) == []
+
+
+def test_discover_flat_skips_art_under_another_name(test_db, tmp_path):
+    for name in ("Andor (2022).jpg", "Andor (2022)_background.jpg", "Andor (2022)-fanart.jpg", "Andor (2022)_logo.png",
+                 "Andor (2022)-squareArt.jpg", "Pop-Art.jpg", "fanart.jpg"):
+        (tmp_path / name).write_bytes(b"p")
+    svc = _svc(test_db)
+    assert sorted(Path(a["path"]).name for a in svc._discover_local_assets(tmp_path)) == ["Andor (2022).jpg", "Pop-Art.jpg", "fanart.jpg"]
+    assert svc._discover_local_artwork(tmp_path) == []
+
+
+# ── episode cards: found beside the posters, uploaded to their episodes ──────
+
+class _CardServer:
+    """A server with one show: its episodes by number, and what was uploaded to which item."""
+    server_type = "plex"
+    server_id = "srv"
+    instance_name = "plexy"
+
+    def __init__(self):
+        self.sent = []          # (item id, kind, bytes)
+        self.shown = {}         # item id → the key of the image the server shows
+        self.listings = 0
+        self.show = MediaServerItem(item_id="20", item_type="show", title="Andor", year=2022, library_key="srv:2", library_name="TV",
+                                    provider_ids={"tvdb": "393189"}, client=self)
+        self.episodes = [self._episode(201, 1, 1), self._episode(202, 1, 2), self._episode(301, 2, 1)]
+
+    def _episode(self, item_id, season, number):
+        return MediaServerItem(item_id=str(item_id), item_type="episode", title=f"Episode {number}", library_key="srv:2", index=number,
+                               season_index=season, show_id="20", thumb_path=f"/thumb/{item_id}/1", client=self)
+
+    def get_episodes(self, show):
+        self.listings += 1
+        return list(self.episodes)
+
+    def upload_image(self, item, kind, filepath):
+        self.sent.append((item.item_id, kind, Path(filepath).read_bytes()))
+        self.shown[item.item_id] = "upload://posters/ours"
+        return True
+
+    def selected_poster_key(self, item):
+        return self.shown.get(item.item_id, "metadata://card/own")
+
+    def supports(self, capability):
+        return True
+
+
+def _card_show(tmp_path, *names):
+    folder = tmp_path / "Andor (2022) {tvdb-393189}"
+    folder.mkdir(exist_ok=True)
+    for name in names:
+        (folder / name).write_bytes(name.encode())
+    return folder
+
+
+def _card_svc(test_db, monkeypatch, server):
+    svc = _svc(test_db)
+    monkeypatch.setattr(svc, "_resolve_index_candidates", lambda index_map, *a, **k: [server.show] if index_map == "shows" else [])
+    monkeypatch.setattr(svc, "_dedupe_plex_items", lambda items: list(items))
+    monkeypatch.setattr(type(svc), "overlays", property(lambda self: None))
+    return svc, {"movies": "movies", "shows": "shows", "collections": "collections"}
+
+
+def test_cards_are_found_by_the_poster_walk_with_their_numbers(test_db, tmp_path):
+    _card_show(tmp_path, "poster.jpg", "S01E02.jpg", "s2e1.png", "S01E01_background.jpg", "Season01_background.jpg", "fanart.jpg")
+    (tmp_path / "Severance (2022)_S01E03.jpg").write_bytes(b"c")
+    svc = _svc(test_db)
+    cards = svc._get_local_cards(tmp_path)
+    assert [(Path(c["path"]).name, c["season_number"], c["episode_number"], c["media_key"], c["folder_year"]) for c in cards] == [
+        ("S01E02.jpg", 1, 2, "andor", 2022), ("s2e1.png", 2, 1, "andor", 2022), ("Severance (2022)_S01E03.jpg", 1, 3, "severance", 2022),
+    ]
+    assert all(c["artwork_type"] == "card" and c["asset_type"] == "episode" for c in cards)
+    assert svc._asset_label(cards[0]).endswith(" S01E02")
+    assert svc._local_art(tmp_path, artwork=True, cards=False) == [] and len(svc._local_art(tmp_path, artwork=False, cards=True)) == 3
+
+
+def test_a_card_goes_to_its_episode_once(test_db, tmp_path, monkeypatch):
+    server = _CardServer()
+    svc, idx = _card_svc(test_db, monkeypatch, server)
+    _card_show(tmp_path, "S01E02.jpg", "S03E01.jpg")
+    cards = {Path(c["path"]).name: c for c in svc._get_local_cards(tmp_path)}
+
+    outcome = svc._upload_artwork_asset(cards["S01E02.jpg"], idx, dry_run=False)
+    assert outcome.matched and outcome.uploaded == 1 and server.sent == [("202", "poster", b"S01E02.jpg")]
+    record = svc._get_uploaded_record(cards["S01E02.jpg"]["path"])
+    assert record["uploaded_media_types"] == ["episodes"] and record["uploaded_to_rating_keys"] == ["202"]
+
+    svc.invalidate_record_cache()
+    again = svc._upload_artwork_asset(cards["S01E02.jpg"], idx, dry_run=False)
+    assert again.matched and again.uploaded == 0 and len(server.sent) == 1 and server.listings == 1
+
+    # No such episode on the server yet: the card waits, and counts as waiting.
+    waiting = svc._upload_artwork_asset(cards["S03E01.jpg"], idx, dry_run=False)
+    assert waiting.matched and waiting.uploaded == 0 and waiting.seasons_missing == 1 and len(server.sent) == 1
+
+
+def test_a_card_waits_on_each_server_that_has_not_scanned_its_episode(test_db, tmp_path, monkeypatch):
+    plex, jelly = _CardServer(), _CardServer()
+    jelly.server_type, jelly.server_id, jelly.instance_name = "jellyfin", "jf", "jelly"
+    jelly.episodes = [e for e in jelly.episodes if e.season_index == 1]            # season 2 is not scanned in there yet
+    svc, idx = _card_svc(test_db, monkeypatch, plex)
+    shows = [plex.show, jelly.show]
+    monkeypatch.setattr(svc, "_resolve_index_candidates", lambda index_map, *a, **k: list(shows) if index_map == "shows" else [])
+    monkeypatch.setattr(svc, "_prepare_upload_context", lambda **_k: (None, tmp_path, idx, {}))
+    monkeypatch.setattr(svc, "_get_arr_availability_index", lambda **_k: None)
+    _card_show(tmp_path, "S01E01.jpg", "S02E01.jpg", "S02E02.jpg")
+    target = {"title": "Andor", "year": 2022, "tvdb_id": 393189}
+
+    # Plex has S02E01 and Jellyfin does not; S02E02 is on neither; S01E01 is on both; S02E03 has no card.
+    assert svc.cards_awaiting_scan([(1, 1), (2, 1), (2, 2), (2, 3)], **target) == {
+        "S02E01": ["Jellyfin 'jelly'"], "S02E02": ["Jellyfin 'jelly'", "Plex 'plexy'"],
+    }
+    assert svc.cards_awaiting_scan([], **target) == {}
+
+    # A second copy of the show on the same server (a 4K library) need not list the episode too.
+    shows.append(MediaServerItem(item_id="90", item_type="show", title="Andor", year=2022, library_key="srv:9", library_name="TV 4K",
+                                 provider_ids={"tvdb": "393189"}, client=type("_Empty", (_CardServer,), {"get_episodes": lambda self, show: []})()))
+    assert svc.cards_awaiting_scan([(1, 1)], **target) == {}
+
+    # Jellyfin scans the season in: only the episode neither server has still waits.
+    jelly.episodes = list(plex.episodes)
+    svc._episode_list_cache.clear()
+    assert svc.cards_awaiting_scan([(2, 1), (2, 2)], **target) == {"S02E02": ["Jellyfin 'jelly'", "Plex 'plexy'"]}
+
+
+def test_a_card_is_checked_like_a_poster(test_db, tmp_path, monkeypatch):
+    server = _CardServer()
+    svc, idx = _card_svc(test_db, monkeypatch, server)
+    folder = _card_show(tmp_path, "S01E01.jpg")
+    card = svc._get_local_cards(tmp_path)[0]
+    assert svc._upload_artwork_asset(card, idx, dry_run=False).uploaded == 1
+
+    # The listing's hint moved and an upload still stands (ours, or somebody's own card): nothing is sent.
+    server.episodes[0].thumb_path = "/thumb/201/2"
+    svc._episode_list_cache.clear()
+    assert svc._upload_artwork_asset(card, idx, dry_run=False).uploaded == 0 and len(server.sent) == 1
+    # The same hint again costs no question at all.
+    asked = []
+    monkeypatch.setattr(svc, "_plex_shows_an_upload", lambda item: asked.append(item.item_id) or True)
+    assert svc._upload_artwork_asset(card, idx, dry_run=False).uploaded == 0 and asked == []
+    assert svc._is_card_cached_for_targets(card, index=idx, arr_availability=None) is True
+    # The server shows its own image again: the hint moves and the card goes back up.
+    monkeypatch.undo()
+    svc, idx = _card_svc(test_db, monkeypatch, server)
+    server.episodes[0].thumb_path = "/thumb/201/3"
+    server.shown["201"] = "metadata://card/own"
+    card = svc._get_local_cards(tmp_path)[0]
+    assert svc._is_card_cached_for_targets(card, index=idx, arr_availability=None) is False
+    assert svc._upload_artwork_asset(card, idx, dry_run=False).uploaded == 1 and len(server.sent) == 2
+
+    # A changed file goes up again.
+    (folder / "S01E01.jpg").write_bytes(b"a new card")
+    svc.invalidate_record_cache()
+    assert svc._upload_artwork_asset(card, idx, dry_run=False).uploaded == 1 and server.sent[-1] == ("201", "poster", b"a new card")
+
+
+def test_a_cached_card_goes_up_again_when_its_badge_changed(test_db, tmp_path, monkeypatch):
+    server = _CardServer()
+    svc, idx = _card_svc(test_db, monkeypatch, server)
+    _card_show(tmp_path, "S01E01.jpg")
+    card = svc._get_local_cards(tmp_path)[0]
+    assert svc._upload_artwork_asset(card, idx, dry_run=False).uploaded == 1
+
+    class Hook:
+        stale = True
+
+        def badge_stale(self, instance_name, item, file_path, parent=None):
+            return self.stale
+
+        def tracks(self, instance_name, item_id):
+            return True
+
+        def compose_for_upload(self, *args, **kwargs):
+            return None
+
+        def record_upload(self, *args, **kwargs):
+            return None
+
+    hook = Hook()
+    monkeypatch.setattr(type(svc), "overlays", property(lambda self: hook))
+    assert svc._upload_artwork_asset(card, idx, dry_run=False).uploaded == 1 and len(server.sent) == 2
+    hook.stale = False
+    assert svc._upload_artwork_asset(card, idx, dry_run=False).uploaded == 0 and len(server.sent) == 2
+
+
+def test_a_card_reset_forgets_card_uploads_and_nothing_else(test_db, tmp_path, monkeypatch):
+    server = _CardServer()
+    svc, idx = _card_svc(test_db, monkeypatch, server)
+    _card_show(tmp_path, "S01E01.jpg")
+    card = svc._get_local_cards(tmp_path)[0]
+    assert svc._upload_artwork_asset(card, idx, dry_run=False).uploaded == 1
+
+    assert svc.forget_uploads({"srv:2"}, ["poster", "logo"]) == 0
+    assert svc.forget_uploads({"srv:2"}, ["card"]) == 1
+    assert svc._upload_artwork_asset(card, idx, dry_run=False).uploaded == 1 and len(server.sent) == 2
+
+
+def test_cards_are_withheld_from_a_show_matched_by_folder_name_only(test_db, tmp_path, monkeypatch):
+    server = _CardServer()
+    server.show.provider_ids = {}
+    svc = _svc(test_db)
+    monkeypatch.setattr(svc, "_dedupe_plex_items", lambda items: list(items))
+    monkeypatch.setattr(svc, "_resolve_index_candidates",
+                        lambda index_map, media_key, id_keys, folder_year, folder_name=None: [server.show] if index_map == "shows" and folder_name else [])
+    _card_show(tmp_path, "S01E01.jpg")
+    card = svc._get_local_cards(tmp_path)[0]
+    outcome = svc._upload_artwork_asset(card, {"movies": "movies", "shows": "shows", "collections": "collections"}, dry_run=False)
+    assert not outcome.matched and outcome.skip_reason == "season_numbering_unverified" and server.sent == []
+
+
+def test_card_upload_follows_its_own_switch(test_db, tmp_path, monkeypatch):
+    svc = _svc(test_db)
+    assert svc._is_card_upload_enabled() is False
+    test_db.add(Setting(key="plex_upload_cards", value="true"))
+    test_db.commit()
+    assert svc._is_card_upload_enabled() is True and svc._is_artwork_upload_enabled() is False
+
+
+def test_a_seasons_job_takes_that_seasons_cards_only(test_db):
+    svc = _svc(test_db)
+    art = [{"asset_type": "main", "artwork_type": "logo"}, {"asset_type": "episode", "season_number": 1}, {"asset_type": "episode", "season_number": 2}]
+    assert svc._cards_of_season(art, None) == art
+    assert svc._cards_of_season(art, 2) == [art[0], art[2]]
+
+
+def test_card_coverage_lists_each_shows_episodes_and_the_ones_with_a_card(test_db, tmp_path, monkeypatch):
+    server = _CardServer()
+    server.get_library_episodes = lambda library_key: list(server.episodes)
+    svc = _svc(test_db)
+    index = {"movies": {}, "shows": {"andor": [server.show], "id:tvdb:393189": [server.show]}, "collections": {}}
+    monkeypatch.setattr(svc, "_prepare_upload_context", lambda: (None, tmp_path, index, []))
+    monkeypatch.setattr(svc, "_resolve_index_candidates", lambda index_map, *a, **k: [server.show] if index_map is index["shows"] else [])
+    monkeypatch.setattr(svc, "_dedupe_plex_items", lambda items: list(items))
+    _card_show(tmp_path, "poster.jpg", "S01E01.jpg", "S02E01.png", "S05E01.jpg", "S01E02_background.jpg")
+
+    rows = svc.card_coverage()
+
+    assert len(rows) == 1
+    assert rows[0]["title"] == "Andor" and rows[0]["provider_ids"] == {"tvdb": "393189"}
+    assert rows[0]["episodes"] == {(1, 1), (1, 2), (2, 1)} and rows[0]["carded"] == {(1, 1), (2, 1), (5, 1)}

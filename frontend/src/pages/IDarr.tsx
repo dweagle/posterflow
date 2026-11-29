@@ -1774,7 +1774,7 @@ const {
                           <span className="idarr-info-icon-wrap">
                             <Info size={13} className="idarr-info-icon" />
                             <span className="idarr-info-tooltip">
-                              When enabled, this drive is treated as an assets drive. IDarr will scan <strong>logos/</strong>, <strong>backgrounds/</strong> and <strong>squareart/</strong> subfolders inside the sync folder instead of the root. Season-suffix hints are disabled — type detection relies on ID tags and TMDB lookup only.
+                              When enabled, this drive is treated as an assets drive. IDarr will scan <strong>logos/</strong>, <strong>backgrounds/</strong>, <strong>squareart/</strong> and <strong>cards/</strong> subfolders inside the sync folder instead of the root. Season-suffix hints are disabled — type detection relies on ID tags and TMDB lookup only. Episode cards in <strong>cards/</strong> end with their episode, like <strong>Show (2020) - S01E01.jpg</strong>.
                             </span>
                           </span>
                         </span>
@@ -2333,14 +2333,18 @@ const {
         ? 'resolver-source-asset resolver-source-background'
         : assetSubtype === 'squareart'
           ? 'resolver-source-asset resolver-source-squareart'
-          : 'resolver-candidate-poster'
+          : assetSubtype === 'card'
+            ? 'resolver-source-asset resolver-source-background'
+            : 'resolver-candidate-poster'
     const sourcePlaceholderLabel = assetSubtype === 'logo'
       ? 'No Logo'
       : assetSubtype === 'background'
         ? 'No Background'
         : assetSubtype === 'squareart'
           ? 'No Square Art'
-          : 'No Poster'
+          : assetSubtype === 'card'
+            ? 'No Card'
+            : 'No Poster'
     // PSD sources can't be rendered as an <img>; show a PSD placeholder instead of a broken image.
     const sourceIsPsd = isPsd(resolverItem.preview_url)
       || (Array.isArray(resolverItem.source_filenames) && resolverItem.source_filenames.some((f) => isPsd(f)))
@@ -2970,7 +2974,7 @@ const {
       <ConfirmDialog
         isOpen={pendingAssetDriveToggleIndex !== null}
         title="Enable Assets Drive?"
-        message="Assets drives behave differently from poster drives. IDarr will scan logos/, backgrounds/ and squareart/ subfolders instead of the root folder, and season-suffix hints are disabled — type detection relies on ID tags and TMDB lookup only. Make sure your sync folder contains these subfolders before running."
+        message="Assets drives behave differently from poster drives. IDarr will scan logos/, backgrounds/, squareart/ and cards/ subfolders instead of the root folder, and season-suffix hints are disabled — type detection relies on ID tags and TMDB lookup only. Make sure your sync folder contains the subfolders you use before running."
         confirmText="Enable Assets Drive"
         cancelText="Cancel"
         variant="warning"

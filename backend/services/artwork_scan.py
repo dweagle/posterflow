@@ -18,18 +18,17 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from core.logging import LogTags, log_info, log_debug, log_phase
-from models.artwork_drive import ArtworkDrive
+from models.artwork_drive import ArtworkDrive, ITEM_ARTWORK_TYPES
 from models.setting import get_setting
-from services.artwork_sync import scan_artwork_files, parse_artwork_title, artwork_group_stem
+from services.artwork_sync import scan_artwork_files, parse_artwork_title, artwork_group_stem, card_episode
 from util.data.extract import extract_ids, extract_year
 from util.data.normalization import normalize_titles
 from util.data.construct import build_slots, ITEM_SLOTS, SLOT_LOGO, SLOT_BACKGROUND, SLOT_SQUARE
 from util.posters.assets import merge_assets
 from util.posters.index import build_search_index, create_new_empty_index
 from util.posters.match import match_assets_to_media
-from util.posters.scanner import artwork_type_of, artwork_flat_base, ARTWORK_TYPE_TO_NAME
+from util.posters.scanner import artwork_type_of, artwork_flat_base, card_key, card_numbers, ARTWORK_TYPE_TO_NAME
 
-ARTWORK_TYPES = ["logo", "background", "squareart"]
 
 # The slot an artwork file fills == its on-disk name (logo/background/square), so the canonical
 # type->name map IS the type->slot map, and its reverse is slot->type.
@@ -105,6 +104,7 @@ def _slot_files(box: Dict[str, Any]) -> List[str]:
     slots = box.get("slots") or {}
     files = [slots.get(s) for s in ITEM_SLOTS]
     files += list((slots.get("seasons") or {}).values())
+    files += list((slots.get("episodes") or {}).values())
     return sorted(p for p in files if p)
 
 
@@ -131,22 +131,31 @@ def scan_artwork_drive_boxes(db: Session) -> List[Dict[str, Any]]:
         by_stem: Dict[str, Dict[str, Any]] = {}
         n_files = 0
         for s in scan_artwork_files(folder, drive.synced_type_list):
+            stem = artwork_group_stem(s["name"])
+            if s["artwork_type"] == "card":
+                # A show's cards join its box under their episode; a file naming no episode is no card.
+                numbers = card_episode(s["name"])
+                if numbers is None:
+                    continue
+                n_files += 1
+                entry = by_stem.setdefault(stem, {"name": s["name"], "slots": {}, "episodes": {}})
+                entry.setdefault("episodes", {}).setdefault(card_key(*numbers), s["path"])
+                continue
             slot = ARTWORK_TYPE_TO_NAME.get(s["artwork_type"])
             if not slot:
                 continue
             n_files += 1
-            stem = artwork_group_stem(s["name"])
             entry = by_stem.setdefault(stem, {"name": s["name"], "slots": {}})
             entry["slots"][slot] = s["path"]
         # Alphabetical like the poster scanner's group sort, not file-discovery order.
         for stem in sorted(by_stem, key=str.lower):
             entry = by_stem[stem]
             box = _asset_from_name(entry["name"], _priority=prio, type=None)
-            box["slots"] = build_slots(**entry["slots"])
+            box["slots"] = build_slots(**entry["slots"], episodes=entry.get("episodes"))
             box["files"] = _slot_files(box)
             boxes.append(box)
             # Per-item line, mirroring the poster scanner's "'Title' (type), N file(s) from [drive]".
-            slot_names = ", ".join(sorted(entry["slots"]))
+            slot_names = ", ".join(sorted(entry["slots"]) + ([f"{len(entry['episodes'])} card(s)"] if entry.get("episodes") else []))
             box_year = f" ({box['year']})" if box.get("year") else ""
             log_debug(LogTags.SCANNER, f"{box['title']}{box_year} ({slot_names}) from [{drive.name}]",
                       title=box["title"], year=box.get("year"), slots=slot_names, source=drive.name)
@@ -173,11 +182,85 @@ def scan_artwork_drive_boxes(db: Session) -> List[Dict[str, Any]]:
     return merged
 
 
+def indexed_cards_for_show(
+    db: Session, *, title: str, year: Optional[int] = None, tmdb_id: Optional[int] = None,
+    tvdb_id: Optional[int] = None, imdb_id: Optional[str] = None, season: Optional[int] = None,
+) -> Dict[str, str]:
+    """One show's episode cards from the artwork index, with no drive walk: 'S01E01' -> file.
+    The cards a rename would place: a season's cards all come from the first drive in priority
+    order that has any, a drive picked as the show's artwork set is asked first, and a pinned
+    card takes its episode. A card is the show's by any id its name shares with the show; a
+    card with no id goes by title and year."""
+    from sqlalchemy import func, or_
+    from models.artwork import Artwork
+    from models.poster_override import PosterOverride
+
+    drives = [d for d in drives_in_priority_order(db, require=False) if "card" in d.synced_type_list]
+    wanted_ids = {"tvdb": tvdb_id, "tmdb": tmdb_id, "imdb": imdb_id}
+    wanted_title = normalize_titles(str(title or ""))
+
+    def the_shows(row: Any) -> bool:
+        ids = {"tvdb": row.tvdb_id, "tmdb": row.tmdb_id, "imdb": row.imdb_id}
+        if any(wanted_ids.values()) and any(ids.values()):
+            return any(ids[kind] and str(ids[kind]) == str(wanted_ids[kind]) for kind in ids)
+        return normalize_titles(str(row.title or "")) == wanted_title and (row.year or None) == (year or None)
+
+    # The show's overrides, found the way a rename finds them: by TMDB id, else by title and year.
+    saved = db.query(PosterOverride).filter(PosterOverride.domain == "artwork", PosterOverride.media_type == "show").all()
+    plain_title = str(title or "").strip().lower()
+    overrides = [ov for ov in saved if tmdb_id and ov.tmdb_id == tmdb_id] or [
+        ov for ov in saved if (ov.title or "").strip().lower() == plain_title and ov.year == year
+    ]
+    set_drive = next((ov.drive_id for ov in overrides if ov.scope == "set"), None)
+    if set_drive:
+        drives.sort(key=lambda d: d.drive_id != set_drive)  # stable: the rest keep their priority order
+
+    cards: Dict[str, str] = {}
+    if drives:
+        by_id = [clause for clause in (
+            Artwork.tvdb_id == tvdb_id if tvdb_id else None,
+            Artwork.tmdb_id == tmdb_id if tmdb_id else None,
+            Artwork.imdb_id == imdb_id if imdb_id else None,
+        ) if clause is not None]
+        by_title = func.lower(Artwork.title) == plain_title
+        rows = (
+            db.query(Artwork.artwork_drive_id, Artwork.file_name, Artwork.file_path, Artwork.title, Artwork.year,
+                     Artwork.tmdb_id, Artwork.tvdb_id, Artwork.imdb_id)
+            .filter(Artwork.artwork_type == "card", Artwork.artwork_drive_id.in_([d.drive_id for d in drives]), or_(by_title, *by_id))
+            .all()
+        )
+        per_drive: Dict[str, Dict[int, Dict[str, str]]] = {}
+        for row in rows:
+            numbers = card_episode(row.file_name)
+            if numbers is None or (season is not None and numbers[0] != season):
+                continue
+            if not the_shows(row) or not os.path.isfile(row.file_path):
+                continue
+            per_drive.setdefault(row.artwork_drive_id, {}).setdefault(numbers[0], {}).setdefault(card_key(*numbers), row.file_path)
+        taken: set = set()
+        for drive in drives:
+            for season_number, found in per_drive.get(drive.drive_id, {}).items():
+                if season_number not in taken:
+                    taken.add(season_number)
+                    cards.update(found)
+
+    # A pinned card is one exact file for one episode, whatever the drives offer.
+    roots = {d.drive_id: str(d.get_local_path(validate=False)) for d in db.query(ArtworkDrive).all()}
+    for ov in overrides:
+        numbers = card_numbers(ov.slot) if ov.scope == "slot" and ov.file and ov.slot else None
+        if numbers is None or (season is not None and numbers[0] != season):
+            continue
+        pinned = os.path.join(roots.get(ov.drive_id, ""), ov.file)
+        if ov.drive_id in roots and os.path.isfile(pinned):
+            cards[card_key(*numbers)] = pinned
+    return cards
+
+
 def assets_from_names(names_by_type: Dict[str, List[str]]) -> Dict[str, List[Dict[str, Any]]]:
     """Build matchable artwork assets from item names collected per type. The ONE place that
     constructs destination-artwork assets — shared by scan_destination_artwork and the unified
     single-walk unmatched scan, so both produce identical assets."""
-    return {t: [_asset_from_name(n) for n in (names_by_type.get(t) or [])] for t in ARTWORK_TYPES}
+    return {t: [_asset_from_name(n) for n in (names_by_type.get(t) or [])] for t in ITEM_ARTWORK_TYPES}
 
 
 def scan_destination_artwork(destination_dir: str, asset_folders: bool = True) -> Dict[str, List[Dict[str, Any]]]:
@@ -187,7 +270,7 @@ def scan_destination_artwork(destination_dir: str, asset_folders: bool = True) -
     ``background.jpg`` / ``square.jpg`` in the item folder, or flat ``Title-logo.png``.
     Parallel to how poster unmatched scans the destination for posters.
     """
-    names: Dict[str, List[str]] = {t: [] for t in ARTWORK_TYPES}
+    names: Dict[str, List[str]] = {t: [] for t in ITEM_ARTWORK_TYPES}
     if not destination_dir or not os.path.isdir(destination_dir):
         return assets_from_names(names)
 
@@ -269,6 +352,10 @@ def sourced_types_from_matched(matched: Dict[str, List[Dict[str, Any]]]) -> Dict
                 path = slots.get(s)
                 if path and os.path.isfile(path):
                     provided.setdefault(_SLOT_TO_TYPE[s], set()).add(os.path.splitext(path)[1].lower())
+            # Cards: the names they are placed under ('S01E01.jpg'), since a show has one per episode.
+            for key, path in (slots.get("episodes") or {}).items():
+                if path and os.path.isfile(path):
+                    provided.setdefault("card", set()).add(f"{key}{os.path.splitext(path)[1].lower()}")
             if provided and item.get("media_ref") is not None:
                 merged = sourced.setdefault(id(item["media_ref"]), {})
                 for atype, exts in provided.items():

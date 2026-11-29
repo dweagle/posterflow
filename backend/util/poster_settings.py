@@ -22,7 +22,7 @@ DEFAULT_POSTER_DESTINATION = str(settings.config_dir / "posters" / "assets")
 
 SETTING_ASSET_INCLUDE = "asset_renamer_include"
 
-ASSET_TYPES = ("posters", "logo", "background", "squareart")
+ASSET_TYPES = ("posters", "logo", "background", "squareart", "card")
 
 
 def get_poster_destination(db: Session) -> str:

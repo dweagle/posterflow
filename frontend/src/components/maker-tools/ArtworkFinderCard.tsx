@@ -24,6 +24,7 @@ import { useToast } from '../Toast'
 import SquareCropModal from './SquareCropModal'
 import LocalArtworkPickerModal from './LocalArtworkPickerModal'
 import TextLogoModal from './TextLogoModal'
+import EpisodeCardsSection from './EpisodeCardsSection'
 import { TMDB_IMAGE_LANGUAGES } from './TmdbItemCard'
 import { useEnabledImageSources } from '../../hooks/useImageSources'
 import ServiceLinks from './ServiceLinks'
@@ -602,6 +603,23 @@ export default function ArtworkFinderCard({ item, syncTargetIndex, scopeLabel, m
               </div>
             )
           })}
+          {data && item.media_type === 'tv' && (source === 'tmdb' || source === 'tvdb') && (
+            <EpisodeCardsSection
+              key={source}
+              item={item}
+              syncTargetIndex={syncTargetIndex}
+              scopeLabel={scopeLabel}
+              source={source}
+              onPreview={(still) => setPreview({
+                src: still.source === 'tvdb' ? still.ref : `https://image.tmdb.org/t/p/original${still.ref}`,
+                download: still.source === 'tvdb' ? getTvdbImageProxyUrl(still.ref) : getTmdbImageProxyUrl(still.ref),
+                filename: still.filename,
+                isLogo: false,
+                white: false,
+                dims: '',
+              })}
+            />
+          )}
           {noScope && data && (
             <p className="art-gallery-note text-warning">Choose an artwork scope at the top to enable adding.</p>
           )}

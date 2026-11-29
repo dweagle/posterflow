@@ -26,8 +26,8 @@ from core.logging import (
 )
 from database import SessionLocal
 from models.drive import Drive
-from models.setting import get_setting, upsert_setting
-from util.poster_settings import get_poster_destination, placed_by_border_pass
+from models.setting import get_setting, upsert_setting, get_setting_value
+from util.poster_settings import get_asset_include, get_poster_destination, placed_by_border_pass
 from util.posters.scanner import is_artwork_file
 from models.job import (
     Job,
@@ -74,6 +74,8 @@ SETTING_PLEX_WEBHOOK_ENABLED = "plex_webhook_enabled"
 SETTING_PLEX_WEBHOOK_REMOVE_OVERLAY_LABEL = "plex_webhook_remove_overlay_label"
 SETTING_PLEX_WEBHOOK_ARTWORK = "plex_webhook_artwork"
 SETTING_PLEX_UPLOAD_ARTWORK = "plex_upload_artwork"
+SETTING_PLEX_WEBHOOK_CARDS = "plex_webhook_cards"
+SETTING_PLEX_UPLOAD_CARDS = "plex_upload_cards"
 SETTING_PLEX_WEBHOOK_RENAME_THEN_UPLOAD = "plex_webhook_rename_then_upload"
 SETTING_PLEX_WEBHOOK_ADOPT_EXISTING_PROCESSED = "plex_webhook_adopt_existing_processed"
 SETTING_PLEX_WEBHOOK_RETRY_ATTEMPTS = "plex_webhook_retry_attempts"
@@ -756,6 +758,63 @@ def _get_upload_artwork_enabled(db: Session) -> bool:
     return _read_bool_setting(db, SETTING_PLEX_UPLOAD_ARTWORK, default=False)
 
 
+def _get_upload_cards_enabled(db: Session) -> bool:
+    return _read_bool_setting(db, SETTING_PLEX_UPLOAD_CARDS, default=False)
+
+
+def _place_webhook_cards(db: Session, service: Any, parsed_payload: Dict[str, Any]) -> int:
+    """Place the imported show's episode cards from the artwork index, when the cards type is on,
+    so a new episode's card is there for this job's upload. Returns how many files were written."""
+    if "card" not in get_asset_include(db):
+        return 0
+    from services.artwork_scan import indexed_cards_for_show
+    from util.data.construct import SLOT_EPISODE, slot_dest_name
+
+    target = dict(
+        title=str(parsed_payload.get("title") or ""), year=parsed_payload.get("year"), tmdb_id=parsed_payload.get("tmdb_id"),
+        tvdb_id=parsed_payload.get("tvdb_id"), imdb_id=parsed_payload.get("imdb_id"),
+    )
+    season_number = parsed_payload.get("season_number")
+    cards = indexed_cards_for_show(db, **target, season=season_number if isinstance(season_number, int) else None)
+    if not cards:
+        return 0
+    destination = service._get_destination_dir()
+    asset_folders = str(get_setting_value(db, "poster_asset_folders", "true")).lower() == "true"
+    # The show's folder is where its posters or cards already are, else the folder the Arr names.
+    placed = service._select_local_assets_for_target(
+        [*service._get_local_assets(destination), *service._get_local_cards(destination)],
+        media_type="series", season_number=None, **target,
+    )
+    folder_name = next((str(a["folder_name"]) for a in placed if a.get("folder_name")), None) if asset_folders else None
+    if not asset_folders:
+        main = next((a for a in placed if a.get("asset_type") == "main"), None)
+        folder_name = Path(str(main["path"])).stem if main else None
+    folder_name = folder_name or parsed_payload.get("series_folder")
+    if not folder_name:
+        log_debug(LogTags.UPLOADER, f"Webhook: no folder known for {target['title']} in {destination}, its episode cards wait for the Asset Renamer")
+        return 0
+    target_dir = Path(destination) / folder_name if asset_folders else Path(destination)
+    action_type = get_setting_value(db, "poster_action_type", "copy")
+    renamer = PosterRenameService(db)
+    written = 0
+    for key, source in sorted(cards.items()):
+        dest_file = target_dir / slot_dest_name(SLOT_EPISODE, os.path.splitext(source)[1], folder_name, asset_folders, episode=key)
+        try:
+            if os.path.lexists(dest_file) and os.path.exists(dest_file) and filecmp.cmp(source, dest_file):
+                continue
+            target_dir.mkdir(parents=True, exist_ok=True)
+            if os.path.lexists(dest_file):
+                os.remove(dest_file)
+            renamer.process_file(source, str(dest_file), action_type)
+            written += 1
+        except OSError as e:
+            log_warning(LogTags.UPLOADER, f"Webhook could not place the episode card {dest_file.name} for {target['title']}: {e}")
+    if written:
+        scope = f" season {int(season_number)}" if isinstance(season_number, int) else ""
+        log_info(LogTags.UPLOADER, f"Webhook placed {written} episode card(s) for {target['title']}{scope} from the artwork drives")
+    return written
+
+
 def _get_manual_upload_delay_ms(db: Session) -> int:
     s = get_setting(db, SETTING_PLEX_UPLOAD_MANUAL_UPLOAD_DELAY_MS)
     try:
@@ -782,6 +841,10 @@ def _is_webhook_remove_overlay_label_enabled(db: Session) -> bool:
 
 def _is_webhook_artwork_enabled(db: Session) -> bool:
     return _read_bool_setting(db, SETTING_PLEX_WEBHOOK_ARTWORK, default=False)
+
+
+def _is_webhook_cards_enabled(db: Session) -> bool:
+    return _read_bool_setting(db, SETTING_PLEX_WEBHOOK_CARDS, default=False)
 
 
 def _is_webhook_rename_then_upload_enabled(db: Session) -> bool:
@@ -1341,6 +1404,17 @@ def _arr_file_paths(files: Any) -> list[str]:
     return [path for path in paths if path]
 
 
+def _arr_episode_numbers(episodes: Any) -> list[list[int]]:
+    """The [season, episode] pairs an import names."""
+    pairs: list[list[int]] = []
+    for episode in episodes if isinstance(episodes, list) else []:
+        if isinstance(episode, dict):
+            season, number = _to_int(episode.get("seasonNumber")), _to_int(episode.get("episodeNumber"))
+            if season is not None and number is not None:
+                pairs.append([season, number])
+    return pairs
+
+
 def _quoted_file_names(paths: list) -> str:
     """'a.mkv', 'b.mkv' and 3 more: the names of a few files, without their folders."""
     names = [re.split(r"[\\/]", str(path))[-1] for path in paths if path]
@@ -1433,7 +1507,9 @@ def _parse_arr_webhook_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
             "is_upgrade": bool(payload.get("isUpgrade", False)),
             # One file per import event, or every file of a finished download
             "episode_files": _arr_file_paths(payload.get("episodeFile") or payload.get("episodeFiles")),
+            "imported_episodes": _arr_episode_numbers(episodes),
             "replaced_episode_files": _arr_file_paths(payload.get("deletedFiles")),
+            "series_folder": os.path.basename(str(series.get("path") or "").replace("\\", "/").rstrip("/")) or None,
             "instance_name": instance_name,
             "application_url": application_url,
         }
@@ -2187,6 +2263,7 @@ def build_plex_upload_embed(stats: Dict[str, Any], *, dry_run: bool) -> Dict[str
                 ("Logos", int(by_type.get("logo", 0))),
                 ("Backgrounds", int(by_type.get("background", 0))),
                 ("Squareart", int(by_type.get("squareart", 0))),
+                ("Episode cards", int(by_type.get("card", 0))),
             ],
         )
     fields += _instance_fields(stats.get("by_instance"), dry_run=dry_run)
@@ -2560,6 +2637,55 @@ def _has_destination_assets_for_target(
         return False
 
 
+def _has_destination_cards_for_target(
+    service: PlexUploadService,
+    title: str | None,
+    parsed_payload: Dict[str, Any],
+    season_number: Optional[int],
+) -> bool:
+    """True when the show has a placed episode card to send: its imported season's, or any when no season is named."""
+    try:
+        cards = service._select_local_assets_for_target(
+            service._get_local_cards(service._get_destination_dir()),
+            media_type="series",
+            title=str(title or "").strip(),
+            year=parsed_payload.get("year"),
+            season_number=None,
+            tmdb_id=parsed_payload.get("tmdb_id"),
+            tvdb_id=parsed_payload.get("tvdb_id"),
+            imdb_id=parsed_payload.get("imdb_id"),
+        )
+        return bool(service._cards_of_season([c for c in cards if c.get("asset_type") == "episode"], season_number))
+    except Exception:
+        return False
+
+
+def _imported_cards_waiting(service: PlexUploadService, title: str | None, parsed_payload: Dict[str, Any]) -> Dict[str, list[str]]:
+    """The imported episodes whose placed card a server cannot take yet, with the servers that
+    have not scanned the episode in: {'S02E05': ["Jellyfin 'main'"]}."""
+    imported = parsed_payload.get("imported_episodes") or []
+    if not imported:
+        return {}
+    try:
+        return service.cards_awaiting_scan(
+            imported,
+            title=str(title or "").strip(),
+            year=parsed_payload.get("year"),
+            tmdb_id=parsed_payload.get("tmdb_id"),
+            tvdb_id=parsed_payload.get("tvdb_id"),
+            imdb_id=parsed_payload.get("imdb_id"),
+        )
+    except Exception:
+        return {}
+
+
+def _cards_waiting_text(waiting: Dict[str, list[str]]) -> str:
+    """"Jellyfin 'main' has not scanned S02E05 yet" for the cards still waiting."""
+    servers = sorted({server for names in waiting.values() for server in names})
+    verb = "has" if len(servers) == 1 else "have"
+    return f"{' and '.join(servers)} {verb} not scanned {', '.join(sorted(waiting))} yet"
+
+
 def _format_year_discrepancy_text(year_discrepancies: list) -> str:
     """Human-readable summary of ID-matched uploads whose on-disk asset folder year
     disagrees with the server item year. Returns '' when there are none."""
@@ -2587,7 +2713,7 @@ def _accumulate_artwork_stats(aggregated: Dict[str, Any], target_stats: Dict[str
         return
     aggregated["scanned"] += int(art.get("scanned", 0))
     aggregated["uploaded"] += int(art.get("uploaded", 0))
-    for bucket in ("uploaded_files", "already_current"):
+    for bucket in ("uploaded_files", "already_current", "matched", "awaiting_plex", "errors"):
         aggregated[bucket] = int(aggregated.get(bucket, 0)) + int(art.get(bucket, 0))
     by_type = art.get("by_type") if isinstance(art.get("by_type"), dict) else {}
     for atype, count in by_type.items():
@@ -2705,7 +2831,7 @@ def _merge_carried_stats(
         merged[key] = max(int(value), merged[key]) if key == "scanned" else merged[key] + int(value)
     old_art = carried.get("artwork") if isinstance(carried.get("artwork"), dict) else {}
     merged_art = dict(artwork)
-    for key in ("uploaded", "uploaded_files", "already_current"):
+    for key in ("uploaded", "uploaded_files", "already_current", "matched", "awaiting_plex", "errors"):
         merged_art[key] = int(merged_art.get(key, 0)) + int(old_art.get(key, 0) or 0)
     merged_art["scanned"] = max(int(merged_art.get("scanned", 0)), int(old_art.get("scanned", 0) or 0))
     by_type = dict(merged_art.get("by_type") or {})
@@ -3120,6 +3246,7 @@ def run_plex_webhook_background_job(
         if parsed_payload.get("source") == "radarr" and parsed_payload.get("movie_file_path"):
             service.set_expected_movie_file(parsed_payload.get("movie_file_path"))
         webhook_include_artwork = _is_webhook_artwork_enabled(db)
+        webhook_include_cards = _is_webhook_cards_enabled(db)
 
         # Media-server events may carry only a rating key; resolve external ids first
         if parsed_payload.get("source") == "plex":
@@ -3193,6 +3320,10 @@ def run_plex_webhook_background_job(
         if webhook_context_error:
             raise Exception(webhook_context_error)
 
+        # Before the cache check: a card placed now makes this import's episode a pending upload.
+        if media_type == "series" and rename_then_upload and _place_webhook_cards(db, service, parsed_payload):
+            service.invalidate_local_assets_cache()
+
         webhook_targets: list[Dict[str, Any]] = [{"season_number": season_number, "label": str(media_type or "item").lower()}]
         if media_type == "series" and isinstance(season_number, int):
             show_cached = service.is_series_show_poster_cached(
@@ -3247,6 +3378,7 @@ def run_plex_webhook_background_job(
                 tvdb_id=parsed_payload.get("tvdb_id"),
                 imdb_id=parsed_payload.get("imdb_id"),
                 include_artwork=webhook_include_artwork,
+                include_cards=webhook_include_cards,
             )
             if not cached and target_season_number is not None and getattr(service, "_single_target_reason", None) == "season_re_added":
                 # The server re-added this season under an unchanged show (Jellyfin keys items by
@@ -3292,6 +3424,10 @@ def run_plex_webhook_background_job(
         all_targets_cached = bool(target_cache_checks) and all(
             bool(check.get("cached", False)) for check in target_cache_checks
         )
+        # The card of an episode the server has not scanned yet reads as cached: it is still owed.
+        watch_cards = bool(webhook_include_cards and media_type == "series")
+        if all_targets_cached and watch_cards and _imported_cards_waiting(service, title, parsed_payload):
+            all_targets_cached = False
         if all_targets_cached and pending_servers:
             log_info(
                 LogTags.UPLOADER,
@@ -3343,7 +3479,12 @@ def run_plex_webhook_background_job(
                 title=title,
             )
 
-        destination_has_any_target = any(bool(check.get("exists", False)) for check in destination_presence_checks)
+        # A show with cards and no poster still has something to send.
+        cards_waiting = bool(
+            webhook_include_cards and media_type == "series"
+            and _has_destination_cards_for_target(service, title, parsed_payload, season_number if isinstance(season_number, int) else None)
+        )
+        destination_has_any_target = cards_waiting or any(bool(check.get("exists", False)) for check in destination_presence_checks)
         missing_targets = _missing_target_labels(destination_presence_checks)
 
         # A new season's poster is never placed before the import (the renamer waits for the
@@ -3372,7 +3513,7 @@ def run_plex_webhook_background_job(
 
             destination_presence_checks = _build_destination_presence_checks(webhook_targets, service, media_type, title, parsed_payload)
 
-            destination_has_any_target = any(bool(check.get("exists", False)) for check in destination_presence_checks)
+            destination_has_any_target = cards_waiting or any(bool(check.get("exists", False)) for check in destination_presence_checks)
             missing_targets = _missing_target_labels(destination_presence_checks)
 
             if not destination_has_any_target:
@@ -3580,6 +3721,7 @@ def run_plex_webhook_background_job(
                     dry_run=False,
                     remove_overlay_label=remove_overlay_label,
                     include_artwork=webhook_include_artwork,
+                    include_cards=webhook_include_cards,
                     progress_callback=progress_callback,
                 )
 
@@ -3683,10 +3825,11 @@ def run_plex_webhook_background_job(
 
             stats = result.get("stats", {})
             scanned_count = int(stats.get("scanned", 0))
-            matched_count = int(stats.get("matched", 0))
-            uploaded_count = int(stats.get("uploaded", 0))
+            # Artwork counts in what follows: a show with cards and no poster still matched and uploaded.
+            matched_count = int(stats.get("matched", 0)) + int(aggregated_artwork.get("matched", 0))
+            uploaded_count = int(stats.get("uploaded", 0)) + int(aggregated_artwork.get("uploaded", 0))
 
-            if scanned_count == 0:
+            if scanned_count == 0 and int(aggregated_artwork.get("scanned", 0)) == 0:
                 log_warning(
                     LogTags.UPLOADER,
                     "Webhook skipped: no local assets found for target after pre-upload steps",
@@ -3747,6 +3890,25 @@ def run_plex_webhook_background_job(
                     season_number=season_number,
                     uploaded=uploaded_count,
                     edition_pending_on=edition_pending_on,
+                )
+                time.sleep(delay_seconds)
+                continue
+
+            # An imported episode the server has not scanned in yet: its card waits for it.
+            cards_waiting_on = _imported_cards_waiting(service, title, parsed_payload) if watch_cards else {}
+            if cards_waiting_on and matched_count > 0 and attempt < attempts:
+                if uploaded_count > 0:
+                    last_uploading_result = result
+                log_info(
+                    LogTags.UPLOADER,
+                    f"Found {title}{year_label} but {_cards_waiting_text(cards_waiting_on)}, "
+                    f"so the episode card waits; checking again in {delay_seconds}s (attempt {attempt} of {attempts})",
+                    attempt=attempt,
+                    max_attempts=attempts,
+                    title=title,
+                    media_type=media_type,
+                    season_number=season_number,
+                    cards_waiting=sorted(cards_waiting_on),
                 )
                 time.sleep(delay_seconds)
                 continue
@@ -3829,8 +3991,13 @@ def run_plex_webhook_background_job(
         wh_artwork_scanned = int(wh_artwork.get("scanned", 0))
         wh_artwork_uploaded = int(wh_artwork.get("uploaded", 0))
         wh_artwork_by_type = wh_artwork.get("by_type") if isinstance(wh_artwork.get("by_type"), dict) else {}
+        if wh_artwork_scanned:
+            match_detail += f" | artwork {_format_match_detail(wh_artwork)}"
+        # What the job matched and sent, artwork included.
+        any_matched = matched_count + int(wh_artwork.get("matched", 0))
+        any_uploaded = uploaded_count + wh_artwork_uploaded
 
-        if matched_count == 0 and uploaded_count == 0:
+        if any_matched == 0 and any_uploaded == 0:
             if saw_retryable_preflight_failure and not saw_non_preflight_processing:
                 log_error(
                     LogTags.UPLOADER,
@@ -3879,7 +4046,7 @@ def run_plex_webhook_background_job(
             status=JOB_STATUS_COMPLETED,
             progress=100,
             message=_webhook_completion_message(
-                title, match_detail, uploaded_count, missing_targets,
+                title, match_detail, any_uploaded, missing_targets,
                 pending_servers=pending_servers, loading_servers=loading_servers,
                 unanswered_servers=unanswered_servers,
             ),
@@ -3922,7 +4089,7 @@ def run_plex_webhook_background_job(
                 loading_servers=loading_servers,
             )
 
-        if matched_count > 0 and uploaded_count == 0:
+        if any_matched > 0 and any_uploaded == 0:
             log_warning(
                 LogTags.UPLOADER,
                 (
@@ -3970,11 +4137,14 @@ def run_plex_webhook_background_job(
                 discrepancies=year_discrepancies,
             )
 
-        if uploaded_count > 0:
+        # A poster or an episode card going up is news; other artwork rides along with its poster's.
+        cards_uploaded = int(wh_artwork_by_type.get("card", 0))
+        if uploaded_count > 0 or cards_uploaded > 0:
+            cards_text = f"{cards_uploaded:,} episode card{'' if cards_uploaded == 1 else 's'}"
             discord_fields = [
                 {"name": "Media", "value": pretty_media, "inline": True},
                 {"name": "Title", "value": str(title), "inline": True},
-                {"name": "Uploaded", "value": str(uploaded_count), "inline": True},
+                {"name": "Uploaded", "value": str(uploaded_count) if uploaded_count > 0 else cards_text, "inline": True},
             ]
             if wh_artwork_scanned:
                 # Same builder the full run uses, so a webhook embed reads like a full one.
@@ -3986,6 +4156,7 @@ def run_plex_webhook_background_job(
                         ("Logos", int(wh_artwork_by_type.get("logo", 0))),
                         ("Backgrounds", int(wh_artwork_by_type.get("background", 0))),
                         ("Squareart", int(wh_artwork_by_type.get("squareart", 0))),
+                        ("Episode cards", int(wh_artwork_by_type.get("card", 0))),
                     ],
                 )
             discord_fields += _instance_fields(stats.get("by_instance"), dry_run=False)
@@ -3999,7 +4170,7 @@ def run_plex_webhook_background_job(
                 feature_key="plex_upload",
                 event_type="success",
                 title="Asset Upload",
-                description=f"Uploaded {pretty_media}: {title}{season_text}",
+                description=f"Uploaded {pretty_media if uploaded_count > 0 else 'episode cards'}: {title}{season_text}",
                 fields=discord_fields,
                 color=0xFFB74D if year_discrepancy_text or unanswered_servers else 0x4CAF50,
             )
@@ -4173,6 +4344,7 @@ def run_plex_single_manual_background_job(
             remove_overlay_label=remove_overlay_label,
             progress_callback=progress_callback,
             include_artwork=_get_upload_artwork_enabled(db),
+            include_cards=_get_upload_cards_enabled(db),
         )
 
         if not result.get("success", False):

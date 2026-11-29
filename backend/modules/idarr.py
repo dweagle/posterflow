@@ -148,7 +148,7 @@ def _has_files_newer_than(source_dir: Path, since: datetime) -> bool:
     """Return True if any image file anywhere under source_dir has an mtime or ctime
     strictly after `since`.
 
-    Recurses: asset drives keep every file in logos/, backgrounds/ and squareart/
+    Recurses: asset drives keep every file in logos/, backgrounds/, squareart/ and cards/
     subfolders, so a top-level-only scan sees only those directories and misses every
     change on an asset drive. os.walk covers nested layouts and flat drives alike.
 

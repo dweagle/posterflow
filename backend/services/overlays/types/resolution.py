@@ -27,11 +27,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..base import (
+    CANVAS_POSTER,
     DEFAULT_PLACEMENT,
     ItemContext,
-    MEDIA_MOVIE,
     OverlayBadge,
     OverlayType,
+    TARGET_EPISODE,
     TARGET_MOVIE,
     TARGET_SEASON,
     TARGET_SHOW,
@@ -71,7 +72,7 @@ class ResolutionOverlay(OverlayType):
     label = "Resolution"
     description = "The resolution and HDR format of the media (4K, 1080p, Dolby Vision, HDR10+ …), from your media server and the file names."
     order = 50
-    targets = (TARGET_MOVIE, TARGET_SHOW, TARGET_SEASON)
+    targets = (TARGET_MOVIE, TARGET_SHOW, TARGET_SEASON, TARGET_EPISODE)
     needs = ("media",)
     hidden_placement = ("text",)  # the badge is an image; the backdrop is its box
     images = IMAGES
@@ -122,13 +123,13 @@ class ResolutionOverlay(OverlayType):
              "help": f"Space on each side of the dot between the resolution and the format, as a share of the badge height. The default is {DOT_GAP}."},
             {"kind": "toggle", "key": "show_dot", "label": "Dot between them", "section": "Badge", "show_when": {"badge_style": list(_LETTERING)},
              "help": "Draw the dot between the resolution and the format. Off leaves just the space."},
-            {"kind": "number", "key": "episode_percent", "label": "Episode share (%)", "section": "Badge", "min": 1, "max": 100,
+            {"kind": "number", "key": "episode_percent", "label": "Episode share (%)", "section": "Badge", "min": 1, "max": 100, "canvas": CANVAS_POSTER,
              "help": "A show or season gets a Dolby Vision or file-name format when at least this share of its episodes has it. Its resolution and plain HDR count when any episode has them."},
             {"kind": "select", "key": "source", "label": "Read from", "section": "Badge", "options": [{"value": v, "label": l} for v, l in SOURCES],
              "help": "The server knows the resolution, HDR and Dolby Vision. The file name can also name HDR10+, HLG and the DV mixes, when it follows TRaSH naming. Server only never shows those four."},
             {"kind": "images", "key": "custom_badges", "label": "Custom badges", "section": "Custom badges", "set_option": "badge_style", "noun": "badge",
              "help": "Replace a bundled badge of the chosen style with your own image. It is cropped to its artwork, drawn at the size of the badge it replaces and kept in config/overlays/resolution."},
-            {"kind": "toggle", "key": "apply_to_seasons", "label": "Season posters too", "section": "Seasons",
+            {"kind": "toggle", "key": "apply_to_seasons", "label": "Season posters too", "section": "Seasons", "canvas": CANVAS_POSTER,
              "help": "Also badge each season poster, judged by that season's episodes."},
             {
                 "kind": "states",
@@ -185,7 +186,7 @@ class ResolutionOverlay(OverlayType):
         if ctx.is_season and not options.get("apply_to_seasons"):
             return None
         found = resolution_badge(
-            ctx.media, episodes=ctx.media_type != MEDIA_MOVIE, percent=options.get("episode_percent"), source=options.get("source"),
+            ctx.media, episodes=ctx.by_episodes, percent=options.get("episode_percent"), source=options.get("source"),
             allowed=lambda res, flavor: self._on(options, resolution_image(res, flavor)),
         )
         return self._badge(resolution_image(*found), options) if found else None

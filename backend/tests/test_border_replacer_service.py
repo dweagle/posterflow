@@ -1423,3 +1423,36 @@ def test_wide_band_still_crops_its_own_width():
     legacy.paste(cropped, (bw, bw))
     legacy = legacy.resize((1000, 1500)).convert("RGB")
     assert _render_bordered_image(source, bw, (200, 100, 50), {"style": "solid"}).tobytes() == legacy.tobytes()
+
+
+def test_border_places_cards_and_other_backgrounds_untouched(test_db, tmp_path):
+    source_dir = tmp_path / "source"
+    destination_dir = tmp_path / "destination"
+    show = source_dir / "Andor (2022)"
+    _create_source_image(show / "poster.jpg", (0, 255, 0))
+    Image.new("RGB", (2500, 1406), (0, 255, 0)).save(show / "S01E01.jpg")
+    Image.new("RGB", (2500, 1406), (0, 255, 0)).save(source_dir / "Andor (2022)_S01E02.jpg")
+    Image.new("RGB", (1920, 1080), (0, 255, 0)).save(show / "Season01_background.jpg")
+    Image.new("RGB", (1920, 1080), (0, 255, 0)).save(show / "Season01-background.jpg")
+    Image.new("RGB", (1920, 1080), (0, 255, 0)).save(show / "fanart.jpg")
+    Image.new("RGB", (1920, 1080), (0, 255, 0)).save(source_dir / "Andor (2022)_background.jpg")
+
+    result = BorderReplacerService(test_db).process_posters(
+        source_dir=str(source_dir),
+        destination_dir=str(destination_dir),
+        border_colors=["#FF0000"],
+        remove_borders=False,
+        border_width=26,
+        exclusion_list=[],
+        dry_run=False,
+        mode="full",
+        style_opts={"style": "solid"},
+    )
+
+    assert result["success"] is True
+    assert _get_corner_color(destination_dir / "Andor (2022)" / "poster.jpg")[0] > 200
+    assert filecmp.cmp(show / "S01E01.jpg", destination_dir / "Andor (2022)" / "S01E01.jpg", shallow=False)
+    assert filecmp.cmp(source_dir / "Andor (2022)_S01E02.jpg", destination_dir / "Andor (2022)_S01E02.jpg", shallow=False)
+    for name in ("Season01_background.jpg", "Season01-background.jpg", "fanart.jpg"):
+        assert filecmp.cmp(show / name, destination_dir / "Andor (2022)" / name, shallow=False)
+    assert filecmp.cmp(source_dir / "Andor (2022)_background.jpg", destination_dir / "Andor (2022)_background.jpg", shallow=False)

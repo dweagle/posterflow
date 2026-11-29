@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
@@ -21,6 +22,7 @@ from util.media_server.plex import PLEX_TYPE_DIRS, bundle_identity
 
 SETTING_PLEX_METADATA_PATHS = "plex_metadata_paths"
 UPLOAD_FOLDERS = {"poster": "posters", "background": "art", "logo": "clearLogos", "squareart": "squareArt"}  # Uploads/<folder> per image kind
+_UPLOAD_NAME = re.compile(r"[0-9a-f]{40}")  # an upload is named by the SHA1 of its bytes
 
 
 def normalize_plex_metadata_paths(raw: Any) -> Dict[str, str]:
@@ -65,14 +67,14 @@ def save_plex_metadata_paths(db: Session, raw: Any) -> Dict[str, str]:
 
 def plex_bundle_dir(metadata_root: str, guid: str, item_type: str) -> Path:
     """Plex keeps an item's metadata in <Metadata>/<Type>/<h[0]>/<h[1:]>.bundle where h is
-    the SHA1 of its guid. Seasons live inside their show's bundle."""
+    the SHA1 of its guid. Seasons and episodes live inside their show's bundle."""
     h = hashlib.sha1(guid.encode("utf-8")).hexdigest()
     return Path(metadata_root) / PLEX_TYPE_DIRS.get(item_type, "TV Shows") / h[0] / f"{h[1:]}.bundle"
 
 
 def plex_item_bundle(metadata_root: str, item: Any, parent: Any = None) -> Optional[Path]:
-    """The bundle folder an item's images live in (a season's is its show's), or None when its
-    guid is unknown."""
+    """The bundle folder an item's images live in (a season's and an episode's is their
+    show's), or None when its guid is unknown."""
     identity = bundle_identity(item, parent)
     if identity is None:
         return None
@@ -82,26 +84,30 @@ def plex_item_bundle(metadata_root: str, item: Any, parent: Any = None) -> Optio
 
 def plex_uploads_dir(metadata_root: str, item: Any, parent: Any = None, kind: str = "poster") -> Optional[Path]:
     """The folder holding the item's uploads of one image kind, or None when its guid is unknown
-    (or the kind does not apply: seasons only take posters)."""
+    (or the kind does not apply: seasons and episodes only take posters, an episode's being its
+    card)."""
     folder = UPLOAD_FOLDERS.get(kind)
-    if folder is None or (item.item_type == "season" and kind != "poster"):
+    if folder is None or (item.item_type in ("season", "episode") and kind != "poster"):
         return None
     bundle = plex_item_bundle(metadata_root, item, parent)
     if bundle is None:
         return None
     if item.item_type == "season":
         return bundle / "Uploads" / "posters" / "seasons" / str(item.index) if item.index is not None else None
+    if item.item_type == "episode":
+        season, number = getattr(item, "season_index", None), item.index
+        return bundle / "Uploads" / "posters" / "seasons" / str(season) / "episodes" / str(number) if season is not None and number is not None else None
     return bundle / "Uploads" / folder
 
 
 def shown_by_copies(client: Any, copies: List[Any], item: Any, parent: Any, kind: str) -> Optional[Set[str]]:
     """The uploads the OTHER copies of a title show now, asked of Plex, by sha (a copy showing
-    the provider's image, or none, adds nothing). For a season, the same season of each other
-    copy. None when Plex could not say for one of them."""
+    the provider's image, or none, adds nothing). For a season or an episode, the same one of
+    each other copy. None when Plex could not say for one of them."""
     lookup = getattr(client, "selected_image_key", None)
     if not callable(lookup):
         return None
-    own = parent if item.item_type == "season" else item
+    own = parent if item.item_type in ("season", "episode") else item
     shown: Set[str] = set()
     for copy in copies:
         if own is None or str(copy.item_id) == str(own.item_id):
@@ -114,6 +120,13 @@ def shown_by_copies(client: Any, copies: List[Any], item: Any, parent: Any, kind
                 return None
             if target is None:
                 continue  # that copy does not have this season: nothing of it is in the folder
+        elif item.item_type == "episode":
+            try:
+                target = client.find_episode(copy, item.season_index, item.index)
+            except Exception:
+                return None
+            if target is None:
+                continue  # that copy does not have this episode
         key = lookup(target, kind)
         if not key:
             return None
@@ -177,8 +190,10 @@ def prune_plex_uploads(root: str, item: Any, parent: Any, keep: Optional[Set[str
     if not os.access(folder, os.W_OK):  # checked in a dry run too, so a rehearsal already says so
         result.error = f"no write access to {folder}"
         return result
+    # Plex keeps files of its own beside an episode's uploads: there only an upload is ever removed.
+    uploads_only = item.item_type == "episode"
     for entry in folder.iterdir():
-        if not entry.is_file() or entry.name in keep:
+        if not entry.is_file() or entry.name in keep or (uploads_only and not _UPLOAD_NAME.fullmatch(entry.name)):
             continue
         try:
             size = entry.stat().st_size

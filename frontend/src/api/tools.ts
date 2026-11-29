@@ -1,7 +1,7 @@
 import { deleteData, getData, postData, putData } from './http'
 
 // Display names for the image kinds a cleanup or reset tool can be limited to.
-export const KIND_LABELS: Record<string, string> = { poster: 'Posters', background: 'Backgrounds', logo: 'Logos', squareart: 'Square art' }
+export const KIND_LABELS: Record<string, string> = { poster: 'Posters', background: 'Backgrounds', logo: 'Logos', squareart: 'Square art', card: 'Episode cards' }
 
 // Sonarr/Radarr rename settings, one set per instance (a 4K Radarr can run its own count).
 export type ArrRenameScope = 'files' | 'folders' | 'both' | 'tba' // tba: Sonarr only
@@ -47,8 +47,9 @@ export interface ArrUpgradeSettings {
   notify_grabs_only: boolean // only when something was grabbed or imported, or needs a look
 }
 
-// A profile's settings: the image kinds of a cleanup or reset, or the rename or upgrade search settings of one arr instance.
-export type ToolSettings = { kinds?: string[] } & Partial<ArrRenameSettings> & Partial<ArrUpgradeSettings>
+// A profile's settings: the image kinds of a cleanup or reset (a reset may keep to Posterflow's own
+// images), or the rename or upgrade search settings of one arr instance.
+export type ToolSettings = { kinds?: string[]; posterflow_only?: boolean; check_all?: boolean } & Partial<ArrRenameSettings> & Partial<ArrUpgradeSettings>
 
 // One named settings set of a tool. The Tools page edits one, a run or a schedule names one,
 // and the default is what runs when none is named. An arr renamer or upgrader keeps a list of profiles,

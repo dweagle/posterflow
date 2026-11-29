@@ -26,7 +26,7 @@ from models.job import (
 from models.drive import Drive
 from models.poster import Poster
 from models.artwork import Artwork
-from models.artwork_drive import ArtworkDrive, ARTWORK_TYPES
+from models.artwork_drive import ArtworkDrive, ARTWORK_TYPES, ITEM_ARTWORK_TYPES
 from models.job import Job
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
@@ -204,7 +204,8 @@ def search_artwork(
     if not normalized_query:
         return {"query": query, "count": 0, "items": []}
 
-    wanted = [t.strip() for t in (types or "").split(",") if t.strip() in ARTWORK_TYPES] or list(ARTWORK_TYPES)
+    # Episode cards come only when asked for: one show can have hundreds.
+    wanted = [t.strip() for t in (types or "").split(",") if t.strip() in ARTWORK_TYPES] or list(ITEM_ARTWORK_TYPES)
     safe_limit = max(1, min(limit, 500))
     raw_limit = min(safe_limit * 8, 4000)
 

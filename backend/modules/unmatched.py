@@ -32,7 +32,7 @@ from models.job import (
 from core.job_cancel import JobCancelled, check_cancelled
 from services.poster_renamer import PosterRenameService
 from services.unmatched_assets import UnmatchedAssetsService
-from services.artwork_scan import ARTWORK_TYPES
+from models.artwork_drive import ITEM_ARTWORK_TYPES
 from services.community_reconcile import reconcile_community_lists
 from services.notifications import send_notification, send_major_error_notification
 from core.hooks import run_post_job_hook, HOOK_KEY_UNMATCHED
@@ -132,6 +132,8 @@ def _run_detection(db: Session, job: Job, job_id: int, media_dict: dict, destina
 
     if artwork_types and result.get("artwork"):
         art = result["artwork"]
+        # A type whose check did not run this time (episode cards need the media servers) is left out.
+        artwork_types = [t for t in artwork_types if isinstance(art.get(t), dict) and art[t].get("last_run") == art.get("last_run")]
         total_missing = sum(int(art[t]["summary"]["grand_total"]["unmatched"]) for t in artwork_types)
         log_success(LogTags.UNMATCHED, "Artwork detection completed successfully", job_id=job_id, missing=total_missing)
 
@@ -142,7 +144,7 @@ def _run_detection(db: Session, job: Job, job_id: int, media_dict: dict, destina
             total = int(gt.get("total", 0))
             artwork_stats[t] = {"missing": missing, "total": total}
             artwork_fields.append({
-                "name": t.capitalize(),
+                "name": "Episode cards" if t == "card" else t.capitalize(),
                 "value": f"{missing:,} missing of {total:,}",
                 "inline": True,
             })
@@ -211,7 +213,7 @@ def run_unmatched_detection_background_job(
         # Check only the asset types enabled in the Asset Renamer's Include selection.
         include = get_asset_include(db)
         check_posters = "posters" in include
-        artwork_types = [t for t in ARTWORK_TYPES if t in include]
+        artwork_types = [t for t in ITEM_ARTWORK_TYPES if t in include] + (["card"] if "card" in include else [])
         if not check_posters and not artwork_types:
             log_warning(LogTags.UNMATCHED, "Include selection is empty — nothing to detect")
             update_job_state(db, job, status=JOB_STATUS_COMPLETED, progress=100, message="No asset types selected — nothing to detect")

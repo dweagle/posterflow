@@ -3,22 +3,30 @@ import type { ArtworkType } from './artwork_unmatched'
 
 export type { ArtworkType }
 
-// Artwork drives hold logos / backdrops / square art. Unlike poster drives they have
-// no style_type (no MM2K/CL2K), but they DO carry a priority so users can order
+// What a drive can sync: the three per-title artwork types, plus episode cards (one per episode).
+export type DriveArtworkType = ArtworkType | 'card'
+
+// Artwork drives hold logos / backdrops / square art / episode cards. Unlike poster drives
+// they have no style_type (no MM2K/CL2K), but they DO carry a priority so users can order
 // them across makers.
 // The artwork types a drive can sync, one per drive subfolder.
-export const ARTWORK_TYPES: readonly ArtworkType[] = ['logo', 'background', 'squareart']
+export const ARTWORK_TYPES: readonly DriveArtworkType[] = ['logo', 'background', 'squareart', 'card']
 
-export const ARTWORK_TYPE_LABELS: Record<ArtworkType, string> = {
+// What a drive syncs until episode cards are switched on for it.
+export const DEFAULT_SYNCED_TYPES: readonly DriveArtworkType[] = ['logo', 'background', 'squareart']
+
+export const ARTWORK_TYPE_LABELS: Record<DriveArtworkType, string> = {
   logo: 'Logos',
   background: 'Backdrops',
   squareart: 'Square Art',
+  card: 'Episode Cards',
 }
 
-export const ARTWORK_TYPE_FOLDERS: Record<ArtworkType, string> = {
+export const ARTWORK_TYPE_FOLDERS: Record<DriveArtworkType, string> = {
   logo: 'logos/',
   background: 'backgrounds/',
   squareart: 'squareart/',
+  card: 'cards/',
 }
 
 export interface ArtworkDrive {
@@ -30,7 +38,7 @@ export interface ArtworkDrive {
   subscribed: boolean
   sync_enabled: boolean
   priority: number
-  synced_types: ArtworkType[]
+  synced_types: DriveArtworkType[]
   custom_path: string | null
   is_custom: boolean
   is_deprecated: boolean
@@ -41,6 +49,7 @@ export interface ArtworkDrive {
   logo_count: number
   background_count: number
   squareart_count: number
+  card_count: number
 }
 
 export const getArtworkDrives = async (): Promise<ArtworkDrive[]> => {
@@ -53,7 +62,7 @@ export interface ArtworkDriveSubscriptionResponse {
   restored_to_priority?: boolean
   removed_from_priority?: boolean
   scan_job_id?: number | null
-  removed_types?: ArtworkType[]
+  removed_types?: DriveArtworkType[]
   files_deleted?: number
   records_deleted?: number
 }
@@ -61,7 +70,7 @@ export interface ArtworkDriveSubscriptionResponse {
 export const subscribeArtworkDrive = async (
   driveId: number,
   addToPriority = false,
-  syncedTypes?: ArtworkType[],
+  syncedTypes?: DriveArtworkType[],
 ): Promise<ArtworkDriveSubscriptionResponse> => {
   return postData(`/api/artwork-drives/${driveId}/subscribe?add_to_priority=${addToPriority}`, { synced_types: syncedTypes ?? null })
 }
@@ -72,7 +81,7 @@ export const unsubscribeArtworkDrive = async (driveId: number): Promise<ArtworkD
 
 export const updateArtworkDrive = async (
   driveId: number,
-  updates: { priority?: number; custom_path?: string | null; subscribed?: boolean; sync_enabled?: boolean; drive_id?: string; synced_types?: ArtworkType[] }
+  updates: { priority?: number; custom_path?: string | null; subscribed?: boolean; sync_enabled?: boolean; drive_id?: string; synced_types?: DriveArtworkType[] }
 ) => {
   return patchData(`/api/artwork-drives/${driveId}`, updates)
 }

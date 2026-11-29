@@ -36,7 +36,7 @@ from core.logging import (
 from models.setting import get_setting, upsert_setting
 from services.poster_borders import HOLIDAY, RULE, BorderNotes, border_key
 from util.poster_settings import note_placement
-from util.posters.scanner import artwork_type_of
+from util.posters.scanner import artwork_type_of, is_side_image
 from util.fs_scan import iter_file_entries
 
 try:
@@ -1845,6 +1845,7 @@ class BorderReplacerService:
 
                     # Determine whether this is a season poster
                     is_season = self._is_season_file(file)
+                    untouched = is_side_image(file, os.path.basename(folder) if folder else None)
 
                     # Exclusion only affects border REMOVAL — excluded titles have all four
                     # borders stripped instead of the top/left/right + black-bar convention.
@@ -1853,7 +1854,7 @@ class BorderReplacerService:
                     # A poster is removed when it's a season poster in explicit "remove" mode,
                     # OR it follows the main path with global remove-borders on — the latter
                     # INCLUDES season posters in "inherit" mode (they inherit main removal).
-                    file_will_be_removed = (
+                    file_will_be_removed = not untouched and (
                         (is_season and effective_season_mode == "remove")
                         or (remove_borders and (not is_season or effective_season_mode == "inherit"))
                     )
@@ -1894,10 +1895,13 @@ class BorderReplacerService:
                         # own border to matching items, skips items marked skip, and leaves
                         # everything else to the normal season/main handling below.
                         plex_match = plex_matcher.resolve(folder) if plex_matcher else None
-                        border_notes.note(dest_file, _applied_border(plex_match, is_season))
+                        border_notes.note(dest_file, None if untouched else _applied_border(plex_match, is_season))
 
                         # Determine the action for this specific file based on whether it's a season poster
-                        if plex_match is not None and plex_match.skip:
+                        if untouched:
+                            # An episode's card, a season's background or art under another name is no poster: placed as it is.
+                            result = self._copy_single_image_unchanged(input_file, destination_dir, folder)
+                        elif plex_match is not None and plex_match.skip:
                             # Plex rule: leave this item completely untouched.
                             result = self._copy_single_image_unchanged(input_file, destination_dir, folder)
                         elif plex_match is not None:

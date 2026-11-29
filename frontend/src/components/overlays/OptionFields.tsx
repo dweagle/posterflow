@@ -185,7 +185,7 @@ function SingleField({ field, values, onChange, idPrefix, typeKey, onAssetsChang
       )
     case 'pair':
       return (
-        <div className="overlay-field-row">
+        <div className={field.compact ? 'overlay-field-pair compact' : 'overlay-field-row'}>
           {(field.pair ?? []).map((f) => (
             <SingleField key={f.key} field={f} values={values} onChange={onChange} idPrefix={idPrefix} typeKey={typeKey} onAssetsChanged={onAssetsChanged} />
           ))}
@@ -209,7 +209,7 @@ function SingleField({ field, values, onChange, idPrefix, typeKey, onAssetsChang
             id={id}
             value={typeof raw === 'number' ? raw : Number(raw) || 0}
             onChange={(n) => onChange(field.key, n)}
-            fallback={field.min ?? 0}
+            fallback={Math.max(field.min ?? 0, 0)}
             min={field.min}
             max={field.max}
             step={field.step}
@@ -265,8 +265,9 @@ type OptionFieldsProps = {
   // sections after them are the second row's cards, which share one fixed height. Unset = all first-row.
   cardsFirst?: number
   // render 'fields': draw only the first-row cards, only the second-row cards, or both.
-  // 'text' = just the fields that lead the Text card (`in_text_card`), with no card of their own.
-  part?: 'all' | 'own' | 'merged' | 'text'
+  // 'text' = just the fields that lead the Text card (`in_text_card`), with no card of their own;
+  // 'text-cell' = the ones for its free cell (`in_text_card: 'cell'`).
+  part?: 'all' | 'own' | 'merged' | 'text' | 'text-cell'
   // The Text card is on the page: fields marked `in_text_card` are drawn there, not in their section.
   textCardShown?: boolean
   // The preview state on the page: of a custom overlay's badges, the one that is open.
@@ -364,7 +365,7 @@ function OptionFields({ schema, options, onChange, idPrefix = 'ov', typeKey = ''
   const groups = render === 'fields' ? [] : schema.filter((f) => f.kind === 'states')
     .map((g) => ({ ...g, items: (g.items ?? []).map((item) => ({ ...item, fields: item.fields.filter(shown) })) }))
   const dependencyOff = (field: OverlayField) => Boolean(field.depends_on) && options[field.depends_on as string] !== true
-  const leads = (field: OverlayField) => textCardShown && field.in_text_card === true
+  const leads = (field: OverlayField) => textCardShown && Boolean(field.in_text_card)
   const sections = bySection(simple.filter((f) => !leads(f)))
   // Rows with a priority stand in priority order, highest first. Not under the user's fingers,
   // though: while a field in a table has focus its order is held, and the rows move once focus
@@ -379,10 +380,10 @@ function OptionFields({ schema, options, onChange, idPrefix = 'ov', typeKey = ''
       ))}
     </div>
   )
-  if (part === 'text') {
+  if (part === 'text' || part === 'text-cell') {
     return (
       <>
-        {simple.filter(leads).map((field) => (
+        {simple.filter((f) => leads(f) && (f.in_text_card === 'cell') === (part === 'text-cell')).map((field) => (
           <SingleField key={field.key} field={field} values={options} onChange={set} idPrefix={idPrefix} typeKey={typeKey} onAssetsChanged={onAssetsChanged} />
         ))}
       </>

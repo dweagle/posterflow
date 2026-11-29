@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Download, Link2, Maximize2, Minimize2, Play, Plus, Eraser, RefreshCw, RotateCcw, Trash2, Undo2, Upload, Weight } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronUp, Download, Link2, Maximize2, Minimize2, Play, Plus, Eraser, RectangleHorizontal, RefreshCw, RotateCcw, Trash2, Undo2, Upload, Weight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import Toolbar from '../components/Toolbar'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -12,12 +12,14 @@ import LibrarySelectGrid from '../components/poster-manager/LibrarySelectGrid'
 import type { PlexLibraryConfig } from '../api/client'
 import { getApiErrorMessage, getJob } from '../api/client'
 import {
+  canvasOf,
   getOverlayFonts,
   getOverlayTypes,
   getOverlaysConfig,
   readOverlayImport,
   runOverlays,
   saveOverlaysConfig,
+  type OverlayCanvas,
   type OverlayFont,
   type OverlayImportContents,
   type OverlayImportResult,
@@ -56,8 +58,9 @@ const linkedTo = (o: OverlayDefinition, border?: string) => border !== undefined
 
 // Which overlay of a type applies to a library: the one naming it, else one set to all libraries.
 // On a poster with a holiday's or a rule's border the overlays linked to it are asked first.
-const overlayFor = (t: OverlayTypeConfig | undefined, library?: string, border?: string): OverlayDefinition | undefined => {
-  const on = (t?.overlays ?? []).filter((o) => o.enabled)
+// Poster overlays and card overlays are told apart: only the ones of `canvas` are asked.
+const overlayFor = (t: OverlayTypeConfig | undefined, library?: string, border?: string, canvas: OverlayCanvas = 'poster'): OverlayDefinition | undefined => {
+  const on = (t?.overlays ?? []).filter((o) => o.enabled && canvasOf(o) === canvas)
   for (const pool of [on.filter((o) => linkedTo(o, border)), on.filter((o) => o.borders.length === 0)]) {
     const one = (library ? pool.find((o) => !o.all_libraries && o.libraries.includes(library)) : undefined) ?? pool.find((o) => o.all_libraries)
     if (one) return one
@@ -67,14 +70,25 @@ const overlayFor = (t: OverlayTypeConfig | undefined, library?: string, border?:
 
 // The overlays of a type a library's posters draw: one (see overlayFor), or for a type that
 // draws all of its overlays (custom badges) every one covering the library.
-const overlaysFor = (info: OverlayTypeInfo, t: OverlayTypeConfig | undefined, library?: string, border?: string): OverlayDefinition[] => {
+const overlaysFor = (info: OverlayTypeInfo, t: OverlayTypeConfig | undefined, library?: string, border?: string, canvas: OverlayCanvas = 'poster'): OverlayDefinition[] => {
   if (!info.multi) {
-    const one = overlayFor(t, library, border)
+    const one = overlayFor(t, library, border, canvas)
     return one ? [one] : []
   }
   return (t?.overlays ?? []).filter((o) =>
-    o.enabled && (o.borders.length === 0 || linkedTo(o, border)) && (o.all_libraries || (library !== undefined && o.libraries.includes(library))))
+    o.enabled && canvasOf(o) === canvas && (o.borders.length === 0 || linkedTo(o, border)) && (o.all_libraries || (library !== undefined && o.libraries.includes(library))))
 }
+
+// Jellyfin's season page lists episodes with only the middle of each card showing: a 3:2 box on a
+// desktop or TV (19.5vw x 13vw, background-size cover), which cuts 150 px of a 1920 px card off
+// each side, and a 22vw x 16vw box at 64em and narrower, which cuts 218 px.
+const JELLYFIN_CARD_CROPS = [{ px: 150 }, { px: 218, faint: true }]
+const JELLYFIN_CROP_NOTE = 'Jellyfin\u2019s episode list shows only the middle of a card. It cuts 150 px off each side (dashed lines), and 218 px on phones and narrow windows (dotted lines). '
+  + 'Its other views show the whole card. On a Jellyfin server Posterflow moves each badge in so it stays 35 px inside the dotted lines, and a long episode name gets smaller to fit there. '
+  + 'Plex shows the whole card, so badges stay where you put them.'
+
+// What an overlay of a type can badge ('poster' alone for a type that says nothing).
+const canvasesOf = (info: OverlayTypeInfo): OverlayCanvas[] => (info.canvases?.length ? info.canvases : ['poster'])
 
 // A custom overlay's own badges (the type's schema has a `badges` field), or none.
 const badgeRows = (info: OverlayTypeInfo, options: Record<string, unknown>): OverlayBadgeRow[] | null => {
@@ -100,6 +114,7 @@ function Overlays() {
   const [libraryConfigs, setLibraryConfigs] = useState<PlexLibraryConfig[]>([])
   const [badgedCount, setBadgedCount] = useState(0)
   const [borderChoices, setBorderChoices] = useState<OverlayBorderChoice[]>([])  // the Border Replacer's holidays and rules
+  const [serverTypes, setServerTypes] = useState<Record<string, string>>({})  // instance name → 'plex' | 'jellyfin'
   const [showLibraries, setShowLibraries] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -137,6 +152,7 @@ function Overlays() {
       setLibraryConfigs(cfgResp.library_configs ?? [])
       setBadgedCount(cfgResp.badged_count ?? 0)
       setBorderChoices(cfgResp.borders ?? [])
+      setServerTypes(cfgResp.server_types ?? {})
       setFonts(fontsResp.fonts)
       setSelectedType((prev) => (typesResp.types.some((t) => t.key === prev) ? prev : typesResp.types[0]?.key ?? ''))
     } catch (err) {
@@ -156,6 +172,10 @@ function Overlays() {
   const typeCfg = current && config ? config.types[current.key] : null
   const overlayIndex = current && typeCfg && typeCfg.overlays.length ? Math.min(overlayByType[current.key] ?? 0, typeCfg.overlays.length - 1) : -1
   const currentCfg = typeCfg && overlayIndex >= 0 ? typeCfg.overlays[overlayIndex] : null
+  // A card overlay badges episode cards: its own fields, its own space, TV libraries only.
+  const canvas = canvasOf(currentCfg)
+  const isCard = canvas === 'card'
+  const schema = useMemo(() => (isCard ? current?.card_schema ?? current?.schema : current?.schema) ?? [], [current, isCard])
   // Another overlay places this badge (Audio on the Resolution line): its own Position and Backdrop are not in use.
   const placementLock = current?.placement_lock && currentCfg && optionsMatch(current.placement_lock.when, currentCfg.options) ? current.placement_lock.note : undefined
   const hidden = current && currentCfg ? hiddenPlacement(current, currentCfg.options) : []
@@ -282,7 +302,7 @@ function Overlays() {
   const handleCleanup = async () => {
     setMaintenanceRunning(true)
     try {
-      const result = await runTool('plex_cleanup', { settings: { kinds: ['poster'] } })
+      const result = await runTool('plex_cleanup', { settings: { kinds: ['poster', 'card'] } })
       showToast(`Plex Cleanup started (Job ID: ${result.job_id})`, 'success')
       watchJob(result.job_id, 'Plex Cleanup')
     } catch (err) {
@@ -313,7 +333,7 @@ function Overlays() {
 
   const resetCurrentType = () => {
     if (!current) return
-    updateOverlay(current.key, { placement: { ...current.default_placement }, options: { ...current.default_options } })
+    updateOverlay(current.key, { placement: { ...(isCard ? current.card_placement ?? current.default_placement : current.default_placement) }, options: { ...current.default_options } })
     setShowResetConfirm(false)
     showToast(`${currentCfg?.name || current.label} reset to defaults (not saved yet)`, 'info')
   }
@@ -406,7 +426,7 @@ function Overlays() {
     const layers = types
       // The other types, and the other overlays of a type that draws all of its own.
       .filter((t) => (t.key !== current.key || t.multi) && config.types[t.key]?.enabled)
-      .flatMap((t) => overlaysFor(t, config.types[t.key], anchor, previewBorder?.key).filter((cfg) => cfg !== edited).map((cfg) => {
+      .flatMap((t) => overlaysFor(t, config.types[t.key], anchor, previewBorder?.key, canvasOf(edited)).filter((cfg) => cfg !== edited).map((cfg) => {
         const index = config.types[t.key].overlays.indexOf(cfg)
         const id = t.multi ? `${t.key}:${index}` : t.key
         overlayAt[id] = { type: t.key, index }
@@ -424,13 +444,13 @@ function Overlays() {
   // The libraries overlays cover (the selection at the top), with titles for the picker; only
   // the kind this type badges (a movies-only type lists no TV library, and the other way round).
   const fits = (libraryType: string) =>
-    !current || (libraryType === 'movie' ? current.targets.includes('movie') : current.targets.includes('show') || current.targets.includes('season'))
+    !current || (isCard ? libraryType === 'show' : libraryType === 'movie' ? current.targets.includes('movie') : current.targets.includes('show') || current.targets.includes('season'))
   const coveredLibraries = libraryConfigs.flatMap((c) =>
     c.libraries
       .filter((l) => l.enabled && selectedLibraries.has(`${c.instance_name}:${l.key}`) && fits(l.type))
       .map((l) => ({ fullKey: `${c.instance_name}:${l.key}`, title: l.title, instance: c.instance_name })),
   )
-  const libraryKinds = !current ? 'movie or TV' : current.targets.includes('movie') ? (current.targets.includes('show') ? 'movie or TV' : 'movie') : 'TV'
+  const libraryKinds = !current ? 'movie or TV' : isCard ? 'TV' : current.targets.includes('movie') ? (current.targets.includes('show') ? 'movie or TV' : 'movie') : 'TV'
   const overlayName = (o: OverlayDefinition, index: number) => o.name.trim() || `Overlay ${index + 1}`
   // An overlay in a group: the group's name and the overlay's weight in it, for its tab.
   const groupOf = (o: OverlayDefinition): { group: string; weight: number } | null => {
@@ -438,22 +458,29 @@ function Overlays() {
     const group = keys ? String(o.options[keys.group] ?? '').trim() : ''
     return keys && group ? { group, weight: Number(o.options[keys.weight]) || 0 } : null
   }
-  // Which overlay of the selected type names a library (-1 = none; an all-libraries overlay never does, nor one with a border link).
-  const namedBy = (fullKey: string) => (typeCfg?.overlays ?? []).findIndex((o) => o.borders.length === 0 && !o.all_libraries && o.libraries.includes(fullKey))
+  // Which overlay of the selected type and canvas names a library (-1 = none; an all-libraries overlay never does, nor one with a border link).
+  const namedBy = (fullKey: string) => (typeCfg?.overlays ?? []).findIndex((o) => canvasOf(o) === canvas && o.borders.length === 0 && !o.all_libraries && o.libraries.includes(fullKey))
+  // A card overlay that reaches a Jellyfin library: its preview shows where Jellyfin's episode list cuts a card.
+  const reachesJellyfin = isCard && coveredLibraries.some((l) =>
+    serverTypes[l.instance] === 'jellyfin' && (currentCfg?.all_libraries ? current?.multi || [-1, overlayIndex].includes(namedBy(l.fullKey)) : currentCfg?.libraries.includes(l.fullKey)))
   const borderName = (key: string) => borderChoices.find((c) => sameBorder(c.key, key))?.name ?? key.slice(key.indexOf(':') + 1)
   // Links to a holiday or rule that is no longer in the Border Replacer: shown so they can be unticked.
   const goneBorders = (currentCfg?.borders ?? []).filter((b) => !borderChoices.some((c) => sameBorder(c.key, b)))
-  const addOverlay = (key: string) => {
+  const addOverlay = (key: string, onCanvas: OverlayCanvas = 'poster') => {
     const info = types.find((t) => t.key === key)
     if (!info) return
     const count = config?.types[key]?.overlays.length ?? 0
+    const card = onCanvas === 'card'
+    const same = (config?.types[key]?.overlays ?? []).filter((o) => canvasOf(o) === onCanvas).length
+    const base = card && canvasesOf(info).includes('poster') ? `${info.label} Cards` : info.label  // a type that only badges cards needs no "Cards" in the name
     const fresh: OverlayDefinition = {
-      name: count === 0 ? info.label : `${info.label} ${count + 1}`,
+      name: same === 0 ? base : `${base} ${same + 1}`,
       enabled: true,
       all_libraries: true,
       libraries: [],
       borders: [],
-      placement: { ...info.default_placement },
+      canvas: onCanvas,
+      placement: { ...(card ? info.card_placement ?? info.default_placement : info.default_placement) },
       options: JSON.parse(JSON.stringify(info.default_options)) as Record<string, unknown>,
     }
     setConfig((prev) => (prev ? { ...prev, types: { ...prev.types, [key]: { ...prev.types[key], overlays: [...prev.types[key].overlays, fresh] } } } : prev))
@@ -480,7 +507,7 @@ function Overlays() {
     <div className="page-container overlays-page">
       <div className="page-header overlays-header">
         <h1>Overlays</h1>
-        <p>Status and rating badges applied straight onto the posters on your media servers.</p>
+        <p>Status and rating badges applied straight onto the posters and episode cards on your media servers.</p>
       </div>
 
       <Toolbar
@@ -493,6 +520,9 @@ function Overlays() {
             the destination folder, so nothing is downloaded and removing overlays uploads the clean posters again. Items without a
             Posterflow poster are left alone, unless you switch on <strong>Badge items with no Posterflow poster</strong>: those are
             badged on the poster the media server already has, and removing overlays puts the server&rsquo;s own poster back.
+            A <strong>card overlay</strong> badges episode cards the same way. An episode whose card Posterflow uploaded is badged on that card.
+            Other episodes are left alone, unless you switch on <strong>Badge episodes with no Posterflow card</strong>: those are
+            badged on the card the media server already has, by an Overlays run.
           </>
         }
       >
@@ -500,7 +530,7 @@ function Overlays() {
           className="btn-toolbar"
           onClick={handleCleanup}
           disabled={maintenanceRunning || !config || hasUnsaved}
-          title="Run the Clean Up Plex uploads tool: superseded uploaded posters are removed from the Plex bundles (needs the Plex Metadata folders set on the Tools page)"
+          title="Run the Clean Up Plex uploads tool: superseded uploaded posters and episode cards are removed from the Plex bundles (needs the Plex Metadata folders set on the Tools page)"
         >
           <Eraser size={16} /> Clean Up Plex
         </button>
@@ -566,6 +596,10 @@ function Overlays() {
                 <div className="overlays-global-item overlays-server-posters">
                   <Toggle checked={config.badge_server_posters === true} onChange={(v) => setConfig({ ...config, badge_server_posters: v })} label="Badge items with no Posterflow poster" />
                   <InfoIcon help="Items without a Posterflow poster are badged on the poster your media server already has. Nothing is saved. Removing overlays puts the server's own poster back." />
+                </div>
+                <div className="overlays-global-item overlays-server-posters">
+                  <Toggle checked={config.badge_server_cards === true} onChange={(v) => setConfig({ ...config, badge_server_cards: v })} label="Badge episodes with no Posterflow card" />
+                  <InfoIcon help="For card overlays. Episodes with no card uploaded by Posterflow are badged on the card your media server already has. Nothing is saved. Removing overlays puts the server's own card back." />
                 </div>
                 <div className="overlays-global-item overlays-server-posters">
                   <Toggle checked={config.prune_plex_uploads !== false} onChange={(v) => setConfig({ ...config, prune_plex_uploads: v })} label="Clean up Plex uploads after badging" />
@@ -677,6 +711,11 @@ function Overlays() {
                           <button type="button" role="tab" aria-selected={overlayIndex === i} onClick={() => selectOverlay(current.key, i)}>
                             {overlayName(o, i)}
                           </button>
+                          {canvasOf(o) === 'card' && (
+                            <span className="overlays-tab-weight" title="Badges episode cards" aria-label={`${overlayName(o, i)}: badges episode cards`}>
+                              <RectangleHorizontal size={12} /> Cards
+                            </span>
+                          )}
                           {grouped && (
                             <span className="overlays-tab-weight" title={`Group ${grouped.group}, weight ${grouped.weight}. The highest weight in a group is drawn.`} aria-label={`${overlayName(o, i)}: group ${grouped.group}, weight ${grouped.weight}`}>
                               <Weight size={12} /> {grouped.weight}
@@ -698,9 +737,16 @@ function Overlays() {
                       })}
                     </div>
                   )}
-                  <button type="button" className="btn-toolbar btn-toolbar-link overlays-def-add" onClick={() => addOverlay(current.key)} title="Add an overlay of this type: name it and pick the libraries it applies to">
-                    <Plus size={14} /> Add Overlay
-                  </button>
+                  {canvasesOf(current).includes('poster') && (
+                    <button type="button" className="btn-toolbar btn-toolbar-link overlays-def-add" onClick={() => addOverlay(current.key)} title="Add an overlay of this type: name it and pick the libraries it applies to">
+                      <Plus size={14} /> Add Overlay
+                    </button>
+                  )}
+                  {canvasesOf(current).includes('card') && (
+                    <button type="button" className="btn-toolbar btn-toolbar-link overlays-def-add" onClick={() => addOverlay(current.key, 'card')} title="Add an overlay of this type for episode cards. It has its own position, look and TV libraries.">
+                      <Plus size={14} /> Add Card Overlay
+                    </button>
+                  )}
                 </div>
                 {currentCfg ? (
                   <div className="overlays-def-panel" role="group" aria-label="Overlay name and libraries">
@@ -715,6 +761,9 @@ function Overlays() {
                       <span className="overlays-def-hint">
                         {coveredLibraries.length === 0
                           ? (selectedLibraries.size === 0 ? 'No libraries are selected at the top of the page.' : `No ${libraryKinds} library is selected at the top of the page.`)
+                          : isCard ? (currentCfg.all_libraries
+                            ? (current.multi ? 'Badges the episode cards of every selected TV library.' : 'Badges the episode cards of every selected TV library that no other card overlay of this type names.')
+                            : 'Badges the episode cards of the ticked TV libraries only.')
                           : currentCfg.all_libraries ? (current.multi ? 'Applies to every selected library.' : 'Applies to every selected library that no other overlay of this type names.') : 'Applies to the ticked libraries only.'}
                       </span>
                     </div>
@@ -739,6 +788,8 @@ function Overlays() {
                         )
                       })}
                     </div>
+                    {!isCard && (
+                    <>
                     <div className="overlays-def-label">Border Link</div>
                     <div className="overlays-def-row overlays-def-libraries">
                       {borderChoices.map((choice) => (
@@ -763,19 +814,22 @@ function Overlays() {
                           : `Used only on posters that got a ticked border, in place of your normal ${current.label} overlay.`}
                       </span>
                     </div>
+                    </>
+                    )}
                     </div>
                     <button type="button" className="btn-toolbar btn-toolbar-link overlays-def-remove" onClick={() => removeOverlay(current.key)}>
                       <Trash2 size={14} /> Remove Overlay
                     </button>
                   </div>
                 ) : (
-                  <p className="overlays-empty">No {current.label} overlays yet. Add one, name it and pick the libraries it applies to.</p>
+                  <p className="overlays-empty">No {current.label} overlays yet. Add one, name it and pick the libraries it applies to.{canvasesOf(current).length > 1 ? ' A card overlay badges episode cards instead of posters.' : ''}</p>
                 )}
               </div>
               {currentCfg && (
                 <>
-              <div className={`overlays-editor-body ${largePreview ? 'large' : ''}`}>
+              <div className={`overlays-editor-body ${largePreview ? 'large' : ''} ${isCard ? 'card' : ''}`}>
                 <OverlayPreview
+                  canvas={canvas}
                   type={current.key}
                   variant={variant}
                   placement={currentCfg.placement}
@@ -787,7 +841,9 @@ function Overlays() {
                   labels={typeLabels}
                   onLayerPlacementChange={(layer, patch) => { const at = otherLayers.overlayAt[layer]; if (at) updatePlacement(at.type, patch, at.index) }}
                   refreshKey={assetVersion}
-                  border={previewBorder ? { key: previewBorder.key, name: previewBorder.name } : undefined}
+                  border={previewBorder && !isCard ? { key: previewBorder.key, name: previewBorder.name } : undefined}
+                  sideCrops={reachesJellyfin ? JELLYFIN_CARD_CROPS : undefined}
+                  cropNote={reachesJellyfin ? JELLYFIN_CROP_NOTE : undefined}
                 />
                 <div className="overlay-panels">
                   {/* One grid cell: the preview card stacked on the Position card (which fills the rest of the row's height). */}
@@ -812,28 +868,32 @@ function Overlays() {
                         </button>
                       </div>
                     </div>
-                    <PlacementControls part="position" placement={currentCfg.placement} fonts={fonts} hidden={hidden} lockedNote={placementLock} onChange={(patch) => updatePlacement(current.key, patch)} />
+                    <PlacementControls part="position" canvas={canvas} placement={currentCfg.placement} fonts={fonts} hidden={hidden} lockedNote={placementLock} onChange={(patch) => updatePlacement(current.key, patch)} />
                   </div>
                   {/* Then Text, the type's sections that fit the first row, Backdrop, and the rest as the second row's fixed-height cards. */}
                   <PlacementControls
                     part="text"
+                    canvas={canvas}
                     placement={currentCfg.placement}
                     fonts={fonts}
                     hidden={hidden}
                     onChange={(patch) => updatePlacement(current.key, patch)}
-                    lead={current.schema.some((f) => f.in_text_card)
-                      ? <OptionFields key={`text-${current.key}`} render="fields" part="text" textCardShown schema={current.schema} options={currentCfg.options} onChange={(options) => updateOptions(current.key, options)} idPrefix={`ov-${current.key}`} typeKey={current.key} />
+                    lead={schema.some((f) => f.in_text_card === true)
+                      ? <OptionFields key={`text-${current.key}`} render="fields" part="text" textCardShown schema={schema} options={currentCfg.options} onChange={(options) => updateOptions(current.key, options)} idPrefix={`ov-${current.key}`} typeKey={current.key} />
+                      : undefined}
+                    beside={schema.some((f) => f.in_text_card === 'cell')
+                      ? <OptionFields key={`text-cell-${current.key}`} render="fields" part="text-cell" textCardShown schema={schema} options={currentCfg.options} onChange={(options) => updateOptions(current.key, options)} idPrefix={`ov-${current.key}`} typeKey={current.key} />
                       : undefined}
                   />
                   {/* Keyed by type: a type's cards never start from another type's field state (a picked badge, a half-typed number). */}
-                  <OptionFields key={`own-${current.key}-${imagesEpoch}`} render="fields" part="own" textCardShown={textCardShown} cardsFirst={freeFirstRowSlots(hidden)} schema={current.schema} options={currentCfg.options} onChange={(options) => updateOptions(current.key, options)} idPrefix={`ov-${current.key}`} typeKey={current.key} onAssetsChanged={() => setAssetVersion((v) => v + 1)} />
-                  <PlacementControls part="backdrop" placement={currentCfg.placement} fonts={fonts} hidden={hidden} lockedNote={placementLock} onChange={(patch) => updatePlacement(current.key, patch)} />
-                  <OptionFields key={`merged-${current.key}-${imagesEpoch}`} render="fields" part="merged" textCardShown={textCardShown} cardsFirst={freeFirstRowSlots(hidden)} schema={current.schema} options={currentCfg.options} onChange={(options) => updateOptions(current.key, options)} idPrefix={`ov-${current.key}`} typeKey={current.key} onAssetsChanged={() => setAssetVersion((v) => v + 1)} />
+                  <OptionFields key={`own-${current.key}-${canvas}-${imagesEpoch}`} render="fields" part="own" textCardShown={textCardShown} cardsFirst={freeFirstRowSlots(hidden)} schema={schema} options={currentCfg.options} onChange={(options) => updateOptions(current.key, options)} idPrefix={`ov-${current.key}`} typeKey={current.key} onAssetsChanged={() => setAssetVersion((v) => v + 1)} />
+                  <PlacementControls part="backdrop" canvas={canvas} placement={currentCfg.placement} fonts={fonts} hidden={hidden} lockedNote={placementLock} onChange={(patch) => updatePlacement(current.key, patch)} />
+                  <OptionFields key={`merged-${current.key}-${canvas}-${imagesEpoch}`} render="fields" part="merged" textCardShown={textCardShown} cardsFirst={freeFirstRowSlots(hidden)} schema={schema} options={currentCfg.options} onChange={(options) => updateOptions(current.key, options)} idPrefix={`ov-${current.key}`} typeKey={current.key} onAssetsChanged={() => setAssetVersion((v) => v + 1)} />
                 </div>
               </div>
-              {current.schema.some((f) => f.kind === 'states' || f.kind === 'badges') && (
+              {schema.some((f) => f.kind === 'states' || f.kind === 'badges') && (
                 <section className="overlays-states-section">
-                  <OptionFields key={`states-${current.key}`} render="states" schema={current.schema} options={currentCfg.options} onChange={(options) => updateOptions(current.key, options)} idPrefix={`ov-${current.key}`} backdropEnabled={currentCfg.placement.back_enabled !== false} defaults={current.default_options} variant={variant} onVariantChange={(key) => setVariantByType((prev) => ({ ...prev, [current.key]: key }))} scope={currentCfg.all_libraries ? coveredLibraries.map((l) => l.fullKey) : currentCfg.libraries} />
+                  <OptionFields key={`states-${current.key}-${canvas}`} render="states" schema={schema} options={currentCfg.options} onChange={(options) => updateOptions(current.key, options)} idPrefix={`ov-${current.key}`} backdropEnabled={currentCfg.placement.back_enabled !== false} defaults={current.default_options} variant={variant} onVariantChange={(key) => setVariantByType((prev) => ({ ...prev, [current.key]: key }))} scope={currentCfg.all_libraries ? coveredLibraries.map((l) => l.fullKey) : currentCfg.libraries} />
                 </section>
               )}
                 </>

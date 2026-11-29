@@ -59,6 +59,7 @@ from modules.upload import (
     SETTING_PLEX_WEBHOOK_ENABLED,
     SETTING_PLEX_WEBHOOK_REMOVE_OVERLAY_LABEL,
     SETTING_PLEX_WEBHOOK_ARTWORK,
+    SETTING_PLEX_WEBHOOK_CARDS,
     SETTING_PLEX_WEBHOOK_RENAME_THEN_UPLOAD,
     SETTING_PLEX_WEBHOOK_ADOPT_EXISTING_PROCESSED,
     SETTING_PLEX_WEBHOOK_RETRY_ATTEMPTS,
@@ -75,6 +76,7 @@ from modules.upload import (
     _is_webhook_enabled as is_webhook_enabled,
     _is_webhook_remove_overlay_label_enabled as is_webhook_remove_overlay_label_enabled,
     _is_webhook_artwork_enabled as is_webhook_artwork_enabled,
+    _is_webhook_cards_enabled as is_webhook_cards_enabled,
     _is_webhook_rename_then_upload_enabled as is_webhook_rename_then_upload_enabled,
     _is_webhook_adopt_existing_processed_enabled as is_webhook_adopt_existing_processed_enabled,
     _load_library_configs_setting as load_library_configs_setting,
@@ -93,7 +95,9 @@ from modules.upload import (
     _get_manual_reapply_enabled as get_manual_reapply_enabled,
     _get_manual_remove_overlay_label_enabled as get_manual_remove_overlay_label_enabled,
     _get_upload_artwork_enabled as get_upload_artwork_enabled,
+    _get_upload_cards_enabled as get_upload_cards_enabled,
     SETTING_PLEX_UPLOAD_ARTWORK,
+    SETTING_PLEX_UPLOAD_CARDS,
     _get_manual_rename_before_upload_enabled as get_manual_rename_before_upload_enabled,
     _get_manual_sync_before_upload_enabled as get_manual_sync_before_upload_enabled,
     _get_manual_border_before_upload_enabled as get_manual_border_before_upload_enabled,
@@ -144,6 +148,7 @@ def build_manual_settings_response(db: Session) -> Dict[str, Any]:
         "border_before_upload": get_manual_border_before_upload_enabled(db),
         "upload_delay_ms": get_manual_upload_delay_ms(db),
         "upload_artwork": get_upload_artwork_enabled(db),
+        "upload_cards": get_upload_cards_enabled(db),
     }
 
 
@@ -152,6 +157,7 @@ def build_webhook_settings_response(db: Session) -> Dict[str, Any]:
         "enabled": is_webhook_enabled(db),
         "remove_overlay_label": is_webhook_remove_overlay_label_enabled(db),
         "artwork": is_webhook_artwork_enabled(db),
+        "cards": is_webhook_cards_enabled(db),
         "rename_then_upload": is_webhook_rename_then_upload_enabled(db),
         "adopt_existing_processed": is_webhook_adopt_existing_processed_enabled(db),
         "retry_attempts": get_webhook_retry_attempts(db),
@@ -304,6 +310,7 @@ class PlexWebhookSettingsRequest(BaseModel):
     enabled: bool
     remove_overlay_label: bool = True
     artwork: bool = False
+    cards: bool = False
     rename_then_upload: bool = True
     adopt_existing_processed: bool = True
     retry_attempts: int = PLEX_WEBHOOK_RETRY_ATTEMPTS
@@ -322,6 +329,7 @@ class PlexManualSettingsRequest(BaseModel):
     upload_delay_ms: int = 50
     # Also governs the workflow's Asset Upload step; the webhook has its own toggle.
     upload_artwork: bool = False
+    upload_cards: bool = False
 
 
 class PlexLibraryConfigItem(BaseModel):
@@ -1307,6 +1315,7 @@ def save_plex_manual_settings(
         )
         upsert_setting(db, SETTING_PLEX_UPLOAD_MANUAL_UPLOAD_DELAY_MS, str(max(0, payload.upload_delay_ms)))
         upsert_setting(db, SETTING_PLEX_UPLOAD_ARTWORK, bool_to_setting(payload.upload_artwork))
+        upsert_setting(db, SETTING_PLEX_UPLOAD_CARDS, bool_to_setting(payload.upload_cards))
         db.commit()
 
         return {
@@ -1332,6 +1341,7 @@ def save_plex_webhook_settings(
             bool_to_setting(payload.remove_overlay_label),
         )
         upsert_setting(db, SETTING_PLEX_WEBHOOK_ARTWORK, bool_to_setting(payload.artwork))
+        upsert_setting(db, SETTING_PLEX_WEBHOOK_CARDS, bool_to_setting(payload.cards))
         upsert_setting(
             db,
             SETTING_PLEX_WEBHOOK_RENAME_THEN_UPLOAD,

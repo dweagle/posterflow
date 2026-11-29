@@ -423,3 +423,113 @@ def test_flat_reconciliation_only_touches_matched_items(test_db, tmp_path, monke
     assert (dest / "The Matrix (1999)-logo.png").exists()      # matched + sourced → kept
     # Only the reconciled removal is ours; the unmatched Ghost file (if removed) is orphan logic.
     assert result["counts"]["removed_artwork"] == 1
+
+
+# ── episode cards: reconciled only while the cards type is switched on ───────
+
+def _cards_media():
+    return {
+        "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
+        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42), _series("Other Show", 2018, "/tv/Other Show (2018)", tvdb_id=43)],
+        "collections": [_collection("Marvel")],
+    }
+
+
+def _include(test_db, *types):
+    upsert_setting(test_db, "asset_renamer_include", __import__("json").dumps(list(types)))
+    test_db.commit()
+
+
+def test_prunes_cards_the_drives_no_longer_source(test_db, tmp_path, monkeypatch):
+    dest = tmp_path / "assets"
+    _make_folder(dest, "Living Show (2015)", ["poster.jpg", "S01E01.jpg", "S01E02.jpg", "S01E03.png", "S01E01_background.jpg", "Season01_background.jpg"])
+    _make_folder(dest, "Other Show (2018)", ["poster.jpg", "S01E01.jpg"])
+    _include(test_db, "posters", "card")
+
+    def sourced(md):
+        by_title = {m["title"]: m for m in md["series"]}
+        return {id(by_title["Living Show"]): {"card": {"S01E01.jpg", "S01E03.jpg"}}}
+
+    _patch_sourced(monkeypatch, sourced)
+    result = _run(test_db, dest, _cards_media(), dry_run=False, delete_unknown=False)
+
+    show = dest / "Living Show (2015)"
+    assert (show / "S01E01.jpg").exists()                                  # still sourced
+    assert not (show / "S01E02.jpg").exists()                              # its source is gone
+    assert not (show / "S01E03.png").exists()                              # the drives source it as .jpg
+    assert (show / "S01E01_background.jpg").exists() and (show / "Season01_background.jpg").exists()
+    assert not (dest / "Other Show (2018)" / "S01E01.jpg").exists()        # a show no drive has cards for
+    assert result["counts"]["removed_artwork"] == 3
+    assert sorted(r["reason"] for r in result["removed"]) == [
+        "orphaned episode card (source removed from drives)", "orphaned episode card (source removed from drives)",
+        "orphaned episode card (stale extension; drives source .jpg)",
+    ]
+
+
+def test_cards_are_left_alone_while_the_cards_type_is_off(test_db, tmp_path, monkeypatch):
+    dest = tmp_path / "assets"
+    _make_folder(dest, "Living Show (2015)", ["poster.jpg", "S01E02.jpg"])
+    _include(test_db, "posters", "logo")
+    _patch_sourced(monkeypatch, lambda md: {id(md["series"][0]): {"card": {"S01E01.jpg"}}})
+
+    result = _run(test_db, dest, _cards_media(), dry_run=False, delete_unknown=False)
+
+    assert (dest / "Living Show (2015)" / "S01E02.jpg").exists() and result["counts"]["removed_artwork"] == 0
+
+
+def test_cards_are_left_alone_when_no_drive_sources_any(test_db, tmp_path, monkeypatch):
+    dest = tmp_path / "assets"
+    _make_folder(dest, "Living Show (2015)", ["poster.jpg", "logo.png", "S01E02.jpg"])
+    _include(test_db, "posters", "logo", "card")
+    _patch_sourced(monkeypatch, lambda md: {id(md["series"][0]): {"logo": {".png"}}})
+
+    result = _run(test_db, dest, _cards_media(), dry_run=False, delete_unknown=False)
+
+    assert (dest / "Living Show (2015)" / "S01E02.jpg").exists() and result["counts"]["removed_artwork"] == 0
+
+
+def test_flat_prunes_cards_the_drives_no_longer_source(test_db, tmp_path, monkeypatch):
+    dest = tmp_path / "assets"
+    dest.mkdir()
+    for name in ("Living Show (2015).jpg", "Living Show (2015)_S01E01.jpg", "Living Show (2015)_S01E02.jpg", "Living Show (2015)_S01E01_background.jpg"):
+        (dest / name).write_bytes(b"img")
+    _include(test_db, "posters", "card")
+    _patch_sourced(monkeypatch, lambda md: {id(md["series"][0]): {"card": {"S01E01.jpg"}}})
+
+    _run(test_db, dest, _cards_media(), dry_run=False, delete_unknown=False)
+
+    assert sorted(p.name for p in dest.iterdir()) == ["Living Show (2015).jpg", "Living Show (2015)_S01E01.jpg", "Living Show (2015)_S01E01_background.jpg"]
+
+
+def test_sourced_types_carry_the_card_names_a_show_is_given(test_db, tmp_path):
+    root = tmp_path / "makerA"
+    cards = root / "cards"
+    cards.mkdir(parents=True)
+    for name in ("Living Show (2015) {tvdb-42} - S01E01.jpg", "Living Show (2015) {tvdb-42} - S01E02.png"):
+        (cards / name).write_bytes(b"img")
+    drive = ArtworkDrive(name="MakerA", drive_id="makerA", subscribed=True, custom_path=str(root), synced_types="logo,background,squareart,card")
+    test_db.add(drive)
+    test_db.commit()
+    upsert_setting(test_db, "artwork_drive_priority", '{"drive_ids": [%d]}' % drive.id)
+    test_db.commit()
+    media = _cards_media()
+
+    sourced = sourced_types_by_media(test_db, media)
+
+    assert sourced == {id(media["series"][0]): {"card": {"S01E01.jpg", "S01E02.png"}}}
+
+
+def test_a_folder_holding_only_cards_is_still_its_shows_folder(test_db, tmp_path, monkeypatch):
+    dest = tmp_path / "assets"
+    _make_folder(dest, "Living Show (2015)", ["S01E01.jpg", "S01E02.jpg"])
+    _make_folder(dest, "Gone Show (2001)", ["S01E01.jpg"])
+    _include(test_db, "posters", "card")
+    _patch_sourced(monkeypatch, lambda md: {id(md["series"][0]): {"card": {"S01E01.jpg"}}})
+    # Poster reconciliation runs too: a card is never judged as a poster.
+    monkeypatch.setattr("services.poster_renamer.sourced_poster_slots_by_media", lambda db, media_dict: {id(media_dict["movies"][0]): {"poster": {".jpg"}}})
+
+    result = _run(test_db, dest, _cards_media(), dry_run=False, delete_unknown=False)
+
+    assert sorted(p.name for p in (dest / "Living Show (2015)").iterdir()) == ["S01E01.jpg"]   # reconciled like any show's cards
+    assert not (dest / "Gone Show (2001)").exists()                                              # its show left the library
+    assert result["counts"]["removed_posters"] == 0 and result["counts"]["removed_orphans"] == 1

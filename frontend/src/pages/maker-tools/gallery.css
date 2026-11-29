@@ -675,6 +675,32 @@
 
 .tmdb-gallery-meta-row--tight { gap: var(--sp-6); }
 
+/* An episode's title beside its number badge: the badge's size, on one line, the full title in the tooltip. */
+
+.episode-card-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* An episode with no still keeps the tile's 16:9 box, so its row lines up with the others. */
+
+.episode-card-no-still {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  line-height: 1.2;
+  color: var(--color-text-faint);
+}
+
 /* Checkerboard behind logo thumbs and the white-logo lightbox pane (the white filter would
    otherwise whiten the image's own backing). */
 

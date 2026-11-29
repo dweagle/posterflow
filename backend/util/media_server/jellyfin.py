@@ -2,7 +2,7 @@ import base64
 import logging
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import requests
 
@@ -48,6 +48,7 @@ MEDIA_TYPE_TO_ITEM_KINDS = {
 CONTENT_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 
 ITEM_FIELDS = "ProviderIds,Path,Tags,DateCreated,OriginalTitle,OfficialRating"
+EPISODE_FIELDS = "Path,DateCreated,OfficialRating"
 PAGE_SIZE = 500
 
 
@@ -89,6 +90,7 @@ class JellyfinClient(MediaServerClient):
 
     server_type = "jellyfin"
     capabilities = frozenset()  # no squareart/editions/labels/smart or per-library collections
+    card_crop = 218  # the season page shows the middle of a card: 150 px cut off each side, 218 on a phone (the overlay page's dotted lines)
 
     def __init__(self, url: str, api_key: str, logger: Any = None, app_version: str = "") -> None:
         super().__init__()
@@ -198,7 +200,8 @@ class JellyfinClient(MediaServerClient):
         """Whether a caller's library_keys selection names this library (global or local key)."""
         return self.global_library_key(library.key) in library_keys or library.key in library_keys
 
-    def _items_page(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def _items_page(self, params: Dict[str, Any], on_page: Optional[Callable[[int], None]] = None) -> List[Dict[str, Any]]:
+        """Every item of a listing, page by page. `on_page` hears how many are read so far, while more are to come."""
         items: List[Dict[str, Any]] = []
         start = 0
         while True:
@@ -217,6 +220,8 @@ class JellyfinClient(MediaServerClient):
             total = page.get("TotalRecordCount")
             if not batch or (isinstance(total, int) and start >= total):
                 break
+            if on_page:
+                on_page(start)
         return items
 
     def _parse_item(
@@ -230,6 +235,7 @@ class JellyfinClient(MediaServerClient):
         if (data.get("ImageTags") or {}).get("Primary"):
             thumb_path = f"/Items/{item_id}/Images/Primary"
         path = data.get("Path")
+        episode = data.get("Type") == "Episode"
         return MediaServerItem(
             item_id=item_id,
             item_type=ITEM_KIND_MAP.get(str(data.get("Type") or ""), str(data.get("Type") or "").lower()),
@@ -241,6 +247,8 @@ class JellyfinClient(MediaServerClient):
             index=data.get("IndexNumber"),
             parent_title=data.get("SeriesName"),
             parent_id=str(data.get("SeriesId") or data.get("ParentId") or "") or None,
+            show_id=(str(data.get("SeriesId") or "") or None) if episode else None,
+            season_index=data.get("ParentIndexNumber") if episode else None,
             paths=[path] if path else [],
             tags=list(data.get("Tags") or []),
             added_at=data.get("DateCreated"),
@@ -374,6 +382,28 @@ class JellyfinClient(MediaServerClient):
         global_key = self.global_library_key(local_id)
         library_name = self._library_title(local_id)
         return [self._parse_item(row, library_key=global_key, library_name=library_name) for row in rows]
+
+    def get_library_episodes(self, library_key: str) -> List[MediaServerItem]:
+        """Every episode with a file (a placeholder for a missing or unaired one has no card to badge)."""
+        local_id = self._local_library_id(library_key)
+        rows = self._items_page({"parentId": local_id, "recursive": "true", "includeItemTypes": "Episode", "fields": EPISODE_FIELDS,
+                                 "enableUserData": "false", "enableImageTypes": "Primary"})
+        global_key = self.global_library_key(local_id)
+        library_name = self._library_title(local_id)
+        episodes = [self._parse_item(row, library_key=global_key, library_name=library_name) for row in rows]
+        return [episode for episode in episodes if not episode.virtual]
+
+    def find_episode(self, show: MediaServerItem, season_index: int, index: int) -> Optional[MediaServerItem]:
+        rows = self._items_page({"parentId": show.item_id, "recursive": "true", "includeItemTypes": "Episode", "fields": EPISODE_FIELDS,
+                                 "parentIndexNumber": season_index, "enableUserData": "false", "enableImageTypes": "Primary"})
+        found = [self._parse_item(row, library_key=show.library_key, library_name=show.library_name) for row in rows]
+        return next((e for e in found if e.season_index == season_index and e.index == index and not e.virtual), None)
+
+    def get_episodes(self, show: MediaServerItem) -> List[MediaServerItem]:
+        rows = self._items_page({"parentId": show.item_id, "recursive": "true", "includeItemTypes": "Episode", "fields": EPISODE_FIELDS,
+                                 "enableUserData": "false", "enableImageTypes": "Primary"})
+        episodes = [self._parse_item(row, library_key=show.library_key, library_name=show.library_name) for row in rows]
+        return [episode for episode in episodes if not episode.virtual]
 
     def poster_image_size(self, item: MediaServerItem) -> Optional[int]:
         """Jellyfin stores an uploaded image byte for byte and lists its size, so a size that
@@ -567,7 +597,8 @@ class JellyfinClient(MediaServerClient):
             return True
         return self._request("DELETE", f"/Items/{item.item_id}/Images/{image_type}") is not None
 
-    def reset_images(self, item: MediaServerItem, kinds: List[str], *, unlocked: bool = False) -> Dict[str, bool]:
+    def reset_images(self, item: MediaServerItem, kinds: List[str], *, unlocked: bool = False,
+                     already: Optional[Set[str]] = None) -> Dict[str, bool]:
         """Delete the item's images of each kind, then ask the server once to fetch fresh ones
         from its metadata providers (an image refresh fills in whatever is missing). squareart
         has no Jellyfin equivalent."""
@@ -663,18 +694,18 @@ class JellyfinClient(MediaServerClient):
             "subtitle_languages": spoken("Subtitle"),
         }
 
-    def library_media(self, library_key: str) -> Dict[str, List[Dict[str, Any]]]:
+    def library_media(self, library_key: str, on_page: Optional[Callable[[int], None]] = None) -> Dict[str, List[Dict[str, Any]]]:
         """One listing with streams per library: its movies and its episodes (each episode
-        grouped under its show and its season)."""
+        under its own id, its show's and its season's)."""
         local_id = self._local_library_id(library_key)
         rows = self._items_page({"parentId": local_id, "recursive": "true", "includeItemTypes": "Movie,Episode", "fields": self.MEDIA_FIELDS,
-                                 "enableUserData": "false", "enableImages": "false"})
+                                 "enableUserData": "false", "enableImages": "false"}, on_page)
         out: Dict[str, List[Dict[str, Any]]] = {}
         for row in rows:
             entry = self._media_file(row, self._language_codes())
             if entry is None or row.get("LocationType") == "Virtual":
                 continue
-            owners = [row.get("Id")] if row.get("Type") == "Movie" else [row.get("SeriesId"), row.get("SeasonId")]
+            owners = [row.get("Id")] if row.get("Type") == "Movie" else [row.get("SeriesId"), row.get("SeasonId"), row.get("Id")]
             for owner in owners:
                 if owner:
                     out.setdefault(str(owner), []).append(entry)
@@ -683,7 +714,7 @@ class JellyfinClient(MediaServerClient):
     def item_media(self, item: MediaServerItem) -> List[Dict[str, Any]]:
         if not item.item_id:
             return []
-        if item.item_type == "movie":
+        if item.item_type in ("movie", "episode"):
             params: Dict[str, Any] = {"ids": item.item_id}
         elif item.item_type in ("show", "season"):
             params = {"parentId": item.item_id, "recursive": "true", "includeItemTypes": "Episode"}

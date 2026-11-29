@@ -5,6 +5,9 @@ from util.posters.scanner import (
     _is_asset_folders,
     artwork_type_of,
     is_artwork_file,
+    is_episode_file,
+    is_item_alternate,
+    is_season_background,
     parse_file_group,
     parse_folder_group,
     process_files,
@@ -370,3 +373,112 @@ def test_series_all_ids_parsed(tmp_path):
     assert (results[0]["tmdb_id"], results[0]["tvdb_id"], results[0]["imdb_id"]) == (
         94028, 372727, "tt11016042",
     )
+
+
+# ---------------------------------------------------------------------------
+# episode cards and season backgrounds
+# ---------------------------------------------------------------------------
+
+
+def test_is_episode_file_names():
+    for name in ("S01E01.jpg", "s1e2.png", "S01E100.jpg", "S01E01_background.jpg", "S01E01-fanart.jpg",
+                 "Show (2020) {tvdb-1}_S01E01.jpg", "Show (2020)_S01E01_background.png"):
+        assert is_episode_file(name), name
+    for name in ("poster.jpg", "Season01.jpg", "Show (2020)_Season01.jpg", "Show (2020).jpg", "background.jpg",
+                 "MS08E01 (1996).jpg", "Class of S01E01.jpg"):
+        assert not is_episode_file(name), name
+
+
+def test_is_season_background_names():
+    for name in ("Season01_background.jpg", "season1-background.png", "Season01-art.jpg", "Season01-backdrop.jpg",
+                 "Season00-fanart.jpg", "Show (2020) {tvdb-1}_Season01_background.jpg", "Show (2020)_Season01-fanart.png"):
+        assert is_season_background(name), name
+    for name in ("Season01.jpg", "Show (2020)_Season01.jpg", "Show (2020) - Season 1.jpg", "background.jpg",
+                 "Show (2020)-background.jpg", "Season01_alt.jpg", "poster.jpg"):
+        assert not is_season_background(name), name
+
+
+def test_artwork_type_of_leaves_season_and_episode_backgrounds_alone():
+    for name in ("Season01-background.jpg", "S01E01-background.jpg", "Show (2020)_Season01-background.jpg",
+                 "Show (2020)_S01E01-background.jpg"):
+        assert artwork_type_of(name) is None, name
+    assert artwork_type_of("background.jpg") == "background"
+    assert artwork_type_of("Show (2020)-background.jpg") == "background"
+
+
+def test_nested_folder_never_takes_an_episode_card_as_the_poster(tmp_path):
+    show_dir = tmp_path / "Andor (2022) {tvdb-393189}"
+    show_dir.mkdir()
+    for name in ("Season01.jpg", "S01E01.jpg", "S01E02.jpg", "S01E01-background.jpg",
+                 "Season01_background.png", "Season01-background.jpg", "Season01-fanart.jpg"):
+        (show_dir / name).write_bytes(b"img")
+    cards_only = tmp_path / "Severance (2022) {tvdb-371980}"
+    cards_only.mkdir()
+    (cards_only / "S01E01.jpg").write_bytes(b"img")
+    artwork = {"logo": [], "background": [], "squareart": []}
+
+    results = scan_files_in_nested_folders(str(tmp_path), artwork_out=artwork)
+
+    assert len(results) == 1
+    assert [Path(f).name for f in results[0]["files"]] == ["Season01.jpg"]
+    assert results[0]["slots"]["poster"] is None
+    assert Path(results[0]["slots"]["seasons"][1]).name == "Season01.jpg"
+    assert artwork["background"] == []
+
+
+def test_flat_folder_skips_episode_cards(tmp_path):
+    for name in ("Andor (2022).jpg", "Andor (2022)_Season01.jpg", "Andor (2022)_S01E01.jpg", "Andor (2022)_S01E01-background.jpg",
+                 "Andor (2022)_Season01_background.png", "Andor (2022)_Season01-background.jpg"):
+        (tmp_path / name).write_bytes(b"img")
+    artwork = {"logo": [], "background": [], "squareart": []}
+
+    results = scan_files_in_flat_folder(str(tmp_path), artwork_out=artwork)
+
+    assert len(results) == 1
+    assert sorted(Path(f).name for f in results[0]["files"]) == ["Andor (2022).jpg", "Andor (2022)_Season01.jpg"]
+    assert artwork["background"] == []
+
+
+def test_is_item_alternate_names():
+    for name in ("art.jpg", "Backdrop.png", "fanart.jpg", "clearlogo.png", "square_art.jpg", "squareArt.jpg", "backgroundSquare.jpg"):
+        assert is_item_alternate(name, "Andor (2022)"), name
+        assert not is_item_alternate(name), name
+    for name in ("Andor (2022)_background.jpg", "Andor (2022) {tvdb-1}_background.jpg", "Andor (2022)-fanart.jpg", "Andor {tvdb-1}-art.jpg",
+                 "Andor (2022)-backdrop.jpg", "Andor (2022)_logo.png", "Andor (2022)-clearlogo.png", "Andor (2022)_square.jpg",
+                 "Andor (2022)_square_art.jpg", "Andor (2022)-squareArt.jpg", "Andor (2022)-backgroundSquare.jpg"):
+        assert is_item_alternate(name), name
+    for name in ("poster.jpg", "cover.jpg", "folder.jpg", "background.jpg", "logo.png", "square.jpg", "Season01.jpg"):
+        assert not is_item_alternate(name, "Andor (2022)"), name
+    for name in ("Andor (2022).jpg", "Pop-Art.jpg", "Marvel Cinematic Universe_background.jpg", "Andor (2022)-background.jpg",
+                 "Andor (2022)-logo.png", "Andor (2022)-square.jpg", "Andor (2022)_Season01.jpg"):
+        assert not is_item_alternate(name), name
+    assert not is_item_alternate("Art.jpg", "Art")
+
+
+def test_nested_folder_never_takes_art_under_another_name_as_the_poster(tmp_path):
+    show_dir = tmp_path / "Andor (2022) {tvdb-393189}"
+    show_dir.mkdir()
+    for name in ("Season01.jpg", "fanart.jpg", "backdrop.jpg", "clearlogo.png", "squareArt.jpg"):
+        (show_dir / name).write_bytes(b"img")
+    only_art = tmp_path / "Severance (2022) {tvdb-371980}"
+    only_art.mkdir()
+    (only_art / "fanart.jpg").write_bytes(b"img")
+    named_after_folder = tmp_path / "Art"
+    named_after_folder.mkdir()
+    (named_after_folder / "Art.jpg").write_bytes(b"img")
+
+    results = {r["title"]: r for r in scan_files_in_nested_folders(str(tmp_path))}
+
+    assert set(results) == {"Andor", "Art"}
+    assert [Path(f).name for f in results["Andor"]["files"]] == ["Season01.jpg"]
+    assert results["Andor"]["slots"]["poster"] is None
+    assert [Path(f).name for f in results["Art"]["files"]] == ["Art.jpg"]
+
+
+def test_flat_folder_skips_art_under_another_name(tmp_path):
+    for name in ("Andor (2022).jpg", "Andor (2022)_background.jpg", "Andor (2022)-fanart.jpg", "Andor (2022)_logo.png", "Pop-Art.jpg"):
+        (tmp_path / name).write_bytes(b"img")
+
+    results = scan_files_in_flat_folder(str(tmp_path))
+
+    assert sorted(Path(f).name for r in results for f in r["files"]) == ["Andor (2022).jpg", "Pop-Art.jpg"]

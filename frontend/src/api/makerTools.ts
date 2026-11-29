@@ -403,6 +403,54 @@ export const addArtwork = async (req: AddArtworkRequest): Promise<AddArtworkResp
   return postData<AddArtworkResponse>('/api/artwork-finder/add', req)
 }
 
+// One episode of a season with the still its source has: the Artwork Finder's episode cards.
+/** The sources that carry a still per episode. */
+export type EpisodeStillSource = 'tmdb' | 'tvdb'
+
+export interface EpisodeStill {
+  season: number
+  episode: number
+  name: string
+  air_date: string | null
+  source: EpisodeStillSource
+  ref: string        // a TMDB file path or a TheTVDB image address; '' when the source has no still
+  filename: string   // the name its card gets in the scope's cards folder
+  have: boolean      // that file is already in the scope
+}
+
+export const getEpisodeStills = async (
+  item: Pick<ArtworkItemRef, 'tmdb_id' | 'title' | 'year' | 'tvdb_id' | 'imdb_id'>,
+  season: number,
+  syncTargetIndex: number | null,
+  source: EpisodeStillSource = 'tmdb',
+): Promise<{ season: number; episodes: EpisodeStill[] }> => {
+  return getData('/api/artwork-finder/episodes', {
+    params: {
+      ...(item.tmdb_id ? { tmdb_id: item.tmdb_id } : {}),
+      season,
+      source,
+      title: item.title,
+      ...(item.year ? { year: item.year } : {}),
+      ...(item.tvdb_id ? { tvdb_id: item.tvdb_id } : {}),
+      ...(item.imdb_id ? { imdb_id: item.imdb_id } : {}),
+      ...(syncTargetIndex != null ? { sync_target_index: syncTargetIndex } : {}),
+    },
+  })
+}
+
+export interface AddEpisodeCardRequest extends Pick<ArtworkItemRef, 'tmdb_id' | 'title' | 'year' | 'tvdb_id' | 'imdb_id'> {
+  sync_target_index: number
+  season: number
+  episode: number
+  ref: string
+  source?: EpisodeStillSource
+  confirm_overwrite?: boolean
+}
+
+export const addEpisodeCard = async (req: AddEpisodeCardRequest): Promise<AddArtworkResponse> => {
+  return postData<AddArtworkResponse>('/api/artwork-finder/add-card', req)
+}
+
 export interface CropArtworkRequest extends ArtworkItemRef {
   sync_target_index: number
   source: ArtworkCandidateSource

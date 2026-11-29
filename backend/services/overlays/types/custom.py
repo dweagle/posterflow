@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from .. import images, text_vars
-from ..base import DEFAULT_PLACEMENT, ItemContext, MEDIA_MOVIE, OverlayBadge, OverlayType, TARGET_MOVIE, TARGET_SEASON, TARGET_SHOW
+from ..base import CANVAS_CARD, CANVAS_POSTER, DEFAULT_PLACEMENT, ItemContext, MEDIA_MOVIE, OverlayBadge, OverlayType, TARGET_EPISODE, TARGET_MOVIE, TARGET_SEASON, TARGET_SHOW
 from ..rules import MODE_KEYS, MODES, describe_fields, matches, needs, normalize_rules
 
 KEY = "custom"
@@ -118,9 +118,9 @@ def normalize_rows(raw: Any) -> List[Dict[str, Any]]:
 class CustomOverlay(OverlayType):
     key = KEY
     label = "Custom"
-    description = "Your own text or images on the posters that match your conditions."
+    description = "Your own text or images on the posters or episode cards that match your conditions."
     order = 90
-    targets = (TARGET_MOVIE, TARGET_SHOW, TARGET_SEASON)
+    targets = (TARGET_MOVIE, TARGET_SHOW, TARGET_SEASON, TARGET_EPISODE)
     multi = True
     group_options = {"group": "group", "weight": "weight"}
     hidden_placement = ("stroke_width", "stroke_color")  # no letter outline on a custom badge
@@ -149,7 +149,7 @@ class CustomOverlay(OverlayType):
              "help": "Text draws each badge's wording, styled in the Text card. Image draws the picture you upload for each badge."},
             {"kind": "number", "key": "image_width", "label": "Image width", "section": "Badge", "min": 10, "max": 1000, "show_when": {"badge": IMAGE},
              "help": "Width in px of a 1000x1500 poster. The height follows."},
-            {"kind": "toggles", "key": "posters", "label": "Posters", "section": "Applies to",
+            {"kind": "toggles", "key": "posters", "label": "Posters", "section": "Applies to", "canvas": CANVAS_POSTER,
              "help": "Which posters can get a badge of this overlay.",
              "toggles": [{"key": "movies", "label": "Movies"}, {"key": "shows", "label": "Shows"}]},
             {"kind": "pair", "key": "group_weight", "section": "Applies to", "label": "Group and weight", "pair": [
@@ -161,9 +161,9 @@ class CustomOverlay(OverlayType):
                  "help": "The weight of this whole overlay among the overlays that share its group. The overlay with the highest weight is the one drawn. "
                          "With equal weights the first tab wins. This is not a badge's weight: each badge in the table below has its own."},
             ]},
-            {"kind": "toggle", "key": "apply_to_seasons", "label": "Season posters too", "section": "Seasons",
+            {"kind": "toggle", "key": "apply_to_seasons", "label": "Season posters too", "section": "Seasons", "canvas": CANVAS_POSTER,
              "help": "Also badge season posters. A season is judged by its show, and by its own episodes for file, video and audio conditions."},
-            {"kind": "badges", "key": "badges", "label": "Badges", "kind_option": "badge", "max": MAX_BADGES,
+            {"kind": "badges", "key": "badges", "label": "Badges", "kind_option": "badge", "max": MAX_BADGES, "canvas": CANVAS_POSTER,
              "modes": [{"value": v, "label": l} for v, l in MODES], "fields": describe_fields(), "text_limit": TEXT_LIMIT,
              "text_help": "What the badge says. It can name values that are filled in for each poster: <<title>>, <<year>>, <<runtime>> (or <<runtimeH>> and "
                           "<<runtimeM>> for hours and minutes), <<audience_rating>>, <<critic_rating>>, <<user_rating>>, <<tmdb_rating>> (add % for a percentage, "
@@ -172,6 +172,17 @@ class CustomOverlay(OverlayType):
              "help": "Each badge has its own wording or image, its own weight and its own conditions. Click a badge to see and change its conditions below. "
                      "A poster gets the badge whose conditions it matches. When it matches several of this overlay's badges, the badge with the highest weight is drawn. "
                      "A badge with no condition matches every poster."},
+            {"kind": "badges", "key": "badges", "label": "Badges", "kind_option": "badge", "max": MAX_BADGES, "canvas": CANVAS_CARD,
+             "modes": [{"value": v, "label": l} for v, l in MODES], "fields": describe_fields(), "text_limit": TEXT_LIMIT,
+             "text_help": "What the badge says. It can name values that are filled in for each episode: <<title>> (the episode's), <<show_title>>, "
+                          "<<season_number>> and <<episode_number>> (add 0 for two digits: S<<season_number0>>E<<episode_number0>>), <<runtime>> (or <<runtimeH>> and "
+                          "<<runtimeM>> for hours and minutes), <<audience_rating>>, <<critic_rating>>, <<user_rating>> (add % for a percentage, "
+                          "# to drop a trailing .0), <<content_rating>>, <<originally_available[%b %d, %Y]>> (the air date), <<year>>, <<versions>>, <<bitrate>>. "
+                          "An episode with no value for one of them gets no badge from this row.",
+             "help": "Each badge has its own wording or image, its own weight and its own conditions. Click a badge to see and change its conditions below. "
+                     "An episode gets the badge whose conditions it matches. When it matches several of this overlay's badges, the badge with the highest weight is drawn. "
+                     "A badge with no condition matches every episode. Labels, genres, collections, Sonarr tags, lists and TMDB facts are the show's. "
+                     "Ratings, dates, the file name and the video and audio conditions are the episode's own."},
         ]
 
     @staticmethod
@@ -212,13 +223,16 @@ class CustomOverlay(OverlayType):
         return [{"key": row["id"], "label": row["name"]} for row in [*drawable, *rest]]
 
     def resolve_variant(self, variant: str, options: Dict[str, Any]) -> Optional[OverlayBadge]:
+        return self.preview_badge(variant, options)
+
+    def preview_badge(self, variant: str, options: Dict[str, Any], canvas: str = CANVAS_POSTER) -> Optional[OverlayBadge]:
         rows = options.get("badges") or []
         row = next((r for r in rows if r.get("id") == variant), None) or next(iter(self._drawable(options)), None)
-        return self._badge(row, options, text_vars.sample(str(row.get("text") or ""))) if row else None
+        return self._badge(row, options, text_vars.sample(str(row.get("text") or ""), card=canvas == CANVAS_CARD)) if row else None
 
     def resolve(self, ctx: ItemContext, options: Dict[str, Any], meta: Dict[str, Any]) -> Optional[OverlayBadge]:
         wanted = "apply_to_seasons" if ctx.is_season else "movies" if ctx.media_type == MEDIA_MOVIE else "shows"
-        if not options.get(wanted):
+        if not ctx.is_episode and not options.get(wanted):  # a card overlay badges episodes: nothing to switch on
             return None
         for row in self._drawable(options):  # heaviest first: the first match that has something to say is the badge
             if matches(row.get("rules") or [], str(row.get("match") or ""), ctx, meta):

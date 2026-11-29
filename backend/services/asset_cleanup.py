@@ -36,7 +36,8 @@ from util.constants import folder_year_regex, season_pattern
 from util.posters.assets import get_assets_files
 from util.posters.index import search_matches
 from util.posters.match import collection_title_variants, is_match
-from util.posters.scanner import artwork_type_of, artwork_flat_base, poster_slot_of
+from util.poster_settings import get_asset_include
+from util.posters.scanner import artwork_type_of, artwork_flat_base, card_flat_base, card_key, card_numbers, poster_slot_of
 
 MEDIA_TYPES = ("movies", "series", "collections")
 
@@ -421,7 +422,7 @@ class AssetCleanupService:
         poster_sourced = poster_sourced or {}
         log_info(LogTags.CLEANUP, f"Scanning {root} ...")
         try:
-            assets_dict, prefix_index = get_assets_files([root], merge=False)
+            assets_dict, prefix_index = get_assets_files([root], merge=False, placed=True)
         except Exception as exc:
             log_error(LogTags.CLEANUP, f"Failed to scan {root}: {exc}", root=root, error=str(exc))
             return
@@ -572,6 +573,20 @@ class AssetCleanupService:
             return f"stale extension; drives source {'/'.join(sorted(exts))}"
         return None
 
+    @staticmethod
+    def _stale_card_why(fname: str, names: Optional[set]) -> Optional[str]:
+        """Why a placed episode card should be removed, or None to keep it (or for a file that is
+        no card). ``names`` is what the show's sources place ('S01E01.jpg'...), None when they
+        source no card for it."""
+        numbers = card_numbers(fname)
+        if numbers is None:
+            return None
+        key, ext = card_key(*numbers), os.path.splitext(fname)[1].lower()
+        if names and f"{key}{ext}" in names:
+            return None
+        live = sorted(os.path.splitext(name)[1] for name in (names or ()) if os.path.splitext(name)[0] == key)
+        return f"stale extension; drives source {'/'.join(live)}" if live else "source removed from drives"
+
     def _prune_orphaned_artwork(
         self,
         groups: List[Dict[str, Any]],
@@ -594,6 +609,8 @@ class AssetCleanupService:
             for atype, exts in src.items():
                 dst.setdefault(atype, set()).update(exts)
 
+        # Cards are reconciled only while the cards type is switched on and some show still sources one.
+        cards_owned = "card" in globally_sourced and "card" in get_asset_include(self.db)
         provided_by_asset: Dict[int, Dict[str, set]] = {}   # nested: id(asset) -> type -> exts
         assets_by_id: Dict[int, Dict[str, Any]] = {}
         provided_by_base: Dict[str, Dict[str, set]] = {}    # flat: canonical name -> type -> exts
@@ -620,9 +637,12 @@ class AssetCleanupService:
                 continue  # folder already gone (e.g. removed as a stale duplicate)
             for fname in entries:
                 atype = artwork_type_of(fname)  # internal type, or None for non-artwork
-                if atype is None or atype not in globally_sourced:
+                if atype is None and cards_owned:
+                    atype, why = "episode card", self._stale_card_why(fname, provided.get("card"))
+                elif atype is None or atype not in globally_sourced:
                     continue
-                why = self._stale_artwork_why(fname, provided.get(atype))
+                else:
+                    why = self._stale_artwork_why(fname, provided.get(atype))
                 if why is None:
                     continue
                 file_path = os.path.join(folder_path, fname)
@@ -636,15 +656,19 @@ class AssetCleanupService:
             root_entries = []
         for fname in root_entries:
             atype = artwork_type_of(fname)
-            if not atype or atype not in globally_sourced:
+            is_card = atype is None and cards_owned and card_numbers(fname) is not None
+            if not is_card and (not atype or atype not in globally_sourced):
                 continue
-            base = artwork_flat_base(fname)
+            base = card_flat_base(fname) if is_card else artwork_flat_base(fname)
             if base is None or self._normalize_for_ignore(base) in ignore_set:
                 continue
             provided = provided_by_base.get(base)  # None → not a matched healthy item; leave it
             if provided is None:
                 continue
-            why = self._stale_artwork_why(fname, provided.get(atype))
+            if is_card:
+                atype, why = "episode card", self._stale_card_why(fname, provided.get("card"))
+            else:
+                why = self._stale_artwork_why(fname, provided.get(atype))
             if why is None:
                 continue
             file_path = os.path.join(destination_dir, fname)
@@ -714,7 +738,7 @@ class AssetCleanupService:
             provided = provided_by_asset.get(asset_id, {})
             for file_path in asset.get("files") or []:
                 fname = os.path.basename(file_path)
-                if artwork_type_of(fname) is not None:
+                if artwork_type_of(fname) is not None or card_numbers(fname) is not None:
                     continue  # the artwork reconciliation's concern
                 # Ignore-list identity: the item folder (nested) or the season-stripped
                 # flat base ('Show (2020)_Season01' → 'Show (2020)').

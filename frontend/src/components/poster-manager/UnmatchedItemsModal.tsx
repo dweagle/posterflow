@@ -22,7 +22,10 @@ import { matchedByIdTooltip } from '../../utils/mediaServer'
 import { formatDate } from '../../utils/datetime'
 import Modal from '../../components/Modal'
 
-export type UnmatchedModalType = 'movies' | 'series' | 'collections' | 'seasons' | 'all' | null
+// How many of a show's missing episodes a row spells out before it counts the rest.
+const MISSING_EPISODES_SHOWN = 24
+
+export type UnmatchedModalType = 'movies' | 'series' | 'collections' | 'seasons' | 'episodes' | 'all' | null
 
 type TmdbSearchType = 'movie' | 'show' | 'collection'
 
@@ -33,6 +36,8 @@ interface NormalizedItem {
   type: ItemType
   seasonCount: number
   missingSeasonsNumbers?: number[]
+  // Episode cards: the episodes of the show with no card file ('S01E01').
+  missingEpisodes?: string[]
   // Series rows listed for a missing MAIN poster (vs missing seasons).
   missingMain?: boolean
   tmdbType?: TmdbSearchType
@@ -85,6 +90,7 @@ function getModalTitle(modalType: UnmatchedModalType, typeNoun: string, hasSeaso
   if (modalType === 'movies') return `Movies Missing ${typeNoun}`
   if (modalType === 'series') return `Series Missing ${hasSeasons ? 'Main ' : ''}${typeNoun}`
   if (modalType === 'seasons') return `Series Missing Season ${typeNoun}`
+  if (modalType === 'episodes') return 'Shows Missing Episode Cards'
   if (modalType === 'collections') return `Collections Missing ${typeNoun}`
   if (modalType === 'all') return `All Missing ${typeNoun}`
   return ''
@@ -135,6 +141,11 @@ function buildAllItems(modalType: UnmatchedModalType, unmatchedStats: UnmatchedS
         ...srcRefs(item),
       }))
   }
+  if (modalType === 'episodes') {
+    return (unmatchedStats.unmatched.series ?? [])
+      .filter((s) => (s.missing_episodes?.length ?? 0) > 0)
+      .map((item, i) => ({ title: item.title, year: item.year ?? null, origIdx: i, type: 'show', seasonCount: 0, missingEpisodes: item.missing_episodes, ...srcRefs(item) }))
+  }
   if (modalType === 'collections') {
     return (unmatchedStats.unmatched.collections ?? []).map((item, i) => ({
       title: item.title,
@@ -169,6 +180,11 @@ function buildAllItems(modalType: UnmatchedModalType, unmatchedStats: UnmatchedS
           category: 'Season',
           ...srcRefs(item),
         })
+      })
+    ;(unmatchedStats.unmatched.series ?? [])
+      .filter((s) => (s.missing_episodes?.length ?? 0) > 0)
+      .forEach((item, i) => {
+        result.push({ title: item.title, year: item.year ?? null, origIdx: i, type: 'show', seasonCount: 0, missingEpisodes: item.missing_episodes, tmdbType: 'show', category: 'Series', ...srcRefs(item) })
       })
     ;(unmatchedStats.unmatched.collections ?? []).forEach((item, i) => {
       result.push({ title: item.title, year: item.year ?? null, origIdx: i, type: 'collection', seasonCount: 0, tmdbType: 'collection', category: 'Collection', ...srcRefs(item) })
@@ -607,6 +623,16 @@ function UnmatchedItemsModal({
                   {s === 0 ? 'Specials' : `S${s}`}
                 </span>
               ))}
+            </div>
+          )}
+          {item.missingEpisodes && item.missingEpisodes.length > 0 && (
+            <div className="unmatched-seasons-row">
+              {item.missingEpisodes.slice(0, MISSING_EPISODES_SHOWN).map((episode) => (
+                <span key={episode} className="unmatched-cat-badge unmatched-cat-badge--season">{episode}</span>
+              ))}
+              {item.missingEpisodes.length > MISSING_EPISODES_SHOWN && (
+                <span className="unmatched-cat-badge unmatched-cat-badge--season">+{item.missingEpisodes.length - MISSING_EPISODES_SHOWN} more</span>
+              )}
             </div>
           )}
         </div>

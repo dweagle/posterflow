@@ -1,5 +1,6 @@
 import re
-from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+from datetime import datetime
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 from urllib.parse import quote, urlencode
 
 from util.media_server.client import MediaServerClient
@@ -37,14 +38,21 @@ MEDIA_TYPE_TO_SECTION_TYPE = {
     "series": "show",
 }
 
-# The Metadata subfolder holding an item type's bundles; a season's images live in its show's
-PLEX_TYPE_DIRS = {"movie": "Movies", "show": "TV Shows", "season": "TV Shows", "collection": "Collections"}
+# The Metadata subfolder holding an item type's bundles; a season's and an episode's images live in their show's
+PLEX_TYPE_DIRS = {"movie": "Movies", "show": "TV Shows", "season": "TV Shows", "episode": "TV Shows", "collection": "Collections"}
 
 
 def bundle_identity(item: Any, parent: Any = None) -> Optional[Tuple[str, str]]:
-    """What names an item's bundle folder: (its type folder, its guid), a season's being its
-    show's; None when the guid is unknown. Two items with one identity share the folder."""
+    """What names an item's bundle folder: (its type folder, its guid), a season's and an
+    episode's being their show's; None when the guid is unknown. Two items with one identity
+    share the folder."""
     native = getattr(item, "native", None)
+    if item.item_type == "episode":
+        own = str(getattr(item, "guid", None) or getattr(native, "guid", None) or "")
+        if own.startswith("local://"):  # an episode Plex could not match keeps a bundle of its own
+            return PLEX_TYPE_DIRS["episode"], own
+        guid = getattr(parent, "guid", None) or getattr(item, "show_guid", None) or getattr(native, "grandparentGuid", None)
+        return (PLEX_TYPE_DIRS["episode"], str(guid)) if guid else None
     if item.item_type == "season":
         guid = (getattr(parent, "guid", None) or getattr(item, "parent_guid", None)
                 or getattr(getattr(parent, "native", None), "guid", None) or getattr(native, "parentGuid", None))
@@ -179,6 +187,7 @@ class PlexClient(MediaServerClient):
         self._copies_asked: Dict[Tuple[str, str], Optional[List[MediaServerItem]]] = {}  # bundle identity → copies, title by title
         self._shared_listed = False  # every library was listed once (enough titles were asked about)
         self._shared_listing: Optional[Dict[Tuple[str, str], List[MediaServerItem]]] = None  # None after a failed listing
+        self._show_episodes: Dict[str, Dict[Tuple[Optional[int], Optional[int]], MediaServerItem]] = {}  # show id → its episodes by (season, number)
 
     # Rows per listing request; one page of plexapi objects is alive at a time
     LISTING_PAGE = 500
@@ -282,9 +291,11 @@ class PlexClient(MediaServerClient):
             except Exception:
                 thumb_locked = None
 
+        item_type = str(g(item, "type", "") or "")
+        episode = item_type == "episode"
         return MediaServerItem(
             item_id=str(g(item, "ratingKey", "") or ""),
-            item_type=str(g(item, "type", "") or ""),
+            item_type=item_type,
             title=str(g(item, "title", "") or ""),
             year=g(item, "year"),
             provider_ids=extract_provider_ids(item),
@@ -293,6 +304,9 @@ class PlexClient(MediaServerClient):
             index=g(item, "index"),
             parent_title=g(item, "parentTitle"),
             parent_id=str(g(item, "parentRatingKey", "") or "") or None,
+            show_id=(str(g(item, "grandparentRatingKey", "") or "") or None) if episode else None,
+            show_guid=(str(g(item, "grandparentGuid", "") or "") or None) if episode else None,
+            season_index=g(item, "parentIndex") if episode else None,
             edition_title=g(item, "editionTitle") or None,
             paths=paths,
             tags=tags,
@@ -510,6 +524,67 @@ class PlexClient(MediaServerClient):
         if section is None or str(section.type) != "show":
             return []
         return [self._parse_item(row, section, bulk=True) for row in self._iter_listing(section, libtype="season")]
+
+    @staticmethod
+    def _whole(value: Any) -> Optional[int]:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    def _episode_from_row(self, row: Any, library_key: Optional[str], library_name: Optional[str]) -> MediaServerItem:
+        """An episode from a raw listing row: no plexapi object is built for it."""
+        a = row.attrib
+        added = self._whole(a.get("addedAt"))
+        return MediaServerItem(
+            item_id=str(a.get("ratingKey") or ""),
+            item_type="episode",
+            title=str(a.get("title") or ""),
+            year=self._whole(a.get("year")),
+            library_key=library_key,
+            library_name=library_name,
+            index=self._whole(a.get("index")),
+            parent_title=str(a.get("grandparentTitle") or "") or None,
+            parent_id=str(a.get("parentRatingKey") or "") or None,
+            show_id=str(a.get("grandparentRatingKey") or "") or None,
+            show_guid=str(a.get("grandparentGuid") or "") or None,
+            season_index=self._whole(a.get("parentIndex")),
+            added_at=datetime.fromtimestamp(added).isoformat() if added else None,
+            release_date=str(a.get("originallyAvailableAt") or "") or None,
+            thumb_path=str(a.get("thumb") or "") or None,
+            ratings=_ratings(dict(a)),
+            guid=str(a.get("guid") or "") or None,
+            content_rating=str(a.get("contentRating") or "").strip() or None,
+            client=self,
+        )
+
+    def get_library_episodes(self, library_key: str) -> List[MediaServerItem]:
+        section = self._find_section(library_key)
+        if section is None or str(section.type) != "show":
+            return []
+        global_key = f"{self.server_id}:/library/sections/{section.key}"
+        return [self._episode_from_row(row, global_key, str(section.title)) for row in self._raw_rows(f"/library/sections/{section.key}/all?type=4")]
+
+    # Shows whose episodes are kept for find_episode
+    EPISODE_LOOKUPS = 8
+
+    def find_episode(self, show: MediaServerItem, season_index: int, index: int) -> Optional[MediaServerItem]:
+        if not show.item_id:
+            return None
+        episodes = self._show_episodes.get(show.item_id)
+        if episodes is None:
+            rows = self._raw_rows(f"/library/metadata/{show.item_id}/allLeaves")
+            listed = [self._episode_from_row(row, show.library_key, show.library_name) for row in rows]
+            episodes = {(e.season_index, e.index): e for e in listed}
+            if len(self._show_episodes) >= self.EPISODE_LOOKUPS:
+                self._show_episodes.pop(next(iter(self._show_episodes)))
+            self._show_episodes[show.item_id] = episodes
+        return episodes.get((season_index, index))
+
+    def get_episodes(self, show: MediaServerItem) -> List[MediaServerItem]:
+        if not show.item_id:
+            return []
+        return [self._episode_from_row(row, show.library_key, show.library_name) for row in self._raw_rows(f"/library/metadata/{show.item_id}/allLeaves")]
 
     def item_is_loading(self, item_id: str) -> bool:
         try:
@@ -784,7 +859,7 @@ class PlexClient(MediaServerClient):
     # The library edit field that locks each image kind, which is also its delete endpoint
     _IMAGE_FIELDS = {IMAGE_KIND_POSTER: "thumb", IMAGE_KIND_BACKGROUND: "art", IMAGE_KIND_LOGO: "clearLogo", IMAGE_KIND_SQUAREART: "squareArt"}
     # Plex's number for an item type, as a library edit wants it
-    _TYPE_NUMBERS = {"movie": 1, "show": 2, "season": 3, "collection": 18}
+    _TYPE_NUMBERS = {"movie": 1, "show": 2, "season": 3, "episode": 4, "collection": 18}
     # Ids per library edit request
     EDIT_BATCH = 200
 
@@ -815,11 +890,13 @@ class PlexClient(MediaServerClient):
                         self.logger.error(f"Plex could not unlock {', '.join(kinds)} on {len(chunk)} item(s): {ex}")
         return failed
 
-    def reset_images(self, item: MediaServerItem, kinds: List[str], *, unlocked: bool = False) -> Dict[str, bool]:
+    def reset_images(self, item: MediaServerItem, kinds: List[str], *, unlocked: bool = False,
+                     already: Optional[Set[str]] = None) -> Dict[str, bool]:
         """Put the item back on Plex's own image of each kind: unlock it, then select the first
-        provider (agent) one. A kind with no provider image has its uploaded selection deleted,
-        and the item's metadata is refreshed once for all of those. The item itself is never
-        fetched. `unlocked` says unlock_images already did the first step."""
+        provider (agent) one. A kind already showing one of Plex's own images is left as it is
+        and added to `already`. A kind with no provider image has its uploaded selection
+        deleted, and the item's metadata is refreshed once for all of those. The item itself is
+        never fetched. `unlocked` says unlock_images already did the first step."""
         done = {kind: False for kind in kinds}
         wanted = [kind for kind in kinds if kind in UPLOAD_ENDPOINTS]
         if not wanted or not item.item_id or (not unlocked and self.unlock_images([item], wanted)):
@@ -829,6 +906,12 @@ class PlexClient(MediaServerClient):
         for kind in wanted:
             try:
                 images = self.server.fetchItems(f"/library/metadata/{item.item_id}/{UPLOAD_ENDPOINTS[kind]}", cls=Poster)
+                shown = next((p for p in images if getattr(p, "selected", False)), None)
+                if shown is not None and not str(getattr(shown, "ratingKey", "") or "").startswith("upload://"):
+                    done[kind] = True  # already one of Plex's own: selecting another would only swap it
+                    if already is not None:
+                        already.add(kind)
+                    continue
                 agent = next((p for p in images if not str(getattr(p, "ratingKey", "") or "").startswith("upload://")), None)
                 if agent is not None:
                     agent.select()
@@ -916,9 +999,9 @@ class PlexClient(MediaServerClient):
                 found.append(code)
         return found
 
-    def library_media(self, library_key: str) -> Dict[str, List[Dict[str, Any]]]:
-        """One listing with streams per library: the movies, or every episode (grouped under its
-        show and its season)."""
+    def library_media(self, library_key: str, on_page: Optional[Callable[[int], None]] = None) -> Dict[str, List[Dict[str, Any]]]:
+        """One listing with streams per library: the movies, or every episode (under its own id,
+        its show's and its season's)."""
         section = self._find_section(library_key)
         section_type = str(getattr(section, "type", "") or "")
         if section is None or section_type not in ("movie", "show"):
@@ -926,9 +1009,11 @@ class PlexClient(MediaServerClient):
         out: Dict[str, List[Dict[str, Any]]] = {}
         libtype = 1 if section_type == "movie" else 4
         try:
-            for row in self._raw_rows(f"/library/sections/{section.key}/all?type={libtype}&includeElements=Stream"):
+            for read, row in enumerate(self._raw_rows(f"/library/sections/{section.key}/all?type={libtype}&includeElements=Stream")):
+                if on_page and read and read % self.LISTING_PAGE == 0:
+                    on_page(read)  # a full page is in and this row starts the next one
                 files = self._media_files(row)
-                owners = [row.attrib.get("ratingKey")] if libtype == 1 else [row.attrib.get("grandparentRatingKey"), row.attrib.get("parentRatingKey")]
+                owners = [row.attrib.get("ratingKey")] if libtype == 1 else [row.attrib.get("grandparentRatingKey"), row.attrib.get("parentRatingKey"), row.attrib.get("ratingKey")]
                 for owner in owners:
                     if owner:
                         out.setdefault(str(owner), []).extend(files)
@@ -940,7 +1025,7 @@ class PlexClient(MediaServerClient):
 
     def item_media(self, item: MediaServerItem) -> List[Dict[str, Any]]:
         paths = {"movie": f"/library/metadata/{item.item_id}", "show": f"/library/metadata/{item.item_id}/allLeaves?includeElements=Stream",
-                 "season": f"/library/metadata/{item.item_id}/children?includeElements=Stream"}
+                 "season": f"/library/metadata/{item.item_id}/children?includeElements=Stream", "episode": f"/library/metadata/{item.item_id}"}
         path = paths.get(str(item.item_type))
         if not path or not item.item_id:
             return []

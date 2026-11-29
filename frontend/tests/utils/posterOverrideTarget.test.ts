@@ -102,3 +102,32 @@ describe('overrideMatchesTarget / overridePayloadFor', () => {
     expect(overrideMatchesTarget(payload, { ...target, year: 1996 })).toBe(false)
   })
 })
+
+describe('episode cards', () => {
+  it('reads a card file name into its episode slot and its show', async () => {
+    const { cardSlotOf, pickSlot, parsePosterName, artSlotLabel, isCardSlot } = await import('../../src/utils/posterOverrideTarget')
+    expect(cardSlotOf('Andor (2022) {tvdb-393189} - S01E02.jpg')).toBe('S01E02')
+    expect(cardSlotOf('Andor (2022)_s1e2')).toBe('S01E02')
+    expect(cardSlotOf('Andor (2022) - S10E100')).toBe('S10E100')
+    expect(cardSlotOf('Andor (2022) - logo')).toBeNull()
+    const pick = { poster_name: 'Andor (2022) {tvdb-393189} - S01E02', drive_id: 'd', drive_name: 'D', file_path: '/d/cards/x.jpg', artwork_type: 'card' as const }
+    expect(pickSlot(pick)).toBe('S01E02')
+    expect(pickSlot({ ...pick, artwork_type: 'squareart' as const })).toBe('square')
+    expect(parsePosterName('Andor (2022) {tvdb-393189} - S01E02.jpg')).toEqual({ query: 'Andor (2022)', season: null })
+    expect(isCardSlot('S01E02')).toBe(true)
+    expect(isCardSlot('logo')).toBe(false)
+    expect(artSlotLabel('S01E02')).toBe('Card S01E02')
+    expect(artSlotLabel('square')).toBe('Square')
+  })
+
+  it('labels and builds a card pin for one episode of a show', async () => {
+    const { overrideLabel, overridePayloadFor, overrideMatchesTarget } = await import('../../src/utils/posterOverrideTarget')
+    const target = { domain: 'artwork' as const, media_type: 'show' as const, tmdb_id: 83867, title: 'Andor', year: 2022 }
+    const pick = { poster_name: 'Andor (2022) - S01E02', drive_id: 'd', drive_name: 'D', file_path: '/d/cards/Andor (2022) - S01E02.jpg', artwork_type: 'card' as const }
+    const payload = overridePayloadFor(target, pick)
+    expect(payload).toMatchObject({ domain: 'artwork', scope: 'slot', slot: 'S01E02', season: null, media_type: 'show', file: pick.file_path })
+    expect(overrideLabel({ id: 1, ...payload })).toBe('Andor (2022) - Card S01E02')
+    expect(overrideMatchesTarget({ id: 1, ...payload }, target, 'S01E02')).toBe(true)
+    expect(overrideMatchesTarget({ id: 1, ...payload }, target, 'S01E03')).toBe(false)
+  })
+})

@@ -1,8 +1,12 @@
 import { useMemo } from 'react'
 import { CompareCandidate, CompareTarget, DriveUsage, FallbackItem, PosterStatsItems, PosterStyleStats } from '../api/posterManager'
+import { isCardSlotName } from '../components/poster-manager/itemSort'
 
-const targetKey = (it: Pick<FallbackItem, 'type' | 'tmdb_id' | 'title' | 'year'>, target: CompareTarget) =>
-  `${it.type}::${it.tmdb_id ?? `${it.title}::${it.year ?? ''}`}::${target.season ?? null}::${target.slot ?? ''}`
+type ItemIdentity = Pick<FallbackItem, 'type' | 'tmdb_id' | 'title' | 'year'>
+
+const itemKey = (it: ItemIdentity) => `${it.type}::${it.tmdb_id ?? `${it.title}::${it.year ?? ''}`}`
+
+const targetKey = (it: ItemIdentity, target: CompareTarget) => `${itemKey(it)}::${target.season ?? null}::${target.slot ?? ''}`
 
 const itemMatches = (it: FallbackItem, target_item: FallbackItem, target: CompareTarget) =>
   it.type === target_item.type &&
@@ -22,16 +26,25 @@ function buildUsageData(
 
   // Precomputed per item/slot candidate counts so long lists don't scan per card.
   const counts = new Map<string, number>()
+  // Every episode some drive has a card for, per show: the compare view lists them all.
+  const cardSlots = new Map<string, Set<string>>()
   const bump = (it: FallbackItem) => {
     if (!it.file) return
     const key = targetKey(it, { season: it.season ?? null, slot: it.slot ?? null })
     counts.set(key, (counts.get(key) ?? 0) + 1)
+    if (it.slot && isCardSlotName(it.slot)) {
+      const slots = cardSlots.get(itemKey(it)) ?? new Set<string>()
+      slots.add(it.slot)
+      cardSlots.set(itemKey(it), slots)
+    }
   }
   Object.values(itemsByDrive).flat().forEach(bump)
   Object.values(outrankedByDrive).flat().forEach(bump)
 
   const availableCountFor = (item: FallbackItem, target: CompareTarget) =>
     counts.get(targetKey(item, target)) ?? 0
+
+  const cardSlotsFor = (item: FallbackItem): string[] => [...(cardSlots.get(itemKey(item)) ?? [])]
 
   // The used candidate plus each drive's unused one, in usage order.
   const compareForItem = (target_item: FallbackItem, target: CompareTarget): CompareCandidate[] => {
@@ -50,7 +63,7 @@ function buildUsageData(
     return out
   }
 
-  return { driveUsage, itemsForDrive, outrankedForDrive, compareForItem, availableCountFor }
+  return { driveUsage, itemsForDrive, outrankedForDrive, compareForItem, availableCountFor, cardSlotsFor }
 }
 
 // Poster-scope accessors for the Drive Usage report.

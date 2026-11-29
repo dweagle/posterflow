@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ARTWORK_TYPES, type ArtworkType } from '../api/client'
+import { DEFAULT_SYNCED_TYPES, type DriveArtworkType } from '../api/client'
 import ArtworkTypePicker from './ArtworkTypePicker'
 import Modal from '../components/Modal'
 
@@ -8,13 +8,13 @@ interface ArtworkSubscribeModalProps {
   /** Only asked when the user hasn't set a "don't ask again" preference. */
   askPriority: boolean
   onCancel: () => void
-  onConfirm: (types: ArtworkType[], addToPriority: boolean, dontAskPriorityAgain: boolean) => void
+  onConfirm: (types: DriveArtworkType[], addToPriority: boolean, dontAskPriorityAgain: boolean) => void
 }
 
 // Subscribe dialog for artwork drives: pick which artwork types to pull before the first
 // (potentially large) download, and answer the Drive Priority question in the same step.
 function ArtworkSubscribeModal({ driveName, askPriority, onCancel, onConfirm }: ArtworkSubscribeModalProps) {
-  const [types, setTypes] = useState<ArtworkType[]>([...ARTWORK_TYPES])
+  const [types, setTypes] = useState<DriveArtworkType[]>([...DEFAULT_SYNCED_TYPES])
   const [addToPriority, setAddToPriority] = useState(true)
   const [dontAsk, setDontAsk] = useState(false)
 
@@ -25,7 +25,7 @@ function ArtworkSubscribeModal({ driveName, askPriority, onCancel, onConfirm }: 
         <div className="form-group">
           <label className="field-label">Artwork to sync</label>
           <ArtworkTypePicker value={types} onChange={setTypes} />
-          <small>Only the folders you pick are downloaded. You can change this later in the drive's settings.</small>
+          <small>Only the folders you pick are downloaded. Episode cards are one image per episode, so they start switched off. You can change this later in the drive's settings.</small>
         </div>
 
         {askPriority && (

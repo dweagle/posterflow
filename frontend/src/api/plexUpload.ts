@@ -55,6 +55,7 @@ export interface PlexWebhookSettings {
   enabled: boolean
   remove_overlay_label: boolean
   artwork: boolean
+  cards: boolean
   rename_then_upload: boolean
   adopt_existing_processed: boolean
   retry_attempts: number
@@ -66,6 +67,7 @@ export interface PlexWebhookSettingsPayload {
   enabled: boolean
   remove_overlay_label: boolean
   artwork: boolean
+  cards: boolean
   rename_then_upload: boolean
   adopt_existing_processed: boolean
   retry_attempts: number
@@ -83,6 +85,7 @@ export interface PlexManualSettings {
   upload_delay_ms: number
   /** Also governs the workflow's upload step; the webhook has its own artwork toggle. */
   upload_artwork: boolean
+  upload_cards: boolean
 }
 
 export interface PlexManualSettingsPayload {
@@ -94,6 +97,7 @@ export interface PlexManualSettingsPayload {
   border_before_upload: boolean
   upload_delay_ms: number
   upload_artwork: boolean
+  upload_cards: boolean
 }
 
 export interface PlexWebhookUnknownInstanceToken {

@@ -36,18 +36,21 @@ export interface UnmatchedStats {
     series: { total: number; unmatched: number; percent_complete: number; continuing?: number; upcoming?: number; attention?: number }
     seasons: { total: number; unmatched: number; percent_complete: number }
     collections: { total: number; unmatched: number; percent_complete: number; attention?: number }
+    // Episode cards only: the episodes the media servers list, and the ones with no card file.
+    episodes?: { total: number; unmatched: number; percent_complete: number }
     grand_total: { total: number; unmatched: number; percent_complete: number; attention?: number }
     by_library: {
       [libraryName: string]: {
         movies?: { total: number; unmatched: number; percent_complete: number }
         series?: { total: number; unmatched: number; percent_complete: number }
         collections?: { total: number; unmatched: number; percent_complete: number; library_type?: string }
+        episodes?: { total: number; unmatched: number; percent_complete: number }
       }
     }
   }
   unmatched: {
     movies: Array<{ title: string; year: number; instance: string; attention?: UnmatchedAttention | null; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null; poster_url?: string | null; thumb_url?: string | null; available?: boolean | null; source?: string | null; added?: string | null; release_date?: string | null }>
-    series: Array<{ title: string; year: number; missing_seasons: number[]; missing_main_poster: boolean; instance: string; attention?: UnmatchedAttention | null; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null; poster_url?: string | null; thumb_url?: string | null; available?: boolean | null; source?: string | null; added?: string | null; release_date?: string | null }>
+    series: Array<{ title: string; year: number; missing_seasons: number[]; missing_main_poster: boolean; missing_episodes?: string[]; episode_count?: number; instance: string; attention?: UnmatchedAttention | null; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null; poster_url?: string | null; thumb_url?: string | null; available?: boolean | null; source?: string | null; added?: string | null; release_date?: string | null }>
     collections: Array<{ title: string; year: number; instance: string; attention?: UnmatchedAttention | null; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null; poster_url?: string | null; thumb_url?: string | null; available?: boolean | null; source?: string | null; added?: string | null; release_date?: string | null }>
   }
   last_run: string | null
@@ -77,7 +80,7 @@ export interface PosterSearchResponse {
   items: PosterSearchItem[]
 }
 
-export type ArtworkSearchType = 'logo' | 'background' | 'squareart'
+export type ArtworkSearchType = 'logo' | 'background' | 'squareart' | 'card'
 
 export interface ArtworkSearchDrive {
   drive_id: string
@@ -686,7 +689,9 @@ export interface FallbackItem {
 export const getDriveImageUrl = (path: string): string =>
   `${API_URL}/api/posterflow/drive-image?path=${encodeURIComponent(path)}`
 
-export type OverrideArtSlot = 'logo' | 'background' | 'square'
+// An episode card is pinned to its episode: the slot is its number, like 'S01E01'.
+export type CardSlot = `S${number}E${number}`
+export type OverrideArtSlot = 'logo' | 'background' | 'square' | CardSlot
 
 export interface PosterOverride {
   id: number
@@ -789,6 +794,19 @@ export const getPosterStats = async (): Promise<PosterStyleStats> => {
   return getData('/api/posterflow/stats')
 }
 
+// The report packs a season's episode cards into one entry: the show's details once, the
+// source `folder`, and `cards` = slot → file name. The views work with one item per card.
+export type PackedCards = FallbackItem & { folder: string; cards: Record<string, string> }
+
+export const unpackCards = (lists: Record<string, (FallbackItem | PackedCards)[]> | undefined): Record<string, FallbackItem[]> =>
+  Object.fromEntries(Object.entries(lists ?? {}).map(([driveId, listed]) => [driveId, listed.flatMap((entry): FallbackItem[] => {
+    if (!('cards' in entry)) return [entry]
+    const { folder, cards, ...show } = entry
+    const slash = folder.includes('\\') ? '\\' : '/'
+    return Object.entries(cards).map(([slot, name]) => ({ ...show, season: null, slot, file: `${folder}${slash}${name}` }))
+  })]))
+
 export const getPosterStatsItems = async (): Promise<PosterStatsItems> => {
-  return getData('/api/posterflow/stats/items')
+  const items = await getData<PosterStatsItems>('/api/posterflow/stats/items')
+  return { ...items, artwork_drive_items: unpackCards(items.artwork_drive_items), artwork_drive_outranked: unpackCards(items.artwork_drive_outranked) }
 }

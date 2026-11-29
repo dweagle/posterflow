@@ -74,7 +74,7 @@ def test_a_custom_overlay_travels_with_its_pictures_and_leaves_the_install_behin
         assert sorted(zf.namelist()) == sorted([sharing.MANIFEST, f"images/custom/{ribbon}.png", f"images/custom/{star}.png"])
     assert (manifest["format"], manifest["version"], manifest["app"]) == (sharing.FORMAT, 1, "1.2.3")
     (entry,) = manifest["overlays"]
-    assert sorted(entry) == ["name", "options", "placement", "type"]  # no libraries, no switch
+    assert sorted(entry) == ["canvas", "name", "options", "placement", "type"]  # no libraries, no switch
     text = json.dumps(manifest)
     assert "My Plex" not in text and "sonarr-4k" not in text and "Den" not in text and "plex:1" not in text
 

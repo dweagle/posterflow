@@ -460,17 +460,19 @@ def test_webhook_accumulates_artwork_across_targets():
 
     aggregated = {"scanned": 0, "uploaded": 0, "by_type": {}}
     for target_stats in [
-        {"uploaded": 2, "artwork": {"scanned": 3, "uploaded": 2, "uploaded_files": 2, "already_current": 1,
+        {"uploaded": 2, "artwork": {"scanned": 3, "matched": 3, "uploaded": 2, "uploaded_files": 2, "already_current": 1,
                                     "by_type": {"logo": 1, "background": 1}}},
-        {"uploaded": 1, "artwork": {"scanned": 2, "uploaded": 1, "uploaded_files": 1, "already_current": 1,
-                                    "by_type": {"logo": 1}}},
+        {"uploaded": 1, "artwork": {"scanned": 3, "matched": 3, "uploaded": 1, "uploaded_files": 1, "already_current": 1,
+                                    "awaiting_plex": 1, "by_type": {"logo": 1}}},
     ]:
         _accumulate_artwork_stats(aggregated, target_stats)
 
     # already_current has to survive the merge, or a webhook run that re-applied nothing
-    # reports "0 uploaded" with no explanation.
+    # reports "0 uploaded" with no explanation. matched and awaiting_plex let the job tell a
+    # show with only cards, and a card waiting for its episode.
     assert aggregated == {
-        "scanned": 5, "uploaded": 3, "uploaded_files": 3, "already_current": 2,
+        "scanned": 6, "uploaded": 3, "uploaded_files": 3, "already_current": 2,
+        "matched": 6, "awaiting_plex": 1, "errors": 0,
         "by_type": {"logo": 2, "background": 1},
     }
 

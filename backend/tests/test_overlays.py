@@ -625,10 +625,10 @@ class FakeClient:
         self.unlocked.append(([i.item_id for i in items], list(kinds)))
         return {i.item_id for i in items if i.item_id in self.stay_locked}
 
-    def reset_images(self, item, kinds, unlocked=False):
+    def reset_images(self, item, kinds, unlocked=False, already=None):
         return {kind: self.reset_image(item, kind) for kind in kinds}
 
-    def library_media(self, library_key):
+    def library_media(self, library_key, on_page=None):
         self.media_calls.append(("library", str(library_key)))
         return {k: list(v) for k, v in self.media.items()}
 
@@ -714,6 +714,51 @@ def _flat_poster_bytes():
     buf = io.BytesIO()
     Image.new("RGB", (1000, 1500), (90, 90, 90)).save(buf, format="JPEG", quality=95)
     return buf.getvalue()
+
+
+def test_a_long_read_of_file_details_says_how_far_it_is(test_db, monkeypatch):
+    import types
+
+    import services.overlays.server as server
+
+    clock = {"now": 100.0}
+    lines = []
+    monkeypatch.setattr(server, "time", types.SimpleNamespace(monotonic=lambda: clock["now"]))
+    monkeypatch.setattr(server, "log_info", lambda tag, message, **kw: lines.append(message))
+
+    class Paged(FakeClient):
+        steps = []  # (seconds the page took, movies or episodes read by then)
+
+        def library_media(self, library_key, on_page=None):
+            for took, read in self.steps:
+                clock["now"] += took
+                on_page(read)
+            clock["now"] += 1  # the last page
+            return {"20": [{"resolution": "4k"}]}
+
+    client = Paged()
+    engine = _engine(test_db, client, FakeMetadata({}))
+    shows, movies = client.items["2"], client.items["1"]
+
+    # A quick read says nothing: the log stays as short as it was.
+    Paged.steps = [(1, 500), (1, 1000), (2, 1500)]
+    engine._load_library_media("srv", client, "2", shows, "Plex · TV Shows")
+    assert lines == [] and engine._media[("srv", "20")] == [{"resolution": "4k"}]
+
+    # A long one speaks up after 5 seconds, then every 10, and says when it is done.
+    Paged.steps = [(2, 500), (2, 1000), (2, 1500), (4, 2000), (7, 12500), (9, 13000), (2, 13500)]
+    engine._load_library_media("srv", client, "2", shows, "Plex · TV Shows")
+    assert lines == [
+        "Plex · TV Shows: reading file details, 1,500 episodes so far",
+        "Plex · TV Shows: reading file details, 12,500 episodes so far",
+        "Plex · TV Shows: reading file details, 13,500 episodes so far",
+        "Plex · TV Shows: file details read in 29s",
+    ]
+    # A movie library counts movies, and a library with no name given is named by its key.
+    lines.clear()
+    Paged.steps = [(6, 500)]
+    engine._load_library_media("srv", client, "1", movies)
+    assert lines == ["srv library 1: reading file details, 500 movies so far", "srv library 1: file details read in 7s"]
 
 
 def _engine(test_db, client, meta, config=None, *, sources=None):
@@ -1562,7 +1607,7 @@ def test_server_engine_uses_the_overlay_that_names_the_items_library(test_db, is
 
 def test_overlays_api_types_and_config_roundtrip(client, test_db, isolated_overlay_files):
     types = client.get("/api/overlays/types").json()["types"]
-    assert [t["key"] for t in types] == ["status", "rating", "content_rating", "streaming", "resolution", "audio", "edition", "mediastinger", "custom"]
+    assert [t["key"] for t in types] == ["status", "rating", "content_rating", "streaming", "resolution", "audio", "edition", "mediastinger", "episode_info", "custom"]
     cfg = client.get("/api/overlays/config").json()
     assert cfg["config"]["enabled"] is False and cfg["has_tmdb_key"] is False and cfg["badged_count"] == 0
     body = {"enabled": True, "all_libraries": False, "libraries": ["srv:1"],
@@ -2084,7 +2129,7 @@ def test_every_type_ends_its_cards_with_the_seasons_toggle():
             continue
         assert fields[-1]["key"] == "apply_to_seasons" and fields[-1]["section"] == "Seasons" and fields[-1]["kind"] == "toggle", otype.key
         assert [f["key"] for f in fields if f.get("section") == "Seasons"] == ["apply_to_seasons"], otype.key
-    assert seen == {"edition", "mediastinger"}
+    assert seen == {"edition", "mediastinger", "episode_info"}
 
 
 # ── Content rating ───────────────────────────────────────────────────────────
@@ -2729,7 +2774,7 @@ def test_resolution_and_audio_types_describe_and_resolve():
     res, audio = get_type("resolution"), get_type("audio")
     for otype, order in ((res, 50), (audio, 60)):
         desc = otype.describe()
-        assert desc["order"] == order and desc["needs"] == ["media"] and desc["hidden_placement"] == ["text"] and desc["targets"] == ["movie", "show", "season"]
+        assert desc["order"] == order and desc["needs"] == ["media"] and desc["hidden_placement"] == ["text"] and desc["targets"] == ["movie", "show", "season", "episode"]
         p = desc["default_placement"]  # Kometa's box: translucent black, rounded, 26 px around the cropped art and at least 305 wide
         assert (p["back_enabled"], p["back_style"], p["back_color"], p["back_padding"], p["back_radius"], p["horizontal_align"], p["horizontal_offset"], p["vertical_align"]) == (True, "solid", "#00000099", 26, 30, "left", 35, "top")
         assert (p["back_min_width"], p["back_max_width"]) == (305, 0)
@@ -2960,7 +3005,7 @@ class FlakyMediaClient(FakeClient):
             self.failed_requests += 1
         return self.mode == "quiet"
 
-    def library_media(self, library_key):
+    def library_media(self, library_key, on_page=None):
         self.media_calls.append(("library", str(library_key)))
         return {} if self._gone() else {k: list(v) for k, v in self.media.items()}
 
@@ -3040,7 +3085,7 @@ def test_server_engine_badges_resolution_and_audio_from_the_media_files(test_db,
     cfg = normalize_config({"enabled": True, "types": {"resolution": {"enabled": True}, "audio": {"enabled": True}}})
     sources = _sources(isolated_overlay_files, 10, 20, 30)
     engine = _engine(test_db, client, FakeMetadata({}), cfg, sources=sources)
-    assert engine._needs_media is True and engine._needs_tmdb is False
+    assert len(engine._media_overlays) == 2 and engine._needs_tmdb is False
     stats = engine.run()
     engine.flush()
     # One media listing per library, none per item; the show without media gets no badge.
@@ -3062,6 +3107,35 @@ def test_server_engine_badges_resolution_and_audio_from_the_media_files(test_db,
     client.media_calls.clear()
     _engine(test_db, client, FakeMetadata({2: {"status": "Ended", "first_air_date": "2010-01-01"}}), sources=sources).run()
     assert client.media_calls == []
+
+
+def test_media_files_are_read_only_where_an_overlay_uses_them(test_db, isolated_overlay_files):
+    client = FakeClient()
+    for lib in list(client.items.values()) + list(client.seasons.values()):
+        for it in lib:
+            it.client = client
+    episodes = [_file(f"Live S01E{i:02d} [WEBDL-1080p][EAC3 5.1].mkv", "1080") for i in range(1, 4)]
+    client.media = {"10": [_file("Film (2026) [Remux-2160p][DV HDR10][TrueHD Atmos 7.1].mkv", "4k", dovi=True, hdr=True)], "20": episodes, "21": episodes}
+    # Resolution covers the movie library alone; nothing that reads files covers the shows.
+    cfg = normalize_config({"enabled": True, "types": {"resolution": {"enabled": True, "overlays": [
+        {"name": "Movies only", "all_libraries": False, "libraries": ["srv:1"]}]}}})
+    sources = _sources(isolated_overlay_files, 10, 20, 30)
+    engine = _engine(test_db, client, FakeMetadata({}), cfg, sources=sources)
+    stats = engine.run()
+    engine.flush()
+    assert client.media_calls == [("library", "1")]                    # the show library is never asked for its episodes' files
+    assert stats["applied"] == 1 and _state_items(test_db)["srv|10"]["sig"].startswith("resolution:4kdvhdr|") and "srv|20" not in _state_items(test_db)
+    # At upload time too: a show's poster asks for nothing, a movie's for its own files.
+    later = _engine(test_db, client, FakeMetadata({}), cfg, sources=sources)
+    client.media_calls.clear()
+    assert later.badge_stale("srv", client.get_item("20"), sources[("srv", "20")]) is False and client.media_calls == []
+    assert later.badge_stale("srv", client.get_item("10"), sources[("srv", "10")]) is False and client.media_calls == [("item", "10")]
+    # Moved to the show library, the same overlay reads that one instead.
+    client.media_calls.clear()
+    moved = normalize_config({"enabled": True, "types": {"resolution": {"enabled": True, "overlays": [
+        {"name": "Shows only", "all_libraries": False, "libraries": ["srv:2"]}]}}})
+    _engine(test_db, client, FakeMetadata({}), moved, sources=sources).run()
+    assert client.media_calls == [("library", "2")]
 
 
 def test_image_endpoints_default_to_the_types_first_set(client, monkeypatch, tmp_path):

@@ -751,7 +751,7 @@ class PosterOverrideInput(BaseModel):
     domain: str = "poster"  # poster | artwork
     scope: str = "slot"  # slot (one poster/season/artwork slot) | set (all of them)
     season: Optional[int] = None  # poster domain only
-    slot: Optional[str] = None  # artwork domain only: logo | background | square
+    slot: Optional[str] = None  # artwork domain only: logo | background | square, or an episode card's 'S01E01'
     drive_id: str
     file: Optional[str] = None  # slot scope only: absolute path of one file on that drive
 
@@ -812,8 +812,11 @@ def upsert_poster_override(payload: PosterOverrideInput, db: Session = Depends(g
     if payload.domain not in ("poster", "artwork"):
         raise HTTPException(status_code=400, detail="domain must be 'poster' or 'artwork'")
     if payload.domain == "artwork":
-        if payload.scope == "slot" and payload.slot not in ("logo", "background", "square"):
-            raise HTTPException(status_code=400, detail="slot must be logo, background or square")
+        is_card = bool(payload.slot and re.fullmatch(r"S\d+E\d+", payload.slot))
+        if payload.scope == "slot" and not is_card and payload.slot not in ("logo", "background", "square"):
+            raise HTTPException(status_code=400, detail="slot must be logo, background, square or an episode like S01E01")
+        if is_card and (payload.media_type != "show" or payload.scope != "slot" or not payload.file):
+            raise HTTPException(status_code=400, detail="an episode card is pinned as one file to one episode of a show")
         if payload.drive_id not in roots["artwork"]:
             raise HTTPException(status_code=404, detail="Unknown artwork drive")
     elif payload.drive_id not in roots["poster"]:

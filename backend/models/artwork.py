@@ -14,7 +14,7 @@ class Artwork(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     artwork_drive_id = Column(String, nullable=False)  # ArtworkDrive.drive_id it came from
-    artwork_type = Column(String, nullable=False)  # "logo" | "background" | "squareart"
+    artwork_type = Column(String, nullable=False)  # "logo" | "background" | "squareart" | "card"
     file_name = Column(String, nullable=False)
     file_path = Column(String, nullable=False, unique=True)  # Full path on disk
     title = Column(String, nullable=True)  # Best-effort parsed title (year/ids/subtype stripped)

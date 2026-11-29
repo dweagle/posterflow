@@ -87,6 +87,7 @@ function DriveUsageTab({ scope, onScopeChange, styleStats }: DriveUsageTabProps)
             outrankedForDrive={artwork.outrankedForDrive}
             compareForItem={artwork.compareForItem}
             availableCountFor={artwork.availableCountFor}
+            cardSlotsFor={artwork.cardSlotsFor}
             onOverridesChange={refreshOverrideCount}
             overrideDomain="artwork"
             noun="artwork file"

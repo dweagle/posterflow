@@ -24,6 +24,7 @@ from util.data.construct import (
     slot_dest_name,
     SLOT_POSTER,
     SLOT_SEASON,
+    SLOT_EPISODE,
     SLOT_LOGO,
     SLOT_BACKGROUND,
     SLOT_SQUARE,
@@ -35,6 +36,7 @@ from util.poster_settings import media_server_media_source_enabled
 from util.posters.assets import get_assets_files, merge_assets
 from util.posters.index import build_search_index, create_new_empty_index
 from util.posters.match import match_assets_to_media, match_tmdb_collection
+from util.posters.scanner import card_numbers
 
 MediaItem = Dict[str, Any]
 MediaDict = Dict[str, List[MediaItem]]
@@ -71,6 +73,11 @@ def _slots_from_files(files: List[str]) -> Dict[str, Any]:
     return build_slots(poster=poster, seasons=seasons)
 
 
+def count_artwork_slots(artwork_slots: Optional[Dict[str, Any]]) -> int:
+    """How many files an item's resolved artwork holds: one per item slot, one per episode card."""
+    return sum(len(v) if isinstance(v, dict) else 1 for v in (artwork_slots or {}).values())
+
+
 def _placements_from_files(
     files: List[str], folder: str, asset_folders: bool, artwork_slots: Optional[Dict[str, str]] = None,
     box_slots: Optional[Dict[str, Any]] = None,
@@ -100,6 +107,11 @@ def _placements_from_files(
         p = slots.get(slot)
         if p:
             out.append((p, slot_dest_name(slot, os.path.splitext(p)[1], folder, asset_folders), None, slot))
+    # Episode cards ride with the artwork: only the ones the caller hands over are placed.
+    episodes = (artwork_slots or {}).get("episodes") or {}
+    for key in sorted(episodes):
+        p = episodes[key]
+        out.append((p, slot_dest_name(SLOT_EPISODE, os.path.splitext(p)[1], folder, asset_folders, episode=key), key, SLOT_EPISODE))
     return out
 
 
@@ -132,14 +144,38 @@ def sourced_poster_slots_from_matched(matched: MediaDict) -> Dict[int, Dict[Any,
     return sourced
 
 
+def pack_cards(items: List[Dict]) -> List[Dict]:
+    """A drive's item list with its episode cards packed, so a big card library stays a small
+    report: one entry per show, season and source folder, with the show's details once,
+    `folder`, and `cards` = {"S01E01": file name}. Every other item stays as it is."""
+    packed: List[Dict] = []
+    packs: Dict[tuple, Dict] = {}
+    for item in items:
+        numbers = card_numbers(str(item.get("slot") or ""))
+        if numbers is None or not item.get("file"):
+            packed.append(item)
+            continue
+        folder, name = os.path.split(item["file"])
+        key = (item["title"], item["year"], item["type"], item["tmdb_id"], item["tvdb_id"], item["imdb_id"], numbers[0], folder)
+        pack = packs.get(key)
+        if pack is None:
+            pack = packs[key] = {**{k: v for k, v in item.items() if k not in ("slot", "file")}, "season": numbers[0], "folder": folder, "cards": {}}
+            packed.append(pack)
+        pack["cards"][item["slot"]] = name
+    return packed
+
+
 def build_artwork_drive_usage(db, artwork_renamed: Dict) -> Dict[str, Any]:
     """Per-artwork-drive usage stats from a rename's winner/loser tracking — bar counts plus
     the item lists behind the View modal. Mirrors the poster drive_usage keys; the winning
-    entry for a destination doubles as the outranked item's metadata."""
+    entry for a destination doubles as the outranked item's metadata. Episode cards are counted
+    one by one and listed packed (pack_cards)."""
     from models.artwork_drive import ArtworkDrive
 
     winning: Dict[str, tuple] = artwork_renamed.get("winning_files") or {}
     outranked_files = artwork_renamed.get("outranked_files") or []
+    # Cards a season's winning drive has no card for: not placed, so they carry their own details.
+    unplaced: Dict[str, tuple] = artwork_renamed.get("unplaced_files") or {}
 
     prefixes: List[tuple] = []
     for drive in db.query(ArtworkDrive).all():
@@ -201,14 +237,15 @@ def build_artwork_drive_usage(db, artwork_renamed: Dict) -> Dict[str, Any]:
             continue
         seen.add((dest_path, drive.drive_id))
         _entry(drive)["outranked"] += 1
-        if win_entry:
+        details = win_entry or unplaced.get(dest_path)
+        if details:
             # The LOSER's own file — the preview should show what this drive offers.
-            outranked_items.setdefault(drive.drive_id, []).append({**_item(win_entry), "file": str(src_file)})
+            outranked_items.setdefault(drive.drive_id, []).append({**_item(details), "file": str(src_file)})
 
     return {
         "artwork_drive_usage": sorted(usage.values(), key=lambda u: (-u["count"], -u["outranked"])),
-        "artwork_drive_items": items,
-        "artwork_drive_outranked": outranked_items,
+        "artwork_drive_items": {drive_id: pack_cards(listed) for drive_id, listed in items.items()},
+        "artwork_drive_outranked": {drive_id: pack_cards(listed) for drive_id, listed in outranked_items.items()},
     }
 
 
@@ -242,7 +279,8 @@ def apply_poster_overrides(
 ) -> int:
     """Swap matched boxes' slots to the user's chosen drive (Drive Usage 'Use' overrides)
     when that drive has a candidate for the slot — poster/seasons for poster-domain
-    overrides, logo/background/square for artwork-domain ones. The displaced winner joins
+    overrides, logo/background/square for artwork-domain ones. An artwork set also takes
+    the drive's episode cards, a whole season at a time. The displaced winner joins
     slot_runners so stats keep counting it as outranked; a drive with no candidate leaves
     the slot on normal priority. Runs before anything derives from the match.
 
@@ -315,11 +353,39 @@ def apply_poster_overrides(
         pool = ([current] if current else []) + [c for c in candidates if c]
         return ("swapped", chosen, [p for p in pool if p != chosen])
 
+    def _swap_card_seasons(slots, runners, drive_id) -> int:
+        """Hand the chosen drive every season of cards it offers; the cards it displaces
+        become runners. Returns the seasons swapped."""
+        episodes = slots.setdefault("episodes", {})
+        card_runners = runners.setdefault("episodes", {})
+        offered: Dict[str, Dict[str, str]] = {}
+        for key, paths in card_runners.items():
+            mine = next((p for p in paths if _drive_id_of(p) == drive_id), None)
+            if mine:
+                offered.setdefault(key.split("E", 1)[0], {})[key] = mine
+        swapped = 0
+        for season, cards in offered.items():
+            held = [k for k in episodes if k.split("E", 1)[0] == season]
+            if held and _drive_id_of(episodes[held[0]]) == drive_id:
+                continue
+            for key in held:
+                card_runners.setdefault(key, []).append(episodes.pop(key))
+            for key, path in cards.items():
+                episodes[key] = path
+                card_runners[key] = [p for p in card_runners[key] if p != path]
+            swapped += 1
+        return swapped
+
     def _media_has_season(media, season) -> bool:
         numbers = [s.get("season_number") for s in ((media or {}).get("seasons") or [])]
         return season in numbers if numbers else True
 
     _slot_labels = {SLOT_LOGO: "Logo", SLOT_BACKGROUND: "Background", SLOT_SQUARE: "Square"}
+
+    def _card_season(slot) -> Optional[int]:
+        """The season of an episode card's slot ('S01E01'), None for any other slot."""
+        m = re.fullmatch(r"S(\d+)E\d+", str(slot or ""))
+        return int(m.group(1)) if m else None
 
     def _item_label(item, season, art_slot=None) -> str:
         title = item.get("title") or "Unknown"
@@ -381,6 +447,11 @@ def apply_poster_overrides(
                 if _domain(ov) == "artwork":
                     if ov.scope == "set":
                         targets = [("art", s) for s in art_slots if slots.get(s)]
+                        if asset_type == "series":
+                            targets.append(("cards", None))
+                    elif ov.file and _card_season(ov.slot) is not None:
+                        # One exact card for one episode of a show, when the show has that season.
+                        targets = [("card", ov.slot)] if asset_type == "series" and _media_has_season(item.get("media_ref"), _card_season(ov.slot)) else []
                     elif ov.file:
                         # A file pick may fill a piece no drive offered.
                         targets = [("art", ov.slot)] if ov.slot in art_slots else []
@@ -408,6 +479,28 @@ def apply_poster_overrides(
                             seasons[key], season_runners[key] = chosen, rest
                             applied += 1
                             _log_swap(item, key, ov, displaced)
+                    elif kind == "cards":
+                        swapped = _swap_card_seasons(slots, runners, ov.drive_id)
+                        status = "swapped" if swapped else None
+                        if swapped:
+                            _mark(ov, status)
+                            applied += swapped
+                            log_info(
+                                LogTags.RENAMER,
+                                f"  → Override: '{_item_label(item, None)}' uses [{names_by_id.get(ov.drive_id, ov.drive_id)}]'s "
+                                f"episode cards for {swapped} season(s)",
+                                media=_item_label(item, None), drive=names_by_id.get(ov.drive_id, ov.drive_id), source="override",
+                            )
+                    elif kind == "card":
+                        episodes = slots.setdefault("episodes", {})
+                        card_runners = runners.setdefault("episodes", {})
+                        displaced = episodes.get(key)
+                        status, chosen, rest = swap(displaced, card_runners.get(key) or [])
+                        _mark(ov, status)
+                        if status == "swapped":
+                            episodes[key], card_runners[key] = chosen, rest
+                            applied += 1
+                            _log_swap(item, None, ov, displaced, art_slot=key)
                     else:
                         slot_key = SLOT_POSTER if kind == "poster" else key
                         displaced = slots.get(slot_key)
@@ -450,6 +543,7 @@ def apply_poster_overrides(
                 poster = None
                 season_files: Dict[int, str] = {}
                 art_files: Dict[str, str] = {}
+                card_files: Dict[str, str] = {}
                 for ov in picks:
                     chosen_file = _file_of(ov)
                     if not chosen_file or not os.path.isfile(chosen_file):
@@ -457,7 +551,11 @@ def apply_poster_overrides(
                         _log_missing_file(ov)
                         continue
                     is_art = _domain(ov) == "artwork"
-                    if is_art:
+                    if is_art and _card_season(ov.slot) is not None:
+                        if asset_type != "series" or not _media_has_season(media, _card_season(ov.slot)):
+                            continue
+                        card_files[ov.slot] = chosen_file
+                    elif is_art:
                         if ov.slot not in art_slots:
                             continue
                         art_files[ov.slot] = chosen_file
@@ -470,7 +568,7 @@ def apply_poster_overrides(
                     _mark(ov, "swapped")
                     applied += 1
                     _log_swap(media, ov.season, ov, None, art_slot=ov.slot if is_art else None)
-                if not poster and not season_files and not art_files:
+                if not poster and not season_files and not art_files and not card_files:
                     continue
                 box = {
                     "slots": build_slots(
@@ -479,6 +577,7 @@ def apply_poster_overrides(
                         background=art_files.get(SLOT_BACKGROUND),
                         square=art_files.get(SLOT_SQUARE),
                         seasons=season_files,
+                        episodes=card_files,
                     ),
                     "slot_runners": {},
                 }
@@ -1258,12 +1357,13 @@ class PosterRenameService:
         artwork_renamed: Dict[str, Any] = {
             "total": 0,
             "by_media": {"movies": 0, "series": 0, "collections": 0},
-            "by_type": {"logo": 0, "background": 0, "squareart": 0},
+            "by_type": {"logo": 0, "background": 0, "squareart": 0, "card": 0},
             # Winner/loser tracking for the artwork drive-usage report, same shapes as the
             # poster winning_source_files / outranked_source_files (season slot holds the
             # artwork slot name instead).
             "winning_files": {},   # dest_path -> (source_file, title, year, type, slot, ids...)
             "outranked_files": [],  # (dest_path, source_file)
+            "unplaced_files": {},  # dest_path -> the same details, for an outranked card nothing was placed at
         }
 
         def _tally_artwork(media_type: str, slot: str) -> None:
@@ -1271,7 +1371,7 @@ class PosterRenameService:
             if media_type in artwork_renamed["by_media"]:
                 artwork_renamed["by_media"][media_type] += 1
             # On disk the square slot is 'square'; the internal artwork type is 'squareart'.
-            slot_key = "squareart" if slot == SLOT_SQUARE else slot
+            slot_key = "squareart" if slot == SLOT_SQUARE else "card" if slot == SLOT_EPISODE else slot
             if slot_key in artwork_renamed["by_type"]:
                 artwork_renamed["by_type"][slot_key] += 1
         processed_source_files = []  # Source files that were checked (copied or skipped if identical)
@@ -1335,6 +1435,13 @@ class PosterRenameService:
                             for s in (SLOT_LOGO, SLOT_BACKGROUND, SLOT_SQUARE)
                             if (box_slots or {}).get(s)
                         }
+                        # A show's cards, for the seasons the library has.
+                        cards = (box_slots or {}).get("episodes") if asset_type == "series" else None
+                        if cards:
+                            listed = {int(s["season_number"]) for s in ((item.get("media_ref") or {}).get("seasons") or []) if s.get("season_number") is not None}
+                            cards = {key: path for key, path in cards.items() if not listed or int(key[1:].split("E", 1)[0]) in listed}
+                        if cards:
+                            artwork_slots["episodes"] = cards
                     # The Include selection filters here, at placement — matching sees the full
                     # slot set so cleanup learns everything the drives source.
                     if artwork_slot_filter is not None:
@@ -1363,7 +1470,7 @@ class PosterRenameService:
                         # Artwork (logo/background/square) is placed straight to the real dest and
                         # kept out of poster-only tracking (rename messages / style stats); it's
                         # tallied via _artwork_slots.
-                        is_artwork = _slot in (SLOT_LOGO, SLOT_BACKGROUND, SLOT_SQUARE)
+                        is_artwork = _slot in (SLOT_LOGO, SLOT_BACKGROUND, SLOT_SQUARE, SLOT_EPISODE)
                         target_dir = artwork_dest_dir if is_artwork else dest_dir
                         if is_artwork and asset_folders and not dry_run:
                             os.makedirs(target_dir, exist_ok=True)
@@ -1489,13 +1596,34 @@ class PosterRenameService:
                             for runner in runner_list:
                                 outranked_source_files.append((new_file_path, runner))
                         else:
+                            # A card is listed under its episode ('S01E01'), the other pieces under their slot.
+                            is_card = _slot == SLOT_EPISODE
                             artwork_renamed["winning_files"][new_file_path] = (
-                                file, item["title"], item.get("year"), _tmdb_type, _slot,
+                                file, item["title"], item.get("year"), _tmdb_type, _season_num if is_card else _slot,
                                 item.get("tmdb_id"), item.get("tvdb_id"), item.get("imdb_id"), item.get("poster_url"),
                                 item.get("available"),
                             )
-                            for runner in (box_runners.get(_slot) or []):
+                            runner_list = (box_runners.get("episodes") or {}).get(_season_num) if is_card else box_runners.get(_slot)
+                            for runner in (runner_list or []):
                                 artwork_renamed["outranked_files"].append((new_file_path, runner))
+
+                    # Cards of a season another drive won, for episodes that drive has no card for.
+                    placed_cards = (artwork_slots or {}).get("episodes") or {}
+                    if placed_cards:
+                        placed_seasons = {key.split("E", 1)[0] for key in placed_cards}
+                        art_dir = os.path.join(art_base, folder_names[0]) if asset_folders else art_base
+                        for key, runner_list in (box_runners.get("episodes") or {}).items():
+                            if key in placed_cards or key.split("E", 1)[0] not in placed_seasons:
+                                continue
+                            for runner in runner_list:
+                                dest_name = slot_dest_name(SLOT_EPISODE, os.path.splitext(runner)[1], folder_names[0], asset_folders, episode=key)
+                                dest_path = os.path.join(art_dir, dest_name)
+                                artwork_renamed["outranked_files"].append((dest_path, runner))
+                                artwork_renamed["unplaced_files"].setdefault(dest_path, (
+                                    runner, item["title"], item.get("year"), "show", key,
+                                    item.get("tmdb_id"), item.get("tvdb_id"), item.get("imdb_id"), item.get("poster_url"),
+                                    item.get("available"),
+                                ))
 
                     if progress_callback:
                         if item_had_changes:
@@ -2176,7 +2304,7 @@ class PosterRenameService:
             # how much artwork is matched for the library — is reported separately; conflating
             # the two made a no-op run claim it had placed the whole library.
             artwork_matched = sum(
-                len(it.get("_artwork_slots") or {})
+                count_artwork_slots(it.get("_artwork_slots"))
                 for atype in matched_assets
                 for it in matched_assets[atype]
             )

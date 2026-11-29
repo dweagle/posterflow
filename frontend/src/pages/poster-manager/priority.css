@@ -516,7 +516,8 @@
   padding: var(--sp-24);
 }
 
-.drive-usage-preview .tmdb-poster-preview-image.drive-usage-preview-background {
+.drive-usage-preview .tmdb-poster-preview-image.drive-usage-preview-background,
+.drive-usage-preview .tmdb-poster-preview-image.drive-usage-preview-card {
   max-width: min(760px, calc(100vw - 8rem));
   max-height: 55dvh;
 }
@@ -839,7 +840,8 @@ img.drive-usage-compare-piece-img {
   padding: var(--sp-8);
 }
 
-.drive-usage-compare-piece-img.piece-background {
+.drive-usage-compare-piece-img.piece-background,
+.drive-usage-compare-piece-img.piece-card {
   width: 100%;
   height: auto;
   aspect-ratio: 16 / 9;

@@ -37,7 +37,7 @@ type UnmatchedTabProps = {
   unmatchedIgnoreUnmonitored: boolean
   onSetUnmatchedIgnoreRootFoldersText: (value: string) => void
   onSetUnmatchedIgnoreUnmonitored: (value: boolean) => void
-  onOpenModal: (type: 'movies' | 'series' | 'seasons' | 'collections' | 'all') => void
+  onOpenModal: (type: 'movies' | 'series' | 'seasons' | 'episodes' | 'collections' | 'all') => void
   /** Called when the per-item ignore list changes so the page can refresh stats. */
   onIgnoreListChanged?: () => void
 }
@@ -86,6 +86,10 @@ function UnmatchedTab({
   // drops out on its own and the series card reads plainly as "Series".
   const hasSeasons = Boolean(unmatchedStats?.summary?.seasons && unmatchedStats.summary.seasons.total > 0)
   const seriesHeading = hasSeasons ? `Series (Main ${typeNoun})` : 'Series'
+  // Episode cards are counted per episode: their own card stands in for the series one.
+  const episodes = unmatchedStats?.summary?.episodes
+  const showsMissingCards = (unmatchedStats?.unmatched?.series ?? []).filter((s) => (s.missing_episodes?.length ?? 0) > 0)
+  const EPISODES_SHOWN = 8
 
   return (
     <>
@@ -160,7 +164,68 @@ function UnmatchedTab({
               </div>
             )}
 
-            {unmatchedStats.summary.series && unmatchedStats.summary.series.total > 0 && (
+            {episodes && episodes.total > 0 && (
+              <div className="unmatched-card">
+                <div className="card-header">
+                  <h3>Episode Cards</h3>
+                  <span className={`badge ${episodes.unmatched > 0 ? 'badge-warning' : 'badge-success'}`}>
+                    {episodes.unmatched} missing
+                  </span>
+                </div>
+                <div className="card-stats">
+                  <div className="stat-row">
+                    <span>Episodes:</span>
+                    <span>{episodes.total}</span>
+                  </div>
+                  <div className="stat-row">
+                    <span>With a card:</span>
+                    <span>{episodes.total - episodes.unmatched}</span>
+                  </div>
+                  <div className="stat-row">
+                    <span>Shows with every card:</span>
+                    <span>{unmatchedStats.summary.series.total - unmatchedStats.summary.series.unmatched} of {unmatchedStats.summary.series.total}</span>
+                  </div>
+                  <div className="progress-bar">
+                    <div className="progress-fill" style={{ width: `${episodes.percent_complete}%` }} />
+                  </div>
+                  <div className="progress-label">{formatPercent(episodes.percent_complete)}% Complete</div>
+                </div>
+                {showsMissingCards.length > 0 && (
+                  <div className="card-list">
+                    <div className="list-header">Shows with Missing Cards:</div>
+                    {showsMissingCards.slice(0, cardPreviewLimit).map((item, idx: number) => (
+                      <div key={idx} className="list-item-group">
+                        <div className="list-item-title">
+                          <div className="list-item-title-main">
+                            <span>{item.title}</span>
+                            {item.year && <span className="item-year">({item.year})</span>}
+                          </div>
+                          <span className="list-item-badges">
+                            {arrBadge(item)}
+                            {item.instance && <span className="item-instance" title={item.instance}>{item.instance}</span>}
+                          </span>
+                        </div>
+                        <div className="missing-seasons-list">
+                          Missing {item.missing_episodes!.length} of {item.episode_count ?? item.missing_episodes!.length}: {item.missing_episodes!.slice(0, EPISODES_SHOWN).join(', ')}
+                          {item.missing_episodes!.length > EPISODES_SHOWN && ` and ${item.missing_episodes!.length - EPISODES_SHOWN} more`}
+                        </div>
+                      </div>
+                    ))}
+                    {showsMissingCards.length > cardPreviewLimit && (
+                      <div className="list-more">+ {showsMissingCards.length - cardPreviewLimit} more...</div>
+                    )}
+                  </div>
+                )}
+                {showsMissingCards.length > 0 && (
+                  <button className="btn-secondary btn-sm btn-block card-view-all-btn" onClick={() => onOpenModal('episodes')}>
+                    <List size={14} />
+                    View All {showsMissingCards.length} Shows
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!episodes && unmatchedStats.summary.series && unmatchedStats.summary.series.total > 0 && (
               <div className="unmatched-card">
                 <div className="card-header">
                   <h3>{seriesHeading}</h3>

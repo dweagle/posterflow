@@ -55,6 +55,7 @@ const UNMATCHED_TYPE_NOUN: Record<UnmatchedScope, string> = {
   logo: 'Logos',
   background: 'Backdrops',
   squareart: 'Square Art',
+  card: 'Cards',
 }
 
 const isPosterManagerTab = (value: string): value is PosterManagerTab => {
@@ -632,7 +633,7 @@ function PosterManager() {
           onClose={() => setShowUnmatchedModal(null)}
           hideCommunity={!isPosterScope}
           typeNoun={UNMATCHED_TYPE_NOUN[unmatchedScope]}
-          artworkType={isPosterScope ? null : unmatchedScope}
+          artworkType={isPosterScope || unmatchedScope === 'card' ? null : unmatchedScope}
           onIgnored={handleIgnoreListChanged}
         />
       )}

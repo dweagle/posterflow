@@ -104,6 +104,37 @@ describe('PlacementControls', () => {
     expect(screen.getByRole('heading', { name: 'Backdrop' })).toBeTruthy()
   })
 
+  it('lets a card overlay start its edge band at the bottom, and keeps a poster\u2019s at the top', () => {
+    const band = { ...placement, back_style: 'band' as const }
+    const edge = () => screen.queryByLabelText('Edge', { selector: 'button[role="combobox"]' }) as HTMLButtonElement | null
+
+    // A poster's band has no edge to pick, whatever its placement says.
+    render(<PlacementControls placement={{ ...band, gradient_band_edge: 'bottom' }} fonts={[]} onChange={vi.fn()} part="backdrop" />)
+    expect(edge()).toBeNull()
+    expect(screen.getByLabelText('From top')).toBeTruthy()
+    cleanup()
+
+    const onChange = vi.fn()
+    render(<PlacementControls placement={band} fonts={[]} onChange={onChange} part="backdrop" canvas="card" />)
+    expect(edge()?.textContent).toBe('Top')
+    expect(screen.getByLabelText('From top')).toBeTruthy()
+    fireEvent.click(edge() as HTMLButtonElement)
+    fireEvent.click(screen.getByRole('option', { name: 'Bottom' }))
+    expect(onChange).toHaveBeenCalledWith({ gradient_band_edge: 'bottom' })
+    cleanup()
+
+    // The offset is then counted from the bottom.
+    render(<PlacementControls placement={{ ...band, gradient_band_edge: 'bottom' }} fonts={[]} onChange={vi.fn()} part="backdrop" canvas="card" />)
+    expect(edge()?.textContent).toBe('Bottom')
+    expect(screen.getByLabelText('From bottom')).toBeTruthy()
+    expect(screen.queryByLabelText('From top')).toBeNull()
+    cleanup()
+
+    // Any other backdrop style has no band, so no edge.
+    render(<PlacementControls placement={{ ...placement, back_style: 'solid' }} fonts={[]} onChange={vi.fn()} part="backdrop" canvas="card" />)
+    expect(edge()).toBeNull()
+  })
+
   it('greys out the position and backdrop panels while another overlay places the badge', () => {
     const onChange = vi.fn()
     const note = 'Same line as Resolution is on. The Resolution overlay sets the position and backdrop of this badge.'

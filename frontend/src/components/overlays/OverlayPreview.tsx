@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { fetchOverlayPreview, type OverlayPlacement, type OverlayPreviewBase, type OverlayPreviewLayer } from '../../api/overlays'
+import { fetchOverlayPreview, type OverlayCanvas, type OverlayPlacement, type OverlayPreviewBase, type OverlayPreviewLayer } from '../../api/overlays'
 
-const REF_W = 1000
-const REF_H = 1500
+type Ref = { w: number; h: number }  // the space offsets are measured in: the poster's or the card's
+const CANVAS_SIZES: Record<OverlayCanvas, Ref> = { poster: { w: 1000, h: 1500 }, card: { w: 1920, h: 1080 } }
 const PREVIEW_BASE_KEY = 'posterflow.overlays.previewBase'
 // Snap targets: the poster's center lines and a margin inside each edge (reference px).
 export const SNAP_MARGIN = 35
@@ -19,7 +19,10 @@ type CachedRender = { blob: Blob; rect: Rect; text: string; layers: LayerRect[] 
 const RENDER_CACHE_SIZE = 8
 type HAlign = OverlayPlacement['horizontal_align']
 type VAlign = OverlayPlacement['vertical_align']
-type Snap = { x: HAlign | null; y: VAlign | null }
+// `inset` is how far in from the side a snapped badge is measured: 0 at the canvas edge, a crop line's distance when it snapped inside that line.
+type Snap = { x: HAlign | null; y: VAlign | null; inset: number }
+// Where a view of the canvas cuts its sides off, in reference px from each side.
+export type SideCrop = { px: number; faint?: boolean }
 
 type Props = {
   type: string
@@ -41,45 +44,53 @@ type Props = {
   refreshKey?: number
   // The holiday or border rule the overlay is linked to: with the border settings on, the sample gets its border.
   border?: { key: string; name: string }
+  // What the overlay badges: a card overlay is previewed on the sample episode card, in its own space.
+  canvas?: OverlayCanvas
+  // Lines where some view cuts the canvas's sides off (a server that shows only the middle of a
+  // card). A badge snaps just inside the first one; `cropNote` says under the preview what they are.
+  sideCrops?: SideCrop[]
+  cropNote?: string
 }
 
 // Where a badge of size (w, h) at reference position (x, y) lands as align+offset.
-const offsetsFor = (p: OverlayPlacement, rect: Rect, x: number, y: number): Partial<OverlayPlacement> => {
-  const h = p.horizontal_align === 'left' ? x : p.horizontal_align === 'right' ? REF_W - rect.w - x : x - (REF_W - rect.w) / 2
-  const v = p.vertical_align === 'top' ? y : p.vertical_align === 'bottom' ? REF_H - rect.h - y : y - (REF_H - rect.h) / 2
+const offsetsFor = (p: OverlayPlacement, rect: Rect, x: number, y: number, ref: Ref): Partial<OverlayPlacement> => {
+  const h = p.horizontal_align === 'left' ? x : p.horizontal_align === 'right' ? ref.w - rect.w - x : x - (ref.w - rect.w) / 2
+  const v = p.vertical_align === 'top' ? y : p.vertical_align === 'bottom' ? ref.h - rect.h - y : y - (ref.h - rect.h) / 2
   return { horizontal_offset: Math.round(h), vertical_offset: Math.round(v) }
 }
 
-// The badge's top-left for each snap anchor.
-const anchorX = (a: HAlign, w: number) => (a === 'left' ? SNAP_MARGIN : a === 'right' ? REF_W - SNAP_MARGIN - w : (REF_W - w) / 2)
-const anchorY = (a: VAlign, h: number) => (a === 'top' ? SNAP_MARGIN : a === 'bottom' ? REF_H - SNAP_MARGIN - h : (REF_H - h) / 2)
+// The badge's top-left for each snap anchor. `inset` moves a side anchor in by that much (a crop line).
+const anchorX = (a: HAlign, w: number, ref: Ref, inset = 0) => (a === 'left' ? inset + SNAP_MARGIN : a === 'right' ? ref.w - inset - SNAP_MARGIN - w : (ref.w - w) / 2)
+const anchorY = (a: VAlign, h: number, ref: Ref) => (a === 'top' ? SNAP_MARGIN : a === 'bottom' ? ref.h - SNAP_MARGIN - h : (ref.h - h) / 2)
 
-// Pull (x, y) onto the nearest snap anchor per axis when it's within SNAP_DISTANCE.
-const snapPosition = (rect: Rect, x: number, y: number, disabled = false): { x: number; y: number; snap: Snap } => {
-  const snap: Snap = { x: null, y: null }
+// Pull (x, y) onto the nearest snap anchor per axis when it's within SNAP_DISTANCE. With a
+// `crop`, the margin just inside each crop line is an anchor too.
+const snapPosition = (rect: Rect, x: number, y: number, ref: Ref, disabled = false, crop = 0): { x: number; y: number; snap: Snap } => {
+  const snap: Snap = { x: null, y: null, inset: 0 }
   if (disabled) return { x, y, snap }
   let sx = x
   let best = SNAP_DISTANCE
-  for (const a of ['left', 'center', 'right'] as HAlign[]) {
-    const d = Math.abs(x - anchorX(a, rect.w))
-    if (d < best) { best = d; sx = anchorX(a, rect.w); snap.x = a }
+  const anchors: [HAlign, number][] = [['left', 0], ['center', 0], ['right', 0], ...(crop > 0 ? [['left', crop], ['right', crop]] as [HAlign, number][] : [])]
+  for (const [a, inset] of anchors) {
+    const d = Math.abs(x - anchorX(a, rect.w, ref, inset))
+    if (d < best) { best = d; sx = anchorX(a, rect.w, ref, inset); snap.x = a; snap.inset = inset }
   }
   let sy = y
   best = SNAP_DISTANCE
   for (const a of ['top', 'center', 'bottom'] as VAlign[]) {
-    const d = Math.abs(y - anchorY(a, rect.h))
-    if (d < best) { best = d; sy = anchorY(a, rect.h); snap.y = a }
+    const d = Math.abs(y - anchorY(a, rect.h, ref))
+    if (d < best) { best = d; sy = anchorY(a, rect.h, ref); snap.y = a }
   }
   return { x: sx, y: sy, snap }
 }
 
 // A snapped axis re-anchors the alignment to that edge/center, so the badge stays pinned
 // there even when its text (and therefore width) changes.
-const placementAfterDrop = (p: OverlayPlacement, rect: Rect, x: number, y: number, snap: Snap): Partial<OverlayPlacement> => {
-  const free = offsetsFor(p, rect, x, y)
+const placementAfterDrop = (p: OverlayPlacement, rect: Rect, x: number, y: number, snap: Snap, ref: Ref): Partial<OverlayPlacement> => {
+  const free = offsetsFor(p, rect, x, y, ref)
   return {
     horizontal_align: snap.x ?? p.horizontal_align,
-    horizontal_offset: snap.x ? (snap.x === 'center' ? 0 : SNAP_MARGIN) : free.horizontal_offset,
+    horizontal_offset: snap.x ? (snap.x === 'center' ? 0 : SNAP_MARGIN + snap.inset) : free.horizontal_offset,
     vertical_align: snap.y ?? p.vertical_align,
     vertical_offset: snap.y ? (snap.y === 'center' ? 0 : SNAP_MARGIN) : free.vertical_offset,
   }
@@ -88,7 +99,10 @@ const placementAfterDrop = (p: OverlayPlacement, rect: Rect, x: number, y: numbe
 // The sample poster with the overlay rendered by the backend, plus a drag handle over the
 // badge so the user can position it directly (arrow keys nudge by 1px, shift = 10px). The
 // other overlays' badges get handles too: dragging one moves that overlay.
-function OverlayPreview({ type, variant, placement, options, onPlacementChange, enabled = true, large = false, others = [], labels = {}, onLayerPlacementChange, refreshKey = 0, border }: Props) {
+function OverlayPreview({ type, variant, placement, options, onPlacementChange, enabled = true, large = false, others = [], labels = {}, onLayerPlacementChange, refreshKey = 0, border, canvas = 'poster', sideCrops = [], cropNote }: Props) {
+  const ref = CANVAS_SIZES[canvas]
+  const card = canvas === 'card'
+  const snapCrop = sideCrops[0]?.px ?? 0
   const [url, setUrl] = useState<string | null>(null)
   const [rect, setRect] = useState<Rect | null>(null)
   const [layerRects, setLayerRects] = useState<LayerRect[]>([])
@@ -110,7 +124,8 @@ function OverlayPreview({ type, variant, placement, options, onPlacementChange, 
   }
 
   const borderKey = base === 'bordered' ? border?.key : undefined
-  const deps = JSON.stringify({ type, variant, placement, options, base, border: borderKey, others, enabled, refreshKey })
+  const shownBase: OverlayPreviewBase = card ? 'plain' : base  // an episode card has no border pass
+  const deps = JSON.stringify({ type, variant, placement, options, base: shownBase, border: borderKey, others, enabled, refreshKey, canvas })
   useEffect(() => {
     let cancelled = false
     let objectUrl: string | null = null
@@ -134,7 +149,7 @@ function OverlayPreview({ type, variant, placement, options, onPlacementChange, 
     }
     setLoading(true)
     const timer = setTimeout(() => {
-      fetchOverlayPreview({ type, variant, placement, options, base, border: borderKey, others, enabled })
+      fetchOverlayPreview({ type, variant, placement, options, base: shownBase, border: borderKey, others, enabled, canvas })
         .then((result) => {
           const render = { blob: result.blob, rect: result.rect, text: result.text, layers: (result.layers ?? []).map((l) => ({ ...l, id: l.id || l.type })) }
           cache.current.set(deps, render)  // kept even if this render was overtaken: its inputs may come back
@@ -163,8 +178,8 @@ function OverlayPreview({ type, variant, placement, options, onPlacementChange, 
 
   const measure = useCallback(() => {
     const img = imgRef.current
-    if (img && img.clientWidth > 0) setScale(img.clientWidth / REF_W)
-  }, [])
+    if (img && img.clientWidth > 0) setScale(img.clientWidth / ref.w)
+  }, [ref.w])
   useEffect(() => {
     measure()
     const img = imgRef.current
@@ -187,7 +202,7 @@ function OverlayPreview({ type, variant, placement, options, onPlacementChange, 
   const dragRect = drag ? target(drag.layer).rect : null
   // Live (snapped) badge position while dragging, in reference px.
   const dragged = drag && dragRect && scale
-    ? snapPosition(dragRect, dragRect.x + drag.dx / scale, dragRect.y + drag.dy / scale, drag.noSnap)
+    ? snapPosition(dragRect, dragRect.x + drag.dx / scale, dragRect.y + drag.dy / scale, ref, drag.noSnap, snapCrop)
     : null
 
   const onPointerDown = (layer: string | null) => (e: PointerEvent<HTMLDivElement>) => {
@@ -209,7 +224,7 @@ function OverlayPreview({ type, variant, placement, options, onPlacementChange, 
     const { placement: p, change } = target(drag.layer)
     setDrag(null)
     if (!moved || !dropped || !p) return
-    change(placementAfterDrop(p, dragRect, dropped.x, dropped.y, dropped.snap))
+    change(placementAfterDrop(p, dragRect, dropped.x, dropped.y, dropped.snap, ref))
   }
   // Nudge from the current offsets, not the last reported rect: the rect only refreshes after
   // the debounced re-render, so key repeats would otherwise keep producing the same position.
@@ -241,25 +256,37 @@ function OverlayPreview({ type, variant, placement, options, onPlacementChange, 
 
   const guides = drag && scale
     ? [
-        { key: 'v-left', axis: 'v', at: SNAP_MARGIN * scale, active: dragged?.snap.x === 'left' },
-        { key: 'v-center', axis: 'v', at: (REF_W / 2) * scale, active: dragged?.snap.x === 'center' },
-        { key: 'v-right', axis: 'v', at: (REF_W - SNAP_MARGIN) * scale, active: dragged?.snap.x === 'right' },
+        { key: 'v-left', axis: 'v', at: SNAP_MARGIN * scale, active: dragged?.snap.x === 'left' && !dragged.snap.inset },
+        { key: 'v-center', axis: 'v', at: (ref.w / 2) * scale, active: dragged?.snap.x === 'center' },
+        { key: 'v-right', axis: 'v', at: (ref.w - SNAP_MARGIN) * scale, active: dragged?.snap.x === 'right' && !dragged.snap.inset },
+        ...(snapCrop > 0 ? [
+          { key: 'v-crop-left', axis: 'v', at: (snapCrop + SNAP_MARGIN) * scale, active: dragged?.snap.x === 'left' && dragged.snap.inset > 0 },
+          { key: 'v-crop-right', axis: 'v', at: (ref.w - snapCrop - SNAP_MARGIN) * scale, active: dragged?.snap.x === 'right' && dragged.snap.inset > 0 },
+        ] : []),
         { key: 'h-top', axis: 'h', at: SNAP_MARGIN * scale, active: dragged?.snap.y === 'top' },
-        { key: 'h-center', axis: 'h', at: (REF_H / 2) * scale, active: dragged?.snap.y === 'center' },
-        { key: 'h-bottom', axis: 'h', at: (REF_H - SNAP_MARGIN) * scale, active: dragged?.snap.y === 'bottom' },
+        { key: 'h-center', axis: 'h', at: (ref.h / 2) * scale, active: dragged?.snap.y === 'center' },
+        { key: 'h-bottom', axis: 'h', at: (ref.h - SNAP_MARGIN) * scale, active: dragged?.snap.y === 'bottom' },
       ]
     : []
 
   return (
-    <div className={`overlay-preview ${large ? 'large' : ''}`}>
-      <label className="checkbox-label overlay-preview-base" title="Render the sample poster through your saved border settings first, so the preview matches the real output">
-        <input type="checkbox" checked={base === 'bordered'} onChange={(e) => chooseBase(e.target.checked ? 'bordered' : 'plain')} />
-        {border ? `Use my border settings: ${border.name}` : 'Use my border settings'}
-      </label>
+    <div className={`overlay-preview ${large ? 'large' : ''} ${card ? 'card' : ''}`}>
+      {card ? (
+        <span className="overlay-preview-base">Sample episode card</span>
+      ) : (
+        <label className="checkbox-label overlay-preview-base" title="Render the sample poster through your saved border settings first, so the preview matches the real output">
+          <input type="checkbox" checked={base === 'bordered'} onChange={(e) => chooseBase(e.target.checked ? 'bordered' : 'plain')} />
+          {border ? `Use my border settings: ${border.name}` : 'Use my border settings'}
+        </label>
+      )}
       <div className="overlay-preview-stage">
         {error && <div className="overlay-preview-error">No preview</div>}
         {url && !error && <img ref={imgRef} src={url} alt={`Overlay preview${text ? `: ${text}` : ''}`} onLoad={measure} draggable={false} />}
         {!url && !error && <div className="overlay-preview-loading" />}
+        {/* Where a cropped view cuts the canvas: always shown, so a badge can be kept inside. */}
+        {scale > 0 && !error && sideCrops.flatMap((c) => [c.px, ref.w - c.px].map((at) => (
+          <div key={`crop-${at}`} className={`overlay-crop-line ${c.faint ? 'faint' : ''}`} style={{ left: at * scale }} aria-hidden="true" />
+        )))}
         {guides.map((g) => (
           <div
             key={g.key}
@@ -305,6 +332,7 @@ function OverlayPreview({ type, variant, placement, options, onPlacementChange, 
         )}
       </div>
       <div className="overlay-preview-caption">{loading ? 'Rendering…' : !enabled ? 'Switched off: nothing is drawn for this overlay' : text ? '' : 'Nothing to draw for this state'}</div>
+      {cropNote && <p className="overlay-crop-note">{cropNote}</p>}
     </div>
   )
 }

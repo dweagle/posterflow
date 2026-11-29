@@ -57,11 +57,11 @@ const one = (id: number, settings: Record<string, unknown>, instance: string | n
 const groups = [
   { id: 'plex', label: 'Plex', instances: ['plex'], tools: [
     { id: 'plex_cleanup', label: 'Clean up Plex uploads', description: 'Removes superseded uploads.', job_type: 'Tools', group: 'plex', confirm: null, dry_run: true, kinds: ALL_KINDS, run_label: 'Clean', available: false, reason: 'Set the Plex Metadata folder for at least one server first.', profiles: one(1, { kinds: ALL_KINDS }), defaults: { kinds: ALL_KINDS } },
-    { id: 'plex_reset_posters', label: 'Reset Plex images', description: 'Puts images back.', job_type: 'Tools', group: 'plex', confirm: 'Yes, reset them', dry_run: true, kinds: ALL_KINDS, run_label: 'Reset', available: true, reason: '', profiles: one(2, { kinds: ALL_KINDS }), defaults: { kinds: ALL_KINDS } },
+    { id: 'plex_reset_posters', label: 'Reset Plex images', description: 'Puts images back.', job_type: 'Tools', group: 'plex', confirm: 'Yes, reset them', dry_run: true, kinds: ALL_KINDS, run_label: 'Reset', available: true, reason: '', profiles: one(2, { kinds: ALL_KINDS, posterflow_only: false, check_all: false }), defaults: { kinds: ALL_KINDS, posterflow_only: false, check_all: false } },
   ] },
   { id: 'jellyfin', label: 'Jellyfin', instances: ['jf'], tools: [
     { id: 'jellyfin_clean_image_cache', label: 'Clean Jellyfin image cache', description: 'Asks the server to clean its cache.', job_type: 'Tools', group: 'jellyfin', confirm: null, dry_run: false, kinds: [], run_label: 'Run', available: true, reason: '', profiles: [], defaults: null },
-    { id: 'jellyfin_reset_posters', label: 'Reset Jellyfin images', description: 'Deletes images and refetches.', job_type: 'Tools', group: 'jellyfin', confirm: 'Yes, reset them', dry_run: true, kinds: ['poster', 'background', 'logo'], run_label: 'Reset', available: true, reason: '', profiles: one(3, { kinds: ['poster', 'background', 'logo'] }), defaults: { kinds: ['poster', 'background', 'logo'] } },
+    { id: 'jellyfin_reset_posters', label: 'Reset Jellyfin images', description: 'Deletes images and refetches.', job_type: 'Tools', group: 'jellyfin', confirm: 'Yes, reset them', dry_run: true, kinds: ['poster', 'background', 'logo'], run_label: 'Reset', available: true, reason: '', profiles: one(3, { kinds: ['poster', 'background', 'logo'], posterflow_only: false }), defaults: { kinds: ['poster', 'background', 'logo'], posterflow_only: false } },
   ] },
   { id: 'sonarr', label: 'Sonarr', instances: ['sonarr-1'], tools: [
     { id: 'sonarr_rename', label: 'Rename Sonarr files', description: 'Asks Sonarr to rename drifted files.', job_type: 'Tools', group: 'sonarr', confirm: 'Yes, rename them', dry_run: true, kinds: [], run_label: 'Run', available: true, reason: '', per_instance: true, instances: ['sonarr-1'], profiles: one(4, renameDefaults, 'sonarr-1'), defaults: renameDefaults },
@@ -402,8 +402,8 @@ describe('Tools page', () => {
       'New Reset Plex images profile', 'Rename Reset Plex images profile', 'Delete Reset Plex images profile', ' Reset', ' Dry run', 'SaveSaving…Saved', ' Cancel',
     ])
     const switches = within(byKind).getAllByRole('checkbox') as HTMLInputElement[]
-    expect(switches.map((c) => c.getAttribute('aria-label'))).toEqual(['Posters', 'Backgrounds', 'Logos', 'Square art'])
-    expect(switches.every((c) => c.checked)).toBe(true)
+    expect(switches.map((c) => c.getAttribute('aria-label'))).toEqual(['Posters', 'Backgrounds', 'Logos', 'Square art', "Only Posterflow's", 'Check every item'])
+    expect(switches.map((c) => c.checked)).toEqual([true, true, true, true, false, false])   // every kind, every item, the quick way: the default
     expect(within(byKind).getByText('Image types')).toBeTruthy()
     expect(within(screen.getByRole('region', { name: 'Clean Jellyfin image cache' })).queryByRole('group')).toBeNull()  // no kinds, no profiles there
     expect(within(screen.getByRole('region', { name: 'Reset Jellyfin images' })).queryByRole('checkbox', { name: 'Square art' })).toBeNull()
@@ -417,7 +417,7 @@ describe('Tools page', () => {
     expect(resetBtn.disabled).toBe(true)
     expect(resetBtn.title).toBe('Save the profile first')
     await user.click(within(byKind).getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(mockUpdateToolProfile).toHaveBeenCalledWith('plex_reset_posters', 2, { settings: { kinds: ['logo'] } }))
+    await waitFor(() => expect(mockUpdateToolProfile).toHaveBeenCalledWith('plex_reset_posters', 2, { settings: { kinds: ['logo'], posterflow_only: false, check_all: false } }))
     expect(mockShowToast).toHaveBeenCalledWith('Profile Default saved', 'success')
     // The reset asks first and names the profile and its kinds.
     await user.click(resetBtn)
@@ -426,6 +426,41 @@ describe('Tools page', () => {
     await user.click(screen.getByRole('button', { name: 'Yes, reset them' }))
     await waitFor(() => expect(mockRunTool).toHaveBeenCalledWith('plex_reset_posters', { dry_run: false, confirm: true, profile_id: 2 }))
     expect(mockShowToast).toHaveBeenCalledWith('Reset Plex images started (Job ID: 5)', 'success')
+  })
+
+  it('keeps a reset to Posterflow\u2019s own images when asked, and says so before it runs', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const reset = await screen.findByRole('region', { name: 'Reset Plex images' })
+    const ours = within(reset).getByRole('checkbox', { name: "Only Posterflow's" }) as HTMLInputElement
+    expect(ours.checked).toBe(false)
+    // Only the resets offer it: the cleanup has nothing to keep apart.
+    expect(within(screen.getByRole('region', { name: 'Clean up Plex uploads' })).queryByRole('checkbox', { name: "Only Posterflow's" })).toBeNull()
+    expect(within(screen.getByRole('region', { name: 'Reset Jellyfin images' })).getByRole('checkbox', { name: "Only Posterflow's" })).toBeTruthy()
+
+    await user.click(ours)
+    expect(ours.checked).toBe(true)
+    await user.click(within(reset).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mockUpdateToolProfile).toHaveBeenCalledWith('plex_reset_posters', 2, { settings: { kinds: ALL_KINDS, posterflow_only: true, check_all: false } }))
+    await user.click(within(reset).getByRole('button', { name: 'Reset' }))
+    expect(screen.getByText(/Profile: Default \(Posters, Backgrounds, Logos, Square art, only Posterflow's\)\./)).toBeTruthy()
+  })
+
+  it('offers Check every item on the Plex reset alone, and says so before it runs', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    const reset = await screen.findByRole('region', { name: 'Reset Plex images' })
+    const every = within(reset).getByRole('checkbox', { name: 'Check every item' }) as HTMLInputElement
+    expect(every.checked).toBe(false)
+    // Jellyfin has no upload folder to look in, so its reset always asks.
+    expect(within(screen.getByRole('region', { name: 'Reset Jellyfin images' })).queryByRole('checkbox', { name: 'Check every item' })).toBeNull()
+
+    await user.click(every)
+    expect(every.checked).toBe(true)
+    await user.click(within(reset).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(mockUpdateToolProfile).toHaveBeenCalledWith('plex_reset_posters', 2, { settings: { kinds: ALL_KINDS, posterflow_only: false, check_all: true } }))
+    await user.click(within(reset).getByRole('button', { name: 'Reset' }))
+    expect(screen.getByText(/Profile: Default \(Posters, Backgrounds, Logos, Square art, every item checked\)\./)).toBeTruthy()
   })
 
   it('makes a new profile from the settings shown, renames it, switches back, and deletes it', async () => {
@@ -440,7 +475,7 @@ describe('Tools page', () => {
     await user.click(within(byKind).getByRole('button', { name: 'New Reset Plex images profile' }))
     expect(screen.getByRole('heading', { name: 'New Profile' })).toBeTruthy()
     await user.type(screen.getByLabelText('Profile name'), 'No posters{Enter}')
-    await waitFor(() => expect(mockCreateToolProfile).toHaveBeenCalledWith('plex_reset_posters', 'No posters', { kinds: ['background', 'logo', 'squareart'] }, undefined))
+    await waitFor(() => expect(mockCreateToolProfile).toHaveBeenCalledWith('plex_reset_posters', 'No posters', { kinds: ['background', 'logo', 'squareart'], posterflow_only: false, check_all: false }, undefined))
     await waitFor(() => expect(picker.value).toBe('9'))
     expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['Default (default)', 'No posters'])
     expect(mockUpdateToolProfile).not.toHaveBeenCalled()

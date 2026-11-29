@@ -2,8 +2,9 @@ import { FormEvent, useEffect, useRef, useState } from 'react'
 import { Loader2, RefreshCw, Search, X } from 'lucide-react'
 import { LibraryItem, PosterOverride, getDriveImageUrl, savePosterOverride, searchLibraryItems } from '../../api/posterManager'
 import {
-  ART_SLOT_LABELS,
+  artSlotLabel,
   DrivePosterPick,
+  isCardSlot,
   libraryItemToTarget,
   overridePayloadFor,
   overrideTargetLabel,
@@ -110,9 +111,10 @@ export default function OverrideTargetModal({ pick, onClose, onSaved }: Override
     runSearch(query)
   }
 
-  const visible = (results ?? []).filter((i) => filter === 'all' || i.media_type === filter)
   // Artwork picks fill the piece matching the file's type; only posters have a season slot.
   const slot = pickSlot(pick)
+  // An episode card can only belong to a show.
+  const visible = (results ?? []).filter((i) => (isCardSlot(slot) ? i.media_type === 'show' : filter === 'all' || i.media_type === filter))
   const isShow = selected?.media_type === 'show' && !slot
   const target = selected ? libraryItemToTarget(selected, isShow ? season : null, slot ? 'artwork' : 'poster') : null
   const targetLabel = target ? overrideTargetLabel(target, slot) : ''
@@ -154,14 +156,16 @@ export default function OverrideTargetModal({ pick, onClose, onSaved }: Override
               <div className="override-target-pick-name">{pick.poster_name}</div>
               <div className="override-target-pick-drive">
                 {pick.drive_name}
-                {slot ? ` · ${ART_SLOT_LABELS[slot]}` : ''}
+                {slot ? ` · ${artSlotLabel(slot)}` : ''}
               </div>
             </div>
           </div>
 
           <p className="override-target-hint">
             {slot
-              ? `Pick the library item this ${ART_SLOT_LABELS[slot].toLowerCase()} is for. The next rename places this file as its ${ART_SLOT_LABELS[slot].toLowerCase()} instead of whatever the drive priority would choose.`
+              ? isCardSlot(slot)
+                ? `Pick the show this episode card is for. The next rename places this file as its ${slot} card instead of whatever the drive priority would choose.`
+                : `Pick the library item this ${artSlotLabel(slot).toLowerCase()} is for. The next rename places this file as its ${artSlotLabel(slot).toLowerCase()} instead of whatever the drive priority would choose.`
               : 'Pick the library item this poster is for. The next rename places this file as its poster instead of whatever the drive priority would choose.'}
           </p>
 

@@ -991,7 +991,7 @@ def _options(**kw):
 
 def test_custom_type_describes_itself(custom):
     desc = custom.describe()
-    assert desc["multi"] is True and desc["targets"] == ["movie", "show", "season"] and desc["hidden_placement_when"] == {"text": {"badge": "image"}}
+    assert desc["multi"] is True and desc["targets"] == ["movie", "show", "season", "episode"] and desc["hidden_placement_when"] == {"text": {"badge": "image"}}
     assert desc["hidden_placement"] == ["stroke_width", "stroke_color"]  # the Text card has no letter outline here
     assert all(get_type(key).describe()["multi"] is False for key in ("status", "rating", "streaming"))
     schema = {f["key"]: f for f in desc["schema"]}
@@ -1307,13 +1307,13 @@ def test_engine_leaves_items_alone_when_a_source_does_not_answer(test_db, tmp_pa
 
 def test_engine_fetches_only_what_the_conditions_read(test_db, tmp_path):
     plain = _engine(test_db, FakeClient(), FakeMetadata({}), _custom_config({"text": "X", "rules": [_rule("year", "gte", 2000)]}))
-    assert not plain._needs_tmdb and not plain._needs_media
+    assert not plain._needs_tmdb and not plain._media_overlays
     client = FakeClient()
     client.media["10"] = [{"resolution": "4k", "hdr": False, "dovi": False, "path": "/m/Film [Remux-2160p].mkv", "audio_titles": []}]
     meta = FakeMetadata({9: {"genres": ["Animation"], "status": "Released"}})
     cfg = _custom_config({"name": "UHD toons", "text": "4K", "rules": [_rule("resolution", "is", "4k"), _rule("tmdb_genre", "is", "Animation")]})
     engine = _engine(test_db, client, meta, cfg, sources=_sources(tmp_path, 10, 20, 30))
-    assert engine._needs_tmdb and engine._needs_media and engine.metadata is meta
+    assert engine._needs_tmdb and engine._media_overlays and engine.metadata is meta
     engine.run()
     engine.flush()
     assert set(_state_items(test_db)) == {"srv|10"}

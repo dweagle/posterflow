@@ -60,10 +60,23 @@ function ProfileNameModal({ title, initial, hint, busy, onCancel, onSave }: {
   )
 }
 
-const PLEX_PATHS_HELP = 'Plex keeps every image ever uploaded to an item (posters, backgrounds, logos, square art) and has no API to remove them. Give Posterflow the path to each server\'s Plex Media Server folder, or to its Metadata folder, as Posterflow sees it (a mounted volume in Docker). Clean up Plex uploads needs it, and the overlay engine uses it to tidy a bundle after each badge. Posterflow\'s user must be able to delete files there: run it with the Plex user\'s group (PGID or EXTRA_GROUPS).'
+const PLEX_PATHS_HELP = 'Plex keeps every image ever uploaded to an item (posters, backgrounds, logos, square art, episode cards) and has no API to remove them. Give Posterflow the path to each server\'s Plex Media Server folder, or to its Metadata folder, as Posterflow sees it (a mounted volume in Docker). Clean up Plex uploads needs it, and the overlay engine uses it to tidy a bundle after each badge. Posterflow\'s user must be able to delete files there: run it with the Plex user\'s group (PGID or EXTRA_GROUPS).'
 const JELLYFIN_HELP = 'Jellyfin keeps one poster file per item and replaces it on upload, so there is nothing to prune. Replaced posters only leave resized copies in its image cache, which its own cache clean removes.'
 const PROFILE_HELP = 'A profile is one saved set of these settings under a name of its own. Keep as many as you like. The buttons run the profile picked here, and a schedule picks one too.'
 const INSTANCE_PROFILE_HELP = `${PROFILE_HELP} Each instance has profiles of its own.`
+// A reset's own switches, under its image kinds. A tool offers the ones its defaults carry; all are off by default.
+const RESET_SWITCHES: { key: 'posterflow_only' | 'check_all'; label: string; tip: string; on: string; off: string; confirm: string }[] = [
+  {
+    key: 'posterflow_only', label: "Only Posterflow's", confirm: "only Posterflow's",
+    tip: 'Resets only the images Posterflow uploaded or badged. Images other apps put up are left as they are. Off resets every item.',
+    on: 'Only the images Posterflow uploaded or badged are reset', off: 'Every item is reset, whoever put its image up',
+  },
+  {
+    key: 'check_all', label: 'Check every item', confirm: 'every item checked',
+    tip: 'Asks Plex about every item. Off, items with no uploaded image in the Metadata folder are skipped, which is much faster. Turn it on when items show a blank image.',
+    on: 'Plex is asked about every item', off: 'Items with no uploaded image on disk are skipped',
+  },
+]
 const ARR_GROUPS = ['sonarr', 'radarr']
 // The page's subtabs: which cards each one shows, which of a card's tools (by the end of their id; '' = all),
 // and what to say when none has an instance.
@@ -352,6 +365,9 @@ function Tools() {
   const kindsOf = (tool: ToolInfo) => tool.kinds.filter((k) => (settingsOf(tool).kinds ?? tool.kinds).includes(k))
   const toggleKind = (tool: ToolInfo, kind: string, on: boolean) =>
     edit(tool, (s) => ({ ...s, kinds: tool.kinds.filter((k) => (k === kind ? on : (s.kinds ?? tool.kinds).includes(k))) }))
+  // A reset's switches: the ones the tool offers, and whether the shown profile has one on.
+  const switchesOf = (tool: ToolInfo) => RESET_SWITCHES.filter((s) => tool.defaults != null && s.key in tool.defaults)
+  const switchOn = (tool: ToolInfo, key: 'posterflow_only' | 'check_all') => settingsOf(tool)[key] ?? tool.defaults?.[key] === true
   // Arr renamers: the settings of the profile an instance shows.
   const renameSettingsOf = (tool: ToolInfo, instance: string) => ({ ...(tool.defaults ?? {}), ...settingsOf(tool, instance) }) as ArrRenameSettings
   const setRenameField = <K extends keyof ArrRenameSettings>(tool: ToolInfo, instance: string, field: K, value: ArrRenameSettings[K]) =>
@@ -435,7 +451,7 @@ function Tools() {
     const used = runProfiles(tool, instance)
     if (used.length === 0) return ''
     if (used.length > 1) return ` Profiles: ${used.map((u) => `${u.instance}: ${u.profile.name}`).join(', ')}.`
-    return ` Profile: ${used[0].profile.name}${tool.kinds.length > 0 ? ` (${kindNames(kindsOf(tool))})` : ''}.`
+    return ` Profile: ${used[0].profile.name}${tool.kinds.length > 0 ? ` (${kindNames(kindsOf(tool))}${switchesOf(tool).filter((s) => switchOn(tool, s.key)).map((s) => `, ${s.confirm}`).join('')})` : ''}.`
   }
   // A run gets the shown profile's saved settings; every instance of an arr renamer gets its own.
   const start = async (tool: ToolInfo, dryRun: boolean, instance?: string) => {
@@ -1084,6 +1100,21 @@ function Tools() {
                             )
                           })}
                         </div>
+                        {switchesOf(tool).map((option) => (
+                          <div key={option.key} className="tools-kind-row tools-kind-option">
+                            <span className="tools-kind-label">{option.label} <InfoTip text={option.tip} /></span>
+                            <label className="toggle-switch" title={switchOn(tool, option.key) ? option.on : option.off}>
+                              <input
+                                type="checkbox"
+                                checked={switchOn(tool, option.key)}
+                                disabled={!tool.available || busy}
+                                onChange={(e) => edit(tool, (s) => ({ ...s, [option.key]: e.target.checked }))}
+                                aria-label={option.label}
+                              />
+                              <span className="toggle-slider" />
+                            </label>
+                          </div>
+                        ))}
                         {tool.profiles.length > 0 && <div className="tools-kind-row tools-kind-row-save">{saveActions(tool)}</div>}
                       </div>
                     </section>

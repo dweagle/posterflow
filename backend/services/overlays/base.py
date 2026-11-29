@@ -3,7 +3,8 @@
 An overlay type is a small module under services/overlays/types/ that decides WHAT to draw
 for an item (a badge) — the engine decides WHEN (pipeline placement, tracking) and the
 renderer decides HOW (fonts, backdrop, position). Placement follows Kometa's overlay
-vocabulary (horizontal/vertical align + offset, back_*, font_*) in 1000x1500 poster space.
+vocabulary (horizontal/vertical align + offset, back_*, font_*) in the space of what the
+overlay badges (its canvas): 1000x1500 for a poster, 1920x1080 for an episode card.
 """
 
 from __future__ import annotations
@@ -25,6 +26,20 @@ TARGET_MOVIE = "movie"
 TARGET_SHOW = "show"
 TARGET_COLLECTION = "collection"  # a collection poster; nothing targets it
 TARGET_SEASON = "season"
+TARGET_EPISODE = "episode"  # an episode's card (16:9)
+POSTER_TARGETS = (TARGET_MOVIE, TARGET_SHOW, TARGET_SEASON)
+
+# What an overlay badges, and the space its placement is measured in.
+CANVAS_POSTER = "poster"
+CANVAS_CARD = "card"
+CANVAS_SIZES: Dict[str, tuple] = {CANVAS_POSTER: (1000, 1500), CANVAS_CARD: (1920, 1080)}
+POSTER_SPACE, CARD_SPACE = "1000x1500 poster", "1920x1080 card"  # how a help text names each
+
+
+def canvas_of(overlay: Any) -> str:
+    """The canvas of an overlay definition (a poster unless it says card)."""
+    return CANVAS_CARD if isinstance(overlay, dict) and overlay.get("canvas") == CANVAS_CARD else CANVAS_POSTER
+
 
 H_ALIGNS = ("left", "center", "right")
 V_ALIGNS = ("top", "center", "bottom")
@@ -47,7 +62,7 @@ DEFAULT_PLACEMENT: Dict[str, Any] = {
     "stroke_width": 0,
     "stroke_color": "#000000",
     "back_enabled": True,     # False = text only (nothing behind the text)
-    "back_style": "solid",    # solid = flat box; gradient = the box takes a gradient; band = full-width fade from the top of the poster, no box
+    "back_style": "solid",    # solid = flat box; gradient = the box takes a gradient; band = full-width fade from an edge of the poster, no box
     "back_color": "#000000B3",
     "back_padding": 15,
     "back_min_width": 0,      # box at least this wide (reference px) so short and long texts match; 0 = fit the text
@@ -59,8 +74,8 @@ DEFAULT_PLACEMENT: Dict[str, Any] = {
     "gradient_mode": "center",      # gradient box: linear (along gradient_angle) or center (solid box glowing out past its edges)
     "gradient_angle": 90,           # linear: CSS-style degrees, 0 = to top, 90 = to right, 180 = to bottom
     "gradient_spread": 20,          # center: how far the glow reaches past the box, reference px
-    # band: solid side `gradient_band_offset` px down from the top poster edge, fading to clear
-    # over `gradient_band_height` px toward the middle; side insets narrow it (reference px)
+    # band: solid side `gradient_band_offset` px in from its edge, fading to clear over
+    # `gradient_band_height` px toward the middle; side insets narrow it (reference px)
     "gradient_band_offset": 0,
     "gradient_band_height": 150,
     "gradient_band_left": 0,
@@ -71,6 +86,7 @@ DEFAULT_PLACEMENT: Dict[str, Any] = {
 BACK_STYLES = ("solid", "gradient", "band")
 GRADIENT_MODES = ("linear", "center")
 BAND_CURVES = ("linear", "soft")
+BAND_EDGES = ("top", "bottom")  # a card's placement says which edge its band starts at (`gradient_band_edge`); a poster's band is at the top
 
 
 
@@ -84,17 +100,20 @@ class ItemContext:
     tmdb_id: Optional[int]
     tvdb_id: Optional[int]
     imdb_id: Optional[str]
-    season_number: Optional[int]    # set for season posters (0 = Specials)
+    season_number: Optional[int]    # set for season posters and episode cards (0 = Specials)
     rel_path: str                   # tracking key: "<instance>|<server item id>"
+    episode_number: Optional[int] = None  # an episode's number; None for one the server gives no number
+    episode_title: str = ""         # an episode's own title (`title` is its show's)
+    episode: bool = False           # the item is an episode, numbered or not
     ratings: Dict[str, float] = field(default_factory=dict)  # the server's audience / critic / user ratings, 0-10
     content_rating: Optional[str] = None  # the age rating as the server shows it (R, TV-14, gb/15); seasons take the show's
     library_id: str = ""  # "<instance>:<library key>" the item was listed in; picks a per-library overlay configuration
     border: str = ""  # the holiday or border rule its poster file's border came from ("holiday:<name>" / "rule:<name>"); picks a linked overlay
     # The media files behind the item (see media.py): a movie's versions, a show's or a season's
-    # episodes. None = not looked up (no active overlay needs it).
+    # episodes, an episode's own file. None = not looked up (no active overlay needs it).
     media: Optional[List[Dict[str, Any]]] = None
     # What a custom overlay's conditions read (see rules.py). `owner_id` is the server's id of the
-    # movie or show: a season is asked about through its show.
+    # movie or show: a season and an episode are asked about through their show.
     owner_id: str = ""
     library_key: str = ""           # the item's library as the server's client takes it
     edition: str = ""               # the edition the server names (Plex)
@@ -105,8 +124,22 @@ class ItemContext:
     lookups: Any = field(default=None, repr=False)  # the engine's rules.Lookups
 
     @property
+    def is_episode(self) -> bool:
+        return self.episode or self.episode_number is not None
+
+    @property
     def is_season(self) -> bool:
-        return self.season_number is not None
+        return self.season_number is not None and not self.is_episode
+
+    @property
+    def canvas(self) -> str:
+        return CANVAS_CARD if self.is_episode else CANVAS_POSTER
+
+    @property
+    def by_episodes(self) -> bool:
+        """Is the item judged by the episodes under it (a show, a season)? A movie and an
+        episode are judged by their own files."""
+        return self.media_type != MEDIA_MOVIE and not self.is_episode
 
     @property
     def target(self) -> str:
@@ -114,13 +147,18 @@ class ItemContext:
             return TARGET_MOVIE
         if self.media_type == MEDIA_COLLECTION:
             return TARGET_COLLECTION
+        if self.is_episode:
+            return TARGET_EPISODE
         return TARGET_SEASON if self.is_season else TARGET_SHOW
 
     @classmethod
     def from_server_item(cls, item: Any, instance_name: str, parent: Any = None) -> "ItemContext":
-        """Context for a media-server item (MediaServerItem). Seasons take their ids from the
-        parent show. The kind comes from the server, so it is never guessed."""
-        ids_source = parent if (parent is not None and item.item_type == "season") else item
+        """Context for a media-server item (MediaServerItem). Seasons and episodes take their
+        ids, title and year from the parent show; an episode keeps its own ratings and dates.
+        The kind comes from the server, so it is never guessed."""
+        child = item.item_type in ("season", "episode")
+        episode = item.item_type == "episode"
+        ids_source = parent if (parent is not None and child) else item
         provider = {str(k).lower(): str(v) for k, v in (ids_source.provider_ids or {}).items() if v}
 
         def as_int(value: Optional[str]) -> Optional[int]:
@@ -130,12 +168,16 @@ class ItemContext:
                 return None
 
         media_type = MEDIA_MOVIE if item.item_type == "movie" else MEDIA_COLLECTION if item.item_type == "collection" else MEDIA_SHOW
-        title = ids_source.title if item.item_type == "season" else item.title
+        title = ids_source.title if child else item.title
+        if episode and parent is None:
+            title = str(getattr(item, "parent_title", None) or item.title)
+        facts = item if episode else ids_source  # whose ratings, age rating and dates the item goes by
+        season_number = getattr(item, "season_index", None) if episode else item.index if item.item_type == "season" else None
         # Items carry "<server>:/library/sections/N" (Plex) or "<server>:<guid>" (Jellyfin); the
         # config keeps "<instance>:N" / "<instance>:<guid>", so only the last segment is kept.
         lib_raw = str(getattr(item, "library_key", "") or "") or (str(getattr(parent, "library_key", "") or "") if parent is not None else "")
         lib_key = lib_raw.split(":", 1)[-1].rsplit("/", 1)[-1] if lib_raw else ""
-        year = ids_source.year if item.item_type == "season" else item.year
+        year = ids_source.year if child else item.year
         return cls(
             media_type=media_type,
             title=str(title or ""),
@@ -143,26 +185,40 @@ class ItemContext:
             tmdb_id=as_int(provider.get("tmdb")),
             tvdb_id=as_int(provider.get("tvdb")),
             imdb_id=provider.get("imdb") or None,
-            season_number=int(item.index) if item.item_type == "season" and item.index is not None else None,
+            season_number=int(season_number) if season_number is not None else None,
             rel_path=f"{instance_name}|{item.item_id}",
-            ratings=dict(getattr(ids_source, "ratings", None) or {}),
-            content_rating=str(getattr(ids_source, "content_rating", None) or "").strip() or None,
+            episode_number=int(item.index) if episode and item.index is not None else None,
+            episode_title=str(item.title or "") if episode else "",
+            episode=episode,
+            ratings=dict(getattr(facts, "ratings", None) or {}),
+            content_rating=str(getattr(facts, "content_rating", None) or getattr(ids_source, "content_rating", None) or "").strip() or None,
             library_id=f"{instance_name}:{lib_key}" if lib_key else "",
             owner_id=str(getattr(ids_source, "item_id", "") or ""),
             library_key=lib_key,
             edition=str(getattr(ids_source, "edition_title", None) or ""),
-            paths=[str(p) for p in (getattr(ids_source, "paths", None) or [])],
-            added_at=getattr(ids_source, "added_at", None),
-            release_date=getattr(ids_source, "release_date", None),
+            paths=[str(p) for p in (getattr(facts, "paths", None) or [])],
+            added_at=getattr(facts, "added_at", None),
+            release_date=getattr(facts, "release_date", None),
             client=getattr(item, "client", None),
         )
 
 
+LINE_BREAK_MARK = " ⏎ "  # a badge's line break as its signature writes it: an item's signature keeps one badge per line
+TEXT_GAP = "\x1f"  # in a badge's text: a space the badge's `gap` widens or narrows
+TEXT_GAP_BREAK = "\x0b"  # in a badge's text: a line break the badge's `gap` widens or narrows
+# In a badge's text: the part between TEXT_FIT and TEXT_FIT_END gets smaller, on its own, when the
+# badge would come closer than SIDE_MARGIN reference px to the image's sides.
+TEXT_FIT = "\x0e"
+TEXT_FIT_END = "\x0f"
+SIDE_MARGIN = 35
+
+
 @dataclass
 class OverlayBadge:
-    """One resolved overlay: the text to draw plus optional per-badge color overrides.
-    `key` names the state (e.g. "airing") and `signature` must change whenever the
-    rendered output would — it decides when a badge is re-composed and re-uploaded."""
+    """One resolved overlay: the text to draw plus optional per-badge color overrides. A line
+    break in `text` stacks its lines. `key` names the state (e.g. "airing") and `signature`
+    must change whenever the rendered output would — it decides when a badge is re-composed
+    and re-uploaded."""
 
     key: str
     text: str
@@ -193,10 +249,26 @@ class OverlayBadge:
     # Of the badges of one type that share a group only the heaviest is drawn (the first on a tie).
     group: str = ""
     weight: int = 0
+    # Reference px added at each TEXT_GAP of a line and each TEXT_GAP_BREAK between lines; negative brings them closer.
+    gap: float = 0
+    # Reference px the server's view of the image cuts off each side: the badge is kept SIDE_MARGIN inside what is left.
+    side_crop: int = 0
+
+    @property
+    def plain_text(self) -> str:
+        """The text on one line, as logs, the preview's label and the signature write it."""
+        text = self.text.replace(TEXT_GAP, " ").replace(TEXT_FIT, "").replace(TEXT_FIT_END, "")
+        return LINE_BREAK_MARK.join(text.splitlines())
 
     @property
     def signature(self) -> str:
-        sig = f"{self.key}|{self.text}|{self.back_color or ''}|{self.font_color or ''}"
+        sig = f"{self.key}|{self.plain_text}|{self.back_color or ''}|{self.font_color or ''}"
+        if self.gap:
+            sig += f"|gap={self.gap:g}"
+        if TEXT_FIT in self.text:
+            sig += f"|fit={SIDE_MARGIN}"
+        if self.side_crop:
+            sig += f"|crop={self.side_crop}"
         if self.box:
             sig += "|box=" + ",".join(f"{k}={self.box[k]}" for k in sorted(self.box))
         if self.image:
@@ -221,7 +293,8 @@ class OverlayType:
     label: str = ""
     description: str = ""
     order: int = 100
-    # Which poster kinds this overlay can decorate (TARGET_MOVIE / TARGET_SHOW / TARGET_SEASON).
+    # What this overlay can decorate: poster kinds (TARGET_MOVIE / TARGET_SHOW / TARGET_SEASON)
+    # and TARGET_EPISODE for episode cards. An overlay of the type badges posters or cards (its canvas).
     targets: tuple = (TARGET_MOVIE, TARGET_SHOW)
     # What this overlay needs the engine to fetch: "tmdb" (and "providers" for the watch
     # providers, "keywords" for a movie's keywords), "media" (the item's media files:
@@ -251,15 +324,37 @@ class OverlayType:
     def default_placement(self) -> Dict[str, Any]:
         return dict(DEFAULT_PLACEMENT)
 
+    def card_placement(self) -> Dict[str, Any]:
+        """Where a new card overlay of the type starts, in card space."""
+        return self.default_placement()
+
+    def placement_for(self, canvas: str) -> Dict[str, Any]:
+        return self.card_placement() if canvas == CANVAS_CARD else self.default_placement()
+
+    def canvases(self) -> tuple:
+        """What an overlay of the type can badge: posters, cards or either."""
+        return tuple(c for c, on in ((CANVAS_POSTER, any(t in POSTER_TARGETS for t in self.targets)), (CANVAS_CARD, TARGET_EPISODE in self.targets)) if on)
+
     def default_options(self) -> Dict[str, Any]:
         return {}
 
     def schema(self) -> List[Dict[str, Any]]:
-        """Field descriptors the Overlays page renders for `options` (see OptionFields.tsx)."""
+        """Field descriptors the Overlays page renders for `options` (see OptionFields.tsx). A
+        field marked `canvas` is shown for overlays of that canvas only."""
         return []
+
+    def schema_for(self, canvas: str) -> List[Dict[str, Any]]:
+        """The fields of an overlay of one canvas. A card overlay's help names the card's space."""
+        other = CANVAS_POSTER if canvas == CANVAS_CARD else CANVAS_CARD
+        fields = [f for f in self.schema() if f.get("canvas") != other]
+        return _in_card_space(fields) if canvas == CANVAS_CARD else fields
 
     def needs_for(self, options: Dict[str, Any]) -> tuple:
         return self.needs
+
+    def card_needs(self, options: Dict[str, Any]) -> tuple:
+        """What a card overlay with these options needs the engine to fetch."""
+        return self.needs_for(options)
 
     def image_items(self) -> List[tuple]:
         """(key, label) of every image file of this type (see `images`)."""
@@ -299,6 +394,10 @@ class OverlayType:
         """The badge a preview variant draws."""
         return None
 
+    def preview_badge(self, variant: str, options: Dict[str, Any], canvas: str = CANVAS_POSTER) -> Optional[OverlayBadge]:
+        """The badge a preview variant draws on a poster or on an episode card."""
+        return self.resolve_variant(variant, options)
+
     def resolve(self, ctx: ItemContext, options: Dict[str, Any], meta: Dict[str, Any]) -> Optional[OverlayBadge]:
         """The badge for a real item, or None to draw nothing. `meta` is the engine-fetched
         metadata for the item (may be empty when a source is unavailable)."""
@@ -306,7 +405,12 @@ class OverlayType:
 
     def describe(self) -> Dict[str, Any]:
         opts = self.default_options()
+        canvases = self.canvases()
+        cards = CANVAS_CARD in canvases
         return {
+            "canvases": list(canvases),
+            "card_schema": self.schema_for(CANVAS_CARD) if cards else None,
+            "card_placement": self.card_placement() if cards else None,
             "key": self.key,
             "label": self.label,
             "description": self.description,
@@ -318,15 +422,28 @@ class OverlayType:
             "placement_lock": self.placement_lock or None,
             "multi": self.multi,
             "group_options": self.group_options or None,
-            "schema": self.schema(),
+            "schema": self.schema_for(CANVAS_POSTER),
             "variants": self.variants(opts),
             "default_placement": self.default_placement(),
             "default_options": opts,
         }
 
 
-def normalize_placement(raw: Any, defaults: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Coerce a placement dict into valid values, filling gaps from `defaults`."""
+def _in_card_space(value: Any) -> Any:
+    """A schema with every help text that names the poster's space naming the card's instead."""
+    if isinstance(value, str):
+        return value.replace(POSTER_SPACE, CARD_SPACE)
+    if isinstance(value, list):
+        return [_in_card_space(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _in_card_space(v) for k, v in value.items()}
+    return value
+
+
+def normalize_placement(raw: Any, defaults: Optional[Dict[str, Any]] = None, canvas: str = CANVAS_POSTER) -> Dict[str, Any]:
+    """Coerce a placement dict into valid values, filling gaps from `defaults`. What is measured
+    across the canvas may reach as far as the canvas is wide."""
+    across = 2000 if canvas == CANVAS_CARD else 1000
     base = dict(defaults or DEFAULT_PLACEMENT)
     if not isinstance(raw, dict):
         return base
@@ -346,14 +463,14 @@ def normalize_placement(raw: Any, defaults: Optional[Dict[str, Any]] = None) -> 
     out["horizontal_align"] = ha if ha in H_ALIGNS else base["horizontal_align"]
     va = str(raw.get("vertical_align", base["vertical_align"])).lower()
     out["vertical_align"] = va if va in V_ALIGNS else base["vertical_align"]
-    _int("horizontal_offset", -1000, 1000)
+    _int("horizontal_offset", -across, across)
     _int("vertical_offset", -1500, 1500)
     _int("font_size", 8, 400)
     _int("letter_spacing", 0, 100)
     _int("stroke_width", 0, 20)
     _int("back_padding", 0, 200)
-    _int("back_min_width", 0, 1000)
-    _int("back_max_width", 0, 1000)
+    _int("back_min_width", 0, across)
+    _int("back_max_width", 0, across)
     if out["back_max_width"] and out["back_max_width"] < out["back_min_width"]:
         out["back_max_width"] = out["back_min_width"]  # a ceiling below the floor is the floor
     _int("back_radius", 0, 500)
@@ -362,8 +479,8 @@ def normalize_placement(raw: Any, defaults: Optional[Dict[str, Any]] = None) -> 
     _int("gradient_spread", 0, 500)
     _int("gradient_band_offset", 0, 1400)
     _int("gradient_band_height", 20, 1500)
-    _int("gradient_band_left", 0, 1000)
-    _int("gradient_band_right", 0, 1000)
+    _int("gradient_band_left", 0, across)
+    _int("gradient_band_right", 0, across)
     for key in ("font_color", "stroke_color", "back_color", "back_line_color"):
         _color(key)
     start = str(raw.get("gradient_start", base["gradient_start"]) or "").strip()
@@ -374,6 +491,11 @@ def normalize_placement(raw: Any, defaults: Optional[Dict[str, Any]] = None) -> 
     out["gradient_mode"] = mode if mode in GRADIENT_MODES else base["gradient_mode"]
     curve = str(raw.get("gradient_band_curve", base["gradient_band_curve"])).lower()
     out["gradient_band_curve"] = curve if curve in BAND_CURVES else base["gradient_band_curve"]
+    # Only a card's band has an edge to pick. A poster's placement never carries the key, so its settings hash stays as it was.
+    out.pop("gradient_band_edge", None)
+    if canvas == CANVAS_CARD:
+        edge = str(raw.get("gradient_band_edge", base.get("gradient_band_edge", "top"))).lower()
+        out["gradient_band_edge"] = edge if edge in BAND_EDGES else "top"
     back_enabled = raw.get("back_enabled", base["back_enabled"])
     out["back_enabled"] = back_enabled if isinstance(back_enabled, bool) else str(back_enabled).lower() != "false"
     out["font"] = os.path.basename(str(raw.get("font", base["font"]) or base["font"]))

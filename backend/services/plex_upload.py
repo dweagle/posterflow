@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from itertools import groupby
 from pathlib import Path
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -32,6 +32,7 @@ from util.media_server.types import (
     CAP_PER_LIBRARY_COLLECTIONS,
     CAP_SQUAREART,
     IMAGE_KIND_BACKGROUND,
+    IMAGE_KIND_CARD,
     IMAGE_KIND_LOGO,
     IMAGE_KIND_POSTER,
     IMAGE_KIND_SQUAREART,
@@ -40,7 +41,7 @@ from util.media_server.types import (
     idless_item_label,
 )
 from util.posters.match import collection_title_variants
-from util.posters.scanner import artwork_type_of, artwork_flat_base
+from util.posters.scanner import artwork_type_of, artwork_flat_base, card_flat_base, card_key, card_numbers, is_side_image
 from util.fs_scan import iter_file_entries
 
 
@@ -115,8 +116,9 @@ def format_outcome_breakdown(
         f"- {already_current:,} already current — matched a server item that already has this exact file",
     ]
     if awaiting:
+        waits_for = "season" if kind == "poster" else "episode"
         lines.append(
-            f"- {awaiting:,} awaiting library scan — the show matched, but the server has not scanned that season yet"
+            f"- {awaiting:,} awaiting library scan — the show matched, but the server has not scanned that {waits_for} yet"
         )
     if unmatched:
         lines.append(f"- {unmatched:,} unmatched — no server item to apply them to:")
@@ -140,7 +142,7 @@ def artwork_summary_lines(artwork_stats: Dict[str, Any], *, dry_run: bool) -> Li
         lines.insert(
             2,
             f"  - {int(by_type.get('logo', 0))} logos, {int(by_type.get('background', 0))} backgrounds, "
-            f"{int(by_type.get('squareart', 0))} squareart",
+            f"{int(by_type.get('squareart', 0))} squareart" + (f", {int(by_type['card'])} episode cards" if int(by_type.get("card", 0) or 0) else ""),
         )
     return lines
 
@@ -173,6 +175,7 @@ class PlexUploadService:
     # Artwork subtypes the upload path handles (uploads route through MediaServerClient.upload_image).
     ARTWORK_KINDS = (IMAGE_KIND_LOGO, IMAGE_KIND_BACKGROUND, IMAGE_KIND_SQUAREART)
     SETTING_UPLOAD_ARTWORK = "plex_upload_artwork"
+    SETTING_UPLOAD_CARDS = "plex_upload_cards"
     ERROR_NO_PLEX_INSTANCES = "No media server instances configured. Configure in Settings → Media tab."
     ERROR_NO_LIBRARIES_SELECTED = "No media server libraries selected. Configure in Settings → Media tab."
     ERROR_INVALID_LIBRARY_CONFIG = "Invalid media server library configuration. Configure in Settings → Media tab."
@@ -206,9 +209,11 @@ class PlexUploadService:
         self._year_discrepancies: List[Dict[str, Any]] = []  # ID-matched uploads where folder year != Plex year
         self._local_assets_cache: Dict[str, List[Dict[str, Any]]] = {}
         self._local_artwork_cache: Dict[str, List[Dict[str, Any]]] = {}
+        self._local_cards_cache: Dict[str, List[Dict[str, Any]]] = {}  # episode cards, found by the poster walk
         # Season lists per show, so N season posters don't refetch the same show N times.
         # Cleared at each run entry — webhook retries wait on the server scanning a season.
         self._season_list_cache: Dict[str, List[MediaServerItem]] = {}
+        self._episode_list_cache: Dict[str, Dict[Tuple[int, int], MediaServerItem]] = {}  # a show's episodes by number, for its cards
         self._arr_availability_cache: Dict[str, Dict[str, Any]] = {}
         self._arr_availability_incomplete: bool = False
         self._arr_instance_scope: Optional[str] = None
@@ -236,6 +241,8 @@ class PlexUploadService:
         self._series_show_poster_status: Optional[str] = None
         self._single_target_reason: Optional[str] = None  # why is_single_target_fully_cached said no ("season_re_added")
         self._logged_missing_show_keys: set[str] = set()
+        self._logged_missing_card_keys: set[str] = set()
+        self._logged_missing_episode_keys: set[str] = set()
         self._logged_unverified_season_keys: set[str] = set()
         self._quiet_unmatched_logging: bool = False
         self._said_unmatched: Set[str] = set()  # single target: no-match lines already logged in this job
@@ -265,6 +272,7 @@ class PlexUploadService:
     def invalidate_local_assets_cache(self) -> None:
         self._local_assets_cache = {}
         self._local_artwork_cache = {}
+        self._local_cards_cache = {}
 
     def invalidate_arr_availability_cache(self) -> None:
         self._arr_availability_cache = {}
@@ -387,6 +395,8 @@ class PlexUploadService:
         if not single_target:
             self._logged_missing_show_keys = set()
             self._logged_unverified_season_keys = set()
+            self._logged_missing_card_keys = set()
+            self._logged_missing_episode_keys = set()
 
     @staticmethod
     def _empty_media_upload_counts() -> Dict[str, int]:
@@ -449,10 +459,11 @@ class PlexUploadService:
                 "would_upload": 0,
                 "skipped": 0,
                 "errors": 0,
-                "by_type": {"logo": 0, "background": 0, "squareart": 0},
+                "by_type": {"logo": 0, "background": 0, "squareart": 0, "card": 0},
                 "unmatched_reasons": empty_unmatched_reasons(),
                 "uploaded_files": 0,
                 "already_current": 0,
+                "awaiting_plex": 0,
             },
         }
 
@@ -726,6 +737,14 @@ class PlexUploadService:
         self._local_artwork_cache[cache_key] = discovered
         return discovered
 
+    def _get_local_cards(self, destination: Path) -> List[Dict[str, Any]]:
+        self._get_local_assets(destination)
+        return self._local_cards_cache.get(str(destination), [])
+
+    def _local_art(self, destination: Path, *, artwork: bool, cards: bool) -> List[Dict[str, Any]]:
+        """What the artwork pass uploads: item artwork, episode cards, or both."""
+        return (self._get_local_artwork(destination) if artwork else []) + (self._get_local_cards(destination) if cards else [])
+
     def _load_json_setting(
         self,
         setting_key: str,
@@ -759,6 +778,7 @@ class PlexUploadService:
     ) -> Dict[str, Any]:
         self._single_target = False
         self._season_list_cache.clear()
+        self._episode_list_cache.clear()
         if reapply and not dry_run:
             self._clear_upload_cache()
             log_info(LogTags.UPLOADER, "Reapply enabled: cleared upload cache before run")
@@ -773,8 +793,7 @@ class PlexUploadService:
             return self._error_result("Upload preflight returned incomplete context.")
 
         local_assets = self._get_local_assets(destination_dir)
-        artwork_enabled = self._is_artwork_upload_enabled()
-        artwork_assets = self._discover_local_artwork(destination_dir) if artwork_enabled else []
+        artwork_assets = self._local_art(destination_dir, artwork=self._is_artwork_upload_enabled(), cards=self._is_card_upload_enabled())
         if not local_assets and not artwork_assets:
             return self._no_assets_result(self.MESSAGE_NO_POSTER_ASSETS)
 
@@ -832,10 +851,12 @@ class PlexUploadService:
         reapply: bool = False,
         remove_overlay_label: bool = False,
         include_artwork: bool = False,
+        include_cards: bool = False,
         progress_callback: Optional[PlexUploadProgressCallback] = None,
     ) -> Dict[str, Any]:
         self._single_target = True
         self._season_list_cache.clear()
+        self._episode_list_cache.clear()
         if reapply and not dry_run:
             removed_entries = self.clear_upload_cache_for_target(
                 media_type=media_type,
@@ -869,7 +890,7 @@ class PlexUploadService:
             return self._error_result("Upload preflight returned incomplete context.")
 
         all_assets = self._get_local_assets(destination_dir)
-        artwork_all = self._get_local_artwork(destination_dir) if include_artwork else []
+        artwork_all = self._local_art(destination_dir, artwork=include_artwork, cards=include_cards)
         if not all_assets and not artwork_all:
             return self._no_assets_result(self.MESSAGE_NO_POSTER_ASSETS)
 
@@ -887,7 +908,7 @@ class PlexUploadService:
 
         # Artwork is per-title (no seasons), so match the item regardless of the
         # triggering season — a season webhook still refreshes the show's artwork.
-        target_artwork = self._select_local_assets_for_target(
+        target_artwork = self._cards_of_season(self._select_local_assets_for_target(
             artwork_all,
             media_type=media_type_normalized,
             title=title,
@@ -896,7 +917,7 @@ class PlexUploadService:
             tmdb_id=tmdb_id,
             tvdb_id=tvdb_id,
             imdb_id=imdb_id,
-        ) if artwork_all else []
+        ), season_number) if artwork_all else []
 
         if not local_assets and not target_artwork:
             return self._no_assets_result(f"No local assets found for '{title}'.")
@@ -948,6 +969,7 @@ class PlexUploadService:
         tvdb_id: Optional[int] = None,
         imdb_id: Optional[str] = None,
         include_artwork: bool = False,
+        include_cards: bool = False,
     ) -> bool:
         """Return True when a target resolves to local assets that are already cached for all matched Plex targets.
 
@@ -990,11 +1012,11 @@ class PlexUploadService:
             ):
                 return False
 
-        if include_artwork:
+        if include_artwork or include_cards:
             # Artwork is per-title (season_number=None), so a season webhook still checks
             # the show's artwork. No artwork on disk → nothing to upload → still "cached".
-            target_artwork = self._select_local_assets_for_target(
-                self._get_local_artwork(destination_dir),
+            target_artwork = self._cards_of_season(self._select_local_assets_for_target(
+                self._local_art(destination_dir, artwork=include_artwork, cards=include_cards),
                 media_type=media_type_normalized,
                 title=title,
                 year=year,
@@ -1002,7 +1024,7 @@ class PlexUploadService:
                 tmdb_id=tmdb_id,
                 tvdb_id=tvdb_id,
                 imdb_id=imdb_id,
-            )
+            ), season_number)
             for asset in target_artwork:
                 if not self._is_artwork_cached_for_targets(asset, index=index, arr_availability=arr_availability):
                     return False
@@ -1313,6 +1335,13 @@ class PlexUploadService:
 
         return local_assets
 
+    @staticmethod
+    def _cards_of_season(assets: List[Dict[str, Any]], season_number: Optional[int]) -> List[Dict[str, Any]]:
+        """A season's job takes that season's cards only; item artwork always stays."""
+        if season_number is None:
+            return assets
+        return [asset for asset in assets if asset.get("asset_type") != "episode" or asset.get("season_number") == season_number]
+
     def clear_upload_cache_for_target(
         self,
         *,
@@ -1327,7 +1356,7 @@ class PlexUploadService:
         """Clear upload records only for assets (posters and artwork) that match a specific webhook target."""
         destination_dir = self._get_destination_dir()
         all_assets = self._get_local_assets(destination_dir)
-        all_artwork = self._get_local_artwork(destination_dir)
+        all_artwork = self._local_art(destination_dir, artwork=True, cards=True)
         if not all_assets and not all_artwork:
             return 0
 
@@ -1343,7 +1372,7 @@ class PlexUploadService:
             imdb_id=imdb_id,
         ) if all_assets else []
         # Artwork is per title, so a season target still clears the show's artwork
-        target_artwork = self._select_local_assets_for_target(
+        target_artwork = self._cards_of_season(self._select_local_assets_for_target(
             all_artwork,
             media_type=media_type_normalized,
             title=title,
@@ -1352,7 +1381,7 @@ class PlexUploadService:
             tmdb_id=tmdb_id,
             tvdb_id=tvdb_id,
             imdb_id=imdb_id,
-        ) if all_artwork else []
+        ), season_number) if all_artwork else []
 
         removed = 0
         for asset in [*target_assets, *target_artwork]:
@@ -1685,16 +1714,22 @@ class PlexUploadService:
 
         return enabled, configs, None
 
-    def _iter_destination_images(self, destination: Path):
+    def _iter_destination_images(self, destination: Path, sides: Optional[List[Path]] = None):
         # Types come from the listing (no per-file stat on a network share); tmp pruned at any depth
         for entry in iter_file_entries(destination, self.IMAGE_EXTENSIONS, skip_dirs={"tmp"}):
-            yield Path(entry.path)
+            # An episode's card, a season's background or art under another name is neither a poster nor an item's artwork.
+            path = Path(entry.path)
+            if not is_side_image(entry.name, None if path.parent == destination else path.parent.name):
+                yield path
+            elif sides is not None:
+                sides.append(path)
 
     def _discover_local_assets(self, destination: Path) -> List[Dict[str, Any]]:
         assets: List[Dict[str, Any]] = []
+        sides: List[Path] = []
         started = time.monotonic()
 
-        for file_path in self._iter_destination_images(destination):
+        for file_path in self._iter_destination_images(destination, sides):
             # Artwork (logo/background/squareart) shares the item folders but must never be
             # uploaded as a poster — it's handled by the separate artwork upload pass.
             if artwork_type_of(file_path.name):
@@ -1711,6 +1746,9 @@ class PlexUploadService:
         # Listing order is arbitrary; sort by title, main before seasons, seasons ascending.
         assets.sort(key=self._asset_sort_key)
         self._mark_shadowed_collection_assets(assets)
+        cards = [card for card in (self._parse_local_card_file(path, destination) for path in sides) if card]
+        cards.sort(key=lambda c: (str(c["media_key"]), c["season_number"], c["episode_number"]))
+        self._local_cards_cache[str(destination)] = cards
 
         log = log_debug if self.quiet_scan_logging else log_info
         log(LogTags.UPLOADER, f"Found {len(assets):,} placed poster(s) under {destination} ({time.monotonic() - started:.1f}s)", count=len(assets))
@@ -1844,6 +1882,10 @@ class PlexUploadService:
         setting = get_setting(self.db, self.SETTING_UPLOAD_ARTWORK)
         return bool(setting and str(setting.value).strip().lower() in ("true", "1", "yes", "on"))
 
+    def _is_card_upload_enabled(self) -> bool:
+        setting = get_setting(self.db, self.SETTING_UPLOAD_CARDS)
+        return bool(setting and str(setting.value).strip().lower() in ("true", "1", "yes", "on"))
+
     def _discover_local_artwork(self, destination: Path) -> List[Dict[str, Any]]:
         """Discover placed artwork files (logo/background/squareart) in the destination.
 
@@ -1862,6 +1904,32 @@ class PlexUploadService:
         log = log_debug if self.quiet_scan_logging else log_info
         log(LogTags.UPLOADER, f"Found {len(assets):,} placed artwork file(s) under {destination} ({time.monotonic() - started:.1f}s)", count=len(assets))
         return assets
+
+    def _parse_local_card_file(self, file_path: Path, destination: Path) -> Optional[Dict[str, Any]]:
+        """An episode's card: 'S01E01.jpg' in its show's folder, flat 'Show (2020)_S01E01.jpg'."""
+        numbers = card_numbers(file_path.name)
+        if numbers is None:
+            return None
+        folder_name: Optional[str] = None
+        if file_path.parent == destination:
+            base = card_flat_base(file_path.name)
+            if base is None:
+                return None
+        else:
+            base = file_path.parent.name
+            folder_name = base
+        year_match = re.search(r'\((\d{4})\)', base)
+        return {
+            "path": str(file_path),
+            "media_key": normalize_titles(base),
+            "display_name": self._humanize_title(base),
+            "asset_type": "episode",
+            "season_number": numbers[0],
+            "episode_number": numbers[1],
+            "folder_year": int(year_match.group(1)) if year_match else None,
+            "folder_name": folder_name,
+            "artwork_type": IMAGE_KIND_CARD,
+        }
 
     def _parse_local_artwork_file(self, file_path: Path, destination: Path) -> Optional[Dict[str, Any]]:
         artwork_type = artwork_type_of(file_path.name)
@@ -3106,6 +3174,8 @@ class PlexUploadService:
     ) -> bool:
         """The skip rule of `_upload_artwork_asset`, asked ahead of a job: the record and the item's id decide."""
         kind = str(asset.get("artwork_type") or "")
+        if kind == IMAGE_KIND_CARD:
+            return self._is_card_cached_for_targets(asset, index=index, arr_availability=arr_availability)
         items, _inferred_filter, _reason = self._artwork_items(asset, index, arr_availability)
         if not items:
             return False
@@ -3140,6 +3210,8 @@ class PlexUploadService:
         because artwork has no seasons and pushes via the client's subtype-specific upload.
         """
         artwork_type = str(asset.get("artwork_type") or "")
+        if artwork_type == IMAGE_KIND_CARD:
+            return self._upload_card_asset(asset, index, dry_run, arr_availability=arr_availability)
         if artwork_type not in self.ARTWORK_KINDS:
             return AssetOutcome(0, False, 0, {})
 
@@ -3251,6 +3323,254 @@ class PlexUploadService:
 
         return AssetOutcome(uploaded, True, len(matched_items), {})
 
+    def _card_shows(self, asset: Dict[str, Any], index: Dict[str, Dict[str, List[Any]]],
+                    arr_availability: Optional[Dict[str, Any]]) -> Tuple[List[Any], Optional[str]]:
+        """(shows an episode card belongs to, why none). A show reached only through its folder
+        name carries no ids, so its numbering can't be checked: it gets no cards, like season posters."""
+        media_key = asset["media_key"]
+        asset_id_keys = self._extract_asset_id_keys(asset)
+        if not asset_id_keys and arr_availability:
+            asset_id_keys = self._arr_id_keys_for_asset(asset, arr_availability, inferred_filter="series")
+        folder_year, folder_name = asset.get("folder_year"), asset.get("folder_name")
+        found = self._dedupe_plex_items(self._scope_candidates_to_asset(
+            asset, self._resolve_index_candidates(index["shows"], media_key, asset_id_keys, folder_year, folder_name)))
+        shows = found
+        if folder_name and any(not (getattr(show, "provider_ids", None) or {}) for show in found):
+            baseline = {id(show) for show in self._dedupe_plex_items(self._scope_candidates_to_asset(
+                asset, self._resolve_index_candidates(index["shows"], media_key, asset_id_keys, folder_year)))}
+            shows = [show for show in found if (getattr(show, "provider_ids", None) or {}) or id(show) in baseline]
+        if shows:
+            return shows, None
+        if found:
+            return [], "season_numbering_unverified"
+        available, _why = self._asset_has_arr_availability(asset, "series", arr_availability, asset_id_keys=asset_id_keys)
+        return [], "not_downloaded" if not available else self._diagnose_no_match(index, media_key, asset_id_keys, folder_year)
+
+    def _episodes_of(self, show: MediaServerItem) -> Dict[Tuple[int, int], MediaServerItem]:
+        """A show's episodes by (season, episode), listed once per run."""
+        key = f"{getattr(show.client, 'server_id', '') or ''}:{show.item_id}"
+        cached = self._episode_list_cache.get(key)
+        if cached is None:
+            cached = {}
+            try:
+                with self._off_turn():
+                    listed = show.client.get_episodes(show)
+                for episode in listed:
+                    if episode.season_index is not None and episode.index is not None:
+                        cached.setdefault((int(episode.season_index), int(episode.index)), episode)
+            except Exception as e:
+                log_debug(LogTags.UPLOADER, f"Episode listing for {show.title} on {self._item_target_label(show)} failed: {e}")
+            self._episode_list_cache[key] = cached
+        return cached
+
+    def cards_awaiting_scan(self, episodes: Iterable[Tuple[int, int]], *, title: str, year: Optional[int] = None,
+                            tmdb_id: Optional[int] = None, tvdb_id: Optional[int] = None,
+                            imdb_id: Optional[str] = None) -> Dict[str, List[str]]:
+        """The show's placed cards, of the given episodes, that a server holding the show cannot
+        take yet: {'S02E05': ["Jellyfin 'main'"]}. A server has an episode when any of its
+        copies of the show lists it."""
+        wanted = {(int(season), int(number)) for season, number in episodes}
+        error, destination, index, _totals = self._prepare_upload_context()
+        if not wanted or error or destination is None or index is None:
+            return {}
+        cards = self._select_local_assets_for_target(
+            self._get_local_cards(destination), media_type="series", title=title, year=year, season_number=None,
+            tmdb_id=tmdb_id, tvdb_id=tvdb_id, imdb_id=imdb_id,
+        )
+        arr_availability = self._get_arr_availability_index(media_type_filter="series")
+        waiting: Dict[str, List[str]] = {}
+        for card in cards:
+            if card.get("asset_type") != "episode":
+                continue
+            number = (int(card["season_number"]), int(card["episode_number"]))
+            if number not in wanted:
+                continue
+            listed: Dict[str, bool] = {}
+            for show in self._card_shows(card, index, arr_availability)[0]:
+                server = self._item_server_label(show) or "media server"
+                listed[server] = listed.get(server, False) or number in self._episodes_of(show)
+            missing = sorted(server for server, has in listed.items() if not has)
+            if missing:
+                waiting[card_key(*number)] = missing
+        return waiting
+
+    def card_coverage(self) -> List[Dict[str, Any]]:
+        """Every show of the upload libraries with the episodes its server lists and the ones
+        that have a card file placed: [{title, year, provider_ids, episodes, carded}], numbers as
+        (season, episode). Episodes come from one listing per library."""
+        error, destination, index, _totals = self._prepare_upload_context()
+        if error or destination is None or index is None:
+            raise RuntimeError(str((error or {}).get("error") or "the media servers could not be read"))
+        rows: Dict[str, Dict[str, Any]] = {}
+        by_library: Dict[Tuple[int, str], List[MediaServerItem]] = {}
+        for items in index["shows"].values():
+            for show in items:
+                key = f"{getattr(show.client, 'server_id', '') or ''}:{show.item_id}"
+                if key in rows or show.client is None:
+                    continue
+                rows[key] = {"title": show.title, "year": show.year, "provider_ids": dict(show.provider_ids or {}), "episodes": set(), "carded": set()}
+                by_library.setdefault((id(show.client), str(show.library_key or "")), []).append(show)
+        for (_client, library_key), shows in by_library.items():
+            client = shows[0].client
+            server_id = getattr(client, "server_id", "") or ""
+            try:
+                with self._off_turn():
+                    listed = client.get_library_episodes(library_key)
+            except Exception as e:
+                log_warning(LogTags.UPLOADER, f"Could not list the episodes of {self._item_target_label(shows[0])}: {e}")
+                continue
+            for episode in listed:
+                row = rows.get(f"{server_id}:{episode.show_id}")
+                if row is not None and episode.season_index is not None and episode.index is not None:
+                    row["episodes"].add((int(episode.season_index), int(episode.index)))
+        matched_by_folder: Dict[Tuple[str, str], List[Any]] = {}
+        for card in self._get_local_cards(destination):
+            folder = (str(card.get("media_key") or ""), str(card.get("folder_name") or ""))
+            if folder not in matched_by_folder:
+                matched_by_folder[folder] = self._card_shows(card, index, None)[0]
+            for show in matched_by_folder[folder]:
+                row = rows.get(f"{getattr(show.client, 'server_id', '') or ''}:{show.item_id}")
+                if row is not None:
+                    row["carded"].add((int(card["season_number"]), int(card["episode_number"])))
+        return list(rows.values())
+
+    def _card_needs_reupload(self, show: MediaServerItem, episode: MediaServerItem, file_path: str, *, persist: bool = True) -> bool:
+        """Like a poster, a cached card still goes up again when its badge changed or the server
+        no longer shows ours."""
+        hook = self.overlays
+        if hook is not None and self._badge_stale(episode, file_path, parent=show):
+            return True
+        return self._server_card_changed(episode, file_path, show, persist=persist)
+
+    def _server_card_changed(self, episode: MediaServerItem, file_path: str, show: MediaServerItem, *, persist: bool = True) -> bool:
+        """The poster check (`_server_poster_changed`) for an episode's card. Jellyfin is the
+        same code. Plex has the same rule (any upload stands, the server's own image or none is
+        a loss) but answers from the ledger: the listing's hint as last recorded means nothing
+        moved, so Plex is asked which image it shows only when the hint moved. Episodes are too
+        many for the per-item lock fetch posters use."""
+        if episode.client is None:
+            return False
+        hook = self.overlays
+        if hook is not None and hook.tracks(getattr(episode.client, "instance_name", None), episode.item_id):
+            return False  # a badged card is the overlay engine's to check
+        if isinstance(getattr(episode, "native", None), dict):
+            return self._server_poster_changed(episode, file_path, show, persist=persist)
+        key = self._server_item_key(episode)
+        entry = self._server_posters_map().get(key)
+        hint = poster_key(episode)
+        if entry is not None and hint == str(entry.get("hint") or ""):
+            return False
+        try:
+            shown = self._plex_shows_an_upload(episode)
+        except Exception as e:
+            log_debug(LogTags.UPLOADER, f"Server card check failed for {show.title} {episode.title}: {e}", file=file_path)
+            return False
+        if shown is None:
+            return False
+        if not shown:
+            if self._first_time_said("lost", episode, file_path):
+                log_info(LogTags.UPLOADER, f"{show.title} {card_key(episode.season_index or 0, episode.index or 0)}: "
+                                           f"the card on {self._item_server_label(episode)} is no longer ours — uploading again", file=file_path)
+            return True
+        if persist:
+            self._save_server_poster(key, hint=hint, sha1=(entry or {}).get("sha1"), file_path=file_path)
+        return False
+
+    def _is_card_cached_for_targets(self, asset: Dict[str, Any], *, index: Dict[str, Dict[str, List[Any]]],
+                                    arr_availability: Optional[Dict[str, Any]]) -> bool:
+        """The skip rule of `_upload_card_asset`, asked ahead of a job."""
+        shows, _why = self._card_shows(asset, index, arr_availability)
+        if not shows:
+            return False
+        file_path = str(asset.get("path") or "")
+        record = self._get_uploaded_record(file_path)
+        uploaded_to_libraries = set(record.get("uploaded_to_libraries", []))
+        uploaded_to_library_keys = set(record.get("uploaded_to_library_keys", []))
+        uploaded_rating_keys = set(record.get("uploaded_to_rating_keys", []))
+        for show in shows:
+            episode = self._episodes_of(show).get((int(asset["season_number"]), int(asset["episode_number"])))
+            if episode is None:
+                continue
+            rating_key = self._item_rating_key(episode)
+            if rating_key not in uploaded_rating_keys or not self._is_item_cached_for_library(
+                library_name=self._item_library_name(show), library_key=self._item_library_key(show),
+                uploaded_to_libraries=uploaded_to_libraries, uploaded_to_library_keys=uploaded_to_library_keys,
+            ) or self._card_needs_reupload(show, episode, file_path, persist=False):
+                return False
+        return True
+
+    def _upload_card_asset(
+        self,
+        asset: Dict[str, Any],
+        index: Dict[str, Dict[str, List[Any]]],
+        dry_run: bool,
+        arr_availability: Optional[Dict[str, Any]] = None,
+    ) -> AssetOutcome:
+        """Upload one episode card to its episode on every show the card's folder matches. A card
+        is checked like a poster: it goes again when its file or its badge changed, or the
+        server no longer shows ours."""
+        file_path = asset["path"]
+        media_key = asset["media_key"]
+        asset_label = self._asset_label(asset)
+        number = (int(asset["season_number"]), int(asset["episode_number"]))
+        shows, why = self._card_shows(asset, index, arr_availability)
+        if not shows:
+            if media_key not in self._logged_missing_card_keys:
+                self._logged_missing_card_keys.add(media_key)
+                cause = UNMATCHED_REASON_LABELS.get(str(why), str(why))
+                log_debug(LogTags.UPLOADER, f"Episode cards for '{asset.get('display_name') or media_key}' can't be applied: {cause}", file=file_path)
+            return AssetOutcome(0, False, 0, {}, skip_reason=why)
+
+        record = self._get_uploaded_record(file_path)
+        uploaded_to_libraries = set(record.get("uploaded_to_libraries", []))
+        uploaded_to_library_keys = set(record.get("uploaded_to_library_keys", []))
+        uploaded_rating_keys = set(record.get("uploaded_to_rating_keys", []))
+
+        uploaded = 0
+        cached_skips = 0
+        for show in shows:
+            episode = self._episodes_of(show).get(number)
+            if episode is None:
+                continue
+            target = f"{show.title} {card_key(*number)} → {self._item_target_label(show)}"
+            library_name = self._item_library_name(show)
+            library_key = self._item_library_key(show)
+            rating_key = self._item_rating_key(episode)
+            if rating_key in uploaded_rating_keys and self._is_item_cached_for_library(
+                library_name=library_name, library_key=library_key,
+                uploaded_to_libraries=uploaded_to_libraries, uploaded_to_library_keys=uploaded_to_library_keys,
+            ) and not self._card_needs_reupload(show, episode, file_path, persist=not dry_run):
+                cached_skips += 1
+                self._tally_target(show, "artwork", "current")
+                log_debug(LogTags.UPLOADER, f"Skipping cached card for {target}", file=file_path)
+                continue
+            if dry_run:
+                log_info(LogTags.UPLOADER, f"Dry run: Uploaded card for {target}", file=file_path, asset=asset_label)
+                self._tally_target(show, "artwork", "uploaded")
+                uploaded += 1
+                continue
+            with self._upload_ready(file_path) as up_path:
+                self._client_upload(episode, IMAGE_KIND_POSTER, up_path, source=file_path, parent=show)
+            self._drop_file_cache(file_path)
+            self._pause(self.upload_delay_ms / 2000.0)
+            self._tally_target(show, "artwork", "uploaded")
+            uploaded += 1
+            if library_name:
+                uploaded_to_libraries.add(library_name)
+            if library_key:
+                uploaded_to_library_keys.add(library_key)
+            if rating_key:
+                uploaded_rating_keys.add(rating_key)
+            self._mark_uploaded(file_path, library_name=library_name, library_key=library_key, media_type="episodes", rating_key=rating_key)
+            log_info(LogTags.UPLOADER, f"Uploaded card for {target}", file=file_path, asset=asset_label)
+        if uploaded == 0 and cached_skips == 0:
+            if media_key not in self._logged_missing_episode_keys:
+                self._logged_missing_episode_keys.add(media_key)
+                labels = ", ".join(self._library_labels_for_items(shows)) or "the server"
+                log_debug(LogTags.UPLOADER, f"{asset_label} and maybe more of its show's cards wait: {labels} has no such episode yet", file=file_path)
+            return AssetOutcome(0, True, len(shows), {}, seasons_missing=1)
+        return AssetOutcome(uploaded, True, len(shows), {})
+
     def _log_artwork_summary(self, stats: Dict[str, Any], *, dry_run: bool) -> None:
         """The artwork outcome block of a single-item pass. A webhook job's retries log it again
         only when it changed; with nothing matched while a server is still awaited it goes to DEBUG."""
@@ -3286,7 +3606,7 @@ class PlexUploadService:
                 uploaded_count = outcome.uploaded
                 if outcome.matched:
                     art["matched"] += 1
-                    art["uploaded_files" if uploaded_count > 0 else "already_current"] += 1
+                    art["uploaded_files" if uploaded_count > 0 else "awaiting_plex" if outcome.seasons_missing else "already_current"] += 1
                 elif outcome.skip_reason in art["unmatched_reasons"]:
                     art["unmatched_reasons"][outcome.skip_reason] += 1
                 if dry_run:
@@ -4260,6 +4580,8 @@ class PlexUploadService:
 
         if asset_type == "season" and season_number is not None:
             return f"{display_name} (Season {int(season_number):02})"
+        if asset_type == "episode":
+            return f"{display_name} {card_key(season_number, asset.get('episode_number'))}"
         if asset_type == "main":
             return f"{display_name}"
         return f"{display_name} [{asset_type}]"
@@ -4682,7 +5004,8 @@ class PlexUploadService:
             return 0
         touched = 0
         for record in self.db.query(PlexUploadRecord).all():
-            kind = artwork_type_of(os.path.basename(record.file_path)) or IMAGE_KIND_POSTER
+            name = os.path.basename(record.file_path)
+            kind = IMAGE_KIND_CARD if card_numbers(name) else artwork_type_of(name) or IMAGE_KIND_POSTER
             if kind not in wanted:
                 continue
             try:

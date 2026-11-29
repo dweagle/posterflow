@@ -146,6 +146,7 @@ BULK_SETTINGS_ALLOWLIST: frozenset = frozenset({
     "auto_run_border",
     # Plex Upload
     "plex_upload_artwork",
+    "plex_upload_cards",
     # Asset Cleanup
     "auto_run_cleanup",
     "cleanup_delete_unknown",

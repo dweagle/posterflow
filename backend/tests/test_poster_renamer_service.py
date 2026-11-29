@@ -1,3 +1,4 @@
+import json
 import os
 
 from models.setting import Setting, get_setting
@@ -983,7 +984,7 @@ def test_artwork_stat_counts_files_written_not_matched_slots(test_db, tmp_path):
 
     # Broken down like the poster counts (by media type) plus by artwork type.
     assert first_written["by_media"] == {"movies": 0, "series": 2, "collections": 0}
-    assert first_written["by_type"] == {"logo": 1, "background": 0, "squareart": 1}
+    assert first_written["by_type"] == {"logo": 1, "background": 0, "squareart": 1, "card": 0}
 
 
 def _file_pick(root, name, **fields):
@@ -1164,3 +1165,239 @@ def test_sourced_types_by_media_counts_artwork_file_picks(test_db, tmp_path):
 
     sourced = sourced_types_by_media(test_db, {"collections": [], "movies": [], "series": [media]}, boxes=[])
     assert sourced == {id(media): {"logo": {".png"}}}
+
+
+def test_episode_cards_are_placed_under_their_episode_for_the_seasons_the_show_has(test_db, tmp_path):
+    from util.data.construct import build_slots
+    from util.data.normalization import normalize_titles
+
+    art = tmp_path / "art"; _seed(art, ["a.jpg", "b.jpg", "c.jpg", "logo.png"])
+    cards = {"S01E01": str(art / "a.jpg"), "S01E02": str(art / "b.jpg"), "S03E01": str(art / "c.jpg")}
+    files = [*cards.values(), str(art / "logo.png")]
+    box = {
+        "title": "Loki", "year": 2021, "tmdb_id": None, "tvdb_id": 84958, "imdb_id": None,
+        "normalized_title": normalize_titles("Loki"), "type": None, "files": files,
+        "slots": build_slots(logo=str(art / "logo.png"), episodes=cards),
+    }
+    media = {"title": "Loki", "year": 2021, "seasons": [{"season_number": 1, "season_has_episodes": True}]}
+
+    def matched():
+        return _matched(series=[{"title": "Loki", "year": 2021, "tvdb_id": 84958, "folder": "Loki (2021)", "files": files,
+                                 "asset_ref": box, "media_ref": media}])
+
+    svc = PosterRenameService(test_db)
+    dest = tmp_path / "dest"; dest.mkdir()
+    *_, written = svc.rename_files(matched(), str(dest), action_type="copy", asset_folders=True, dry_run=False)
+    assert sorted(p.name for p in (dest / "Loki (2021)").iterdir()) == ["S01E01.jpg", "S01E02.jpg", "logo.png"]
+    assert written["total"] == 3 and written["by_type"] == {"logo": 1, "background": 0, "squareart": 0, "card": 2}
+
+    # The Include selection decides at placement: cards left out, the logo still goes.
+    other = tmp_path / "other"; other.mkdir()
+    *_, written = svc.rename_files(matched(), str(other), action_type="copy", asset_folders=True, dry_run=False, artwork_slot_filter={"logo"})
+    assert [p.name for p in (other / "Loki (2021)").iterdir()] == ["logo.png"] and written["by_type"]["card"] == 0
+
+    # Flat layout: the card carries its show's name.
+    flat = tmp_path / "flat"; flat.mkdir()
+    svc.rename_files(matched(), str(flat), action_type="copy", asset_folders=False, dry_run=False, artwork_slot_filter={"episodes"})
+    assert sorted(p.name for p in flat.iterdir()) == ["Loki (2021)_S01E01.jpg", "Loki (2021)_S01E02.jpg"]
+
+
+def test_a_movie_never_takes_episode_cards(test_db, tmp_path):
+    from util.data.construct import build_slots
+    from util.data.normalization import normalize_titles
+
+    art = tmp_path / "art"; _seed(art, ["a.jpg"])
+    box = {"title": "Loki", "year": 2021, "tmdb_id": 1, "tvdb_id": None, "imdb_id": None, "normalized_title": normalize_titles("Loki"),
+           "type": None, "files": [str(art / "a.jpg")], "slots": build_slots(episodes={"S01E01": str(art / "a.jpg")})}
+    svc = PosterRenameService(test_db)
+    dest = tmp_path / "dest"; dest.mkdir()
+    svc.rename_files(_matched(movies=[{"title": "Loki", "year": 2021, "tmdb_id": 1, "folder": "Loki (2021)", "files": box["files"], "asset_ref": box}]),
+                     str(dest), action_type="copy", asset_folders=True, dry_run=False)
+    assert not list(dest.rglob("*.jpg"))
+
+
+def test_a_pinned_card_takes_its_episode_whatever_the_drives_offer(test_db, tmp_path):
+    from models.artwork_drive import ArtworkDrive
+    from models.poster_override import PosterOverride
+    from services.poster_renamer import apply_poster_overrides
+    from util.data.construct import build_slots
+
+    root = tmp_path / "art"
+    (root / "cards").mkdir(parents=True)
+    pinned = root / "cards" / "Other name - S01E02.jpg"
+    pinned.write_bytes(b"x")
+    test_db.add(ArtworkDrive(name="Art", drive_id="art", subscribed=True, custom_path=str(root)))
+    test_db.add_all([
+        PosterOverride(media_type="show", tmdb_id=9, title="Show One", year=2024, domain="artwork", scope="slot", slot="S01E02", drive_id="art", file="cards/Other name - S01E02.jpg"),
+        PosterOverride(media_type="show", tmdb_id=9, title="Show One", year=2024, domain="artwork", scope="slot", slot="S07E01", drive_id="art", file="cards/Other name - S01E02.jpg"),
+    ])
+    test_db.commit()
+    media = {"title": "Show One", "year": 2024, "tmdb_id": 9, "folder": "Show One (2024)", "seasons": [{"season_number": 1}]}
+    box = {"slots": build_slots(episodes={"S01E01": "/elsewhere/a.jpg", "S01E02": "/elsewhere/b.jpg"}), "slot_runners": {}}
+    matched = {"collections": [], "movies": [], "series": [{"title": "Show One", "year": 2024, "tmdb_id": 9, "folder": "Show One (2024)",
+                                                            "files": [], "asset_ref": box, "media_ref": media}]}
+
+    assert apply_poster_overrides(test_db, matched) == 1                  # season 7 is not in the library: that pin waits
+    assert box["slots"]["episodes"] == {"S01E01": "/elsewhere/a.jpg", "S01E02": str(pinned)}
+
+    # A show nothing matched still gets its pinned card.
+    lonely = {"title": "Show One", "year": 2024, "tmdb_id": 9, "folder": "Show One (2024)", "seasons": [{"season_number": 1}]}
+    unmatched = {"collections": [], "movies": [], "series": []}
+    assert apply_poster_overrides(test_db, unmatched, {"movies": [], "series": [lonely], "collections": []}) == 1
+    assert unmatched["series"][0]["asset_ref"]["slots"]["episodes"] == {"S01E02": str(pinned)}
+
+
+# ── episode cards in Drive Usage ────────────────────────────────────────────
+
+
+def test_merge_slots_keeps_the_cards_a_season_lost_as_runners():
+    from util.posters.assets import merge_slots
+
+    prio = {"/drives/A": 0, "/drives/B": 1}
+    final = {"slots": {"poster": None, "seasons": {}, "episodes": {"S01E01": "/drives/A/c/1.jpg", "S01E02": "/drives/A/c/2.jpg"}}}
+    lower = {"slots": {"poster": None, "seasons": {}, "episodes": {
+        "S01E01": "/drives/B/c/1.jpg", "S01E03": "/drives/B/c/3.jpg", "S02E01": "/drives/B/c/21.jpg"}}}
+    merge_slots(final, lower, prio)
+
+    # Season 1 stays with A; B's season 1 cards are runners, the one A has no card for included.
+    assert final["slots"]["episodes"] == {"S01E01": "/drives/A/c/1.jpg", "S01E02": "/drives/A/c/2.jpg", "S02E01": "/drives/B/c/21.jpg"}
+    assert final["slot_runners"]["episodes"] == {"S01E01": ["/drives/B/c/1.jpg"], "S01E03": ["/drives/B/c/3.jpg"]}
+
+    # A higher drive arriving later takes the season and the cards it displaces become runners.
+    held = {"slots": {"poster": None, "seasons": {}, "episodes": {"S01E01": "/drives/B/c/1.jpg", "S01E02": "/drives/B/c/2.jpg"}}}
+    merge_slots(held, {"slots": {"poster": None, "seasons": {}, "episodes": {"S01E01": "/drives/A/c/1.jpg"}}}, prio)
+    assert held["slots"]["episodes"] == {"S01E01": "/drives/A/c/1.jpg"}
+    assert held["slot_runners"]["episodes"] == {"S01E01": ["/drives/B/c/1.jpg"], "S01E02": ["/drives/B/c/2.jpg"]}
+
+    # Runner lists already on a box ride through a later merge.
+    target = {"slots": {"poster": "/p/x.jpg", "seasons": {}}}
+    merge_slots(target, held, prio)
+    assert target["slot_runners"]["episodes"] == held["slot_runners"]["episodes"]
+
+
+def _two_card_drives(test_db, tmp_path):
+    from models.artwork_drive import ArtworkDrive
+
+    a_root = tmp_path / "art-a"; b_root = tmp_path / "art-b"
+    a = _seed(a_root / "cards", ["Loki - S01E01.jpg"])
+    b = _seed(b_root / "cards", ["Loki - S01E01.jpg", "Loki - S01E02.jpg"])
+    test_db.add_all([
+        ArtworkDrive(name="Art A", drive_id="art-a", subscribed=True, custom_path=str(a_root)),
+        ArtworkDrive(name="Art B", drive_id="art-b", subscribed=True, custom_path=str(b_root)),
+    ])
+    test_db.commit()
+    return a["Loki - S01E01.jpg"], b["Loki - S01E01.jpg"], b["Loki - S01E02.jpg"]
+
+
+def test_drive_usage_lists_cards_by_episode_and_counts_the_ones_a_season_lost(test_db, tmp_path):
+    from services.poster_renamer import build_artwork_drive_usage
+    from util.data.construct import build_slots
+
+    a1, b1, b2 = _two_card_drives(test_db, tmp_path)
+    box = {"slots": build_slots(episodes={"S01E01": a1}), "slot_runners": {"episodes": {"S01E01": [b1], "S01E02": [b2]}}}
+    media = {"title": "Loki", "year": 2021, "seasons": [{"season_number": 1}]}
+    matched = _matched(series=[{"title": "Loki", "year": 2021, "tvdb_id": 84958, "folder": "Loki (2021)", "files": [a1],
+                                "asset_ref": box, "media_ref": media}])
+    dest = tmp_path / "dest"; dest.mkdir()
+
+    *_, renamed = PosterRenameService(test_db).rename_files(matched, str(dest), action_type="copy", asset_folders=True, dry_run=False)
+
+    assert [p.name for p in (dest / "Loki (2021)").iterdir()] == ["S01E01.jpg"]
+    result = build_artwork_drive_usage(test_db, renamed)
+    usage = {u["drive_id"]: u for u in result["artwork_drive_usage"]}
+    assert (usage["art-a"]["count"], usage["art-a"]["outranked"]) == (1, 0)
+    assert (usage["art-b"]["count"], usage["art-b"]["outranked"]) == (0, 2)
+    # A season's cards are one entry: the show's details once, then each episode's file name in its folder.
+    [won] = result["artwork_drive_items"]["art-a"]
+    assert (won["title"], won["type"], won["season"], won["folder"], won["cards"]) == ("Loki", "show", 1, os.path.dirname(a1), {"S01E01": "Loki - S01E01.jpg"})
+    assert "slot" not in won and "file" not in won
+    # The card A has no episode for is listed too, with the file B offers.
+    [lost] = result["artwork_drive_outranked"]["art-b"]
+    assert (lost["folder"], lost["cards"]) == (os.path.dirname(b1), {"S01E01": "Loki - S01E01.jpg", "S01E02": "Loki - S01E02.jpg"})
+
+
+def test_pack_cards_keeps_a_big_card_library_a_small_report():
+    from services.poster_renamer import pack_cards
+
+    def item(title, slot, file, tmdb=1):
+        return {"title": title, "year": 2021, "type": "show", "season": None, "slot": slot, "tmdb_id": tmdb, "tvdb_id": 84958, "imdb_id": "tt9140554",
+                "poster_url": "https://image.tmdb.org/t/p/w342/abcdefghijklmnopqrstuvwxyz0.jpg", "available": True, "file": file}
+
+    folder = "/config/artwork/gdrive/Some Maker/cards"
+    logo = item("Loki", "logo", "/config/artwork/gdrive/Some Maker/logos/Loki (2021) {tmdb-1}.png")
+    cards = [item("Loki", f"S{season:02d}E{episode:02d}", f"{folder}/Loki (2021) {{tmdb-1}} - S{season:02d}E{episode:02d}.jpg") for season in (1, 2) for episode in (1, 2, 3)]
+    other = item("Dark", "S01E01", f"{folder}/Dark (2017) {{tmdb-2}} - S01E01.jpg", tmdb=2)
+    packed = pack_cards([logo, *cards, other])
+    # Anything but a card is untouched and stays where it was; cards go one entry per show and season.
+    assert packed[0] is logo and [(p["title"], p["season"], sorted(p["cards"])) for p in packed[1:]] == [
+        ("Loki", 1, ["S01E01", "S01E02", "S01E03"]), ("Loki", 2, ["S02E01", "S02E02", "S02E03"]), ("Dark", 1, ["S01E01"])]
+    assert packed[1]["folder"] == folder and packed[1]["cards"]["S01E02"] == "Loki (2021) {tmdb-1} - S01E02.jpg"
+    assert all("slot" not in p and "file" not in p for p in packed[1:]) and packed[1]["tmdb_id"] == 1 and packed[1]["available"] is True
+    # Nothing is lost: every card's own item can be made again from its entry.
+    again = [{**{k: v for k, v in p.items() if k not in ("folder", "cards")}, "season": None, "slot": slot, "file": f"{p['folder']}/{name}"}
+             for p in packed[1:] for slot, name in p["cards"].items()]
+    assert again == [*cards, other]
+    # A show with 20 seasons of 24 cards: the packed list is a fraction of the size.
+    many = [item("Long Runner", f"S{season:02d}E{episode:02d}", f"{folder}/Long Runner (2021) {{tmdb-1}} - S{season:02d}E{episode:02d}.jpg")
+            for season in range(1, 21) for episode in range(1, 25)]
+    assert len(json.dumps(pack_cards(many))) * 4 < len(json.dumps(many))
+
+
+def test_drive_usage_leaves_cards_out_when_cards_are_not_placed(test_db, tmp_path):
+    from services.poster_renamer import build_artwork_drive_usage
+    from util.data.construct import build_slots
+
+    a1, b1, b2 = _two_card_drives(test_db, tmp_path)
+    box = {"slots": build_slots(episodes={"S01E01": a1}), "slot_runners": {"episodes": {"S01E01": [b1], "S01E02": [b2]}}}
+    matched = _matched(series=[{"title": "Loki", "year": 2021, "folder": "Loki (2021)", "files": [a1], "asset_ref": box,
+                                "media_ref": {"title": "Loki", "year": 2021, "seasons": [{"season_number": 1}]}}])
+    dest = tmp_path / "dest"; dest.mkdir()
+
+    *_, renamed = PosterRenameService(test_db).rename_files(matched, str(dest), action_type="copy", asset_folders=True,
+                                                            dry_run=False, artwork_slot_filter={"logo"})
+
+    assert build_artwork_drive_usage(test_db, renamed)["artwork_drive_usage"] == []
+
+
+def test_an_artwork_set_override_takes_the_drives_card_seasons(test_db, tmp_path):
+    from models.poster_override import PosterOverride
+    from services.poster_renamer import apply_poster_overrides
+    from util.data.construct import build_slots
+
+    a1, b1, b2 = _two_card_drives(test_db, tmp_path)
+    a_other = str(tmp_path / "art-a" / "cards" / "Loki - S02E01.jpg")
+    test_db.add(PosterOverride(media_type="show", tmdb_id=9, title="Loki", year=2021, domain="artwork", scope="set", drive_id="art-b"))
+    test_db.commit()
+    box = {"slots": build_slots(episodes={"S01E01": a1, "S02E01": a_other}),
+           "slot_runners": {"episodes": {"S01E01": [b1], "S01E02": [b2]}}}
+    matched = _matched(series=[{"title": "Loki", "year": 2021, "tmdb_id": 9, "folder": "Loki (2021)", "files": [],
+                                "asset_ref": box, "media_ref": {"title": "Loki", "year": 2021, "seasons": [{"season_number": 1}]}}])
+
+    assert apply_poster_overrides(test_db, matched) == 1
+
+    # Season 1 is B's now, whole; season 2 stays where it was because B offers none.
+    assert box["slots"]["episodes"] == {"S01E01": b1, "S01E02": b2, "S02E01": a_other}
+    assert box["slot_runners"]["episodes"] == {"S01E01": [a1], "S01E02": []}
+    assert test_db.query(PosterOverride).count() == 1
+
+    # A second pass changes nothing: B already holds the season.
+    assert apply_poster_overrides(test_db, matched) == 0
+    assert box["slots"]["episodes"] == {"S01E01": b1, "S01E02": b2, "S02E01": a_other}
+
+
+def test_a_pinned_card_leaves_the_card_it_replaced_as_a_runner(test_db, tmp_path):
+    from models.poster_override import PosterOverride
+    from services.poster_renamer import apply_poster_overrides
+    from util.data.construct import build_slots
+
+    a1, b1, _b2 = _two_card_drives(test_db, tmp_path)
+    test_db.add(PosterOverride(media_type="show", tmdb_id=9, title="Loki", year=2021, domain="artwork", scope="slot",
+                               slot="S01E01", drive_id="art-b", file="cards/Loki - S01E01.jpg"))
+    test_db.commit()
+    box = {"slots": build_slots(episodes={"S01E01": a1}), "slot_runners": {"episodes": {"S01E01": [b1]}}}
+    matched = _matched(series=[{"title": "Loki", "year": 2021, "tmdb_id": 9, "folder": "Loki (2021)", "files": [],
+                                "asset_ref": box, "media_ref": {"title": "Loki", "year": 2021, "seasons": [{"season_number": 1}]}}])
+
+    assert apply_poster_overrides(test_db, matched) == 1
+    assert box["slots"]["episodes"] == {"S01E01": b1}
+    assert box["slot_runners"]["episodes"] == {"S01E01": [a1]}

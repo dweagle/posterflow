@@ -271,11 +271,13 @@ def test_reset_covers_every_library_and_forgets_badges(test_db, isolated_overlay
 
     rehearsal = _tools(test_db, client).reset_posters(dry_run=True, kinds=["poster"])
     assert rehearsal["reset"] == 4 and client.reset_calls == [] and keys("/assets/Done (2010)/poster.jpg") == ["jf:9", "srv:2"]
-    assert _tools(test_db, client).reset_posters(dry_run=True)["reset"] == 13  # every kind: 4 per movie/show, posters only for the season
+    everything = _tools(test_db, client).reset_posters(dry_run=True)
+    # Every kind: 4 per movie/show, posters only for the season; the show's bundle holds no background, logo or square art upload.
+    assert (everything["reset"], everything["already"]) == (10, 3)
 
     # Logos alone: seasons carry none, badge records (posters) stay, and only the logo record loses this server.
     stats = _tools(test_db, client).reset_posters(kinds=["logo"])
-    assert stats["reset"] == 3 and sorted(client.reset_calls) == ["10:logo", "20:logo", "30:logo"] and _state_items(test_db)
+    assert (stats["reset"], stats["already"]) == (2, 1) and sorted(client.reset_calls) == ["10:logo", "20:logo"] and _state_items(test_db)
     assert keys("/assets/Done (2010)/logo.png") == ["jf:9"] and keys("/assets/Done (2010)/poster.jpg") == ["jf:9", "srv:2"]
     client.reset_calls.clear()
 
@@ -286,6 +288,122 @@ def test_reset_covers_every_library_and_forgets_badges(test_db, isolated_overlay
     assert keys("/assets/Done (2010)/poster.jpg") == ["jf:9"]  # Jellyfin still cached; Plex forgotten
     assert keys("/assets/Film (2026)/poster.jpg") is None  # nowhere else cached: record gone
     assert keys("/assets/Done (2010)/logo.png") == ["jf:9"]  # untouched by a poster reset
+
+
+def test_a_reset_can_keep_to_posterflows_own_images(test_db, isolated_overlay_files):
+    """With Only Posterflow's on, an image is reset only when Posterflow uploaded it (an upload
+    record of that kind with the item's id and library) or badged it (a badge record). Images
+    other apps put up are left alone, and so is everything Posterflow never touched."""
+    client = FakeClient()
+    calls = []
+    client.reset_images = lambda item, kinds, unlocked=False, already=None: calls.append((item.item_id, sorted(kinds))) or {kind: True for kind in kinds}
+
+    def record(path, ids, keys):
+        test_db.add(PlexUploadRecord(file_path=path, uploaded_to_libraries="[]", uploaded_to_library_keys=json.dumps(keys),
+                                     uploaded_to_rating_keys=json.dumps(ids), uploaded_editions="[]", uploaded_media_types="[]"))
+    record("/assets/Film (2026)/poster.jpg", ["10"], ["srv:1"])          # our poster on the movie
+    record("/assets/Done (2010)/logo.png", ["30"], ["srv:2"])            # our logo on the show
+    record("/assets/Live (2020)/poster.jpg", ["20"], ["other:2"])        # the same id on another server: not this item
+    test_db.add(OverlayItem(instance="srv", item_id="21", item_type="season", library="2", title="Season 1", sig="s"))  # a badged season poster
+    test_db.commit()
+
+    rehearsal = _tools(test_db, client).reset_posters(kinds=["poster", "logo"], posterflow_only=True, dry_run=True)
+    assert rehearsal["reset"] == 3 and calls == []
+    stats = _tools(test_db, client).reset_posters(kinds=["poster", "logo"], posterflow_only=True)
+    assert sorted(calls) == [("10", ["poster"]), ("21", ["poster"]), ("30", ["logo"])] and stats["reset"] == 3 and stats["items"] == 4
+    assert sorted(i for batch, _kinds in client.unlocked for i in batch) == ["10", "21", "30"]   # nothing else is unlocked either
+    # Off, the default: every item and kind, whoever put the image up.
+    calls.clear()
+    assert _tools(test_db, client).reset_posters(kinds=["poster", "logo"])["reset"] == 7 and len(calls) == 4
+
+
+def test_only_posterflows_knows_a_season_poster_by_its_season_tag(test_db, isolated_overlay_files):
+    """An upload run records a season file under its show's id and a season tag. The season is
+    Posterflow's then, and the show's own poster is not."""
+    client = FakeClient()
+    calls = []
+    client.reset_images = lambda item, kinds, unlocked=False, already=None: calls.append((item.item_id, sorted(kinds))) or {kind: True for kind in kinds}
+    test_db.add(PlexUploadRecord(file_path="/assets/Live (2020)/Season01.jpg", uploaded_to_libraries="[]", uploaded_to_library_keys=json.dumps(["srv:2"]),
+                                 uploaded_to_rating_keys=json.dumps(["20", "season:20:21"]), uploaded_editions="[]", uploaded_media_types="[]"))
+    test_db.commit()
+    assert _tools(test_db, client).reset_posters(kinds=["poster"], posterflow_only=True)["reset"] == 1
+    assert calls == [("21", ["poster"])]
+
+
+def test_a_reset_counts_images_already_on_the_servers_own_apart(test_db, isolated_overlay_files):
+    """The server says an image was already its own: nothing was changed, so it is counted and
+    logged apart. Its records are still forgotten, as nothing of Posterflow's is shown."""
+    client = FakeClient()
+
+    def reset(item, kinds, unlocked=False, already=None):
+        if item.item_id == "10":
+            already.add("poster")
+        return {kind: True for kind in kinds}
+
+    client.reset_images = reset
+    test_db.add(OverlayItem(instance="srv", item_id="10", item_type="movie", library="1", title="Film", sig="s"))
+    test_db.commit()
+    stats = _tools(test_db, client).reset_posters(kinds=["poster"])
+    assert (stats["reset"], stats["already"], stats["failed"]) == (3, 1, 0)
+    assert "srv|10" not in _state_items(test_db)
+
+
+def test_a_reset_skips_images_with_no_upload_in_their_plex_folder(test_db, isolated_overlay_files):
+    """Per item and kind: an upload file in the folder means Plex is asked; none means the item
+    already shows the server's own image. Only Posterflow's narrows it further, never widens it."""
+    root = isolated_overlay_files / "plexmeta"
+    client = FakeClient()
+    calls = []
+    client.reset_images = lambda item, kinds, unlocked=False, already=None: calls.append((item.item_id, sorted(kinds))) or {kind: True for kind in kinds}
+    movie, live, done = client.items["1"][0], client.items["2"][0], client.items["2"][1]
+    movie.guid, live.guid, done.guid = "plex://movie/xyz", "plex://show/live", "plex://show/done"
+    save_plex_metadata_paths(test_db, {"srv": str(root)})
+    (_bundle(root, movie.guid, "movie") / ("a" * 40)).write_bytes(b"poster")           # the movie shows an uploaded poster
+    _bundle(root, live.guid)                                                              # Live: a bundle, no poster upload...
+    season = plex_bundle_dir(str(root), live.guid, "show") / "Uploads" / "posters" / "seasons" / "1"
+    season.mkdir(parents=True)
+    (season / ("b" * 40)).write_bytes(b"season")                                         # ...but its season has one
+    art = plex_bundle_dir(str(root), live.guid, "show") / "Uploads" / "art"
+    art.mkdir(parents=True)
+    (art / ("c" * 40)).write_bytes(b"art")                                               # and so does its background
+    # Done (30) has no bundle under the path at all: it is asked about, whatever it shows.
+
+    stats = _tools(test_db, client).reset_posters(kinds=["poster", "background"])
+    assert sorted(calls) == [("10", ["poster"]), ("20", ["background"]), ("21", ["poster"]), ("30", ["background", "poster"])]
+    assert (stats["reset"], stats["already"], stats["failed"]) == (5, 2, 0)              # the movie's background and Live's poster were the server's own
+    assert sorted(i for ids, _kinds in client.unlocked for i in ids) == ["10", "20", "21", "30"]
+    # That reset cleared the folders: again, only the item with no bundle is asked about...
+    calls.clear()
+    assert _tools(test_db, client).reset_posters(kinds=["poster", "background"])["already"] == 5 and sorted(calls) == [("30", ["background", "poster"])]
+    # ...unless Check every item is on (an item whose shown upload is gone from disk has no file there either).
+    calls.clear()
+    stats = _tools(test_db, client).reset_posters(kinds=["poster", "background"], check_all=True)
+    assert sorted(calls) == [("10", ["background", "poster"]), ("20", ["background", "poster"]), ("21", ["poster"]), ("30", ["background", "poster"])]
+    assert (stats["reset"], stats["already"]) == (7, 0)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_reset_still_asks_plex_when_the_upload_folder_says_nothing(test_db, isolated_overlay_files):
+    """No folder to look in (a season with no number) and a folder that cannot be read are not
+    "no uploads": Plex is asked about those, as it is without the Metadata folder."""
+    root = isolated_overlay_files / "plexmeta"
+    client = FakeClient()
+    calls = []
+    client.reset_images = lambda item, kinds, unlocked=False, already=None: calls.append((item.item_id, sorted(kinds))) or {kind: True for kind in kinds}
+    movie, live, done = client.items["1"][0], client.items["2"][0], client.items["2"][1]
+    movie.guid, live.guid, done.guid = "plex://movie/xyz", "plex://show/live", "plex://show/done"
+    client.seasons["2"][0].index = None                                                   # the season's folder cannot be named
+    save_plex_metadata_paths(test_db, {"srv": str(root)})
+    locked = _bundle(root, movie.guid, "movie")                                           # the movie's poster folder cannot be read
+    _bundle(root, live.guid)
+    _bundle(root, done.guid)
+    locked.chmod(0o000)
+    try:
+        stats = _tools(test_db, client).reset_posters(kinds=["poster"])
+    finally:
+        locked.chmod(0o755)
+    assert sorted(calls) == [("10", ["poster"]), ("21", ["poster"])]                      # the two shows have a readable, empty folder
+    assert (stats["reset"], stats["already"], stats["failed"]) == (2, 2, 0)
 
 
 def test_a_poster_reset_forgets_badges_of_items_the_server_no_longer_lists(test_db, isolated_overlay_files):
@@ -328,7 +446,7 @@ def test_reset_unlocks_a_batch_at_once_and_skips_what_stays_locked(test_db, isol
     client = FakeClient()
     _selected_upload(client)
     calls = []
-    client.reset_images = lambda item, kinds, unlocked=False: calls.append((item.item_id, list(kinds), unlocked)) or {kind: True for kind in kinds}
+    client.reset_images = lambda item, kinds, unlocked=False, already=None: calls.append((item.item_id, list(kinds), unlocked)) or {kind: True for kind in kinds}
     client.stay_locked = {"30"}
     stats = _tools(test_db, client).reset_posters(kinds=["poster", "logo"])
     assert client.unlocked == [(["10", "20"], ["poster", "logo"]), (["30"], ["poster", "logo"]), (["21"], ["poster"])]
@@ -346,7 +464,7 @@ def test_reset_reports_each_title_once_it_is_done(test_db, isolated_overlay_file
         client = FakeClient()
         _selected_upload(client)
         client.finished = []
-        client.reset_images = lambda item, kinds, unlocked=False: client.finished.append(item.item_id) or {kind: True for kind in kinds}
+        client.reset_images = lambda item, kinds, unlocked=False, already=None: client.finished.append(item.item_id) or {kind: True for kind in kinds}
         return client
 
     client, seen = reset_client(), []

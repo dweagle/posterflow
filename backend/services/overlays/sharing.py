@@ -25,7 +25,7 @@ from typing import Any, BinaryIO, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from . import images
-from .base import OverlayType, normalize_placement
+from .base import CANVAS_CARD, CANVAS_POSTER, OverlayType, canvas_of, normalize_placement
 from .registry import all_types, get_type
 from .types.custom import KEY as CUSTOM_KEY, MAX_BADGES, badge_file, store_badge
 
@@ -109,7 +109,8 @@ def build_export(config: Dict[str, Any], picks: Iterable[Tuple[str, int]], image
             continue
         overlay = overlays[index]
         options = _shareable(overlay.get("options"))
-        entries.append({"type": key, "name": str(overlay.get("name") or otype.label), "placement": dict(overlay.get("placement") or {}), "options": options})
+        entries.append({"type": key, "name": str(overlay.get("name") or otype.label), "canvas": canvas_of(overlay),
+                        "placement": dict(overlay.get("placement") or {}), "options": options})
         if key == CUSTOM_KEY:
             files.update({f"images/{key}/{image_id}.png": path for image_id in _image_ids(options) for path in [badge_file(image_id)] if path is not None})
     if not entries:
@@ -289,9 +290,10 @@ class OverlayImport:
             if index not in wanted:
                 continue
             options = _shareable(entry.get("options"))
+            canvas = CANVAS_CARD if canvas_of(entry) == CANVAS_CARD and CANVAS_CARD in otype.canvases() else otype.canvases()[0] if otype.canvases() else CANVAS_POSTER
             try:  # cleaned up before any picture is stored: an overlay that cannot be read stores none
                 kept = otype.normalize_options(options)
-                placement = normalize_placement(entry.get("placement"), otype.default_placement())
+                placement = normalize_placement(entry.get("placement"), otype.placement_for(canvas), canvas)
             except Exception:
                 continue
             if otype.key == CUSTOM_KEY:
@@ -299,7 +301,7 @@ class OverlayImport:
                     row["image"] = self._stored_image(row["image"]) if row.get("image") else ""
             overlays.append({"type": otype.key, "overlay": {
                 "name": str(entry.get("name") or "").strip()[:60] or otype.label,
-                "enabled": False, "all_libraries": True, "libraries": [], "borders": [], "placement": placement, "options": kept,
+                "enabled": False, "all_libraries": True, "libraries": [], "borders": [], "canvas": canvas, "placement": placement, "options": kept,
             }})
         stored: Dict[str, int] = {}
         for key in dict.fromkeys(str(k) for k in image_types):

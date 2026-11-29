@@ -1,17 +1,17 @@
-import { ARTWORK_TYPES, ARTWORK_TYPE_LABELS, ARTWORK_TYPE_FOLDERS, type ArtworkType } from '../api/client'
+import { ARTWORK_TYPES, ARTWORK_TYPE_LABELS, ARTWORK_TYPE_FOLDERS, type DriveArtworkType } from '../api/client'
 import './ArtworkTypePicker.css'
 
 interface ArtworkTypePickerProps {
-  value: ArtworkType[]
-  onChange: (types: ArtworkType[]) => void
+  value: DriveArtworkType[]
+  onChange: (types: DriveArtworkType[]) => void
   /** Indexed counts per type, shown next to each option when known. */
-  counts?: Partial<Record<ArtworkType, number>>
+  counts?: Partial<Record<DriveArtworkType, number>>
 }
 
 // Checkbox group for choosing which artwork subfolders a drive syncs. Unchecked types are
 // filtered out of the rclone transfer, so the drive never downloads them.
 function ArtworkTypePicker({ value, onChange, counts }: ArtworkTypePickerProps) {
-  const toggle = (type: ArtworkType) => {
+  const toggle = (type: DriveArtworkType) => {
     const selected = new Set(value)
     if (selected.has(type)) selected.delete(type)
     else selected.add(type)

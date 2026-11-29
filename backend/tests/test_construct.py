@@ -188,7 +188,7 @@ def test_create_series_tmdb_id_defaults_none():
 
 def test_build_slots_defaults_are_empty():
     slots = build_slots()
-    assert slots == {"poster": None, "logo": None, "background": None, "square": None, "seasons": {}}
+    assert slots == {"poster": None, "logo": None, "background": None, "square": None, "seasons": {}, "episodes": {}}
 
 
 def test_movie_box_has_poster_slot_and_empty_artwork_slots():
@@ -248,3 +248,8 @@ def test_slot_dest_name_season_zero_pads_nested_and_flat():
     assert slot_dest_name("season", ".jpg", FOLDER, False, season=1) == f"{FOLDER}_Season01.jpg"
     assert slot_dest_name("season", ".jpg", FOLDER, True, season=0) == "Season00.jpg"
     assert slot_dest_name("season", ".jpg", FOLDER, True, season=12) == "Season12.jpg"
+
+
+def test_slot_dest_name_episode_card_nested_and_flat():
+    assert slot_dest_name("episode", ".jpg", FOLDER, True, episode="S01E02") == "S01E02.jpg"
+    assert slot_dest_name("episode", ".png", FOLDER, False, episode="S01E02") == f"{FOLDER}_S01E02.png"

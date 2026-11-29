@@ -140,7 +140,7 @@ function RenamerTab({
             {/* Render the toggles only once the saved state is loaded, so they mount in
                 their saved position instead of animating from the default on page load. */}
             <div className="asset-include-toggles" aria-busy={!includeLoaded}>
-              {includeLoaded && ([['posters', 'Posters'], ['logo', 'Logos'], ['background', 'Backgrounds'], ['squareart', 'Square Art']] as const).map(([val, label]) => (
+              {includeLoaded && ([['posters', 'Posters'], ['logo', 'Logos'], ['background', 'Backgrounds'], ['squareart', 'Square Art'], ['card', 'Episode Cards']] as const).map(([val, label]) => (
                 <div key={val} className="toggle-field asset-include-toggle">
                   <label className="toggle-switch">
                     <input type="checkbox" checked={include.includes(val)} onChange={(e) => onToggleInclude(val, e.target.checked)} />
@@ -150,7 +150,7 @@ function RenamerTab({
                 </div>
               ))}
             </div>
-            <small>Pick which asset types this run processes. Posters come from your poster drives; logos, backgrounds and square art come from your synced artwork drives. <strong className="text-warning-strong">Unmatched detection checks only the selected asset types.</strong> Click <strong>Save Settings</strong> to apply.</small>
+            <small>Pick which asset types this run processes. Posters come from your poster drives; logos, backgrounds, square art and episode cards come from your synced artwork drives. With Episode Cards on, the S01E01 files in a show's folder are Posterflow's: Asset Cleanup removes the ones no drive provides, so put your own cards in an artwork drive's cards folder. <strong className="text-warning-strong">Unmatched detection checks only the selected asset types.</strong> Click <strong>Save Settings</strong> to apply.</small>
             {includeLoaded && include.some((t) => t !== 'posters') && (
               <small className="kometa-asset-note"><strong>Running Kometa against this folder?</strong> Keep <code>dimensional_asset_rename: false</code> in Kometa's settings. When enabled, Kometa treats wide images as backdrops and renames placed <code>logo.png</code> files to <code>background.png</code>.</small>
             )}

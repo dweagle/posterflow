@@ -219,6 +219,22 @@
   }
 }
 
+/* A reset's option under the kind switches: a line of its own that anchors its info tip, so the
+   tip opens right under it instead of under the whole card. */
+.tools-kind-option {
+  position: relative;
+  justify-content: flex-start;
+}
+
+/* Its label centers the info icon on the text, as the Profile label does. One width for every
+   option's label lines their switches up. */
+.tools-kind-option .tools-kind-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 7.5rem;
+}
+
 .tools-kind-label {
   color: var(--color-text-secondary);
   font-size: var(--text-xs);

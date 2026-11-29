@@ -46,6 +46,7 @@ const ARTWORK_TYPE_LABELS: Record<ArtworkSearchType, [string, string]> = {
   logo: ['Logo', 'Logos'],
   background: ['Background', 'Backgrounds'],
   squareart: ['Square', 'Square art'],
+  card: ['Card', 'Episode cards'],
 }
 const ARTWORK_TYPES = Object.keys(ARTWORK_TYPE_LABELS) as ArtworkSearchType[]
 const typeOrder = (type: ArtworkSearchType | null) => (type ? ARTWORK_TYPES.indexOf(type) : -1)
@@ -111,6 +112,7 @@ export default function DriveSearchPanel({
     logo: true,
     background: true,
     squareart: true,
+    card: false,
   })
   const { showToast } = useToast()
   const { show: showTip, hide: hideTip, tip } = useFloatTip()
@@ -250,13 +252,16 @@ export default function DriveSearchPanel({
   }
 
   const toggleTypeFilter = (type: ArtworkSearchType) => {
+    const next = !typeFilters[type]
     setTypeFilters((current) => ({
       ...current,
-      [type]: !current[type],
+      [type]: next,
     }))
+    // Cards are not in the results until asked for, so switching them on searches again.
+    if (type === 'card' && next && kind !== 'posters' && query.trim()) runSearch(query, kind, true)
   }
 
-  const runSearch = async (queryOverride?: string, kindOverride?: AssetKind) => {
+  const runSearch = async (queryOverride?: string, kindOverride?: AssetKind, cardsOverride?: boolean) => {
     const trimmed = (queryOverride ?? query).trim()
     const searchKind = kindOverride ?? kind
     if (!trimmed) {
@@ -274,7 +279,8 @@ export default function DriveSearchPanel({
         const data = await searchPosters(trimmed)
         setResults(data.items.map((item) => ({ name: item.poster_name, type: null, drives: item.drives })))
       } else {
-        const data = await searchArtwork(trimmed)
+        // Episode cards are fetched only while their filter is on: a show can have hundreds.
+        const data = (cardsOverride ?? typeFilters.card) ? await searchArtwork(trimmed, ARTWORK_TYPES) : await searchArtwork(trimmed)
         setResults(data.items.map((item) => ({ name: item.artwork_name, type: item.artwork_type, drives: item.drives })))
       }
       setHoverPreview(null)

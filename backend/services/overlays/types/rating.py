@@ -10,10 +10,13 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from ..base import (
+    CANVAS_CARD,
+    CANVAS_POSTER,
     DEFAULT_PLACEMENT,
     ItemContext,
     OverlayBadge,
     OverlayType,
+    TARGET_EPISODE,
     TARGET_MOVIE,
     TARGET_SEASON,
     TARGET_SHOW,
@@ -54,9 +57,12 @@ class RatingOverlay(OverlayType):
     label = "Rating"
     description = "The score as a number on a color-coded box, from the ratings your media server holds (audience, critic or user) or from TMDB."
     order = 20
-    targets = (TARGET_MOVIE, TARGET_SHOW, TARGET_SEASON)
+    targets = (TARGET_MOVIE, TARGET_SHOW, TARGET_SEASON, TARGET_EPISODE)
     needs = ()
     hidden_placement = ("back_color",)  # every tier carries its own backdrop color
+
+    def card_placement(self) -> Dict[str, Any]:
+        return {**self.default_placement(), "horizontal_align": "left"}  # the bottom right is the episode number's
 
     def default_placement(self) -> Dict[str, Any]:
         return {
@@ -96,13 +102,15 @@ class RatingOverlay(OverlayType):
             {"kind": "color", "key": "font_color", "label": "Text color", "alpha": True, "optional": True, "help": "Blank = the default text color from the Text panel."},
         ]
         return [
-            {"kind": "select", "key": "source", "label": "Source", "section": "Source", "options": [{"value": v, "label": l} for v, l, _h in SOURCES],
+            {"kind": "select", "key": "source", "label": "Source", "section": "Source", "canvas": CANVAS_POSTER, "options": [{"value": v, "label": l} for v, l, _h in SOURCES],
              "help": "Where the score comes from. Server ratings are whatever Plex or Jellyfin hold now, however they got there."},
-            {"kind": "toggle", "key": "fallback_tmdb", "label": "Fall back to TMDB", "section": "Source", "help": "Use TMDB's score when the server has none for an item (needs a TMDB API key).",
+            {"kind": "select", "key": "source", "label": "Source", "section": "Source", "canvas": CANVAS_CARD, "options": [{"value": v, "label": l} for v, l, _h in SOURCES if v in _SERVER_KEY],
+             "help": "The episode's own score, as Plex or Jellyfin hold it now. An episode the server has no score for gets no badge."},
+            {"kind": "toggle", "key": "fallback_tmdb", "label": "Fall back to TMDB", "section": "Source", "canvas": CANVAS_POSTER, "help": "Use TMDB's score when the server has none for an item (needs a TMDB API key).",
              "disabled_when": {"source": "tmdb"}, "disabled_help": "The score already comes from TMDB."},
             {"kind": "number", "key": "decimals", "label": "Decimals", "min": 0, "max": 2, "section": "Number", "help": "8.4 with one decimal, 8 with none."},
             {"kind": "number", "key": "hide_below", "label": "Hide below", "min": 0, "max": 10, "step": 0.1, "section": "Number", "help": "Skip the badge when the score is under this; 0 = badge everything."},
-            {"kind": "toggle", "key": "apply_to_seasons", "label": "Season posters too", "section": "Seasons", "help": "Also badge each season poster with the show's score."},
+            {"kind": "toggle", "key": "apply_to_seasons", "label": "Season posters too", "section": "Seasons", "canvas": CANVAS_POSTER, "help": "Also badge each season poster with the show's score."},
             {
                 "kind": "states",
                 "key": "tiers",
@@ -146,6 +154,9 @@ class RatingOverlay(OverlayType):
     def needs_for(self, options: Dict[str, Any]) -> tuple:
         return ("tmdb",) if options.get("source") == "tmdb" or options.get("fallback_tmdb") else ()
 
+    def card_needs(self, options: Dict[str, Any]) -> tuple:
+        return ()  # an episode's score is the server's: TMDB's is its show's
+
     def variants(self, options: Dict[str, Any]) -> List[Dict[str, Any]]:
         return [
             {"key": key, "label": f"{_TIER_LABELS[key]} ({self._format(_SAMPLE_SCORES[key], options)})", "group": "tiers", "item": key}
@@ -166,12 +177,13 @@ class RatingOverlay(OverlayType):
 
     @staticmethod
     def score_for(ctx: ItemContext, options: Dict[str, Any], meta: Dict[str, Any]) -> Optional[float]:
-        """The score the options ask for: a server rating, or TMDB (as the source or the fallback)."""
+        """The score the options ask for: a server rating, or TMDB (as the source or the fallback).
+        An episode only has the server's: TMDB's score is its show's."""
         source = options.get("source")
         score = None
         if source in _SERVER_KEY:
             score = _as_score((ctx.ratings or {}).get(_SERVER_KEY[source]))
-        if score is None and (source == "tmdb" or options.get("fallback_tmdb")):
+        if score is None and not ctx.is_episode and (source == "tmdb" or options.get("fallback_tmdb")):
             tmdb = meta.get("tmdb") if isinstance(meta, dict) else None
             score = _as_score((tmdb or {}).get("vote_average"))
             if score == 0.0:  # TMDB reports 0 for "no votes yet"

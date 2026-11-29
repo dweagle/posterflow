@@ -116,6 +116,23 @@ describe('DriveSearchPanel artwork mode', () => {
     expect(screen.queryByText('Movie One (2020)')).toBeNull()
   })
 
+  it('asks for episode cards only once their filter is switched on', async () => {
+    searchPosters.mockResolvedValue({ query: 'Movie One', count: 0, items: [] })
+    searchArtwork.mockResolvedValue({ query: 'Movie One', count: 1, items: [artHit] })
+    const user = userEvent.setup()
+    render(<DriveSearchPanel initialQuery="Movie One" />)
+    await user.click(screen.getByRole('tab', { name: 'Artwork' }))
+    await waitFor(() => expect(searchArtwork).toHaveBeenCalledWith('Movie One'))
+    const cards = screen.getByRole('button', { name: 'Episode cards' })
+    expect(cards.className).not.toContain('active')
+
+    searchArtwork.mockResolvedValue({ query: 'Movie One', count: 1, items: [{ ...artHit, artwork_name: 'Movie One (2020) - S01E01', artwork_type: 'card' }] })
+    await user.click(cards)
+    await waitFor(() => expect(searchArtwork).toHaveBeenLastCalledWith('Movie One', ['logo', 'background', 'squareart', 'card']))
+    expect(await screen.findByText('Movie One (2020) - S01E01')).toBeTruthy()
+    expect(screen.getByText('Card')).toBeTruthy()
+  })
+
   it('hides the kind toggle when locked to posters', async () => {
     searchPosters.mockResolvedValue({ query: 'Movie One', count: 1, items: [hit] })
     render(<DriveSearchPanel initialQuery="Movie One" fixedKind="posters" />)

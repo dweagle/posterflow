@@ -17,11 +17,12 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from ..base import (
+    CANVAS_POSTER,
     DEFAULT_PLACEMENT,
     ItemContext,
-    MEDIA_MOVIE,
     OverlayBadge,
     OverlayType,
+    TARGET_EPISODE,
     TARGET_MOVIE,
     TARGET_SEASON,
     TARGET_SHOW,
@@ -40,7 +41,7 @@ class AudioOverlay(OverlayType):
     label = "Audio"
     description = "The audio codec of the media (Dolby TrueHD Atmos, DTS:X, DTS-HD MA, AAC …), from the audio track titles and the file names."
     order = 60
-    targets = (TARGET_MOVIE, TARGET_SHOW, TARGET_SEASON)
+    targets = (TARGET_MOVIE, TARGET_SHOW, TARGET_SEASON, TARGET_EPISODE)
     needs = ("media",)
     hidden_placement = ("text",)  # the badge is an image; the backdrop is its box
     placement_lock = {"when": {"badge_style": list(_LETTERING), "same_line": True},
@@ -93,13 +94,13 @@ class AudioOverlay(OverlayType):
              "help": "Draws the audio at the end of the Resolution badge, after a dot, as one line. Both overlays must use Lettering. "
                      "The line takes the Resolution overlay's position, height, dot and backdrop. A line too long for the poster is made smaller to fit. "
                      "An item with no Resolution badge gets the audio on its own."},
-            {"kind": "number", "key": "episode_percent", "label": "Episode share (%)", "section": "Badge", "min": 1, "max": 100,
+            {"kind": "number", "key": "episode_percent", "label": "Episode share (%)", "section": "Badge", "min": 1, "max": 100, "canvas": CANVAS_POSTER,
              "help": "A show or season gets a codec when at least this share of its episodes has it."},
             {"kind": "select", "key": "source", "label": "Read from", "section": "Badge", "options": [{"value": v, "label": l} for v, l in SOURCES],
              "help": "The server gives the audio track titles. The file name names the codec when it follows TRaSH naming."},
             {"kind": "images", "key": "badges", "label": "Custom badges", "section": "Custom badges", "set_option": "badge_style", "noun": "badge",
              "help": "Replace a bundled badge of the chosen style with your own image. It is cropped to its artwork, drawn at the size of the badge it replaces and kept in config/overlays/audio."},
-            {"kind": "toggle", "key": "apply_to_seasons", "label": "Season posters too", "section": "Seasons",
+            {"kind": "toggle", "key": "apply_to_seasons", "label": "Season posters too", "section": "Seasons", "canvas": CANVAS_POSTER,
              "help": "Also badge each season poster, judged by that season's episodes."},
             {
                 "kind": "states",
@@ -167,7 +168,7 @@ class AudioOverlay(OverlayType):
     def resolve(self, ctx: ItemContext, options: Dict[str, Any], meta: Dict[str, Any]) -> Optional[OverlayBadge]:
         if ctx.is_season and not options.get("apply_to_seasons"):
             return None
-        found = audio_badge(ctx.media, episodes=ctx.media_type != MEDIA_MOVIE, percent=options.get("episode_percent"),
+        found = audio_badge(ctx.media, episodes=ctx.by_episodes, percent=options.get("episode_percent"),
                             priorities=self._priorities(options), source=options.get("source"))
         return self._badge(found, options) if found else None
 

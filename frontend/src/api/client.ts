@@ -18,12 +18,15 @@ export {
 export {
   type ArtworkUnmatchedStats,
   type ArtworkType,
+  type ArtworkUnmatchedScope,
   getArtworkUnmatchedStats,
 } from './artwork_unmatched'
 
 export {
   type ArtworkDrive,
+  type DriveArtworkType,
   ARTWORK_TYPES,
+  DEFAULT_SYNCED_TYPES,
   ARTWORK_TYPE_LABELS,
   ARTWORK_TYPE_FOLDERS,
   createCustomArtworkDrive,
@@ -278,6 +281,9 @@ export {
   getArtworkScopeItems,
   getArtworkCandidates,
   addArtwork,
+  getEpisodeStills,
+  addEpisodeCard,
+  type EpisodeStill,
   cropArtworkSquare,
   startArtworkPull,
   getGracenoteImageProxyUrl,

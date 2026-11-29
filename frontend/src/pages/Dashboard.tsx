@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react'
 import { useHiddenPosterStyles } from '../hooks/useHiddenPosterStyles'
-import { getStats, Stats, getSchedules, Schedule, getDrives, Drive, runFlow, runBorderReplacer, startUnmatchedDetection, startPosterRename, getPosterConfig, getApiErrorMessage, getRecentSyncedPosters, getRecentSyncedArtwork, RecentSyncedPoster, getMakerIdarrConfig, MakerIdarrSyncTarget, getPosterActivityStats, PosterActivityStats, formatJobType, cancelJob, getArtworkUnmatchedStats, type ArtworkUnmatchedStats, type ArtworkType, type UnmatchedStats, type Job } from '../api/client'
+import { getStats, Stats, getSchedules, Schedule, getDrives, Drive, runFlow, runBorderReplacer, startUnmatchedDetection, startPosterRename, getPosterConfig, getApiErrorMessage, getRecentSyncedPosters, getRecentSyncedArtwork, RecentSyncedPoster, getMakerIdarrConfig, MakerIdarrSyncTarget, getPosterActivityStats, PosterActivityStats, formatJobType, cancelJob, getArtworkUnmatchedStats, type ArtworkUnmatchedStats, type ArtworkUnmatchedScope, type UnmatchedStats, type Job } from '../api/client'
 import { describeToolSchedule, getTools, type ToolInfo } from '../api/tools'
 import { useNavigate } from 'react-router-dom'
 import { Play, Waves, AlertCircle, FolderSync, ChevronLeft, ChevronRight, ListOrdered, RefreshCw, X, CircleStop } from 'lucide-react'
@@ -11,12 +11,13 @@ import { formatDateTime, formatNextRun } from '../utils/datetime'
 import './Dashboard.css'
 
 // Coverage card scopes — posters stays the default; the rest are the artwork types.
-type CoverageScope = 'posters' | ArtworkType
+type CoverageScope = 'posters' | ArtworkUnmatchedScope
 const COVERAGE_SCOPES: { key: CoverageScope; label: string; title: string; noun: string }[] = [
   { key: 'posters', label: 'Posters', title: 'Poster Coverage', noun: 'posters' },
   { key: 'logo', label: 'Logos', title: 'Logo Coverage', noun: 'logos' },
   { key: 'background', label: 'Backgrounds', title: 'Background Coverage', noun: 'backgrounds' },
   { key: 'squareart', label: 'Square Art', title: 'Square Art Coverage', noun: 'square art' },
+  { key: 'card', label: 'Episode Cards', title: 'Episode Card Coverage', noun: 'episode cards' },
 ]
 
 // Thumb shape per scope. Every scope's row is exactly one poster thumb tall (--row-h in Dashboard.css);
@@ -27,6 +28,7 @@ const CAROUSEL_LAYOUT: Record<CoverageScope, { aspect: [number, number]; fit: 'c
   logo: { aspect: [16, 9], fit: 'contain', lightboxMax: '720px' },
   background: { aspect: [16, 9], fit: 'cover', lightboxMax: '720px' },
   squareart: { aspect: [1, 1], fit: 'cover', lightboxMax: '420px' },
+  card: { aspect: [16, 9], fit: 'cover', lightboxMax: '720px' },
 }
 
 // Drive-sync jobs use dynamic type strings (see backend models/job.py job_type_sync_* helpers
@@ -506,7 +508,7 @@ function Dashboard() {
   const activeScope = COVERAGE_SCOPES.find(s => s.key === coverageScope) ?? COVERAGE_SCOPES[0]
   const activeCoverage: UnmatchedStats | null = coverageScope === 'posters'
     ? (unmatchedStats ?? null)
-    : (artworkUnmatched ? artworkUnmatched[coverageScope] : null)
+    : (artworkUnmatched ? artworkUnmatched[coverageScope] ?? null : null)
   const coverageAvailable = Boolean(unmatchedStats?.last_run) || Boolean(artworkUnmatched?.last_run)
   const coverageRows = activeCoverage?.summary
     ? [
@@ -514,7 +516,8 @@ function Dashboard() {
         { label: 'Series', s: activeCoverage.summary.series },
         { label: 'Seasons', s: activeCoverage.summary.seasons },
         { label: 'Collections', s: activeCoverage.summary.collections },
-      ].filter(r => r.s && r.s.total > 0)
+        { label: 'Episodes', s: activeCoverage.summary.episodes },
+      ].filter((r): r is { label: string; s: NonNullable<typeof r.s> } => Boolean(r.s && r.s.total > 0))
     : []
 
   const sortedSchedules = [...schedules].sort((a, b) => {
