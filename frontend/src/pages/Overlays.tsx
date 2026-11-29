@@ -737,16 +737,18 @@ function Overlays() {
                       })}
                     </div>
                   )}
-                  {canvasesOf(current).includes('poster') && (
-                    <button type="button" className="btn-toolbar btn-toolbar-link overlays-def-add" onClick={() => addOverlay(current.key)} title="Add an overlay of this type: name it and pick the libraries it applies to">
-                      <Plus size={14} /> Add Overlay
-                    </button>
-                  )}
-                  {canvasesOf(current).includes('card') && (
-                    <button type="button" className="btn-toolbar btn-toolbar-link overlays-def-add" onClick={() => addOverlay(current.key, 'card')} title="Add an overlay of this type for episode cards. It has its own position, look and TV libraries.">
-                      <Plus size={14} /> Add Card Overlay
-                    </button>
-                  )}
+                  <div className="overlays-def-adds">
+                    {canvasesOf(current).includes('poster') && (
+                      <button type="button" className="btn-toolbar btn-toolbar-link overlays-def-add" onClick={() => addOverlay(current.key)} title="Add an overlay of this type: name it and pick the libraries it applies to">
+                        <Plus size={14} /> Add Overlay
+                      </button>
+                    )}
+                    {canvasesOf(current).includes('card') && (
+                      <button type="button" className="btn-toolbar btn-toolbar-link overlays-def-add" onClick={() => addOverlay(current.key, 'card')} title="Add an overlay of this type for episode cards. It has its own position, look and TV libraries.">
+                        <Plus size={14} /> Add Card Overlay
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {currentCfg ? (
                   <div className="overlays-def-panel" role="group" aria-label="Overlay name and libraries">

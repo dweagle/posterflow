@@ -30,6 +30,10 @@
 
 /* Compact settings bar under the toolbar: master switch | run types | metadata source */
 .overlays-global {
+  container: overlays-global / inline-size;
+  /* Some browsers make a query container its own layer: this keeps its info tips above the cards below. */
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -79,6 +83,42 @@
   color: var(--color-text-dim);
   font-size: var(--text-xs);
   line-height: 1.35;
+}
+
+/* A divider belongs between items that share a line, so the bar drops them as it narrows
+   (widths are the card's own). No room for switches, hint and source on one line: the
+   switches take the first line, the hint starts the next. */
+@container overlays-global (max-width: 1360px) {
+  .overlays-global-main {
+    flex-basis: 100%;
+  }
+
+  .overlays-global-hint {
+    padding-left: 0;
+    border-left: none;
+  }
+}
+
+/* No room for the three switches on one line: every item starts at the left edge, one under
+   the other where it wraps, and a long switch label may break. */
+@container overlays-global (max-width: 920px) {
+  .overlays-global-row {
+    gap: var(--sp-6) var(--sp-24);
+  }
+
+  .overlays-global-item {
+    padding-left: 0;
+    padding-right: 0;
+    border-left: none;
+  }
+
+  .overlays-global-hint {
+    flex-basis: 100%;
+  }
+
+  .overlays-server-posters {
+    white-space: normal;
+  }
 }
 
 /* Sits beside the Libraries dropdown (the hint class would wrap it onto its own line). */
@@ -338,17 +378,27 @@
 
 .overlays-def-tabs {
   display: flex;
-  align-items: flex-start;  /* Add Overlay stays beside the first row of pills */
+  flex-wrap: wrap;
+  align-items: flex-start;  /* the Add buttons stay beside the first row of pills */
   gap: var(--sp-8);
 }
 
-/* Pills that wrap as whole pills, like the type pills above: a long list takes more rows. */
+/* Pills that wrap as whole pills, like the type pills above: a long list takes more rows.
+   Below 240px of room for them, the Add buttons drop under the pills. */
 .overlays-page .overlays-def-tablist {
   display: flex;
   flex-wrap: wrap;
-  flex: 1 1 auto;
+  flex: 1 1 240px;
   min-width: 0;
   gap: var(--sp-6);
+}
+
+/* The Add buttons move as one group, on the right. */
+.overlays-def-adds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  margin-left: auto;
 }
 
 .overlays-page .overlays-def-tablist .overlays-tab {
@@ -382,29 +432,28 @@
 .overlays-page .overlays-def-panel .btn-toolbar.overlays-def-remove {
   flex: 0 0 auto;
   width: auto;
-  margin-left: auto;
   min-width: 0;
 }
 
-/* With no pills to fill the row, only the first add button is pushed right: the second sits beside it. */
-.overlays-page .overlays-def-tabs .overlays-def-add + .btn-toolbar.overlays-def-add {
-  margin-left: 0;
+.overlays-page .overlays-def-panel .btn-toolbar.overlays-def-remove {
+  margin-left: auto;
 }
 
 /* The rows (name and hint, then the library boxes under their heading) fill the card;
    Remove Overlay has its own column and sits in the bottom-right corner whatever the rows
-   do. Each row wraps on its own when narrow. */
+   do, and drops under them when they would get less than 320px. Each row wraps on its own. */
 .overlays-def-panel {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
-  gap: var(--sp-16);
+  gap: var(--sp-8) var(--sp-16);
   background: var(--color-surface-sunken);
   border: 1px solid var(--color-surface-raised);
   border-radius: var(--radius-md);
 }
 
 .overlays-def-main {
-  flex: 1 1 auto;
+  flex: 1 1 320px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -527,6 +576,85 @@
 
   .overlay-preview.card.large {
     max-width: 640px;
+  }
+}
+
+/* Phones: the type pills go two to a row across the page, like the toolbar's buttons, and the
+   card's buttons fill their rows. */
+@media (max-width: 550px) {
+  .overlays-page .overlays-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+
+  /* A label too long for half the screen wraps inside its pill. */
+  .overlays-page .overlays-tabs .overlays-tab {
+    min-width: 0;
+  }
+
+  .overlays-page .overlays-tabs .overlays-tab button {
+    white-space: normal;
+  }
+
+  /* The description shows in full. */
+  .overlays-editor-desc {
+    display: block;
+  }
+
+  /* Export, Import and Reset fill a row; Save and Cancel take the next as equal halves. */
+  .overlays-editor-actions {
+    flex-basis: 100%;
+    gap: var(--sp-8);
+  }
+
+  .overlays-page .overlays-editor-actions .btn-toolbar {
+    flex: 1 1 auto;
+  }
+
+  .overlays-editor-actions .save-actions,
+  .overlays-editor-foot .save-actions {
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+  }
+
+  .overlays-page .overlays-editor-actions .save-actions .btn-toolbar,
+  .overlays-page .overlays-editor-foot .save-actions .btn-toolbar {
+    flex: 1 1 0;
+    width: auto;
+  }
+
+  /* The overlay pills fill the card's width, with the Add buttons as a full row under them. */
+  .overlays-page .overlays-def-tablist {
+    flex-basis: 100%;
+  }
+
+  .overlays-page .overlays-def-tablist .overlays-tab {
+    flex: 1 1 auto;
+  }
+
+  .overlays-def-adds {
+    flex: 1 1 100%;
+  }
+
+  .overlays-page .overlays-def-tabs .btn-toolbar.overlays-def-add {
+    flex: 1 1 auto;
+  }
+
+  /* Remove Overlay is a full row under the name and libraries, and the name field fills its row. */
+  .overlays-page .overlays-def-panel .btn-toolbar.overlays-def-remove {
+    flex: 1 1 100%;
+  }
+
+  .overlays-def-name {
+    flex: 1 1 100%;
+  }
+
+  .overlays-def-name input {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    max-width: none;
   }
 }
 
@@ -783,7 +911,7 @@
 
 /* Panels: uniform boxed groups (Position, Text, Backdrop, plus the type's own sections)
    laid out in a grid beside the preview. Two rows: the first is 286px tall (Position, Text,
-   Backdrop), the second a fixed 151px (see .overlay-settings-panel), 0.6rem apart. */
+   Backdrop), the second 151px or more (see .overlay-settings-panel), 0.6rem apart. */
 .overlay-panels {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));  /* three cards per row at desktop widths; never narrower than 300px */
@@ -1571,13 +1699,14 @@
   color: var(--color-danger-soft);
 }
 
-/* The second row's cards (the sections that did not fit the first row) share one FIXED
-   height: the tallest second-row card of any type (Streaming's Availability: Region, On no
-   service, and the five Offers checkboxes), so every type's two rows add up to the same
-   height and the small preview beside them is sized to exactly that. A new section must fit
-   in this height; the cards never scroll, and hint tooltips hang out. */
+/* The second row's cards (the sections that did not fit the first row) share one height: the
+   tallest second-row card of any type (Streaming's Availability: Region, On no service, and
+   the five Offers checkboxes), so every type's two rows add up to the same height and the
+   small preview beside them is sized to exactly that. It is a minimum: a card too narrow to
+   put its fields two to a row grows instead of spilling, and its row grows with it. The cards
+   never scroll, and hint tooltips hang out. */
 .overlay-panels .overlay-settings-panel {
-  height: 151px;
+  min-height: 151px;
   box-sizing: border-box;
 }
 
