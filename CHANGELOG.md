@@ -6,6 +6,13 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.20.2] - 2026-11-30
+### Changed
+- Overlays: Custom card overlays have episode conditions: its own label or tag, Finale, Season number and Episode number.
+- Overlays: a Custom card overlay's conditions now fit episodes. Ones marked (show) read the show.
+- Overlays: a Custom text badge can have its own text color.
+- Overlays: the text outline option is back for Custom and Credits Scenes.
+
 ## [0.20.1] - 2026-11-29
 ### Changed
 - Overlays: a run badges four items at once, and Remove All puts posters and cards back four at a time.
