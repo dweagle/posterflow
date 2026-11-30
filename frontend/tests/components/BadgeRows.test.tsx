@@ -179,6 +179,30 @@ describe('BadgeRows', () => {
     expect(screen.queryByLabelText('Ribbon color')).toBeNull()
   })
 
+  it('takes black, a typed opacity and a color with no # on a badge that had no color', () => {
+    const { rows } = setup({ badge: 'text', badges: [row('0000000a', 'Season'), row('0000000b', 'Series')] })
+    const swatch = (name: string) => (screen.getByLabelText(`${name} color`).closest('.overlay-color-field') as HTMLElement).querySelector('input[type="color"]') as HTMLInputElement
+    // With no color set the swatch is one step off black: a browser reports a pick only when it
+    // differs from the value shown, so black picked over a black swatch would never arrive.
+    expect(swatch('Season').value).toBe('#000001')
+    fireEvent.change(swatch('Season'), { target: { value: '#000000' } })
+    expect(rows()[0].color).toBe('#000000')
+    expect(swatch('Season').value).toBe('#000000')
+    // An opacity is typed as two more digits. The swatch then changes the color and keeps the opacity.
+    const box = screen.getByLabelText('Series color') as HTMLInputElement
+    fireEvent.change(box, { target: { value: '#ffcc0080' } })
+    expect(rows()[1].color).toBe('#ffcc0080')
+    expect(box.className).not.toContain('invalid')
+    fireEvent.change(swatch('Series'), { target: { value: '#00ff88' } })
+    expect(rows()[1].color).toBe('#00FF8880')
+    // A color typed or pasted without its # gets one.
+    fireEvent.change(box, { target: { value: 'FFCC00' } })
+    expect(rows()[1].color).toBe('#FFCC00')
+    // Anything else is marked: it is no color, and would not be kept.
+    fireEvent.change(box, { target: { value: '#FC0' } })
+    expect(box.className).toContain('invalid')
+  })
+
   it('lets a badge have a size of its own: a wording\u2019s text size, a picture\u2019s width', () => {
     const { rows } = setup({ badge: 'text', badges: [row('0000000a', 'Netflix', { size: 96 }), row('0000000b', 'Disney')] })
     expect(within(screen.getByRole('columnheader', { name: /^Size/ })).getByLabelText(/own text size.*Leave it at 0 to use the Size from the Text card/)).toBeTruthy()

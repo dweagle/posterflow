@@ -93,7 +93,7 @@ function BadgeRows({ field, rows, kind, onChange, selected, onSelect, idPrefix, 
                     : `This badge\u2019s own text size in px of a ${space}. Leave it at 0 to use the Size from the Text card.`)}
                 </span>
               </th>
-              {!image && <th className="overlay-badge-color"><span className="overlay-th-label">Color{info('This badge\u2019s own text color. Leave it empty to use the Default text color from the Text card.')}</span></th>}
+              {!image && <th className="overlay-badge-color"><span className="overlay-th-label">Color{info('This badge\u2019s own text color, as #RRGGBB. Two more digits set an opacity. Leave it empty to use the Default text color from the Text card.')}</span></th>}
               <th className="overlay-badge-weight"><span className="overlay-th-label">Weight{info(`The weight of this one badge inside this overlay. When ${card ? 'an episode' : 'a poster'} matches several of the badges here, the badge with the highest weight is drawn. With equal weights the first one wins. The overlay has a weight of its own beside Group, which is only compared with other overlays.`)}</span></th>
               <th>Conditions</th>
               <th className="overlay-states-reset" aria-label="Remove" />

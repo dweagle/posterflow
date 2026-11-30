@@ -9,6 +9,10 @@ import { optionsMatch } from '../../utils/optionsMatch'
 
 const HEX_RGB = /^#[0-9a-fA-F]{6}$/
 const HEX_RGBA = /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/
+const HEX_BARE = /^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/  // a color typed or pasted without its #
+// What the swatch holds while no color is set: one step off black. A browser reports a pick
+// only when it differs from the value shown, so black itself could not be picked otherwise.
+const UNSET_SWATCH = '#000001'
 
 const isHexColor = (value: string, alpha: boolean) => (alpha ? HEX_RGBA : HEX_RGB).test(value)
 
@@ -16,6 +20,8 @@ type ColorFieldProps = {
   value: string
   onChange: (value: string) => void
   alpha?: boolean
+  // An opacity may be typed as two more digits, with no slider: a table row that stays one line.
+  typedAlpha?: boolean
   optional?: boolean
   id?: string
   disabled?: boolean
@@ -27,23 +33,25 @@ type ColorFieldProps = {
 
 // Hex text + native picker (RGB part) + optional alpha slider. Alpha rides along as
 // the trailing AA byte so the backend gets one '#RRGGBBAA' string.
-export function ColorField({ value, onChange, alpha = false, optional = false, id, disabled = false, title, ariaLabel, placeholder }: ColorFieldProps) {
-  const rgb = HEX_RGBA.test(value) ? value.slice(0, 7) : '#000000'
+export function ColorField({ value, onChange, alpha = false, typedAlpha = false, optional = false, id, disabled = false, title, ariaLabel, placeholder }: ColorFieldProps) {
+  const isSet = HEX_RGBA.test(value)
+  const rgb = isSet ? value.slice(0, 7) : '#000000'
+  const keepsAlpha = alpha || typedAlpha
   const alphaByte = HEX_RGBA.test(value) && value.length === 9 ? parseInt(value.slice(7, 9), 16) : 255
   const alphaPct = Math.round((alphaByte / 255) * 100)
   const setAlpha = (pct: number) => {
     const byte = Math.round((Math.max(0, Math.min(100, pct)) / 100) * 255)
     onChange(`${rgb}${byte.toString(16).padStart(2, '0').toUpperCase()}`)
   }
-  const valid = value === '' ? optional : isHexColor(value, alpha)
+  const valid = value === '' ? optional : isHexColor(value, keepsAlpha)
   return (
     <div className={`overlay-color-field ${disabled ? 'disabled' : ''}`} title={title}>
       <input
         type="color"
-        value={rgb}
+        value={isSet ? rgb : UNSET_SWATCH}
         aria-label="Pick color"
         disabled={disabled}
-        onChange={(e) => onChange(alpha && value.length === 9 ? `${e.target.value.toUpperCase()}${value.slice(7, 9)}` : e.target.value.toUpperCase())}
+        onChange={(e) => onChange(keepsAlpha && isSet && value.length === 9 ? `${e.target.value.toUpperCase()}${value.slice(7, 9)}` : e.target.value.toUpperCase())}
       />
       <input
         id={id}
@@ -54,7 +62,10 @@ export function ColorField({ value, onChange, alpha = false, optional = false, i
         placeholder={placeholder ?? (optional ? 'default' : alpha ? '#RRGGBBAA' : '#RRGGBB')}
         spellCheck={false}
         disabled={disabled}
-        onChange={(e) => onChange(e.target.value.trim())}
+        onChange={(e) => {
+          const typed = e.target.value.trim()
+          onChange(HEX_BARE.test(typed) ? `#${typed}` : typed)
+        }}
       />
       {alpha && (
         <label className="overlay-alpha" title={`Opacity: ${alphaPct}%`}>
@@ -552,7 +563,7 @@ function OptionFields({ schema, options, onChange, idPrefix = 'ov', typeKey = ''
           scope={scope}
           toggle={(checked, onToggle, label) => <Toggle checked={checked} onChange={onToggle} label={label} visibleLabel={false} />}
           info={(help) => <InfoIcon help={help} />}
-          color={(value, onColor, label, id) => <ColorField id={id} ariaLabel={label} value={value} optional onChange={onColor} />}
+          color={(value, onColor, label, id) => <ColorField id={id} ariaLabel={label} value={value} optional typedAlpha onChange={onColor} />}
         />
       ))}
     </>

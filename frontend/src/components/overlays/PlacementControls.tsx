@@ -150,10 +150,11 @@ function PlacementControls({ placement, fonts, onChange, hidden = [], part = 'al
           <div className="overlay-field-pair">
             {num('stroke_width', 'Outline width', 0, 20, 'Stroke drawn around the letters; 0 = none.')}
             <div className={`field-group ${placement.stroke_width > 0 ? '' : 'disabled'}`}>
-              <InfoLabel htmlFor="pl-stroke_color" label="Outline color" help="Color of the stroke around the letters." />
+              <InfoLabel htmlFor="pl-stroke_color" label="Outline color" help="Color of the stroke around the letters, as #RRGGBB. Two more digits set an opacity." />
               <ColorField
                 id="pl-stroke_color"
                 value={placement.stroke_color}
+                typedAlpha
                 disabled={placement.stroke_width <= 0}
                 title={placement.stroke_width > 0 ? undefined : 'Set an outline width first'}
                 onChange={(v) => onChange({ stroke_color: v })}

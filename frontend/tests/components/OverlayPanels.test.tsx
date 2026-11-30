@@ -86,6 +86,22 @@ describe('PlacementControls', () => {
     expect(((document.querySelector('.overlay-panel-grid') as HTMLElement).firstElementChild as HTMLElement).contains(document.getElementById('pl-font'))).toBe(true)
   })
 
+  it('takes an opacity typed into the outline color, like the other color boxes', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(<PlacementControls placement={{ ...placement, stroke_width: 4 }} fonts={[]} onChange={onChange} part="text" />)
+    const box = document.getElementById('pl-stroke_color') as HTMLInputElement
+    const cell = box.closest('.overlay-color-field') as HTMLElement
+    fireEvent.change(box, { target: { value: 'ff000080' } })
+    expect(onChange).toHaveBeenLastCalledWith({ stroke_color: '#ff000080' })  // a missing # is added
+    rerender(<PlacementControls placement={{ ...placement, stroke_width: 4, stroke_color: '#FF000080' }} fonts={[]} onChange={onChange} part="text" />)
+    expect(box.className).not.toContain('invalid')
+    expect(within(cell).queryByLabelText('Opacity')).toBeNull()  // typed only: no slider row, so the card keeps its height
+    // The swatch changes the color and keeps the typed opacity.
+    fireEvent.change(cell.querySelector('input[type="color"]') as HTMLInputElement, { target: { value: '#00ff00' } })
+    expect(onChange).toHaveBeenLastCalledWith({ stroke_color: '#00FF0080' })
+    expect(screen.getByLabelText(/Color of the stroke around the letters.*Two more digits set an opacity/)).toBeTruthy()
+  })
+
   it('can draw the text and backdrop panels on their own', () => {
     render(<PlacementControls placement={placement} fonts={[]} onChange={vi.fn()} part="text" />)
     expect(screen.getByRole('heading', { name: 'Text' })).toBeTruthy()

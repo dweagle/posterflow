@@ -65,7 +65,7 @@ export interface OverlayBadgeRow {
   image: string
   // Its own size: an image's width or a wording's text size, in px of a 1000x1500 poster. 0 = the overlay's.
   size?: number
-  // A wording's own text color ('#RRGGBB'). Unset = the overlay's.
+  // A wording's own text color ('#RRGGBB', or '#RRGGBBAA' with an opacity). Unset = the overlay's.
   color?: string
   weight: number
   // 'all' or 'any' of the conditions must hold.

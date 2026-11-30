@@ -30,7 +30,7 @@ MAX_BADGES = 300
 TEXT_LIMIT = 120  # room for a few variables
 _IMAGE_ID = re.compile(r"[0-9a-f]{12}")
 _ROW_ID = re.compile(r"[0-9a-f]{8}")
-_COLOR = re.compile(r"#[0-9A-F]{6}")
+_COLOR = re.compile(r"#[0-9A-F]{6}(?:[0-9A-F]{2})?")  # with or without an opacity
 _FIRST_ROW = "00000001"  # the one badge a new overlay starts with
 _UNSAVED_GRACE_SECONDS = 3600  # an upload not saved yet is kept this long
 

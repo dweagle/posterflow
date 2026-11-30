@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from datetime import date, timedelta
 
 import pytest
@@ -1555,11 +1556,12 @@ def test_a_badge_can_have_a_text_color_of_its_own(custom, monkeypatch, tmp_path)
     monkeypatch.setattr(images, "config_overlays_dir", lambda: tmp_path / "overlays")
     plain = {"id": "0000000a", "name": "Season", "text": "SEASON FINALE"}
     raw = {"badge": "text", "badges": [plain, {"id": "0000000b", "name": "Series", "text": "SERIES FINALE", "weight": 5, "color": " #ffcc00 "},
-                                       {"id": "0000000c", "name": "Bad", "text": "X", "color": "yellow"}, {"id": "0000000d", "name": "Alpha", "text": "Y", "color": "#FFCC0080"}]}
+                                       {"id": "0000000c", "name": "Bad", "text": "X", "color": "yellow"}, {"id": "0000000d", "name": "Alpha", "text": "Y", "color": "#ffcc0080"},
+                                       {"id": "0000000e", "name": "Bare", "text": "Z", "color": "FFCC00"}, {"id": "0000000f", "name": "Short", "text": "Z", "color": "#FC0"}]}
     opts = custom.normalize_options(raw)
-    # Kept in capitals, and only on the badge that has one: every other row is what it was before badges had colors.
-    assert [row.get("color") for row in opts["badges"]] == [None, "#FFCC00", None, None]
-    assert all("color" not in row for row in (opts["badges"][0], opts["badges"][2], opts["badges"][3]))
+    # Kept in capitals, with or without an opacity, and only on a badge that has one: every other row is what it was before badges had colors.
+    assert [row.get("color") for row in opts["badges"]] == [None, "#FFCC00", None, "#FFCC0080", None, None]
+    assert all("color" not in row for row in (opts["badges"][0], opts["badges"][2], opts["badges"][4], opts["badges"][5]))
     before = custom.normalize_options({"badge": "text", "badges": [plain]})
     assert overlay_signature({"placement": {}, "options": before}) == overlay_signature({"placement": {}, "options": custom.normalize_options({"badge": "text", "badges": [{**plain, "color": ""}]})})
     assert set(before["badges"][0]) == {"id", "name", "enabled", "text", "image", "size", "weight", "match", "rules"}
@@ -1569,6 +1571,17 @@ def test_a_badge_can_have_a_text_color_of_its_own(custom, monkeypatch, tmp_path)
     assert gold.signature.endswith("|#FFCC00") and white.signature == "Season|SEASON FINALE||"
     assert custom.resolve(_ctx(), opts, {}).font_color == "#FFCC00"  # the heaviest badge that matches
     assert custom.preview_badge("0000000b", opts, "card").font_color == "#FFCC00"  # on a card overlay too
+    # A color with an opacity is drawn see-through: half as bright on black.
+    from services.overlays.base import normalize_placement
+    from services.overlays.render import render_badge
+
+    look = normalize_placement({"back_enabled": False, "font_size": 120}, custom.placement_for("card"), "card")
+    drawn = {}
+    for row_id in ("0000000b", "0000000d"):
+        out = render_badge(Image.new("RGB", (1920, 1080), (0, 0, 0)), custom.preview_badge(row_id, opts, "card"), look, ref_width=1920)
+        pixels = (out[0] if isinstance(out, tuple) else out).convert("RGB").getdata()
+        drawn[row_id] = Counter(p for p in pixels if p != (0, 0, 0)).most_common(1)[0][0]  # the color most of the text is in
+    assert drawn["0000000b"] == (255, 204, 0) and 120 <= drawn["0000000d"][0] <= 135 and drawn["0000000d"][2] == 0
     # A picture has no text to color. The color stays with the badge for when the overlay goes back to text.
     image_id, _w, _h = custom_mod.store_badge(Image.open(io.BytesIO(_png())))
     pictures = custom.normalize_options({"badge": "image", "badges": [{"id": "0000000b", "name": "Series", "image": image_id, "color": "#FFCC00"}]})
