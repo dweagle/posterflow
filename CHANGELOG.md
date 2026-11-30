@@ -6,6 +6,14 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-11-29
+### Changed
+- Overlays: a run badges four items at once, and Remove All puts posters and cards back four at a time.
+
+### Fixed
+- Notifications: cleaned up some misleading warning and upload notifications.
+- Overlays: the Overlays page lays out cleanly on phones and small windows.
+
 ## [0.20.0] - 2026-11-29
 ### Added
 - Episode Cards: a new artwork type, the title card of each episode. It is off until you switch it on.
