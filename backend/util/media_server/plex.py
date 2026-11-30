@@ -29,6 +29,8 @@ UPLOAD_ENDPOINTS = {
 
 # selected_image_key's answer when Plex lists the item's images and shows none of them (a blank poster)
 NO_IMAGE_SELECTED = "none://"
+# Keys of the provider images Plex holds in an item's bundle and serves by name
+_BUNDLE_REFS = ("metadata://", "media://")
 
 MEDIA_TYPE_TO_SECTION_TYPE = {
     "movie": "movie",
@@ -1045,10 +1047,24 @@ class PlexClient(MediaServerClient):
         from plexapi.media import Poster
         return list(self.server.fetchItems(f"/library/metadata/{item.item_id}/posters", cls=Poster))
 
+    def _bundle_image(self, item: MediaServerItem, ref: str) -> Optional[bytes]:
+        """The image in the item's bundle that `ref` names; None when Plex no longer serves it."""
+        try:
+            resp = self.server._session.get(self.server.url(f"/library/metadata/{item.item_id}/file?url={quote(ref, safe='')}", includeToken=True), timeout=60)
+            resp.raise_for_status()
+        except Exception:
+            return None
+        return resp.content or None
+
     def server_poster(self, item: MediaServerItem, ref: str = "") -> Optional[Tuple[str, bytes]]:
-        """Plex keeps listing its provider posters after an upload is selected: the one `ref`
-        names, else the selected one, else the first. An upload is never the source (it could
-        be a badged poster of ours)."""
+        """Plex keeps its provider posters after an upload is selected: the one `ref` names,
+        asked for by name while it is an image in the item's bundle, else the selected one of
+        those it lists, else the first. An upload is never the source (it could be a badged
+        poster of ours)."""
+        if ref.startswith(_BUNDLE_REFS):
+            raw = self._bundle_image(item, ref)
+            if raw:
+                return ref, raw
         try:
             own = [p for p in self._posters(item) if not self._poster_key(p).startswith("upload://")]
         except Exception as ex:

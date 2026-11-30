@@ -6,9 +6,7 @@ import tempfile
 import threading
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from itertools import groupby
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
@@ -43,6 +41,7 @@ from util.media_server.types import (
 from util.posters.match import collection_title_variants
 from util.posters.scanner import artwork_type_of, artwork_flat_base, card_flat_base, card_key, card_numbers, is_side_image
 from util.fs_scan import iter_file_entries
+from util.side_by_side import WORKERS, SideBySide
 
 
 PlexUploadProgressCallback = Callable[[int, int, Dict[str, int], str], None]
@@ -205,13 +204,12 @@ class PlexUploadService:
     REASON_COLLECTION_SHADOWED = "collection_shadowed"
     # Assets of a full run handled at once. Their upload logic takes turns; what overlaps is
     # the wait on the media server and the drawing of a badge.
-    UPLOAD_WORKERS = 4
+    UPLOAD_WORKERS = WORKERS
 
     def __init__(self, db: Session, upload_delay_ms: int = 50) -> None:
         self.db = db
         self.upload_delay_ms = max(0, upload_delay_ms)
-        self._turn = threading.Condition(threading.Lock())  # held by the one worker running upload logic
-        self._has_turn = threading.local()
+        self._side = SideBySide()  # a full run's workers: the one holding its turn runs upload logic
         self._in_flight: Set[Tuple[str, Any, Any]] = set()  # titles with an upload under way
         self._pace_lock = threading.Lock()
         self._next_upload_at = 0.0
@@ -606,78 +604,39 @@ class PlexUploadService:
         it waits on the server, so records, counters and logs are only ever touched by one.
         Neighbors that `together` gives one key (a title's artwork files) stay with one worker,
         in order. A cancelled job starts no new asset; the ones under way finish and are recorded."""
-        if not at_once or self.UPLOAD_WORKERS < 2 or len(assets) < 2:
-            for asset in assets:
-                handle(asset)
-            return
-        queue = ([asset] for asset in assets) if together is None else (list(group) for _key, group in groupby(assets, key=together))
-        stopped: List[BaseException] = []
+        self._side.each(assets, handle, workers=self.UPLOAD_WORKERS if at_once else 1, together=together, name="upload")
 
-        def work() -> None:
-            with self._turn:
-                self._has_turn.on = True
-                try:
-                    while not stopped:
-                        unit = next(queue, None)
-                        if unit is None:
-                            return
-                        for asset in unit:
-                            if stopped:
-                                break
-                            try:
-                                handle(asset)
-                            except BaseException as e:
-                                stopped.append(e)
-                finally:
-                    self._has_turn.on = False
-
-        with ThreadPoolExecutor(max_workers=self.UPLOAD_WORKERS, thread_name_prefix="upload") as pool:
-            for worker in [pool.submit(work) for _ in range(self.UPLOAD_WORKERS)]:
-                worker.result()
-        if stopped:
-            raise stopped[0]
-
-    @contextmanager
     def _off_turn(self):
         """Let the other uploads of a full run carry on while this one waits on the server.
         Outside such a run nothing holds the turn and this does nothing."""
-        if not getattr(self._has_turn, "on", False):
-            yield
-            return
-        self._has_turn.on = False
-        self._turn.release()
-        try:
-            yield
-        finally:
-            self._turn.acquire()
-            self._has_turn.on = True
+        return self._side.off_turn()
 
     def _claim(self, item: MediaServerItem, parent: Optional[MediaServerItem] = None) -> Optional[Tuple[str, Any, Any]]:
         """One upload at a time per title on the server, whatever the kind of image. Plex keeps
         only one of the selections when two images reach a title at the same moment, and a title
         in two libraries shares its bundle: tidying it must not meet the other copy's upload.
         Seasons are items of their own, so a show's seasons still go side by side."""
-        if not getattr(self._has_turn, "on", False):
+        if not self._side.on_turn:
             return None
         client = item.client
         where: Any = bundle_identity(item, parent) if getattr(client, "server_type", "") == "plex" else None
         key = (str(getattr(client, "instance_name", "") or ""), where or str(item.item_id), item.index if item.item_type == "season" else None)
         while key in self._in_flight:
-            self._turn.wait()
+            self._side.wait()
         self._in_flight.add(key)
         return key
 
     def _release(self, key: Optional[Tuple[str, Any, Any]]) -> None:
         if key is not None:
             self._in_flight.discard(key)
-            self._turn.notify_all()
+            self._side.notify()
 
     def _pause(self, seconds: float) -> None:
         """The pause between uploads. Side by side they share it: this worker goes on only when
         `seconds` have passed since the last one did, so the setting still caps the pace."""
         if seconds <= 0:
             return
-        if not getattr(self._has_turn, "on", False):
+        if not self._side.on_turn:
             time.sleep(seconds)
             return
         with self._off_turn():

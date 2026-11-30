@@ -69,6 +69,13 @@ def _no_webhook_settle_wait(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _overlay_runs_one_at_a_time(monkeypatch):
+    """An Overlays run handles several items at once, so they finish in no set order. Tests take
+    them one at a time; the tests of the side-by-side run set the workers themselves."""
+    monkeypatch.setattr("services.overlays.server.ServerOverlayEngine.RUN_WORKERS", 1)
+
+
+@pytest.fixture(autouse=True)
 def _clear_upstream_caches():
     """Upstream response caches are process-wide, so one test's fetch must not answer another's.
 

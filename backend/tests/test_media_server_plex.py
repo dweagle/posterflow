@@ -791,15 +791,17 @@ def _poster_client(posters):
     served = []
 
     class Got:
-        def __init__(self, content):
-            self.content = content
+        def __init__(self, url):
+            self.content = f"image at {url}".encode()
+            self.gone = "gone" in url  # an image Plex no longer has
 
         def raise_for_status(self):
-            return None
+            if self.gone:
+                raise RuntimeError("404")
 
     client.server.fetchItems = lambda key, cls=None, **kw: list(posters) if key.endswith("/posters") else []
     client.server.url = lambda path, includeToken=False: f"http://plex.local{path}{'&token' if includeToken else ''}"
-    client.server._session.get = lambda url, timeout=None: (served.append(url), Got(f"image at {url}".encode()))[1]
+    client.server._session.get = lambda url, timeout=None: (served.append(url), Got(url))[1]
     return client, served
 
 
@@ -813,7 +815,7 @@ def test_server_poster_is_a_provider_poster_never_an_upload():
     # Our upload is selected (state lost, or a hand upload): the first provider poster is the source, never the upload.
     ref, raw = client.server_poster(item)
     assert ref == "metadata://posters/tmdb1" and raw == b"image at http://plex.local/library/metadata/7/file?url=first&token"
-    # A recorded reference wins while Plex still lists it; a vanished one falls back.
+    # A recorded reference wins while Plex still has it; a vanished one falls back.
     assert client.server_poster(item, "https://image.example/p2.jpg")[0] == "https://image.example/p2.jpg"
     assert client.server_poster(item, "metadata://posters/gone")[0] == "metadata://posters/tmdb1"
     # Before any upload, the provider poster Plex has selected is the one kept.
@@ -822,6 +824,26 @@ def test_server_poster_is_a_provider_poster_never_an_upload():
     # Nothing but uploads: Plex has no poster of its own to give.
     client, _ = _poster_client([ours])
     assert client.server_poster(item) is None
+
+
+def test_a_recorded_bundle_image_is_fetched_by_name_without_the_listing():
+    item = MediaServerItem(item_id="7", item_type="episode", title="Pilot")
+    ours = FakePoster("upload://posters/abc", "/library/metadata/7/file?url=upload", selected=True)
+    first = FakePoster("metadata://posters/tmdb1", "/library/metadata/7/file?url=first")
+    client, served = _poster_client([ours, first])
+    listings = []
+    listed = client.server.fetchItems
+    client.server.fetchItems = lambda key, cls=None, **kw: (listings.append(key), listed(key, cls=cls, **kw))[1]
+
+    ref, raw = client.server_poster(item, "metadata://posters/tv.plex.agents.series_abc")
+    assert ref == "metadata://posters/tv.plex.agents.series_abc" and listings == []
+    assert served == ["http://plex.local/library/metadata/7/file?url=metadata%3A%2F%2Fposters%2Ftv.plex.agents.series_abc&token"]
+    assert raw == f"image at {served[0]}".encode()
+    assert client.server_poster(item, "media://f/abc.bundle/Contents/Thumbnails/thumb1.jpg")[0].startswith("media://") and listings == []
+    # Plex no longer serves it: the listing answers, as it does for a provider's own address and for no reference.
+    assert client.server_poster(item, "metadata://posters/gone")[0] == "metadata://posters/tmdb1" and len(listings) == 1
+    assert client.server_poster(item, "https://image.example/p2.jpg")[0] == "metadata://posters/tmdb1" and len(listings) == 2
+    assert client.server_poster(item)[0] == "metadata://posters/tmdb1" and len(listings) == 3
 
 
 def test_restore_server_poster_selects_the_recorded_one_or_resets():

@@ -47,6 +47,7 @@ from util.library_configs import media_libraries_only
 from util.media_server.client import create_media_server_client
 from util.media_server.instances import instance_type
 from util.posters.scanner import card_numbers, is_side_image
+from util.side_by_side import WORKERS, SideBySide
 
 from .base import CANVAS_CARD, CANVAS_POSTER, CANVAS_SIZES, TARGET_EPISODE, ItemContext, OverlayBadge, OverlayType, canvas_of
 from .config import SETTING_TMDB_API_KEY, overlay_signature
@@ -92,6 +93,9 @@ def configured_instances(db: Session) -> List[Dict[str, Any]]:
 class ServerOverlayEngine:
     """One engine per run or per upload job. `run()` covers the selected libraries;
     `compose_for_upload()` / `record_upload()` wrap one upload. Call `flush()` when done."""
+
+    # Items of a run handled at once: the waits on the media server and the drawing overlap, the logic takes turns
+    RUN_WORKERS = WORKERS
 
     def __init__(
         self,
@@ -140,7 +144,7 @@ class ServerOverlayEngine:
         self._card_index: Dict[Tuple[str, str], str] = {}  # (server id, episode id) → the card file uploaded to it
         self._sha_cache: Dict[str, Tuple[float, int, str]] = {}
         self._pending: Dict[str, Optional[Dict[str, Any]]] = {}  # uploads in flight, by item key
-        self.off_turn: Callable[[], Any] = nullcontext  # the uploader's: lets its other uploads run meanwhile
+        self.off_turn: Callable[[], Any] = nullcontext  # a run's or the uploader's: lets its other items carry on meanwhile
         self._lock = threading.Lock()
         self._state = self._load_state()
         self._upserts: Dict[str, Dict[str, Any]] = {}
@@ -630,7 +634,9 @@ class ServerOverlayEngine:
         return data, hashlib.sha1(data).hexdigest()
 
     def _upload_file(self, client: Any, item: Any, path: str) -> None:
-        if not client.upload_image(item, "poster", path):
+        with self.off_turn():
+            sent = client.upload_image(item, "poster", path)
+        if not sent:
             raise RuntimeError("the server rejected the poster upload")
         name = str(getattr(client, "instance_name", "") or "")
         self.stats["uploads_by_instance"][name] = self.stats["uploads_by_instance"].get(name, 0) + 1
@@ -722,7 +728,8 @@ class ServerOverlayEngine:
         elif hint.startswith("jf:"):
             changed = "replaced" if recorded else ""  # a known tag that moved is a different image; none known = first look after our upload
         else:
-            selected = stable_poster_key(item)
+            with self.off_turn():
+                selected = stable_poster_key(item)
             if not selected:
                 return ""  # the server could not tell us: leave the item alone
             changed = "blank" if selected == PLEX_NO_POSTER else "replaced" if upload_sha(selected) != entry.get("composite_sha1") else ""
@@ -731,7 +738,7 @@ class ServerOverlayEngine:
             noun = self._noun(item)
             self._log_item(f"{label} | " + (f"Plex shows no {noun} for it" if changed == "blank" else f"the {noun} on the server is no longer ours"))
             return changed
-        if persist:
+        if persist and self._state["items"].get(key) is entry:  # not when an upload recorded the item meanwhile
             self._set_entry(key, {**entry, "server_key": hint})
         return ""
 
@@ -896,7 +903,8 @@ class ServerOverlayEngine:
 
         if on_server:
             # The poster recorded before, unless someone changed the item's poster: then the server's pick now.
-            fetched = self._fetch_server_poster(client, item, "" if replaced else (ref or ""))
+            with self.off_turn():
+                fetched = self._fetch_server_poster(client, item, "" if replaced else (ref or ""))
             if fetched is None:
                 self._count_states(resolved, -1)
                 self.stats["no_poster"] += 1
@@ -907,7 +915,8 @@ class ServerOverlayEngine:
         else:
             source_path, image, source_name = source, source, os.path.basename(source)
         try:
-            data, composite_sha = self._compose_bytes(image, resolved, ctx.canvas)
+            with self.off_turn():
+                data, composite_sha = self._compose_bytes(image, resolved, ctx.canvas)
         except Exception as exc:
             self.stats["failed"] += 1
             log_warning(LogTags.OVERLAYS, f"Could not compose the badge for {label} from {source_name}: {exc}")
@@ -965,7 +974,8 @@ class ServerOverlayEngine:
         if ref is not None:
             # Composed on the server's own poster: nothing of ours to upload, the server shows its own again.
             try:
-                ok = bool(client.restore_server_poster(item, ref))
+                with self.off_turn():
+                    ok = bool(client.restore_server_poster(item, ref))
             except Exception as exc:
                 ok = False
                 log_debug(LogTags.OVERLAYS, f"{label}: putting {instance_name}'s own {noun} back failed: {exc}")
@@ -1131,6 +1141,16 @@ class ServerOverlayEngine:
                 return True
         return False
 
+    def _each(self, items: List[Any], handle: Callable[[Any], None], *, at_once: bool) -> None:
+        """Run `handle` on every item in order: one after another, or RUN_WORKERS at a time with
+        the waits on the server and the drawing overlapping. A cancelled job starts no new item."""
+        side = SideBySide()
+        before, self.off_turn = self.off_turn, side.off_turn
+        try:
+            side.each(items, handle, workers=self.RUN_WORKERS if at_once else 1, name="overlay")
+        finally:
+            self.off_turn = before
+
     def restore_all(self, *, dry_run: bool = False, progress: Optional[ProgressCallback] = None,
                     job_id: Optional[int] = None) -> Dict[str, Any]:
         """Overlays are off: upload the clean poster for every badged item and forget it."""
@@ -1153,19 +1173,24 @@ class ServerOverlayEngine:
         configured is dropped: there is nothing to put the poster back on."""
         instances = {inst["name"]: inst for inst in self.instances()}
         unconfigured: Dict[str, int] = {}
-        for n, (key, entry) in enumerate(entries.items(), start=1):
+        done = 0
+
+        def handle(record: Tuple[str, Dict[str, Any]]) -> None:
+            nonlocal done
+            key, entry = record
             if job_id is not None:
                 check_cancelled(job_id)
+            done += 1
             name, _, item_id = key.partition("|")
             label = str(entry.get("title") or key)
             if progress:
-                progress("restoring", n, len(entries), f"Restoring: {label}")
+                progress("restoring", done, len(entries), f"Restoring: {label}")
             instance = instances.get(name)
             if instance is None:
                 unconfigured[name] = unconfigured.get(name, 0) + 1
                 if not dry_run:
                     self._drop_entry(key)
-                continue
+                return
             if name not in clients:
                 clients[name] = self._client_factory(instance)
                 if clients[name] is not None:
@@ -1174,13 +1199,21 @@ class ServerOverlayEngine:
             if client is None:
                 log_warning(LogTags.OVERLAYS, f"Cannot restore {label}: {name} is unreachable")
                 self.stats["failed"] += 1
-                continue
-            item = client.get_item(item_id)
+                return
+            with self.off_turn():
+                item = client.get_item(item_id)
             if item is None:
                 self._drop_entry(key)
                 self._log_item(f"{label} → clean poster | forgot (no longer on {name})")
-                continue
+                return
             self._restore(name, client, item, key, entry, label, dry_run)
+
+        # A title in two libraries has one bundle on Plex: a library's records go side by side, the libraries in turn
+        libraries: Dict[Tuple[str, str], List[Tuple[str, Dict[str, Any]]]] = {}
+        for key, entry in entries.items():
+            libraries.setdefault((key.partition("|")[0], str(entry.get("library") or "")), []).append((key, entry))
+        for (_name, library), records in libraries.items():
+            self._each(records, handle, at_once=not dry_run and bool(library))
         for name, count in unconfigured.items():
             log_warning(LogTags.OVERLAYS, f"{count} badge record(s) of media server '{name}' {'would be ' if dry_run else ''}dropped: "
                                           "it is no longer configured, so there is nothing to put the clean poster back on")
@@ -1273,7 +1306,9 @@ class ServerOverlayEngine:
         done = 0
         for name, client, lib_key, items, shows, episodes_listed in work:
             before = self._snapshot()
-            for item in items:
+
+            def handle(item: Any) -> None:
+                nonlocal done
                 if job_id is not None:
                     check_cancelled(job_id)
                 done += 1
@@ -1288,6 +1323,9 @@ class ServerOverlayEngine:
                 except Exception as exc:
                     self.stats["failed"] += 1
                     log_warning(LogTags.OVERLAYS, f"Overlay failed for {item.title}: {exc}")
+
+            # Every item of a library is its own item on the server, so no two workers send to the same one
+            self._each(items, handle, at_once=not dry_run)
             lib_title = next((str(l.get("title")) for l in selected.get(name, []) if str(l.get("key")) == lib_key), lib_key)
             log_info(LogTags.OVERLAYS, f"{name} · {lib_title}: {self._delta_text(before)}")
             # Collections are not walked, so their records are handled below.
