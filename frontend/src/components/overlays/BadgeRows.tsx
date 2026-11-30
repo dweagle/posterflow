@@ -18,9 +18,10 @@ type Props = {
   idPrefix: string
   // The libraries the overlay covers ("instance:key"): their labels, genres and the like are offered as values.
   scope?: string[]
-  // The page's own switch and info icon.
+  // The page's own switch, info icon and color box (one that may be left empty).
   toggle: (checked: boolean, onChange: (on: boolean) => void, label: string) => ReactNode
   info: (help: string) => ReactNode
+  color: (value: string, onChange: (value: string) => void, label: string, id: string) => ReactNode
 }
 
 const newId = (taken: Set<string>): string => {
@@ -47,9 +48,9 @@ const summary = (row: OverlayBadgeRow, specs: OverlayRuleField[], every: string)
   return `${spec.label} ${op} ${said.join(' or ')}${rule.region ? ` in ${rule.region}` : ''}`.trim()
 }
 
-// A custom overlay's badges: one row each (on/off, name, wording or image, its own size, weight), and under
-// the table the conditions of the badge that is open. A click anywhere in a row opens that badge.
-function BadgeRows({ field, rows, kind, onChange, selected, onSelect, idPrefix, scope, toggle, info }: Props) {
+// A custom overlay's badges: one row each (on/off, name, wording or image, its own size, a wording's own
+// color, weight), and under the table the conditions of the badge that is open. A click anywhere in a row opens that badge.
+function BadgeRows({ field, rows, kind, onChange, selected, onSelect, idPrefix, scope, toggle, info, color }: Props) {
   const [own, setOwn] = useState('')
   const specs = field.fields ?? []
   const image = kind === 'image'
@@ -92,7 +93,8 @@ function BadgeRows({ field, rows, kind, onChange, selected, onSelect, idPrefix, 
                     : `This badge\u2019s own text size in px of a ${space}. Leave it at 0 to use the Size from the Text card.`)}
                 </span>
               </th>
-              <th><span className="overlay-th-label">Weight{info(`The weight of this one badge inside this overlay. When ${card ? 'an episode' : 'a poster'} matches several of the badges here, the badge with the highest weight is drawn. With equal weights the first one wins. The overlay has a weight of its own beside Group, which is only compared with other overlays.`)}</span></th>
+              {!image && <th className="overlay-badge-color"><span className="overlay-th-label">Color{info('This badge\u2019s own text color. Leave it empty to use the Default text color from the Text card.')}</span></th>}
+              <th className="overlay-badge-weight"><span className="overlay-th-label">Weight{info(`The weight of this one badge inside this overlay. When ${card ? 'an episode' : 'a poster'} matches several of the badges here, the badge with the highest weight is drawn. With equal weights the first one wins. The overlay has a weight of its own beside Group, which is only compared with other overlays.`)}</span></th>
               <th>Conditions</th>
               <th className="overlay-states-reset" aria-label="Remove" />
             </tr>
@@ -115,6 +117,12 @@ function BadgeRows({ field, rows, kind, onChange, selected, onSelect, idPrefix, 
                   <td className="overlay-state-cell" data-label={image ? 'Width' : 'Size'}>
                     <NumberField id={`${idPrefix}-${row.id}-size`} ariaLabel={`${name} ${image ? 'width' : 'size'}`} value={Number(row.size) || 0} onChange={(n) => update(row.id, { size: n })} fallback={0} min={0} max={image ? 1000 : 400} />
                   </td>
+                  {!image && (
+                    <td className="overlay-state-cell" data-label="Color">
+                      {/* Emptied, the badge has no color of its own again. */}
+                      {color(row.color ?? '', (v) => update(row.id, { color: v || undefined }), `${name} color`, `${idPrefix}-${row.id}-color`)}
+                    </td>
+                  )}
                   <td className="overlay-state-cell" data-label="Weight">
                     <NumberField id={`${idPrefix}-${row.id}-weight`} ariaLabel={`${name} weight`} value={Number(row.weight) || 0} onChange={(n) => update(row.id, { weight: n })} fallback={0} min={0} max={9999} />
                   </td>

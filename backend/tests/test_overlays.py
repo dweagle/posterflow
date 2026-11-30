@@ -2082,6 +2082,66 @@ def test_finale_lookup_tries_sonarr_then_tvdb():
     assert summarize([], TODAY, "tvdb")["last"] is None
 
 
+def test_finale_lookup_lists_every_marked_episode_of_a_show():
+    """What a card condition reads: each marked episode, and an error when a source that might
+    have the show did not answer (the episode is then not known to be no finale)."""
+    from services.overlays.finales import FinaleLookup
+
+    class Sonarr:
+        url = "http://sonarr"
+
+        def __init__(self, episodes, series=None):
+            self.episodes, self.series, self.calls = episodes, [{"id": 7, "tvdbId": 55, "tmdbId": 77}] if series is None else series, []
+
+        def make_get_request(self, endpoint):
+            self.calls.append(endpoint.rsplit("/api/v3/", 1)[-1])
+            return self.series if endpoint.endswith("/series") else self.episodes
+
+    rows = [{"seasonNumber": 1, "episodeNumber": 5, "finaleType": "midseason"}, {"seasonNumber": 1, "episodeNumber": 10, "finaleType": "season"},
+            {"seasonNumber": 1, "episodeNumber": 9, "finaleType": None}, {"seasonNumber": 2, "episodeNumber": 8, "finaleType": "series"},
+            {"seasonNumber": 0, "episodeNumber": 1, "finaleType": "bogus"}]
+    main = [{"name": "main", "url": "http://sonarr", "api_key": "k"}]
+    tvdb_calls = []
+
+    def tvdb_get(path, params):
+        tvdb_calls.append(path)
+        return {"episodes": [{"seasonNumber": 3, "number": 6, "finaleType": "season"}]}
+
+    sonarr = Sonarr(rows)
+    lookup = FinaleLookup(main, ("key", ""), arr_factory=lambda inst: sonarr, tvdb_get=tvdb_get)
+    assert lookup.episode_marks(tvdb_id=55, tmdb_id=None) == ({(1, 5): "midseason", (1, 10): "season", (2, 8): "series"}, "sonarr:main") and tvdb_calls == []
+    # Not in Sonarr: TheTVDB's marks. In neither, with every source answering: no marks, and that is an answer.
+    assert lookup.episode_marks(tvdb_id=1, tmdb_id=None) == ({(3, 6): "season"}, "tvdb")
+    assert FinaleLookup(main, ("", ""), arr_factory=lambda inst: sonarr).episode_marks(tvdb_id=1, tmdb_id=None) == ({}, "")
+    assert FinaleLookup([], ("", "")).episode_marks(tvdb_id=55, tmdb_id=77) == ({}, "")
+    # Sonarr gives no episode list: with no other source the show is unanswered, and Sonarr is not asked again this run.
+    broken = Sonarr(None)
+    alone = FinaleLookup(main, ("", ""), arr_factory=lambda inst: broken)
+    for _ in range(2):
+        with pytest.raises(LookupError, match="Sonarr 'main' did not answer"):
+            alone.episode_marks(tvdb_id=55, tmdb_id=None)
+    assert broken.calls == ["series", "episode?seriesId=7"]
+    # The same with Sonarr unreachable, or giving no series list. TheTVDB answers in its place where there is a key.
+    for unreachable in (lambda inst: None, lambda inst: Sonarr(rows, series="oops")):
+        with pytest.raises(LookupError, match="Sonarr 'main' did not answer"):
+            FinaleLookup(main, ("", ""), arr_factory=unreachable).episode_marks(tvdb_id=55, tmdb_id=None)
+        assert FinaleLookup(main, ("key", ""), arr_factory=unreachable, tvdb_get=tvdb_get).episode_marks(tvdb_id=55, tmdb_id=None) == ({(3, 6): "season"}, "tvdb")
+    # TheTVDB failing as well: both are named, and neither is asked a second time.
+
+    def tvdb_down(path, params):
+        tvdb_calls.append("down")
+        raise ConnectionError("no route")
+
+    both = FinaleLookup(main, ("key", ""), arr_factory=lambda inst: None, tvdb_get=tvdb_down)
+    tvdb_calls.clear()
+    for _ in range(2):
+        with pytest.raises(LookupError, match="Sonarr 'main' and TheTVDB did not answer"):
+            both.episode_marks(tvdb_id=55, tmdb_id=None)
+    assert tvdb_calls == ["down"]
+    # The status overlay's reading is not held back by any of this: it asks as it always did.
+    assert alone.finales(tvdb_id=55, tmdb_id=None) is None and broken.calls[-1] == "episode?seriesId=7" and len(broken.calls) == 3
+
+
 def test_metadata_provider_attaches_finales_for_live_shows(test_db, isolated_overlay_files, monkeypatch):
     class FakeLookup:
         def __init__(self):
@@ -3359,7 +3419,7 @@ def test_credits_scenes_type_tells_post_mid_and_both_apart(client, monkeypatch, 
 
     cs = get_type("mediastinger")
     desc = cs.describe()
-    assert (desc["label"], desc["order"], desc["needs"], desc["hidden_placement"], desc["targets"]) == ("Credits Scenes", 70, ["tmdb", "keywords"], ["stroke_width", "stroke_color"], ["movie"])  # no letter outline on this type
+    assert (desc["label"], desc["order"], desc["needs"], desc["hidden_placement"], desc["targets"]) == ("Credits Scenes", 70, ["tmdb", "keywords"], [], ["movie"])  # the Text card offers everything, the letter outline too
     # The Text card is hidden while a style draws an image; only this type hides a card by its options.
     assert desc["hidden_placement_when"] == {"text": {"badge_style": ["icon", "color", "color_plain", "white", "white_plain"]}}
     assert all(t.describe()["hidden_placement_when"] is None for key, t in all_types().items() if key not in ("mediastinger", "custom"))

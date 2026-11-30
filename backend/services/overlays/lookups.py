@@ -1,6 +1,6 @@
 """What a custom overlay's conditions ask outside the item: the media server (who carries a
-label, a genre, a studio, who is in a collection), Radarr and Sonarr (who carries a tag) and
-MDBList lists (who is on one).
+label, a genre, a studio, who is in a collection), Radarr and Sonarr (who carries a tag, which
+episode is a finale) and MDBList lists (who is on one).
 
 Every answer covers all items at once: one request per label and library, one per Arr
 instance, one per list. Server answers live as long as the engine (a run, an upload job). Arr
@@ -32,12 +32,13 @@ from .rules import ARR_TAG_FIELDS, CHARTS, MDBLIST, TMDB_LIST, Unavailable, forg
 
 ARR_TTL_SECONDS = 5 * 60
 LIST_TTL_SECONDS = 6 * 3600
+FINALE_TTL_SECONDS = 6 * 3600
 # The values the page offers to pick from: a library's own for a minute (the page asks again
 # whenever conditions are opened), TMDB's fixed lists for a day.
 SERVER_VALUES_TTL_SECONDS = 60
 TMDB_VALUES_TTL_SECONDS = 24 * 3600
 TMDB_SEARCH_TTL_SECONDS = 5 * 60
-SERVER_VALUE_FIELDS = ("label", "genre", "collection", "studio", "network", "content_rating", "edition")
+SERVER_VALUE_FIELDS = ("label", "episode_label", "genre", "collection", "studio", "network", "content_rating", "edition")
 TMDB = "TMDB"
 CHART_TTL_SECONDS = 6 * 3600
 CHART_DEPTH = 500  # how far down a TMDB chart is read at most
@@ -207,7 +208,7 @@ def server_values(db: Session, field: str, libraries: List[str], connect: Option
     genres, studios, networks, content ratings, editions or collection names. {values: [{value, instance,
     label, note}], unreachable: [servers]}. One entry per value per server, the libraries of a
     server together. The note is the server, and for a label how many movies and shows carry it
-    where the server counts them (Plex)."""
+    (for "episode_label", how many episodes) where the server counts them (Plex)."""
     from util.media_server.client import create_media_server_client
 
     from .server import configured_instances
@@ -231,7 +232,10 @@ def server_values(db: Session, field: str, libraries: List[str], connect: Option
             if field == "collection" and getattr(client, "server_type", "") == "jellyfin":
                 keys = keys[:1]  # box sets are the server's, not a library's
             for key in keys:
-                counts = _answered(client, lambda: client.label_counts(key)) if field == "label" else None
+                if field == "episode_label":
+                    counts = _answered(client, lambda: client.label_counts(key, episodes=True))
+                else:
+                    counts = _answered(client, lambda: client.label_counts(key)) if field == "label" else None
                 if counts is not None:  # only the labels a movie or show of the library carries
                     names = [value for value, count in counts.items() if count]
                     for value in names:
@@ -329,8 +333,10 @@ class Lookups:
                  list_reader: Optional[Callable[[str], Set[str]]] = None,
                  server_names: Optional[Callable[[], List[str]]] = None,
                  tmdb_reader: Optional[Callable[..., Any]] = None,
-                 ids_reader: Optional[Callable[[str], Set[str]]] = None) -> None:
+                 ids_reader: Optional[Callable[[str], Set[str]]] = None,
+                 finale_reader: Optional[Callable[..., Tuple[Dict[Tuple[int, int], str], str]]] = None) -> None:
         self._db = db
+        self._read_finales = finale_reader  # (tvdb_id=, tmdb_id=) → a show's marked episodes; None = Sonarr and TheTVDB, set up on first use
         self._server_names = server_names  # the media servers that are set up; None = not known here
         self._servers: Optional[Set[str]] = None
         self._arr_names = instance_names or (lambda kind: arr_names(db, kind))
@@ -412,6 +418,33 @@ class Lookups:
             raise Unavailable(f"{instance} did not list its {field} names")
         return any(self.on_server(ctx, field, name) for name in names if fits(name))
 
+    def on_episode(self, ctx: ItemContext, field: str, value: str) -> bool:
+        """Does the episode ITSELF carry this label (a Jellyfin tag)? Its show's is on_server's."""
+        if not ctx.is_episode:
+            return False
+        instance, _, episode_id = ctx.rel_path.partition("|")
+        key = (instance, ctx.library_key, f"episode:{field}", value.strip().casefold())
+        with self._lock:
+            if key not in self._server:
+                self._server[key] = self._ask_server(ctx.client, instance, ctx.library_key, field, value.strip(), episodes=True)
+            ids = self._server[key]
+        if ids is None:
+            raise Unavailable(f"{instance} did not answer for the episode {field} '{value}'")
+        return episode_id in ids
+
+    def on_episode_like(self, ctx: ItemContext, field: str, fits: Callable[[str], bool]) -> bool:
+        """Does the episode itself carry a label whose NAME fits? The names the library's
+        episodes have are listed once."""
+        instance = ctx.rel_path.split("|", 1)[0]
+        key = (instance, ctx.library_key, f"episode:{field}")
+        with self._lock:
+            if key not in self._listed:
+                self._listed[key] = self._list_server(ctx.client, instance, ctx.library_key, f"episode_{field}")
+            names = self._listed[key]
+        if names is None:
+            raise Unavailable(f"{instance} did not list its episode {field} names")
+        return any(self.on_episode(ctx, field, name) for name in names if fits(name))
+
     def _library_collections(self, client: Any, instance: str, library_key: str) -> Any:
         key = (instance, library_key)
         if key not in self._collections:
@@ -437,10 +470,12 @@ class Lookups:
                 names.setdefault(name.casefold(), name)
         return list(names.values())
 
-    def _ask_server(self, client: Any, instance: str, library_key: str, field: str, value: str) -> Optional[Set[str]]:
+    def _ask_server(self, client: Any, instance: str, library_key: str, field: str, value: str, episodes: bool = False) -> Optional[Set[str]]:
         if client is None or not library_key:
             return None
         try:
+            if episodes:
+                return {str(i) for i in _answered(client, lambda: client.episode_ids_with(field, value, library_key))}
             if field == "collection":
                 ids: Set[str] = set()
                 for collection in self._library_collections(client, instance, library_key):
@@ -452,6 +487,40 @@ class Lookups:
             log_warning(LogTags.OVERLAYS, f"Custom overlays: {instance} did not answer for the {field} '{value}' in library {library_key} ({exc}). "
                                           "Items whose conditions ask it are left as they are this run.")
             return None
+
+    # ── finales ────────────────────────────────────────────────────────────
+    def finale(self, ctx: ItemContext) -> Optional[str]:
+        """What kind of finale an episode is marked as ("season", "midseason", "series"), or None.
+        A show's marks are asked once (Sonarr, else TheTVDB) and kept for the whole process for a
+        while. A source that does not answer is said once, and its shows' episodes are left as
+        they are."""
+        if not ctx.is_episode or ctx.season_number is None or ctx.episode_number is None or (ctx.tvdb_id is None and ctx.tmdb_id is None):
+            return None
+        key = f"finales:{ctx.tvdb_id or ''}:{ctx.tmdb_id or ''}"
+        with self._lock:
+            if key in self._failed:
+                raise Unavailable(self._failed[key])
+            with _SHARED_LOCK:
+                hit = _SHARED.get(key)
+            if hit and hit[0] >= self._since and time.time() - hit[0] <= FINALE_TTL_SECONDS:
+                marks = hit[1]
+            else:
+                if self._read_finales is None:
+                    from .finales import FinaleLookup
+
+                    self._read_finales = FinaleLookup.from_db(self._db).episode_marks
+                try:
+                    marks, _source = self._read_finales(tvdb_id=ctx.tvdb_id, tmdb_id=ctx.tmdb_id)
+                except Exception as exc:
+                    self._failed[key] = f"the finale marks could not be read ({exc})"
+                    if "finales" not in self._warned:
+                        self._warned.add("finales")
+                        log_warning(LogTags.OVERLAYS, f"Custom overlays: the finale marks could not be read ({exc}). "
+                                                      "Episodes whose conditions ask for them are left as they are this run.")
+                    raise Unavailable(self._failed[key]) from None
+                with _SHARED_LOCK:
+                    _SHARED[key] = (time.time(), marks)
+        return marks.get((int(ctx.season_number), int(ctx.episode_number)))
 
     # ── Radarr and Sonarr ──────────────────────────────────────────────────
     def arr_tagged(self, ctx: ItemContext, kind: str, tag: str, instance: str = "", fits: Optional[Callable[[str], bool]] = None) -> bool:

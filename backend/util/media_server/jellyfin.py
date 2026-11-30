@@ -345,7 +345,19 @@ class JellyfinClient(MediaServerClient):
             found |= {str(item.item_id) for item in self.get_collection_items(collection)}
         return found
 
+    def episode_ids_with(self, field: str, value: str, library_key: str) -> Set[str]:
+        param = self.FIELD_PARAMS.get(field) if field == "label" else None
+        if not param:
+            return set()
+        # The filter reads an episode's own tags, never its show's (seen on 12.0). Jellyfin itself copies a tag added to a show onto its episodes.
+        rows = self._items_page({"parentId": self._local_library_id(library_key), "recursive": "true", "includeItemTypes": "Episode", param: value,
+                                 "enableImages": "false", "enableUserData": "false"})
+        return {str(row["Id"]) for row in rows if isinstance(row, dict) and row.get("Id")}
+
     def field_values(self, field: str, library_key: str) -> List[str]:
+        if field == "episode_label":  # the tags its episodes carry themselves
+            data = self._request("GET", "/Items/Filters", params={"parentId": self._local_library_id(library_key), "includeItemTypes": "Episode"})
+            return [str(value) for value in (data.get("Tags") if isinstance(data, dict) else None) or [] if value]
         # Movies and series only: a show library otherwise lists what only its episodes carry
         # (their genres), which no show would ever match (seen on 12.0).
         scope = {"parentId": self._local_library_id(library_key), "includeItemTypes": self.NETWORK_TYPES if field == "network" else "Movie,Series"}

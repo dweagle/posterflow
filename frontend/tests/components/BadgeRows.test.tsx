@@ -157,6 +157,28 @@ describe('BadgeRows', () => {
     expect(onVariant).toHaveBeenLastCalledWith('0000000b')
   })
 
+  it('lets a wording have a text color of its own, and a picture none', () => {
+    const { rows } = setup({ badge: 'text', badges: [row('0000000a', 'Season', { color: '#FFCC00' }), row('0000000b', 'Series')] })
+    expect(within(screen.getByRole('columnheader', { name: /^Color/ })).getByLabelText(/own text color.*Leave it empty to use the Default text color from the Text card/)).toBeTruthy()
+    // The Color column sits between Size and Weight.
+    expect(screen.getAllByRole('columnheader').slice(2, 6).map((th) => (th.textContent ?? '').match(/^[A-Z][a-z]+/)?.[0])).toEqual(['Text', 'Size', 'Color', 'Weight'])
+    expect((screen.getByLabelText('Season color') as HTMLInputElement).value).toBe('#FFCC00')
+    const none = screen.getByLabelText('Series color') as HTMLInputElement
+    expect(none.value).toBe('')  // none of its own: the overlay's
+    expect(none.placeholder).toBe('default')
+    expect(none.className).not.toContain('invalid')
+    fireEvent.change(none, { target: { value: '#00FF88' } })
+    expect(rows().map((r) => r.color)).toEqual(['#FFCC00', '#00FF88'])
+    // Emptied, the badge has no color of its own again: nothing is left on it.
+    fireEvent.change(screen.getByLabelText('Season color'), { target: { value: '' } })
+    expect(rows()[0].color).toBeUndefined()
+    expect(JSON.stringify(rows()[0])).not.toContain('color')
+    cleanup()
+    setup({ badge: 'image', badges: [row('0000000c', 'Ribbon', { color: '#FFCC00' })] })
+    expect(screen.queryByRole('columnheader', { name: /^Color/ })).toBeNull()
+    expect(screen.queryByLabelText('Ribbon color')).toBeNull()
+  })
+
   it('lets a badge have a size of its own: a wording\u2019s text size, a picture\u2019s width', () => {
     const { rows } = setup({ badge: 'text', badges: [row('0000000a', 'Netflix', { size: 96 }), row('0000000b', 'Disney')] })
     expect(within(screen.getByRole('columnheader', { name: /^Size/ })).getByLabelText(/own text size.*Leave it at 0 to use the Size from the Text card/)).toBeTruthy()

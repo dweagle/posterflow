@@ -465,10 +465,32 @@ class PlexClient(MediaServerClient):
     _VALUE_FILTERS = {"label": ("label",), "genre": ("genre",), "studio": ("studio",), "network": ("network",), "content_rating": ("contentRating",),
                       "edition": ("edition", "editionTitle")}
 
+    def _episode_labels(self, section: Any) -> Dict[str, str]:
+        """The label names Plex lists for a show library's episodes → each one's tag id. Plex
+        takes an episode's labels and filters by them, but names no label filter for episodes,
+        so plexapi's own lookup refuses the question."""
+        root = self.server.query(f"/library/sections/{section.key}/label?type=4")
+        found = ((str(el.attrib.get("title") or "").strip(), str(el.attrib.get("key") or "").strip()) for el in (root if root is not None else []))
+        return {title: key for title, key in found if title and key}
+
+    def episode_ids_with(self, field: str, value: str, library_key: str) -> Set[str]:
+        section = self._find_section(library_key)
+        if field != "label" or section is None or str(section.type) != "show":
+            return set()
+        wanted = str(value).strip().casefold()
+        # Asked by the tag's id: a name that is a bare number would be taken for one.
+        tag_id = next((key for title, key in self._episode_labels(section).items() if title.casefold() == wanted), None)
+        if tag_id is None:
+            return set()
+        return {str(row.attrib.get("ratingKey")) for row in self._raw_rows(f"/library/sections/{section.key}/all?type=4&label={quote(tag_id)}")
+                if row.attrib.get("ratingKey")}
+
     def field_values(self, field: str, library_key: str) -> List[str]:
         from plexapi.exceptions import BadRequest, NotFound
 
         section = self._find_section(library_key)
+        if field == "episode_label":
+            return list(self._episode_labels(section)) if section is not None and str(section.type) == "show" else []
         for name in self._VALUE_FILTERS.get(field, ()) if section is not None else ():
             try:
                 return [str(choice.title) for choice in section.listFilterChoices(name) if getattr(choice, "title", None)]
@@ -487,22 +509,26 @@ class PlexClient(MediaServerClient):
 
     LABEL_COUNT_LIMIT = 300  # more labels than this are not counted one by one
 
-    def label_counts(self, library_key: str) -> Optional[Dict[str, int]]:
+    def label_counts(self, library_key: str, episodes: bool = False) -> Optional[Dict[str, int]]:
         """Plex lists every label of the server for any library: the ones on collections and on
         other libraries' items too. One small request per label says how many of this library's
-        movies or shows carry it."""
+        movies or shows (with `episodes`, of its episodes) carry it."""
         section = self._find_section(library_key)
-        libtype = {"movie": 1, "show": 2}.get(str(getattr(section, "type", "") or ""))
+        kind = str(getattr(section, "type", "") or "")
+        libtype = (4 if kind == "show" else None) if episodes else {"movie": 1, "show": 2}.get(kind)
         if section is None or libtype is None:
             return {}
-        choices = [choice for choice in section.listFilterChoices("label") if getattr(choice, "title", None)]
+        if episodes:
+            choices = list(self._episode_labels(section).items())
+        else:
+            choices = [(str(choice.title), str(choice.key)) for choice in section.listFilterChoices("label") if getattr(choice, "title", None)]
         if len(choices) > self.LABEL_COUNT_LIMIT:
             return None
         counts: Dict[str, int] = {}
-        for choice in choices:
-            found = self.server.query(f"/library/sections/{section.key}/all?type={libtype}&label={quote(str(choice.key))}"
+        for title, key in choices:
+            found = self.server.query(f"/library/sections/{section.key}/all?type={libtype}&label={quote(key)}"
                                       "&X-Plex-Container-Start=0&X-Plex-Container-Size=0")
-            counts[str(choice.title)] = int(found.attrib.get("totalSize") or found.attrib.get("size") or 0) if found is not None else 0
+            counts[title] = int(found.attrib.get("totalSize") or found.attrib.get("size") or 0) if found is not None else 0
         return counts
 
     def get_seasons(self, show: MediaServerItem) -> List[MediaServerItem]:

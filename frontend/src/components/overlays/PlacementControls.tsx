@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import NumberField from '../poster-manager/NumberField'
-import { ColorField, InfoLabel, Toggle } from './OptionFields'
+import { ColorField, InfoIcon, InfoLabel, Toggle } from './OptionFields'
 import ListPicker from './ListPicker'
 import PositionAnchors from './PositionAnchors'
 import type { OverlayCanvas, OverlayFont, OverlayPlacement } from '../../api/overlays'
@@ -104,7 +104,10 @@ function PlacementControls({ placement, fonts, onChange, hidden = [], part = 'al
 
       {draw('text') && panel('text') && (
       <div className="overlay-panel">
-        <h3>Text</h3>
+        <div className="field-label-row overlay-panel-title">
+          <h3>Text</h3>
+          <InfoIcon help="Drop .ttf/.otf files into config/artwork/fonts to add your own fonts." />
+        </div>
         <div className="overlay-panel-grid">
           {lead && <div className="overlay-panel-lead">{lead}</div>}
           <div className="field-group">
@@ -159,7 +162,6 @@ function PlacementControls({ placement, fonts, onChange, hidden = [], part = 'al
           </div>
           )}
         </div>
-        <small className="overlay-panel-hint">Drop .ttf/.otf files into config/artwork/fonts to add your own.</small>
       </div>
       )}
 

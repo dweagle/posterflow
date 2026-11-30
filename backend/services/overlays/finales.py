@@ -54,6 +54,7 @@ class FinaleLookup:
         self._clients: Dict[str, Any] = {}  # instance name → client or None (unreachable)
         self._series_maps: Dict[str, Dict[Tuple[str, str], int]] = {}  # instance → {("tvdb"|"tmdb", id): series id}
         self._warned: set = set()
+        self._down: set = set()  # sources that did not answer episode_marks: not asked again by it
 
     @classmethod
     def from_db(cls, db: Any) -> "FinaleLookup":
@@ -96,6 +97,8 @@ class FinaleLookup:
         if name not in self._series_maps:
             client = self._client(instance)
             series = client.make_get_request(f"{client.url}/api/v3/series") if client is not None else None
+            if not isinstance(series, list):
+                self._down.add(name)
             table: Dict[Tuple[str, str], int] = {}
             for show in series or []:
                 if not isinstance(show, dict) or not show.get("id"):
@@ -107,15 +110,26 @@ class FinaleLookup:
             self._series_maps[name] = table
         return self._series_maps[name]
 
-    def _from_sonarr(self, tvdb_id: Optional[int], tmdb_id: Optional[int]) -> Tuple[Optional[List[Episode]], str]:
+    def _from_sonarr(self, tvdb_id: Optional[int], tmdb_id: Optional[int], missed: Optional[List[str]] = None) -> Tuple[Optional[List[Episode]], str]:
+        """`missed` collects the instances that did not answer; one that failed before is then not asked again."""
         for instance in self._sonarr:
+            said = f"Sonarr '{instance['name']}'"
+            if missed is not None and instance["name"] in self._down:
+                missed.append(said)
+                continue
             table = self._series_map(instance)
+            if missed is not None and instance["name"] in self._down:
+                missed.append(said)
+                continue
             series_id = (table.get(("tvdb", str(tvdb_id))) if tvdb_id else None) or (table.get(("tmdb", str(tmdb_id))) if tmdb_id else None)
             if not series_id:
                 continue
             client = self._client(instance)
             rows = client.make_get_request(f"{client.url}/api/v3/episode?seriesId={series_id}") if client is not None else None
             if not isinstance(rows, list):
+                if missed is not None:
+                    self._down.add(instance["name"])
+                    missed.append(said)
                 continue
             if not any("finaleType" in r for r in rows if isinstance(r, dict)):
                 log_debug(LogTags.OVERLAYS, f"Sonarr '{instance['name']}' carries no finale markers (needs Sonarr v4)")
@@ -134,8 +148,11 @@ class FinaleLookup:
 
         return _get(path, self._tvdb_key, self._tvdb_pin, params, what="episode finales")
 
-    def _from_tvdb(self, tvdb_id: Optional[int]) -> Tuple[Optional[List[Episode]], str]:
+    def _from_tvdb(self, tvdb_id: Optional[int], missed: Optional[List[str]] = None) -> Tuple[Optional[List[Episode]], str]:
         if not self._tvdb_key or not tvdb_id:
+            return None, ""
+        if missed is not None and "tvdb" in self._down:
+            missed.append("TheTVDB")
             return None, ""
         episodes: List[Episode] = []
         try:
@@ -155,6 +172,9 @@ class FinaleLookup:
             if "tvdb" not in self._warned:
                 self._warned.add("tvdb")
                 log_warning(LogTags.OVERLAYS, f"TheTVDB episode lookup failed ({exc}) — finale markers fall back to TMDB")
+            if missed is not None:
+                self._down.add("tvdb")
+                missed.append("TheTVDB")
             return None, ""
         return (episodes, "tvdb") if episodes else (None, "")
 
@@ -169,3 +189,18 @@ class FinaleLookup:
         if episodes is None:
             return None
         return summarize(episodes, today, source)
+
+    def episode_marks(self, *, tvdb_id: Optional[int], tmdb_id: Optional[int]) -> Tuple[Dict[Tuple[int, int], str], str]:
+        """Every episode of a show that is marked a finale, {(season, episode): "season" |
+        "midseason" | "series"}, and where the marks are from. ({}, "") for a show no source has.
+        Raises LookupError when a source that might have it did not answer and no other had it:
+        the episode is then not known to be no finale."""
+        missed: List[str] = []
+        episodes, source = self._from_sonarr(tvdb_id, tmdb_id, missed)
+        if episodes is None:
+            episodes, source = self._from_tvdb(tvdb_id, missed)
+        if episodes is None:
+            if missed:
+                raise LookupError(f"{' and '.join(dict.fromkeys(missed))} did not answer")
+            return {}, ""
+        return {(int(e["season"]), int(e["episode"])): str(e["finale"]) for e in episodes if e.get("finale")}, source

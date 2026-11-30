@@ -86,7 +86,9 @@ function RuleEditor({ title, help, specs, modes, rules, mode, onRulesChange, onM
   useEffect(() => () => { Object.values(timers.current).forEach(clearTimeout) }, [])
 
   const update = (index: number, patch: Partial<OverlayRule>) => onRulesChange(rules.map((r, i) => (i === index ? { ...r, ...patch } : r)))
-  const add = () => { if (specs[0]) onRulesChange([...rules, startRule(specs[0])]) }
+  // A new condition starts on the first field the overlay offers.
+  const first = specs.find((s) => s.offered !== false)
+  const add = () => { if (first) onRulesChange([...rules, startRule(first)]) }
   const remove = (index: number) => onRulesChange(rules.filter((_, i) => i !== index))
   const search = (at: number, field: string, text: string) => {
     clearTimeout(timers.current[at])
@@ -241,8 +243,9 @@ function RuleEditor({ title, help, specs, modes, rules, mode, onRulesChange, onM
                         <ListPicker
                           id={`${idPrefix}-${index}-field`}
                           ariaLabel={`Condition ${index + 1}`}
+                          title={spec.label}
                           value={rule.field}
-                          options={specs.map((s) => ({ value: s.key, label: s.label }))}
+                          options={specs.filter((s) => s.offered !== false || s.key === rule.field).map((s) => ({ value: s.key, label: s.label }))}
                           onChange={(key) => {
                             const next = specOf(key)
                             if (!next) return

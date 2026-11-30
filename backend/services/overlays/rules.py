@@ -27,7 +27,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from core.logging import LogTags, log_warning
 
-from .base import ItemContext, MEDIA_MOVIE
+from .base import CANVAS_CARD, CANVAS_POSTER, ItemContext, MEDIA_MOVIE
 from .media import AUDIO_CODECS, DEFAULT_PERCENT, RESOLUTIONS, VIDEO_CODECS, audio_badge, resolution_badge, spoken, typical, video_codec
 
 MAX_RULES = 20
@@ -56,7 +56,7 @@ _RANK = ("lte", "gt")  # a chart: in its top N, or not
 _RANK_LABELS = {"lte": "is in the top", "gt": "is not in the top"}
 
 ARR_TAG_FIELDS = {"radarr_tag": "radarr", "sonarr_tag": "sonarr"}  # the field → the Arr it asks
-SERVER_FIELDS = ("label", "genre", "collection", "studio", "network", "content_rating", "edition")  # what a media server holds
+SERVER_FIELDS = ("label", "episode_label", "genre", "collection", "studio", "network", "content_rating", "edition")  # what a media server holds
 MDBLIST = re.compile(r"^https://mdblist\.com/lists/[\w.~-]+(/[\w.~-]+){1,2}$")
 
 _HDR = [("any", "Any HDR"), ("dv", "Dolby Vision"), ("plus", "HDR10+"), ("hlg", "HLG")]
@@ -106,18 +106,33 @@ class Field:
     start: Any = None  # the value a new condition on the field starts with, where the kind's own would not do
     region: bool = False  # a condition on the field may name a region (see REGION_CHARTS)
 
-
-    def describe(self) -> Dict[str, Any]:
+    def describe(self, canvas: str = CANVAS_POSTER) -> Dict[str, Any]:
+        """The field as the page shows it. On a card overlay a condition that reads the episode's
+        show says so in its name, and one that nothing about an episode can match is not offered."""
+        card = canvas == CANVAS_CARD
+        label = CARD_LABELS.get(self.key, self.label) + (" (show)" if self.key in CARD_SHOW_FIELDS else "") if card else self.label
         return {
-            "key": self.key, "label": self.label, "group": self.group, "kind": self.kind,
+            "key": self.key, "label": label, "group": self.group, "kind": self.kind,
             "ops": [{"value": op, "label": self.op_labels.get(op, OP_LABELS[op])} for op in self.ops],
             "options": [{"value": v, "label": l} for v, l in self.options],
-            "help": self.help, "placeholder": self.placeholder, "step": self.step, "pattern": self.pattern,
-            "needs": list(self.needs), "suggest": self.suggest, "multi": self.kind in MULTI_KINDS, "start": self.start, "region": self.region,
+            "help": CARD_HELP.get(self.key, self.help) if card else self.help, "placeholder": self.placeholder, "step": self.step, "pattern": self.pattern,
+            "needs": list(self.needs), "suggest": self.suggest, "multi": self.kind in MULTI_KINDS, "start": self.start,
+            "region": self.region and not card,  # TMDB keeps charts per region for movies only
+            "offered": not (card and self.key in CARD_NEVER_FIELDS),
         }
 
 
+FINALES = (("season", "Season finale"), ("midseason", "Mid-season finale"), ("series", "Series finale"))
+
 FIELD_LIST: List[Field] = [
+    Field("episode_label", "Label or tag", G_SERVER, "tag", _TAG, suggest="list",
+          help="A Plex label or a Jellyfin tag on the episode itself. Plex has no box for an episode's labels: other tools set them. "
+               "Jellyfin copies a tag you add to a show onto its episodes. The number beside a Plex label is how many episodes carry it."),
+    Field("finale", "Finale (Sonarr)", G_ARR, "choice", _HAS, options=FINALES,
+          help="Whether the episode is marked as a finale. The marks come from Sonarr 4. A show Sonarr does not have is looked up on TheTVDB "
+               "when its API key is set. An episode with no mark is not a finale."),
+    Field("season_number", "Season number", G_ITEM, "number", _COUNT, start=1, help="The episode's season. Specials are season 0."),
+    Field("episode_number", "Episode number", G_ITEM, "number", _COUNT, start=1, help="The episode's number in its season."),
     Field("label", "Label or tag", G_SERVER, "tag", _TAG, suggest="list",
           help="A Plex label or a Jellyfin tag on the movie or show. The number beside a Plex label is how many movies and shows carry it."),
     Field("genre", "Genre", G_SERVER, "tag", _TAG, suggest="list", help="A genre as your media server names it."),
@@ -207,9 +222,77 @@ FIELD_LIST: List[Field] = [
 ]
 FIELDS: Dict[str, Field] = {f.key: f for f in FIELD_LIST}
 
+# ── on an episode card ─────────────────────────────────────────────────────
+CARD_ONLY_FIELDS = ("episode_label", "finale", "season_number", "episode_number")  # what only an episode has
+# These read the episode's SHOW (see ItemContext.from_server_item and Lookups): its name says so on a card.
+CARD_SHOW_FIELDS = ("label", "genre", "collection", "studio", "network", "collected", "sonarr_tag", "year", "last_aired",
+                    "tmdb_genre", "tmdb_keyword", "original_language", "country", "tmdb_network", "tmdb_company", "tmdb_type", "tmdb_status",
+                    "tmdb_rating", "tmdb_votes", *CHARTS, "list", "tmdb_list", "id_list")
+CARD_NEVER_FIELDS = ("radarr_tag", "edition", "has_edition", "tmdb_collection")  # a movie's alone: never true of an episode
+_CARD_FIRST = (*CARD_ONLY_FIELDS, "title", "released", "added", "filename")  # the top of a card's list
+CARD_LABELS = {"released": "Air date"}
+_ON_SHOW = " The episode's show is looked for on it."
+CARD_HELP = {
+    "label": "A Plex label or a Jellyfin tag on the episode's show. The number beside a Plex label is how many shows carry it.",
+    "genre": "A genre of the episode's show, as your media server names it.",
+    "collection": "The name of a collection the episode's show is in.",
+    "studio": "The studio of the episode's show, as your media server names it. For the network the show is on, use Network.",
+    "network": "The network the episode's show is on, as your media server names it. Jellyfin keeps a show's networks among its studios.",
+    "content_rating": "The episode's age rating as your media server shows it. An episode with none goes by its show's.",
+    "audience_rating": "The episode's audience score on your media server, 0 to 10.",
+    "critic_rating": "The episode's critic score on your media server, 0 to 10.",
+    "user_rating": "Your own rating of the episode on the media server, 0 to 10.",
+    "collected": "Whether the episode's show is in any collection on your media server.",
+    "sonarr_tag": "A tag on the episode's show in one of your Sonarr instances.",
+    "title": "The episode's title or its show's. Either one may fit.",
+    "year": "The year of the episode's show.",
+    "filename": "The full path of the episode's file.",
+    "released": "The episode's air date: within a number of days, or before or after a date." + _DATE_REGEX_HELP,
+    "added": "When the episode was added to your media server: within a number of days, or before or after a date." + _DATE_REGEX_HELP,
+    "last_aired": "When the latest episode of the show aired, from TMDB: within a number of days, or before or after a date." + _DATE_REGEX_HELP,
+    "audio": "The best audio format the episode has.",
+    "audio_language": "A language the episode has an audio track in.",
+    "subtitle_language": "A language the episode has subtitles in.",
+    "audio_language_count": "How many languages the episode has audio in. 2 is dual audio.",
+    "subtitle_language_count": "How many languages the episode has subtitles in.",
+    "runtime": "The episode's length.",
+    "bitrate": "The bitrate of the episode's best file.",
+    "versions": "How many versions of the episode you have.",
+    "tmdb_genre": "A genre TMDB gives the episode's show.",
+    "tmdb_keyword": "A keyword TMDB gives the episode's show. Type a few letters and pick the keyword as TMDB spells it.",
+    "original_language": "The original language TMDB lists for the episode's show, kept as its two-letter code.",
+    "country": "A country TMDB lists the episode's show as coming from, kept as its two-letter code.",
+    "tmdb_network": "A network the episode's show is on, as TMDB names it.",
+    "tmdb_company": "A production company of the episode's show, as TMDB names it. Type a few letters and pick it.",
+    "tmdb_type": "The kind of show TMDB lists the episode's show as.",
+    "tmdb_status": "The status TMDB gives the episode's show.",
+    "tmdb_rating": "TMDB's user score for the episode's show, 0 to 10.",
+    "tmdb_votes": "How many votes TMDB's score for the episode's show rests on.",
+    "tmdb_trending_day": "Where the episode's show stands on TMDB's trending chart of the day. At most the top 500.",
+    "tmdb_trending_week": "Where the episode's show stands on TMDB's trending chart of the week. At most the top 500.",
+    "tmdb_popular": "Where the episode's show stands on TMDB's popular chart. At most the top 500.",
+    "tmdb_top_rated": "Where the episode's show stands on TMDB's top rated chart. At most the top 500.",
+    "tmdb_now_playing": "Where the episode's show stands on TMDB's chart of shows on the air. At most the top 500.",
+    "tmdb_upcoming": "Where the episode's show stands on TMDB's chart of shows airing today. At most the top 500.",
+    "list": FIELDS["list"].help.replace(". Lists", "." + _ON_SHOW + " Lists"),
+    "tmdb_list": FIELDS["tmdb_list"].help.replace(". Lists", "." + _ON_SHOW + " Lists"),
+    "id_list": FIELDS["id_list"].help + _ON_SHOW,
+    **{key: "Movies only. It never matches an episode." for key in CARD_NEVER_FIELDS},
+}
 
-def describe_fields() -> List[Dict[str, Any]]:
-    return [f.describe() for f in FIELD_LIST]
+
+def describe_fields(canvas: str = CANVAS_POSTER) -> List[Dict[str, Any]]:
+    """The conditions an overlay of this canvas is built from. A card's list starts with what
+    the episode itself has, then what its show has; a movie's alone come last and are not offered."""
+    if canvas != CANVAS_CARD:
+        return [f.describe() for f in FIELD_LIST if f.key not in CARD_ONLY_FIELDS]
+
+    def place(spec: Field) -> Tuple[int, int]:
+        if spec.key in _CARD_FIRST:
+            return 0, _CARD_FIRST.index(spec.key)
+        return (3 if spec.key in CARD_NEVER_FIELDS else 2 if spec.key in CARD_SHOW_FIELDS else 1), 0
+
+    return [f.describe(canvas) for f in sorted(FIELD_LIST, key=place)]
 
 
 def list_address(value: str) -> str:
@@ -415,6 +498,10 @@ def _holds(spec: Field, op: str, value: Any, ctx: ItemContext, meta: Dict[str, A
             whole = str(value).strip().casefold()
             fits = lambda name: name.strip().casefold() == whole  # noqa: E731
         return _lookups(ctx).on_server(ctx, key, str(value)) if fits is None else _lookups(ctx).on_server_like(ctx, key, fits)
+    if key == "episode_label":
+        return _lookups(ctx).on_episode(ctx, "label", str(value)) if fits is None else _lookups(ctx).on_episode_like(ctx, "label", fits)
+    if key == "finale":
+        return _lookups(ctx).finale(ctx) == value
     if key in ARR_TAG_FIELDS:
         return _lookups(ctx).arr_tagged(ctx, ARR_TAG_FIELDS[key], str(value), instance, fits)
     if key == "list":
@@ -477,6 +564,8 @@ def _holds(spec: Field, op: str, value: Any, ctx: ItemContext, meta: Dict[str, A
         return _number_hit(op, typical(_files(ctx), measured[key], episodes=episodes) or None, value, _places(spec))  # 0 = the server did not say
     numbers: Dict[str, Callable[[], Any]] = {
         "year": lambda: ctx.year,
+        "season_number": lambda: ctx.season_number if ctx.is_episode else None,
+        "episode_number": lambda: ctx.episode_number,
         "audience_rating": lambda: ctx.ratings.get("audience"),
         "critic_rating": lambda: ctx.ratings.get("critic"),
         "user_rating": lambda: ctx.ratings.get("user"),

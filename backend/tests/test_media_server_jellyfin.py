@@ -276,6 +276,25 @@ def test_field_values_list_what_the_movies_and_series_of_a_library_carry(monkeyp
     assert client.field_values("network", "lib1") == ["Action", "Drama"] and asked == [("/Studios", "lib1", "Series")]
 
 
+def test_an_episodes_own_tags_are_asked_for_among_the_episodes(monkeypatch):
+    asked = []
+
+    def items(params, _data):
+        asked.append({key: params.get(key) for key in ("parentId", "includeItemTypes", "tags", "recursive")})
+        return {"Items": [{"Id": "e1"}, {"Id": "e2"}, {"Name": "no id"}], "TotalRecordCount": 3}
+
+    def filters(params, _data):
+        asked.append(("/Items/Filters", params.get("parentId"), params.get("includeItemTypes")))
+        return {"Tags": ["finale", "", "rewatch"]}
+
+    client, _ = make_client(monkeypatch, {"/Items": items, "/Items/Filters": filters})
+    assert client.episode_ids_with("label", "finale", "lib1") == {"e1", "e2"}
+    assert asked == [{"parentId": "lib1", "includeItemTypes": "Episode", "tags": "finale", "recursive": "true"}]
+    assert client.episode_ids_with("genre", "Drama", "lib1") == set() and len(asked) == 1  # labels only
+    assert client.field_values("episode_label", "lib1") == ["finale", "rewatch"] and asked[-1] == ("/Items/Filters", "lib1", "Episode")
+    assert client.label_counts("lib1", episodes=True) is None  # the tag list is exact as it is
+
+
 def test_find_by_field_reads_a_network_from_the_studios_of_series(monkeypatch):
     seen = []
 

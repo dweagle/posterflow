@@ -684,7 +684,7 @@ describe('Overlays', () => {
     const user = userEvent.setup()
     const scenesType = {
       key: 'mediastinger', label: 'Credits Scenes', description: 'A scene during or after the credits', order: 70, targets: ['movie'], needs: [],
-      hidden_placement: ['stroke_width', 'stroke_color'],
+      hidden_placement: [],
       hidden_placement_when: { text: { badge_style: ['icon'] } },
       schema: [
         { kind: 'select', key: 'badge_style', label: 'Style', section: 'Badge', in_text_card: true, options: [{ value: 'icon', label: 'S icon' }, { value: 'text', label: 'Text' }] },
@@ -733,7 +733,7 @@ describe('Overlays', () => {
     expect(cells[1].contains(document.getElementById('pl-font'))).toBe(true)
     expect(cells[2].contains(document.getElementById('pl-font_weight'))).toBe(true)
     expect(document.getElementById('pl-font')).toBeTruthy()
-    expect(document.getElementById('pl-stroke_width')).toBeNull()  // this type draws no letter outline
+    expect(document.getElementById('pl-stroke_width')).toBeTruthy()  // the letter outline closes the card, as on every type that draws text
     expect(screen.queryByRole('heading', { level: 3, name: 'Badge' })).toBeNull()  // nothing left for a card of its own
     expect(document.querySelectorAll('.overlay-settings-panel')).toHaveLength(0)
 
@@ -1056,7 +1056,7 @@ describe('Overlays', () => {
       await user.click(screen.getByRole('button', { name: /Add Card Overlay/ }))
 
       // Three boxes: the number, the name, the specials.
-      const box = (title: string) => screen.getByRole('heading', { level: 3, name: title }).parentElement as HTMLElement
+      const box = (title: string) => screen.getByRole('heading', { level: 3, name: title }).closest('.overlay-panel') as HTMLElement
       expect(within(box('Episode number')).getByLabelText('Format', { selector: 'button' })).toBeTruthy()
       expect(within(box('Episode name')).getByLabelText('Position', { selector: 'button' })).toBeTruthy()
       expect(within(box('Specials')).getByRole('checkbox', { name: 'Specials too' })).toBeTruthy()
@@ -1123,7 +1123,7 @@ describe('Overlays', () => {
       order: 90,
       targets: ['movie', 'show', 'season'],
       needs: [],
-      hidden_placement: ['stroke_width', 'stroke_color'],
+      hidden_placement: [],
       hidden_placement_when: { text: { badge: 'image' } },
       multi: true,
       group_options: { group: 'group', weight: 'weight' },
@@ -1226,11 +1226,11 @@ describe('Overlays', () => {
       const user = userEvent.setup()
       load([customOverlay('New')])
       await openCustom(user)
-      const textCard = screen.getByRole('heading', { name: 'Text' }).parentElement as HTMLElement
+      const textCard = screen.getByRole('heading', { name: 'Text' }).closest('.overlay-panel') as HTMLElement
       expect(within(textCard).getByLabelText('Badge')).toBeTruthy()
       expect(within(textCard).getByLabelText('Font')).toBeTruthy()
-      expect(within(textCard).queryByLabelText('Outline width')).toBeNull()  // no letter outline on a custom badge
-      expect(document.getElementById('pl-stroke_color')).toBeNull()
+      expect(within(textCard).getByLabelText('Outline width')).toBeTruthy()  // a custom badge takes a letter outline like any other text
+      expect(textCard.querySelector('#pl-stroke_color')).toBeTruthy()
       expect(screen.queryByRole('heading', { name: 'Badge' })).toBeNull()
       expect(screen.getByLabelText('Movies')).toBeTruthy()
       expect(screen.getByRole('heading', { name: 'Seasons' })).toBeTruthy()

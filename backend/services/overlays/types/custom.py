@@ -30,6 +30,7 @@ MAX_BADGES = 300
 TEXT_LIMIT = 120  # room for a few variables
 _IMAGE_ID = re.compile(r"[0-9a-f]{12}")
 _ROW_ID = re.compile(r"[0-9a-f]{8}")
+_COLOR = re.compile(r"#[0-9A-F]{6}")
 _FIRST_ROW = "00000001"  # the one badge a new overlay starts with
 _UNSAVED_GRACE_SECONDS = 3600  # an upload not saved yet is kept this long
 
@@ -101,6 +102,7 @@ def normalize_rows(raw: Any) -> List[Dict[str, Any]]:
         seen.add(row_id)
         enabled = entry.get("enabled", True)
         image = str(entry.get("image") or "")
+        color = str(entry.get("color") or "").strip().upper()
         rows.append({
             "id": row_id,
             "name": str(entry.get("name") or "").strip()[:40] or base["name"],
@@ -111,6 +113,8 @@ def normalize_rows(raw: Any) -> List[Dict[str, Any]]:
             "weight": _whole(entry.get("weight"), 0, 0, 9999),
             "match": str(entry.get("match")) if entry.get("match") in MODE_KEYS else base["match"],
             "rules": normalize_rules(entry.get("rules")),
+            # Its own text color, only on a row that has one: a row without the key leaves its overlay's settings hash alone.
+            **({"color": color} if _COLOR.fullmatch(color) else {}),
         })
     return rows or [_row()]
 
@@ -123,7 +127,6 @@ class CustomOverlay(OverlayType):
     targets = (TARGET_MOVIE, TARGET_SHOW, TARGET_SEASON, TARGET_EPISODE)
     multi = True
     group_options = {"group": "group", "weight": "weight"}
-    hidden_placement = ("stroke_width", "stroke_color")  # no letter outline on a custom badge
     hidden_placement_when = {"text": {"badge": IMAGE}}  # an image badge has no text to style
 
     def default_placement(self) -> Dict[str, Any]:
@@ -173,7 +176,7 @@ class CustomOverlay(OverlayType):
                      "A poster gets the badge whose conditions it matches. When it matches several of this overlay's badges, the badge with the highest weight is drawn. "
                      "A badge with no condition matches every poster."},
             {"kind": "badges", "key": "badges", "label": "Badges", "kind_option": "badge", "max": MAX_BADGES, "canvas": CANVAS_CARD,
-             "modes": [{"value": v, "label": l} for v, l in MODES], "fields": describe_fields(), "text_limit": TEXT_LIMIT,
+             "modes": [{"value": v, "label": l} for v, l in MODES], "fields": describe_fields(CANVAS_CARD), "text_limit": TEXT_LIMIT,
              "text_help": "What the badge says. It can name values that are filled in for each episode: <<title>> (the episode's), <<show_title>>, "
                           "<<season_number>> and <<episode_number>> (add 0 for two digits: S<<season_number0>>E<<episode_number0>>), <<runtime>> (or <<runtimeH>> and "
                           "<<runtimeM>> for hours and minutes), <<audience_rating>>, <<critic_rating>>, <<user_rating>> (add % for a percentage, "
@@ -181,8 +184,8 @@ class CustomOverlay(OverlayType):
                           "An episode with no value for one of them gets no badge from this row.",
              "help": "Each badge has its own wording or image, its own weight and its own conditions. Click a badge to see and change its conditions below. "
                      "An episode gets the badge whose conditions it matches. When it matches several of this overlay's badges, the badge with the highest weight is drawn. "
-                     "A badge with no condition matches every episode. Labels, genres, collections, Sonarr tags, lists and TMDB facts are the show's. "
-                     "Ratings, dates, the file name and the video and audio conditions are the episode's own."},
+                     "A badge with no condition matches every episode. A condition marked (show) reads the episode's show. "
+                     "Every other condition reads the episode itself."},
         ]
 
     @staticmethod
@@ -255,6 +258,5 @@ class CustomOverlay(OverlayType):
             return OverlayBadge(text="image", image=str(path), image_width=size or int(options.get("image_width") or 0),
                                 image_stamp=images.ImageLibrary.stamp(path), **shared)
         text = str(wording or "").strip()
-        # An outline saved before the setting went away is not drawn either. A size of its own is the text's size.
-        own = {"stroke_width": 0, **({"font_size": max(8, min(400, size))} if size else {})}
-        return OverlayBadge(text=text, placement_overrides=own, **shared) if text else None
+        own = {"font_size": max(8, min(400, size))} if size else {}  # a size of its own is the text's size
+        return OverlayBadge(text=text, font_color=str(row.get("color") or "") or None, placement_overrides=own, **shared) if text else None

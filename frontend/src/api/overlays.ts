@@ -33,6 +33,9 @@ export interface OverlayRuleField {
   // Values can be asked for (getRuleValues): 'list' = the ones there are, to pick from or type
   // past; 'search' = looked up as the user types. '' = the value is typed.
   suggest?: '' | 'list' | 'search'
+  // false = not offered for a new condition (a movie's alone on a card overlay); one saved
+  // on it is still shown, so it can be removed.
+  offered?: boolean
 }
 
 // One value of a condition. What an Arr instance or a media server holds may name it:
@@ -62,6 +65,8 @@ export interface OverlayBadgeRow {
   image: string
   // Its own size: an image's width or a wording's text size, in px of a 1000x1500 poster. 0 = the overlay's.
   size?: number
+  // A wording's own text color ('#RRGGBB'). Unset = the overlay's.
+  color?: string
   weight: number
   // 'all' or 'any' of the conditions must hold.
   match: string

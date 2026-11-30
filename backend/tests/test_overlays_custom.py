@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import time
 from datetime import date, timedelta
 
@@ -14,7 +15,8 @@ from models.setting import upsert_setting
 from services.overlays.lookups import Lookups, arr_tag_choices, read_mdblist, rule_values, server_values
 from services.overlays.metadata import MetadataProvider
 from services.overlays.registry import get_type
-from services.overlays.rules import FIELDS, Unavailable, describe_fields, list_address, matches, needs, normalize_rules, rule_holds
+from services.overlays.rules import (CARD_HELP, CARD_NEVER_FIELDS, CARD_ONLY_FIELDS, CARD_SHOW_FIELDS, FIELDS, Unavailable, describe_fields, list_address,
+                                     matches, needs, normalize_rules, rule_holds)
 from services.overlays.types import custom as custom_mod
 from test_overlays import FakeClient, FakeMetadata, _engine, _has_badge, _item, _sources, _state_items
 
@@ -74,7 +76,7 @@ def test_rules_normalize_keeps_valid_rules_only():
 
 def test_rules_catalog_is_what_the_page_draws():
     described = {f["key"]: f for f in describe_fields()}
-    assert set(described) == set(FIELDS) and all(f["ops"] and f["group"] and f["label"] for f in described.values())
+    assert set(described) == set(FIELDS) - set(CARD_ONLY_FIELDS) and all(f["ops"] and f["group"] and f["label"] and f["offered"] for f in described.values())
     assert [o["value"] for o in described["released"]["ops"]] == ["within", "older", "before", "after", "regex"] and described["released"]["kind"] == "days"
     assert [o["label"] for o in described["list"]["ops"]] == ["has the item", "does not have it"] and described["list"]["pattern"]
     assert {o["value"] for o in described["resolution"]["options"]} >= {"4k", "1080p"}
@@ -740,7 +742,7 @@ class ValuesClient:
         self.labels = labels  # {library key: {label: movies or shows carrying it}}; None = the label list is exact
         self.asked = []
 
-    def label_counts(self, library_key):
+    def label_counts(self, library_key, episodes=False):
         return None if self.labels is None else dict(self.labels.get(library_key, {}))
 
     def field_values(self, field, library_key):
@@ -992,7 +994,7 @@ def _options(**kw):
 def test_custom_type_describes_itself(custom):
     desc = custom.describe()
     assert desc["multi"] is True and desc["targets"] == ["movie", "show", "season", "episode"] and desc["hidden_placement_when"] == {"text": {"badge": "image"}}
-    assert desc["hidden_placement"] == ["stroke_width", "stroke_color"]  # the Text card has no letter outline here
+    assert desc["hidden_placement"] == []  # the Text card offers everything, the letter outline too
     assert all(get_type(key).describe()["multi"] is False for key in ("status", "rating", "streaming"))
     schema = {f["key"]: f for f in desc["schema"]}
     rows = schema["badges"]
@@ -1041,7 +1043,7 @@ def test_custom_badge_follows_the_poster_kinds_and_the_conditions(custom):
     badge = custom.resolve(_ctx(), opts, {})
     assert badge.text == "NEW RELEASE" and badge.group == "top" and badge.weight == 0 and badge.image is None
     assert badge.key == ""  # the overlay's one badge: its overlay's name says it all
-    assert badge.placement_overrides == {"stroke_width": 0}  # never a letter outline, whatever an older setting says
+    assert badge.placement_overrides == {}  # drawn as the Text card says, its letter outline included
     assert custom.resolve(_ctx(), {**opts, "weight": 60}, {}).weight == 60
     assert custom.resolve(_ctx(year=1980), opts, {}) is None
     assert custom.resolve(_ctx("show"), opts, {}).text == "NEW RELEASE" and custom.resolve(_ctx("show", season_number=1), opts, {}) is None
@@ -1126,8 +1128,8 @@ def test_a_badge_may_have_a_size_of_its_own(custom, tmp_path, monkeypatch):
     assert custom.resolve(_ctx(year=2020), pictures, {}).image_width == 150  # none of its own: the overlay's
     words = custom.normalize_options(_options(badges=[_badge_row("Loud", 1, text="NEW", size=96, weight=9, rules=[_rule("year", "lte", 1999)]),
                                                       _badge_row("Quiet", 2, text="new"), _badge_row("Tiny", 3, text="x", size=2), _badge_row("Huge", 4, text="x", size=5000)]))
-    assert custom.resolve(_ctx(), words, {}).placement_overrides == {"stroke_width": 0, "font_size": 96}  # a wording's size is its text size
-    assert custom.resolve(_ctx(year=2020), words, {}).placement_overrides == {"stroke_width": 0}
+    assert custom.resolve(_ctx(), words, {}).placement_overrides == {"font_size": 96}  # a wording's size is its text size
+    assert custom.resolve(_ctx(year=2020), words, {}).placement_overrides == {}
     assert custom.resolve_variant(words["badges"][2]["id"], words).placement_overrides["font_size"] == 8  # kept within what a font can be
     assert words["badges"][3]["size"] == 1000 and custom.resolve_variant(words["badges"][3]["id"], words).placement_overrides["font_size"] == 400
     # A size of its own is a setting like any other: changing it is seen per poster.
@@ -1397,3 +1399,193 @@ def test_api_custom_badge_upload_and_preview(client, test_db, tmp_path, monkeypa
     assert [o["name"] for o in overlays] == ["Ribbon", "New"] and overlays[0]["options"]["badges"][0]["image"] == up["id"]
     assert overlays[1]["options"]["badges"][0]["rules"] == [_rule("released", "within", 90)] and overlays[1]["all_libraries"] is False
     assert custom_mod.badge_file(up["id"]) is not None
+
+
+# ── a card overlay's conditions ──────────────────────────────────────────────
+
+def _episode_ctx(season=2, number=10, **kw):
+    base = dict(media_type="show", title="Live", year=2020, tmdb_id=77, tvdb_id=55, imdb_id=None, season_number=season, rel_path="srv|201",
+                episode_number=number, episode_title="The End", owner_id="20", library_key="2")
+    return ItemContext(**{**base, **kw})
+
+
+def test_a_card_overlays_conditions_say_whose_they_are(custom):
+    poster = {f["key"]: f for f in describe_fields()}
+    card = describe_fields("card")
+    cards = {f["key"]: f for f in card}
+    assert set(cards) == set(FIELDS) and not set(CARD_ONLY_FIELDS) & set(poster)
+    # What the episode itself has comes first, then what its show has, then what only a movie has.
+    assert [f["label"] for f in card[:8]] == ["Label or tag", "Finale (Sonarr)", "Season number", "Episode number", "Title", "Air date", "Added", "File name"]
+    order = [3 if f["key"] in CARD_NEVER_FIELDS else 2 if f["key"] in CARD_SHOW_FIELDS else 1 for f in card]
+    assert order == sorted(order) and order.count(3) == 4 and order.count(2) == len(CARD_SHOW_FIELDS) == 28
+    # A condition that reads the show says so in its name. The rest keep theirs, so the two label conditions tell apart.
+    assert all(cards[key]["label"] == f"{poster[key]['label']} (show)" for key in CARD_SHOW_FIELDS)
+    assert cards["label"]["label"] == "Label or tag (show)" and cards["episode_label"]["label"] == "Label or tag" and cards["resolution"]["label"] == "Resolution"
+    assert len({f["label"] for f in card}) == len(card)
+    # A movie's own conditions are not offered, and say why where one is still saved.
+    assert {f["key"] for f in card if not f["offered"]} == set(CARD_NEVER_FIELDS) == {"radarr_tag", "edition", "has_edition", "tmdb_collection"}
+    assert all(cards[key]["help"] == "Movies only. It never matches an episode." for key in CARD_NEVER_FIELDS)
+    # Each tip is written for an episode, and no chart offers a region (TMDB keeps those for movies).
+    assert set(CARD_HELP) <= set(FIELDS) and set(CARD_SHOW_FIELDS) <= set(CARD_HELP)
+    assert all("show" in cards[key]["help"] for key in CARD_SHOW_FIELDS)
+    assert not [f["key"] for f in card if f["offered"] and re.search(r"\bmovies?\b(?!:)|\bseason counts\b|\bthe item\b", f["help"], re.I)]  # "movie:tmdb:949" is an id
+    assert not any(f["region"] for f in card) and cards["tmdb_now_playing"]["ops"] == poster["tmdb_now_playing"]["ops"]
+    assert [o["value"] for o in cards["finale"]["options"]] == ["season", "midseason", "series"] and cards["finale"]["multi"] is True
+    # A poster overlay's list is what it was.
+    assert poster["label"]["label"] == "Label or tag" and poster["released"]["label"] == "Released" and poster["tmdb_now_playing"]["region"] is True
+    rows = {f["canvas"]: f for f in custom.schema() if f["kind"] == "badges"}
+    assert rows["poster"]["fields"] == describe_fields() and rows["card"]["fields"] == card
+    assert "marked (show)" in rows["card"]["help"] and "(show)" not in rows["poster"]["help"]
+
+
+class EpisodeTagClient(LookupClient):
+    """A server whose episodes carry labels of their own: {label lower: [episode ids]}."""
+
+    def __init__(self):
+        super().__init__()
+        self.episode_carriers = {}
+
+    def episode_ids_with(self, field, value, library_key):
+        self.asked.append((f"episode:{field}", value, str(library_key)))
+        return set() if self._gone() else set(self.episode_carriers.get(value.lower(), []))
+
+
+def test_an_episodes_own_label_is_asked_for_apart_from_its_shows():
+    client = EpisodeTagClient()
+    client.episode_carriers = {"season finale": ["201", "305"]}
+    client.carriers = {("label", "anime"): ["20"]}
+    client.names = {"episode_label": ["Season Finale", "Rewatch"]}
+    lookups = Lookups(None)
+    finale, other = (_episode_ctx(client=client, lookups=lookups), _episode_ctx(rel_path="srv|202", client=client, lookups=lookups))
+    assert _holds("episode_label", "is", "Season Finale", finale) and not _holds("episode_label", "is", "Season Finale", other)
+    assert _holds("episode_label", "is_not", "Season Finale", other) and not _holds("episode_label", "is", "Anime", finale)
+    assert client.asked == [("episode:label", "Season Finale", "2"), ("episode:label", "Anime", "2")]  # once per label, whatever the episode
+    # The show's label is still the show's: asked for by the show's id.
+    assert _holds("label", "is", "Anime", finale) and _holds("label", "is", "Anime", other) and not _holds("label", "is", "Season Finale", finale)
+    # A name in part goes through the names the library's episodes carry.
+    client.asked.clear()
+    assert _holds("episode_label", "contains", "finale", finale) and not _holds("episode_label", "begins", "re", finale)
+    assert client.asked == [("names", "episode_label", "2"), ("episode:label", "Rewatch", "2")]  # "Season Finale" was asked before
+    # Another server's label is not this episode's, and a movie or a show has no episode label.
+    assert not rule_holds({"field": "episode_label", "op": "is", "value": "Season Finale", "instance": "other"}, finale, {}, TODAY)
+    assert rule_holds({"field": "episode_label", "op": "is", "value": "Season Finale", "instance": "srv"}, finale, {}, TODAY)
+    assert not _holds("episode_label", "is", "Season Finale", _ctx("show", rel_path="srv|201", client=client, lookups=lookups))
+    assert normalize_rules([{"field": "episode_label", "op": "is", "value": "Season Finale", "instance": "srv"}])[0]["instance"] == "srv"
+    # A server that does not answer leaves the episode as it is.
+    down = EpisodeTagClient()
+    down.down = True
+    with pytest.raises(Unavailable):
+        _holds("episode_label", "is", "Season Finale", _episode_ctx(client=down, lookups=Lookups(None)))
+    silent = EpisodeTagClient()
+    silent.silent = True
+    with pytest.raises(Unavailable):
+        _holds("episode_label", "is", "Season Finale", _episode_ctx(client=silent, lookups=Lookups(None)))
+
+
+def test_season_and_episode_numbers_are_conditions_on_a_card():
+    special, premiere = _episode_ctx(season=0, number=3), _episode_ctx(season=2, number=1)
+    assert _holds("season_number", "is", 0, special) and not _holds("season_number", "is", 0, premiere) and _holds("season_number", "gte", 2, premiere)
+    assert _holds("episode_number", "is", 1, premiere) and _holds("episode_number", "gt", 1, special) and _holds("episode_number", "is_not", 1, special)
+    # An episode the server gives no number has none to compare, and a poster has no episode.
+    numberless = _episode_ctx(number=None, episode=True)
+    assert not _holds("episode_number", "is", 0, numberless) and _holds("episode_number", "is_not", 0, numberless) and _holds("season_number", "is", 2, numberless)
+    assert not _holds("season_number", "is", 1, _ctx("show", season_number=1)) and not _holds("episode_number", "gte", 0, _ctx("show"))
+    assert normalize_rules([_rule("season_number", "is", "0"), _rule("episode_number", "junk", "1.9")]) \
+        == [_rule("season_number", "is", 0), _rule("episode_number", "is", 1)]
+
+
+def test_a_finale_is_read_from_a_shows_marks_asked_once(monkeypatch):
+    asked = []
+
+    def marks(*, tvdb_id, tmdb_id):
+        asked.append((tvdb_id, tmdb_id))
+        if tvdb_id == 99:
+            raise LookupError("Sonarr 'main' did not answer")
+        return ({(2, 5): "midseason", (2, 10): "season", (4, 8): "series"} if tvdb_id == 55 else {}), "sonarr:main"
+
+    lookups = Lookups(None, finale_reader=marks)
+    ep = lambda season, episode, **kw: _episode_ctx(season, episode, lookups=lookups, **kw)  # noqa: E731
+    assert _holds("finale", "is", "season", ep(2, 10)) and not _holds("finale", "is", "season", ep(2, 9)) and _holds("finale", "is_not", "season", ep(2, 9))
+    assert _holds("finale", "is", "midseason", ep(2, 5)) and _holds("finale", "is", "series", ep(4, 8)) and not _holds("finale", "is", "season", ep(4, 8))
+    # Several kinds in one condition: any one will do.
+    either = {"field": "finale", "op": "is", "value": "season", "also": [{"value": "series"}]}
+    assert rule_holds(either, ep(4, 8), {}, TODAY) and rule_holds(either, ep(2, 10), {}, TODAY) and not rule_holds(either, ep(2, 5), {}, TODAY)
+    assert asked == [(55, 77)]  # one show, asked once for all its episodes
+    # A show with no marks, an episode with no number and a show with no id: no finale, nothing more to ask for the last two.
+    assert not _holds("finale", "is", "season", ep(1, 1, tvdb_id=7, tmdb_id=None)) and asked[-1] == (7, None)
+    assert not _holds("finale", "is", "season", ep(2, None)) and not _holds("finale", "is", "season", ep(2, 10, tvdb_id=None, tmdb_id=None)) and len(asked) == 2
+    assert not _holds("finale", "is", "season", _ctx("show", lookups=lookups))  # a poster is no episode
+    # Another engine within the time the marks are kept does not ask again. A rebuild does.
+    again = Lookups(None, finale_reader=marks)
+    assert _holds("finale", "is", "season", _episode_ctx(lookups=again)) and len(asked) == 2
+    again.begin_run(refresh=True)
+    assert _holds("finale", "is", "season", _episode_ctx(lookups=again)) and asked[-1] == (55, 77) and len(asked) == 3
+    # A source that does not answer leaves the show's episodes as they are: said once, asked once.
+    warned = []
+    monkeypatch.setattr(lookups_mod, "log_warning", lambda tag, msg: warned.append(msg))
+    for episode in (1, 2):
+        with pytest.raises(Unavailable, match="Sonarr 'main' did not answer"):
+            _holds("finale", "is", "season", ep(1, episode, tvdb_id=99))
+    with pytest.raises(Unavailable):
+        _holds("finale", "is_not", "season", ep(1, 3, tvdb_id=99))
+    assert asked.count((99, 77)) == 1 and len(warned) == 1 and "Sonarr 'main' did not answer" in warned[0]
+    assert normalize_rules([_rule("finale", "is", "series"), _rule("finale", "is", "junk")]) == [_rule("finale", "is", "series")]
+    assert needs([_rule("finale", "is", "season"), _rule("episode_label", "is", "x"), _rule("season_number", "is", 1)]) == ()  # nothing from TMDB or the files
+
+
+def test_the_page_is_offered_the_labels_episodes_carry(test_db, monkeypatch):
+    _servers(test_db)
+
+    class Episodes(ValuesClient):
+        def label_counts(self, library_key, episodes=False):
+            self.asked.append(("counts", library_key, episodes))
+            return {"Season Finale": 12, "Unused": 0} if episodes else {"Anime": 4}
+
+    plex = Episodes()
+    jelly = ValuesClient("jellyfin", values={("episode_label", "tv"): ["finale"], ("label", "tv"): ["kids"]})
+    connect = lambda inst: {"Plex": plex, "Jelly": jelly}.get(inst["name"])  # noqa: E731
+    found = server_values(test_db, "episode_label", ["Plex:2", "Jelly:tv"], connect)
+    assert found["values"] == [{"value": "Season Finale", "instance": "Plex", "label": "Season Finale", "note": "Plex · 12"},
+                               {"value": "finale", "instance": "Jelly", "label": "finale", "note": "Jelly"}]
+    assert plex.asked == [("counts", "2", True)] and jelly.asked == [("episode_label", "tv")]
+    assert server_values(test_db, "label", ["Plex:2"], connect)["values"][0]["value"] == "Anime" and plex.asked[-1] == ("counts", "2", False)
+
+
+def test_a_badge_can_have_a_text_color_of_its_own(custom, monkeypatch, tmp_path):
+    monkeypatch.setattr(images, "config_overlays_dir", lambda: tmp_path / "overlays")
+    plain = {"id": "0000000a", "name": "Season", "text": "SEASON FINALE"}
+    raw = {"badge": "text", "badges": [plain, {"id": "0000000b", "name": "Series", "text": "SERIES FINALE", "weight": 5, "color": " #ffcc00 "},
+                                       {"id": "0000000c", "name": "Bad", "text": "X", "color": "yellow"}, {"id": "0000000d", "name": "Alpha", "text": "Y", "color": "#FFCC0080"}]}
+    opts = custom.normalize_options(raw)
+    # Kept in capitals, and only on the badge that has one: every other row is what it was before badges had colors.
+    assert [row.get("color") for row in opts["badges"]] == [None, "#FFCC00", None, None]
+    assert all("color" not in row for row in (opts["badges"][0], opts["badges"][2], opts["badges"][3]))
+    before = custom.normalize_options({"badge": "text", "badges": [plain]})
+    assert overlay_signature({"placement": {}, "options": before}) == overlay_signature({"placement": {}, "options": custom.normalize_options({"badge": "text", "badges": [{**plain, "color": ""}]})})
+    assert set(before["badges"][0]) == {"id", "name", "enabled", "text", "image", "size", "weight", "match", "rules"}
+    # The badge is drawn in its color, the others in the overlay's. Its signature says so, so only it is drawn again.
+    gold, white = custom.preview_badge("0000000b", opts), custom.preview_badge("0000000a", opts)
+    assert (gold.font_color, white.font_color) == ("#FFCC00", None)
+    assert gold.signature.endswith("|#FFCC00") and white.signature == "Season|SEASON FINALE||"
+    assert custom.resolve(_ctx(), opts, {}).font_color == "#FFCC00"  # the heaviest badge that matches
+    assert custom.preview_badge("0000000b", opts, "card").font_color == "#FFCC00"  # on a card overlay too
+    # A picture has no text to color. The color stays with the badge for when the overlay goes back to text.
+    image_id, _w, _h = custom_mod.store_badge(Image.open(io.BytesIO(_png())))
+    pictures = custom.normalize_options({"badge": "image", "badges": [{"id": "0000000b", "name": "Series", "image": image_id, "color": "#FFCC00"}]})
+    drawn = custom.preview_badge("0000000b", pictures)
+    assert pictures["badges"][0]["color"] == "#FFCC00" and drawn.image and drawn.font_color is None
+
+
+def test_a_custom_badge_draws_the_text_cards_letter_outline(custom):
+    from services.overlays.base import normalize_placement
+    from services.overlays.render import render_badge
+
+    opts = custom.normalize_options({"badge": "text", "badges": [{"id": "0000000a", "name": "A", "text": "FINALE", "color": "#FFCC00"}]})
+    red = lambda img: sum(1 for r, g, b in img.convert("RGB").getdata() if r > 200 and g < 60 and b < 60)  # noqa: E731
+    for canvas, size, ref in (("poster", (1000, 1500), 1000), ("card", (1920, 1080), 1920)):
+        badge = custom.preview_badge("0000000a", opts, canvas)
+        look = {"back_enabled": False, "font_size": 120, "stroke_color": "#FF0000"}
+        plain = render_badge(Image.new("RGB", size, (0, 0, 0)), badge, normalize_placement({**look, "stroke_width": 0}, custom.placement_for(canvas), canvas), ref_width=ref)
+        lined = render_badge(Image.new("RGB", size, (0, 0, 0)), badge, normalize_placement({**look, "stroke_width": 6}, custom.placement_for(canvas), canvas), ref_width=ref)
+        assert red(plain[0] if isinstance(plain, tuple) else plain) == 0
+        assert red(lined[0] if isinstance(lined, tuple) else lined) > 500  # the outline around every letter, in its own color

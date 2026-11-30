@@ -205,6 +205,46 @@ def test_label_counts_say_how_many_movies_or_shows_of_the_library_carry_each_lab
     assert client.label_counts("2") is None  # too many to count one by one: the list is offered as it is
 
 
+def test_an_episodes_own_labels_are_asked_for_past_plexs_filter_list():
+    """Plex takes labels on episodes and filters by them, but names no such filter for episodes."""
+    shows = FakeSection(2, "TV", "show")
+    shows.listFilterChoices = None  # plexapi refuses a label filter for episodes: it is never asked
+    client = make_client([FakeSection(1, "Movies", "movie"), shows])
+    asked = []
+
+    def query(key, **kwargs):
+        asked.append(key)
+        root = Element("MediaContainer")
+        if key == "/library/sections/2/label?type=4":
+            SubElement(root, "Directory", key="28157", title="Season Finale")
+            SubElement(root, "Directory", key="77", title="2024")
+            SubElement(root, "Directory", key="", title="No id")
+        elif "/all?type=4&label=28157&X-Plex-Container-Start=0&X-Plex-Container-Size=0" in key:
+            root.set("totalSize", "12")
+        elif "/all?type=4&label=28157&X-Plex-Container-Start=0&" in key:
+            SubElement(root, "Video", ratingKey="301")
+            SubElement(root, "Video", ratingKey="305")
+        return root
+
+    client.server.query = query
+    assert client.episode_ids_with("label", " season finale ", "2") == {"301", "305"}
+    assert asked == ["/library/sections/2/label?type=4", f"/library/sections/2/all?type=4&label=28157&X-Plex-Container-Start=0&X-Plex-Container-Size={client.LISTING_PAGE}"]
+    # A label named like a number is asked for by its own id, never as the number.
+    asked.clear()
+    assert client.episode_ids_with("label", "2024", "2") == set() and asked[-1].startswith("/library/sections/2/all?type=4&label=77&")
+    # No label of that name, a movie library, another field: nothing, and no listing.
+    asked.clear()
+    assert client.episode_ids_with("label", "Nope", "2") == set() and asked == ["/library/sections/2/label?type=4"]
+    asked.clear()
+    assert client.episode_ids_with("label", "Season Finale", "1") == set() and client.episode_ids_with("genre", "Drama", "2") == set() and asked == []
+    assert client.field_values("episode_label", "2") == ["Season Finale", "2024"] and client.field_values("episode_label", "1") == []
+    asked.clear()
+    assert client.label_counts("2", episodes=True) == {"Season Finale": 12, "2024": 0}
+    assert asked[1:] == ["/library/sections/2/all?type=4&label=28157&X-Plex-Container-Start=0&X-Plex-Container-Size=0",
+                         "/library/sections/2/all?type=4&label=77&X-Plex-Container-Start=0&X-Plex-Container-Size=0"]
+    assert client.label_counts("1", episodes=True) == {}  # a movie library has no episodes
+
+
 def make_movie(**overrides):
     attrs = {
         "ratingKey": 101,

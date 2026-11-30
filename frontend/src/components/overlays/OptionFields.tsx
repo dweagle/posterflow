@@ -552,6 +552,7 @@ function OptionFields({ schema, options, onChange, idPrefix = 'ov', typeKey = ''
           scope={scope}
           toggle={(checked, onToggle, label) => <Toggle checked={checked} onChange={onToggle} label={label} visibleLabel={false} />}
           info={(help) => <InfoIcon help={help} />}
+          color={(value, onColor, label, id) => <ColorField id={id} ariaLabel={label} value={value} optional onChange={onColor} />}
         />
       ))}
     </>

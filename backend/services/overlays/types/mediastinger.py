@@ -62,7 +62,6 @@ class MediastingerOverlay(OverlayType):
     order = 70
     targets = (TARGET_MOVIE,)
     needs = ("tmdb", "keywords")
-    hidden_placement = ("stroke_width", "stroke_color")  # no letter outline here: the Style picker has its place in the Text card
     hidden_placement_when = {"text": {"badge_style": _IMAGE_STYLES}}  # an image badge has no text to style
     images = IMAGES
 

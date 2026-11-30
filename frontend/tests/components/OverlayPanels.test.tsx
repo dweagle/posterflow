@@ -62,6 +62,11 @@ describe('PlacementControls', () => {
     render(<PlacementControls placement={placement} fonts={[]} onChange={vi.fn()} part="text" />)
     expect(screen.getByLabelText('Outline width')).toBeTruthy()
     expect(document.getElementById('pl-stroke_color')).toBeTruthy()
+    // Where your own fonts go is said in the info icon beside the heading: the card ends with the outline fields.
+    const title = screen.getByRole('heading', { name: 'Text' }).parentElement as HTMLElement
+    expect(within(title).getByLabelText(/Drop \.ttf\/\.otf files into config\/artwork\/fonts/)).toBeTruthy()
+    expect(document.querySelector('.overlay-panel .overlay-panel-hint')).toBeNull()
+    expect((document.querySelector('.overlay-panel-grid') as HTMLElement).lastElementChild?.querySelector('#pl-stroke_width')).toBeTruthy()
     cleanup()
     render(<PlacementControls placement={placement} fonts={[]} onChange={vi.fn()} part="text" hidden={['stroke_width', 'stroke_color']} lead={<div className="field-group" data-testid="lead">Style</div>} />)
     expect(screen.getByRole('heading', { name: 'Text' })).toBeTruthy()

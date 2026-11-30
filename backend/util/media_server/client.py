@@ -147,7 +147,8 @@ class MediaServerClient(ABC):
 
     def field_values(self, field: str, library_key: str) -> List[str]:
         """The values a library has to pick from for "label", "genre", "studio", "network",
-        "content_rating" or "edition"; empty where the server has no such list."""
+        "content_rating" or "edition", or the labels its episodes carry themselves
+        ("episode_label"); empty where the server has no such list."""
         return []
 
     def collected_item_ids(self, library_key: str) -> Optional[Set[str]]:
@@ -155,10 +156,16 @@ class MediaServerClient(ABC):
         server cannot say."""
         return None
 
-    def label_counts(self, library_key: str) -> Optional[Dict[str, int]]:
-        """How many of a library's movies or shows carry each label, where the server's own label
-        list (field_values) holds more than theirs. None = that list is exact as it is."""
+    def label_counts(self, library_key: str, episodes: bool = False) -> Optional[Dict[str, int]]:
+        """How many of a library's movies or shows (with `episodes`, of a show library's episodes)
+        carry each label, where the server's own label list (field_values) holds more than
+        theirs. None = that list is exact as it is."""
         return None
+
+    def episode_ids_with(self, field: str, value: str, library_key: str) -> Set[str]:
+        """Ids of a show library's episodes that carry this label (a Jellyfin tag) THEMSELVES,
+        whatever their show carries. Nothing by default."""
+        return set()
 
     def labeled_item_ids(self, library_key: str, label: str) -> Set[str]:
         """Ids of the library's items carrying a label; empty by default."""

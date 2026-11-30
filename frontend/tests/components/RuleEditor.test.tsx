@@ -32,14 +32,14 @@ const specs: OverlayRuleField[] = [
 const modes = [{ value: 'all', label: 'All of them' }, { value: 'any', label: 'Any of them' }]
 
 // The editor holding its conditions the way a badge row does.
-function Harness({ start, startMode = 'all', scope, onChange }: { start: OverlayRule[]; startMode?: string; scope?: string[]; onChange: (rules: OverlayRule[], mode: string) => void }) {
+function Harness({ start, startMode = 'all', scope, fields = specs, onChange }: { start: OverlayRule[]; startMode?: string; scope?: string[]; fields?: OverlayRuleField[]; onChange: (rules: OverlayRule[], mode: string) => void }) {
   const [rules, setRules] = useState(start)
   const [mode, setMode] = useState(startMode)
   return (
     <RuleEditor
       title="Conditions: Netflix"
       help="Which movies and shows get this badge."
-      specs={specs}
+      specs={fields}
       modes={modes}
       rules={rules}
       mode={mode}
@@ -52,9 +52,9 @@ function Harness({ start, startMode = 'all', scope, onChange }: { start: Overlay
   )
 }
 
-const setup = (start: OverlayRule[] = [], scope?: string[]) => {
+const setup = (start: OverlayRule[] = [], scope?: string[], fields?: OverlayRuleField[]) => {
   const onChange = vi.fn()
-  render(<Harness start={start} scope={scope} onChange={onChange} />)
+  render(<Harness start={start} scope={scope} fields={fields} onChange={onChange} />)
   return { rules: () => onChange.mock.calls.at(-1)?.[0] as OverlayRule[], mode: () => onChange.mock.calls.at(-1)?.[1] as string, onChange }
 }
 
@@ -89,6 +89,28 @@ describe('RuleEditor', () => {
     pick('Condition 1 comparison', 'is not')
     expect(rules()).toEqual([{ field: 'title', op: 'is_not', value: 'Heat' }])
     expect(chips(1)).toEqual(['Heat'])
+  })
+
+  it('offers only the conditions the overlay can use, and still shows a saved one it cannot', () => {
+    // A card overlay's list: a movie's own condition is not offered, the rest say whose they are.
+    const card: OverlayRuleField[] = [
+      { ...specs[2], offered: false, help: 'Movies only. It never matches an episode.' },
+      { ...specs[1], key: 'episode_label' },
+      { ...specs[1], label: 'Label or tag (show)' },
+    ]
+    const { rules } = setup([{ field: 'radarr_tag', op: 'is', value: '4k' }], undefined, card)
+    // The saved condition keeps its row, with its own name in its list and why it matches nothing.
+    expect(pickerOptions('Condition 1')).toEqual(['Radarr tag', 'Label or tag', 'Label or tag (show)'])
+    expect(screen.getByLabelText('Movies only. It never matches an episode.')).toBeTruthy()
+    expect(chips(1)).toEqual(['4k'])
+    // A new condition starts on the first one offered, and is never offered the other.
+    fireEvent.click(screen.getByRole('button', { name: /Add Condition/ }))
+    expect(rules()[1]).toEqual({ field: 'episode_label', op: 'is', value: '' })
+    expect(pickerOptions('Condition 2')).toEqual(['Label or tag', 'Label or tag (show)'])
+    // Moved off it, the first condition cannot go back.
+    pick('Condition 1', 'Label or tag (show)')
+    expect(rules()[0].field).toBe('label')
+    expect(pickerOptions('Condition 1')).toEqual(['Label or tag', 'Label or tag (show)'])
   })
 
   it('keeps what is typed as a value when the box is left, without an Enter', () => {

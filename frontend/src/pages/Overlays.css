@@ -949,6 +949,15 @@
   margin: 0;
 }
 
+/* A panel heading with its info icon beside it. */
+.overlay-panel-title {
+  margin-bottom: var(--sp-8);
+}
+
+.overlay-panel-title h3 {
+  margin: 0;
+}
+
 .overlay-panel-fields {
   border: none;
   padding: 0;
@@ -1756,16 +1765,25 @@
 /* A custom overlay's badges: the states table's look, one row per badge, and under it the
    conditions of the badge that is open, one row per condition. */
 .overlay-badge-table th:nth-child(2) {
-  width: 22%;
+  width: 13%;
 }
 
 .overlay-badge-table th:nth-child(3) {
-  width: 26%;
+  width: 18%;
 }
 
 .overlay-badge-table th:nth-child(4),
-.overlay-badge-table th:nth-child(5) {
-  width: 96px;
+.overlay-badge-table th.overlay-badge-weight {
+  width: 80px;
+}
+
+.overlay-badge-table th.overlay-badge-color {
+  width: 132px;
+}
+
+/* A swatch and a hex box with no opacity row: narrower than a status color. */
+.overlay-badge-table .overlay-color-field {
+  min-width: 0;
 }
 
 /* A click anywhere in a row opens that badge. */
