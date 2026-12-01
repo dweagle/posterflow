@@ -6,6 +6,13 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.20.3] - 2026-11-30
+### Fixed
+- Overlays: Workflow and Asset Upload correctly badge items and episodes that have no PosterFlow file, when those switches are on in the Overlays page settings.
+- Overlays: a Custom badge color typed with an opacity (#RRGGBBAA) no longer resets on save.
+- Overlays: color boxes add a missing # and can pick black for an empty color.
+- Asset Cleanup: collection poster folders are kept when a media server does not answer.
+
 ## [0.20.2] - 2026-11-30
 ### Changed
 - Overlays: Custom card overlays have episode conditions: its own label or tag, Finale, Season number and Episode number.
