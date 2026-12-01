@@ -985,3 +985,65 @@ def test_resolve_plex_ids_never_fetches_an_item_plex_is_still_loading(test_db, m
     assert _resolve_plex_webhook_ids(test_db, parsed) is None
     assert fetched == ["101"] and (parsed["tmdb_id"], parsed["imdb_id"], parsed["year"]) == (949, "tt0113277", 1995)
     assert "_plex_ids_pending" not in parsed
+
+
+# ── a server that does not answer for its collections ───────────────────────
+
+class _CollectionsClient:
+    """A media server whose collections are its own, not a library's (Jellyfin box sets)."""
+
+    def __init__(self, titles=(), error=None, give_up=False):
+        self.titles, self.error, self.give_up, self.failed_requests = titles, error, give_up, 0
+
+    def supports(self, capability):
+        return False
+
+    def get_collections(self, library_key=None):
+        from util.media_server.types import MediaServerItem
+
+        if self.error:
+            raise self.error
+        if self.give_up:
+            self.failed_requests += 1  # the request was given up on: an empty listing, not an answer
+            return []
+        return [MediaServerItem(item_id=str(n), item_type="collection", title=title) for n, title in enumerate(self.titles)]
+
+
+def _collection_servers(test_db, monkeypatch, clients, instances=None):
+    """Run the media fetch with the arrs out of the picture: only collections are asked for."""
+    import util.media_server as media_server_module
+
+    instances = instances or [{"name": name, "url": f"http://{name.lower()}", "api_key": "k", "type": "jellyfin"} for name in clients]
+    upsert_setting(test_db, "plex_instances", json.dumps(instances))
+    upsert_setting(test_db, "media_server_media_source", "false")
+    test_db.commit()
+    monkeypatch.setattr(media_server_module, "create_media_server_client", lambda instance: clients.get(instance["name"]))
+    service = PosterRenameService(test_db)
+    media_dict = service.get_media_from_instances()
+    return service, [c["title"] for c in media_dict["collections"]]
+
+
+def test_all_servers_answering_leaves_collections_open_to_cleanup(test_db, monkeypatch):
+    service, titles = _collection_servers(test_db, monkeypatch, {"Jelly": _CollectionsClient(["Marvel"]), "Den": _CollectionsClient(["Moana Collection"])})
+    assert titles == ["Marvel", "Moana Collection"] and service.media_fetch_failed_types == set()
+
+
+def test_unreachable_server_protects_collection_folders(test_db, monkeypatch):
+    """Its collections are unknown, not gone: with another server still listing some, cleanup
+    would otherwise remove every folder of the one that is down."""
+    service, titles = _collection_servers(test_db, monkeypatch, {"Jelly": _CollectionsClient(["Marvel"]), "Den": None})
+    assert titles == ["Marvel"] and service.media_fetch_failed_types == {"collections"}
+
+
+def test_collection_listing_that_fails_protects_collection_folders(test_db, monkeypatch):
+    service, titles = _collection_servers(test_db, monkeypatch, {"Jelly": _CollectionsClient(["Marvel"]), "Den": _CollectionsClient(error=RuntimeError("timed out"))})
+    assert titles == ["Marvel"] and service.media_fetch_failed_types == {"collections"}
+
+    service, titles = _collection_servers(test_db, monkeypatch, {"Jelly": _CollectionsClient(["Marvel"]), "Den": _CollectionsClient(give_up=True)})
+    assert titles == ["Marvel"] and service.media_fetch_failed_types == {"collections"}
+
+
+def test_empty_server_card_is_not_a_server_that_did_not_answer(test_db, monkeypatch):
+    blank = [{"name": "Jelly", "url": "http://jelly", "api_key": "k", "type": "jellyfin"}, {"name": "Plex", "url": "", "api_key": ""}]
+    service, titles = _collection_servers(test_db, monkeypatch, {"Jelly": _CollectionsClient(["Marvel"])}, instances=blank)
+    assert titles == ["Marvel"] and service.media_fetch_failed_types == set()

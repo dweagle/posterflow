@@ -393,6 +393,28 @@ def test_shadowing_collection_folder_kept_when_collection_fetch_failed(test_db, 
     assert result["counts"]["removed_orphans"] == 0
 
 
+def test_collection_folders_are_kept_when_a_server_did_not_answer(test_db, tmp_path):
+    """One server down, another still listing collections: the folders of the one that is down
+    match nothing, yet they are unknown, not orphans."""
+    def run(**kwargs):
+        dest = tmp_path / str(len(kwargs)) / "assets"
+        _make_folder(dest, "Moana Collection", ["poster.jpg"])
+        _make_folder(dest, "Marvel", ["poster.jpg"])
+        media = {
+            "movies": [_movie("The Matrix", 1999, "/movies/The Matrix (1999)")],
+            "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+            "collections": [_collection("Marvel")],
+        }
+        return dest, _run(test_db, dest, media, dry_run=False, delete_unknown=True, **kwargs)  # even when unmatched folders may go
+
+    dest, result = run(fetch_failed_types={"collections"})
+    assert (dest / "Moana Collection").exists() and (dest / "Marvel").exists()
+    assert result["counts"]["removed_orphans"] == 0
+
+    dest, result = run()  # every server answered: it is an orphan
+    assert not (dest / "Moana Collection").exists() and (dest / "Marvel").exists()
+
+
 def test_shadowing_collection_folder_kept_when_its_collection_exists(test_db, tmp_path):
     """The folder matches a live Plex collection titled like the movie: it is that collection's
     poster, not a stale one."""

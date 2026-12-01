@@ -654,8 +654,8 @@ class PosterRenameService:
 
     @property
     def media_fetch_failed_types(self) -> set[str]:
-        """Media types ("movies"/"series") whose media-server or arr fetch failed in the
-        last get_media_from_instances call; cleanup treats them as unsafe to prune."""
+        """Media types ("movies"/"series"/"collections") whose media-server or arr fetch failed
+        in the last get_media_from_instances call; cleanup treats them as unsafe to prune."""
         return set(self._media_fetch_failed_types)
 
     def _asset_matches_target(
@@ -784,6 +784,14 @@ class PosterRenameService:
             log_error(log_tag, f"Error connecting to {server_label}: connection failed")
         return client
 
+    def _collections_unanswered(self, instance: Dict[str, Any], log_tag: str) -> None:
+        """A server that is set up did not answer for its collections: they are unknown, not
+        gone, so collection folders are kept this run. An empty server card is no server."""
+        if not str(instance.get("url") or "").strip() or not str(instance.get("api_key") or "").strip():
+            return
+        self._media_fetch_failed_types.add("collections")
+        log_warning(log_tag, f"{instance_label(instance)} did not answer for its collections; collection folders are protected from cleanup this run")
+
     def _fetch_media_server_collections(
         self,
         instance: Dict[str, Any],
@@ -808,7 +816,9 @@ class PosterRenameService:
             if client is None:
                 client = self._connect_media_server(instance, log_tag, "collections")
                 if client is None:
+                    self._collections_unanswered(instance, log_tag)
                     return
+            given_up = getattr(client, "failed_requests", 0)  # a listing a client gave up on comes back empty
 
             def add_collection(collection, library_title: Optional[str], library_type: str) -> None:
                 if collection.smart:
@@ -868,8 +878,12 @@ class PosterRenameService:
 
                 log_info(log_tag, f"Found {len(collections)} collections on {server_label}")
 
+            if getattr(client, "failed_requests", 0) > given_up:
+                self._collections_unanswered(instance, log_tag)
+
         except Exception as e:
             log_error(log_tag, f"Error connecting to {instance_name}: {e}")
+            self._collections_unanswered(instance, log_tag)
 
     @staticmethod
     def _media_server_folder_candidates(item: Any, media_type: str) -> List[Tuple[str, str, Optional[str]]]:
@@ -1835,6 +1849,7 @@ class PosterRenameService:
             if client is None:
                 if fetch_media_from_servers:
                     self._media_fetch_failed_types.update(("movies", "series"))
+                self._collections_unanswered(instance, log_tag)
                 continue
             media_server_clients.append((instance, client))
             self._fetch_media_server_collections(
