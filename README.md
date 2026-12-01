@@ -20,7 +20,7 @@ Community drive recommendations — poster drives, artwork drives and the priori
 - **Unmatched Assets** — Detects and reports assets in your library that are missing posters. TMDB links for missing items
 - **Asset Search** — Search the synced drives to see what each one offers for a title, and pin a specific file to a library item
 - **Asset Upload** — Upload posters and artwork directly to your Plex and Jellyfin libraries, on demand or by webhook
-- **Overlays** — Badges drawn onto posters as they are uploaded: airing status, rating, content rating, streaming service, resolution, audio and edition
+- **Overlays** — Badges drawn onto posters as they are uploaded: airing status, rating, content rating, streaming service, resolution, audio, languages and edition
 - **Tools** — Clean up old Plex uploads, reset server images, and keep Sonarr and Radarr tidy with the Arr Renamer and the Arr Upgrader
 - **IDarr** — Metadata enrichment pipeline for poster-maker assets (TMDB/TVDB/IMDB ID assignment and rename normalization)
 - **Community Requests** — Shared request board where users submit missing posters for makers to claim and fulfill. Discord integration auto-fills your username and unlocks an upload button for verified poster makers
@@ -151,5 +151,11 @@ PosterFlow is released under the [MIT License](LICENSE).
 
 Bundled third-party files keep their own licenses, and each license sits beside the files it covers:
 
-- Fonts in `backend/assets/fonts`: Albert Sans, Bebas Neue, Liberation Sans and Noto Serif (SIL OFL 1.1), Roboto Condensed (Apache 2.0), DejaVu Sans (Bitstream Vera license).
-- Badge images in `backend/assets/overlays`: Kometa's default overlay images are MIT (`LICENSE-Kometa.txt`). A folder's `CREDITS.txt` says which images those are.
+- Fonts in `backend/assets/fonts`: Albert Sans, Bebas Neue, Inter, Liberation Sans and Noto Serif (SIL OFL 1.1), Roboto Condensed (Apache 2.0), DejaVu Sans (Bitstream Vera license).
+- Badge images in `backend/assets/overlays`: Kometa's default overlay images are MIT (`LICENSE-Kometa.txt`). Every folder's `CREDITS.txt` says where its images come from.
+
+## Credits
+
+The Resolution, Audio and Streaming badges, the Credits Scenes icon and the Languages flags include [Kometa](https://github.com/Kometa-Team/Kometa)'s default overlay images. They were created by Yozora, Bullmoose20 and Sohjiro, with Cpt Kuesel on the flags and base images by Magic815.
+
+The other badges were made for PosterFlow.

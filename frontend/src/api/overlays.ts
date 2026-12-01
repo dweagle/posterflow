@@ -117,6 +117,11 @@ export interface OverlayField {
   // kind === 'images': the option that holds the image set drawn (none = the type has one set), and what one file is called.
   set_option?: string
   noun?: string
+  // kind === 'images': the set each value of the set option draws, where a value is not a set itself (a style that reuses another style's files).
+  set_map?: Record<string, string>
+  // kind === 'states': lists of choices its rows share, by name. A select column names one with `options_from`.
+  choices?: Record<string, { value: string; label: string }[]>
+  options_from?: string
   // kind === 'pair': the two fields.
   pair?: OverlayField[]
   // kind === 'badges': the option that says whether the badges are text or images, what a

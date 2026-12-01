@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ImageUploads from '../../src/components/overlays/ImageUploads'
+import OptionFields from '../../src/components/overlays/OptionFields'
+import type { OverlayField } from '../../src/api/overlays'
 
 const mockGetOverlayImages = vi.fn()
 const mockFetchOverlayImage = vi.fn()
@@ -57,6 +59,23 @@ const choose = (picker: HTMLElement, label: string) => {
   fireEvent.click(picker)
   fireEvent.click(screen.getByRole('option', { name: label }))
 }
+
+describe('an images field', () => {
+  const flags: OverlayField = { kind: 'images', key: 'flags', label: 'Custom flags', set_option: 'style', set_map: { round: 'round', square: 'square', half: 'square' }, noun: 'flag' }
+
+  it('asks for the set its style draws, which another style may share', async () => {
+    const view = render(<OptionFields schema={[flags]} options={{ style: 'half' }} onChange={vi.fn()} typeKey="languages" />)
+    await waitFor(() => expect(mockGetOverlayImages).toHaveBeenCalledWith('languages', 'square'))
+    view.rerender(<OptionFields schema={[flags]} options={{ style: 'round' }} onChange={vi.fn()} typeKey="languages" />)
+    await waitFor(() => expect(mockGetOverlayImages).toHaveBeenCalledWith('languages', 'round'))
+  })
+
+  it('asks for the set named by its option when no style shares one', async () => {
+    const logos: OverlayField = { kind: 'images', key: 'logos', label: 'Custom logos', set_option: 'logo_set', noun: 'logo' }
+    render(<OptionFields schema={[logos]} options={{ logo_set: 'color' }} onChange={vi.fn()} typeKey="streaming" />)
+    await waitFor(() => expect(mockGetOverlayImages).toHaveBeenCalledWith('streaming', 'color'))
+  })
+})
 
 describe('ImageUploads', () => {
   it('lists the keys, shows the current file and uploads a file for the selected one', async () => {

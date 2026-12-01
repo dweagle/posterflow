@@ -1655,7 +1655,7 @@ def test_server_engine_uses_the_overlay_that_names_the_items_library(test_db, is
 
 def test_overlays_api_types_and_config_roundtrip(client, test_db, isolated_overlay_files):
     types = client.get("/api/overlays/types").json()["types"]
-    assert [t["key"] for t in types] == ["status", "rating", "content_rating", "streaming", "resolution", "audio", "edition", "mediastinger", "episode_info", "custom"]
+    assert [t["key"] for t in types] == ["status", "rating", "content_rating", "streaming", "resolution", "audio", "languages", "edition", "mediastinger", "episode_info", "custom"]
     cfg = client.get("/api/overlays/config").json()
     assert cfg["config"]["enabled"] is False and cfg["has_tmdb_key"] is False and cfg["badged_count"] == 0
     body = {"enabled": True, "all_libraries": False, "libraries": ["srv:1"],
@@ -2223,6 +2223,24 @@ def test_metadata_provider_attaches_finales_for_live_shows(test_db, isolated_ove
     monkeypatch.setattr(later._session, "get", fake_get)
     later.for_item(_ctx("show", "Live", 2020, tmdb=1, tvdb=9))
     assert lookup.calls == 2  # a new run re-asks (the markers can change between runs)
+
+
+def test_every_bundled_image_set_and_font_says_where_it_comes_from():
+    # A CREDITS.txt beside each type's images names every one of its sets, so no image ships without its source.
+    # Every bundled font has its license beside it.
+    from services.overlays.images import BUNDLED_DIR
+    from services.text_logo import BUNDLED_FONT_DIR
+
+    folders = sorted(p for p in BUNDLED_DIR.iterdir() if p.is_dir())
+    assert folders and (BUNDLED_DIR / "LICENSE-Kometa.txt").is_file()
+    for folder in folders:
+        credits = (folder / "CREDITS.txt").read_text(encoding="utf-8")
+        sets = sorted(p.name for p in folder.iterdir() if p.is_dir() and any(p.glob("*.png")))
+        assert sets and all(f"{image_set}/" in credits for image_set in sets), folder.name
+    licenses = [p.name for p in BUNDLED_FONT_DIR.glob("*.txt")]
+    fonts = sorted(BUNDLED_FONT_DIR.glob("*.ttf"))
+    assert fonts and all(any(name.endswith(f"-{font.stem.split('-')[0]}.txt") for name in licenses) for font in fonts), [f.name for f in fonts]
+    assert (BUNDLED_FONT_DIR / "fallback" / "LICENSE-DejaVu.txt").is_file()
 
 
 def test_every_type_ends_its_cards_with_the_seasons_toggle():
@@ -3470,7 +3488,7 @@ def test_credits_scenes_type_tells_post_mid_and_both_apart(client, monkeypatch, 
     assert (desc["label"], desc["order"], desc["needs"], desc["hidden_placement"], desc["targets"]) == ("Credits Scenes", 70, ["tmdb", "keywords"], [], ["movie"])  # the Text card offers everything, the letter outline too
     # The Text card is hidden while a style draws an image; only this type hides a card by its options.
     assert desc["hidden_placement_when"] == {"text": {"badge_style": ["icon", "color", "color_plain", "white", "white_plain"]}}
-    assert all(t.describe()["hidden_placement_when"] is None for key, t in all_types().items() if key not in ("mediastinger", "custom"))
+    assert all(t.describe()["hidden_placement_when"] is None for key, t in all_types().items() if key not in ("mediastinger", "custom", "languages"))
     p = desc["default_placement"]
     assert (p["horizontal_align"], p["horizontal_offset"], p["vertical_align"], p["vertical_offset"]) == ("left", 35, "top", 35)
     assert (p["back_enabled"], p["back_style"], p["back_color"], p["back_padding"], p["back_radius"], p["back_min_width"]) == (True, "solid", "#00000099", 9, 30, 105)  # the icon's dark box

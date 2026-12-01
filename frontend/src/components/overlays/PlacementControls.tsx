@@ -232,7 +232,7 @@ function PlacementControls({ placement, fonts, onChange, hidden = [], part = 'al
             <>
               <div className="overlay-field-pair compact">
                 {num('back_padding', 'Padding', 0, 200, 'Space between the badge and the edge of the box.', backOff)}
-                {num('back_radius', 'Radius', 0, 500, 'Rounding of the box corners; 0 = square.', backOff)}
+                {show('back_radius') && num('back_radius', 'Radius', 0, 500, 'Rounding of the box corners; 0 = square.', backOff)}
               </div>
               <div className="overlay-field-pair compact">
                 {num('back_min_width', 'Min', 0, across, 'Minimum box width: the box is at least this wide, so short and long badges get the same size box. 0 = fit the badge.', backOff)}

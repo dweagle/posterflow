@@ -102,6 +102,15 @@ describe('PlacementControls', () => {
     expect(screen.getByLabelText(/Color of the stroke around the letters.*Two more digits set an opacity/)).toBeTruthy()
   })
 
+  it('leaves the corner radius out for a style whose box has square corners', () => {
+    render(<PlacementControls placement={placement} fonts={[]} onChange={vi.fn()} part="backdrop" hidden={['back_radius']} />)
+    expect(screen.queryByLabelText('Radius')).toBeNull()
+    expect(screen.getByLabelText('Padding')).toBeTruthy()
+    cleanup()
+    render(<PlacementControls placement={placement} fonts={[]} onChange={vi.fn()} part="backdrop" />)
+    expect(screen.getByLabelText('Radius')).toBeTruthy()
+  })
+
   it('can draw the text and backdrop panels on their own', () => {
     render(<PlacementControls placement={placement} fonts={[]} onChange={vi.fn()} part="text" />)
     expect(screen.getByRole('heading', { name: 'Text' })).toBeTruthy()
@@ -430,6 +439,37 @@ describe('OptionFields state tables', () => {
     cleanup()
     render(<OptionFields schema={[statuses]} options={{ states: { airing: { enabled: true, back_color: '#000000FF' } } }} onChange={vi.fn()} />)
     expect(names()).toEqual(['Airing'])
+  })
+
+  it('gives a select column the list its table shares, and sizes a text column that has a length limit', () => {
+    const onChange = vi.fn()
+    const languages: OverlayField = {
+      kind: 'states',
+      key: 'languages',
+      label: 'Languages',
+      item_label: 'Language',
+      choices: { countries: [{ value: 'gb', label: 'United Kingdom' }, { value: 'jp', label: 'Japan' }, { value: 'us', label: 'United States' }] },
+      items: [['en', 'English'], ['ja', 'Japanese']].map(([key, label]) => ({
+        key,
+        label,
+        fields: [{ kind: 'text', key: 'text', label: 'Code', max: 8 }, { kind: 'select', key: 'flag', label: 'Flag', options_from: 'countries' }],
+      })),
+    }
+    const options = { languages: { en: { enabled: true, text: 'EN', flag: 'us' }, ja: { enabled: true, text: 'JA', flag: 'jp' } } }
+    render(<OptionFields schema={[languages]} options={options} onChange={onChange} />)
+    const flag = screen.getByRole('combobox', { name: 'English Flag' })
+    expect(flag.textContent).toBe('United States')
+    expect(screen.getByRole('combobox', { name: 'Japanese Flag' }).textContent).toBe('Japan')
+    fireEvent.click(flag)
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['United Kingdom', 'Japan', 'United States'])
+    fireEvent.click(screen.getByRole('option', { name: 'United Kingdom' }))
+    expect(onChange).toHaveBeenCalledWith({ languages: { ...options.languages, en: { enabled: true, text: 'EN', flag: 'gb' } } })
+    const code = screen.getByLabelText('English Code') as HTMLInputElement
+    expect([code.value, code.maxLength, code.size]).toEqual(['EN', 8, 9])
+    // A text column without a limit keeps the browser's own size.
+    cleanup()
+    render(<OptionFields schema={[services]} options={{}} onChange={vi.fn()} />)
+    expect((screen.getByLabelText('Netflix TMDB ids') as HTMLInputElement).getAttribute('maxlength')).toBeNull()
   })
 
   it('puts a row without colors back to its default values, leaving on/off alone', () => {

@@ -1114,6 +1114,11 @@
   box-sizing: border-box;
 }
 
+/* A picker in a table column keeps room for a name: nothing else gives its column a width. */
+.overlay-states-table .list-picker {
+  min-width: 130px;
+}
+
 .overlays-page .field-group input[type='number'] {
   max-width: 110px;
 }

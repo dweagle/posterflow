@@ -1,3 +1,6 @@
 standard/ and compact/: Kometa's default overlay images (github.com/Kometa-Team/Kometa, defaults/overlays/images),
 created by Yozora, Bullmoose20 and Sohjiro with base images by Magic815. Each is centered, unscaled, on
 Kometa's 305 x 105 backdrop box (305 x 189 for the two tall ones). Kometa is MIT licensed: see ../LICENSE-Kometa.txt.
+
+lettering/: made for PosterFlow by the project author, under the project's MIT license (LICENSE at the repo
+root).

@@ -163,6 +163,12 @@ function FieldLabel({ field, htmlFor }: { field: OverlayField; htmlFor?: string 
 type Values = Record<string, unknown>
 type StateItem = NonNullable<OverlayField['items']>[number]
 
+// The image set an uploader works on: the value of its set option, or the set that value draws.
+const imageSetOf = (field: OverlayField, values: Values): string | undefined => {
+  const chosen = field.set_option ? String(values[field.set_option] ?? '') : ''
+  return (field.set_map?.[chosen] ?? chosen) || undefined
+}
+
 function SingleField({ field, values, onChange, idPrefix, typeKey, onAssetsChanged }: { field: OverlayField; values: Values; onChange: (key: string, value: unknown) => void; idPrefix: string; typeKey: string; onAssetsChanged?: () => void }) {
   const id = `${idPrefix}-${field.key}`
   const raw = values[field.key]
@@ -191,7 +197,7 @@ function SingleField({ field, values, onChange, idPrefix, typeKey, onAssetsChang
       return (
         <div className="field-group overlay-image-uploads-cell">
           <FieldLabel field={field} htmlFor={`${id}-key`} />
-          <ImageUploads typeKey={typeKey} idPrefix={id} imageSet={field.set_option ? String(values[field.set_option] ?? '') || undefined : undefined} noun={field.noun} onChanged={onAssetsChanged} />
+          <ImageUploads typeKey={typeKey} idPrefix={id} imageSet={imageSetOf(field, values)} noun={field.noun} onChanged={onAssetsChanged} />
         </div>
       )
     case 'pair':
@@ -359,7 +365,8 @@ function StateCell({ field, values, onChange, id, ariaLabel, dimmed, unavailable
       )
     case 'text':
     default:
-      return <td className={cls} data-label={field.label}><input id={id} type="text" aria-label={ariaLabel} value={String(raw ?? '')} disabled={Boolean(locked)} title={locked} onChange={(e) => onChange(field.key, e.target.value)} /></td>
+      // A text column with a length limit (`max`) is a short one: its box is sized to it.
+      return <td className={cls} data-label={field.label}><input id={id} type="text" aria-label={ariaLabel} value={String(raw ?? '')} maxLength={field.max} size={field.max ? field.max + 1 : undefined} disabled={Boolean(locked)} title={locked} onChange={(e) => onChange(field.key, e.target.value)} /></td>
   }
 }
 
@@ -480,7 +487,7 @@ function OptionFields({ schema, options, onChange, idPrefix = 'ov', typeKey = ''
                           {item.fields.map((field) => (
                             <StateCell
                               key={field.key}
-                              field={field}
+                              field={field.options_from ? { ...field, options: group.choices?.[field.options_from] ?? [] } : field}
                               values={values}
                               onChange={(key, value) => setItem(item.key, key, value)}
                               id={`${idPrefix}-${group.key}-${item.key}-${field.key}`}

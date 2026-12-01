@@ -253,6 +253,12 @@ class OverlayBadge:
     gap: float = 0
     # Reference px the server's view of the image cuts off each side: the badge is kept SIDE_MARGIN inside what is left.
     side_crop: int = 0
+    # A badge of several boxes, stacked or side by side, each an image with a text beside it (a
+    # flag and its language code): ((image path or "", text), ...). `text` then only labels the
+    # badge in logs. `cell_style` is {image_height, gap (image to text), spacing (box to box),
+    # across (side by side), image_side ("left" | "right")}, in reference px.
+    cells: tuple = ()
+    cell_style: Optional[Dict[str, Any]] = None
 
     @property
     def plain_text(self) -> str:
@@ -282,6 +288,10 @@ class OverlayBadge:
                 sig += "|" + ",".join(f"{k}={self.image_effect[k]}" for k in sorted(self.image_effect))
         if self.joins:
             sig += f"|join={self.joins}"
+        if self.cells:
+            style = self.cell_style or {}
+            sig += "|cells=" + "+".join(f"{os.path.basename(path)}:{text}" for path, text in self.cells)
+            sig += f"{'@' + self.image_stamp if self.image_stamp else ''}|" + ",".join(f"{k}={style[k]}" for k in sorted(style))
         return sig
 
 

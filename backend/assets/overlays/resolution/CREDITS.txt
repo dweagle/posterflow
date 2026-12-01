@@ -4,3 +4,6 @@ backdrop box (26 px of padding, 305 px minimum width) stands in for Kometa's 305
 licensed: see ../LICENSE-Kometa.txt.
 
 white/: the same images with every pixel made white (the transparency is kept).
+
+lettering/: made for PosterFlow by the project author, under the project's MIT license (LICENSE at the repo
+root).

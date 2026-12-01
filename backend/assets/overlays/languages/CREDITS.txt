@@ -1,0 +1,4 @@
+round/ and square/: Kometa's default flag overlay images (github.com/Kometa-Team/Kometa,
+defaults/overlays/images/flag), from its languages overlay created by Yozora, Bullmoose20, Cpt Kuesel and
+Sohjiro. Every file is as it is, 102 x 60, saved again without loss to make it smaller. uk.png is left out:
+it is the same picture as gb.png. Kometa is MIT licensed: see ../LICENSE-Kometa.txt.

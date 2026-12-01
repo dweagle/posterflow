@@ -549,6 +549,132 @@ def _image_geometry(badge: OverlayBadge, placement: Dict[str, Any], scale: float
     return {"logo": logo, "logo_w": logo_w, "logo_h": logo_h, "w": int(round(w)), "h": int(round(h)), "ss": ss}
 
 
+@lru_cache(maxsize=256)
+def _sized_image(path: str, _mtime: float, size: Tuple[int, int]) -> Image.Image:
+    """The image at `size`, scaled premultiplied so a see-through edge gets no dark fringe."""
+    img = _load_image(path, _mtime)
+    return img if img.size == size else img.convert("RGBa").resize(size, Image.LANCZOS).convert("RGBA")
+
+
+def _cells_geometry(badge: OverlayBadge, placement: Dict[str, Any], scale: float) -> Dict[str, Any]:
+    """A badge of cells (see OverlayBadge.cells): every cell a box of one size, its image drawn
+    `image_height` tall with its text beside it, the boxes `spacing` apart down a column or
+    along a row. The box is the backdrop's: its padding goes around the image and the text,
+    its minimum width is each box's, and text too wide for its maximum gets smaller in every box."""
+    ss = _SUPERSAMPLE
+    unit = scale * ss
+    style = badge.cell_style or {}
+    has_box = _has_box(placement)
+    pad = placement["back_padding"] * unit if has_box else 0
+    min_w = placement.get("back_min_width", 0) * unit if has_box else 0
+    max_w = placement.get("back_max_width", 0) * unit if has_box else 0
+    gap = float(style.get("gap") or 0) * unit
+    image_h = max(1, int(round(float(style.get("image_height") or 0) * unit)))
+    images: List[Optional[Image.Image]] = []
+    for path, _text in badge.cells:
+        if not path:
+            images.append(None)
+            continue
+        mtime = os.stat(path).st_mtime
+        native = _load_image(path, mtime)
+        images.append(_sized_image(path, mtime, (max(1, round(native.width * image_h / native.height)), image_h)))
+    texts = [str(text or "") for _path, text in badge.cells]
+    font_path = resolve_font_path(placement.get("font"))
+    weight = str(placement.get("font_weight") or "")
+    font_px = max(4, int(round(placement["font_size"] * unit)))
+    stroke = int(round(placement["stroke_width"] * unit))
+    spacing = placement["letter_spacing"] * unit
+
+    def measured(px: int) -> Tuple[ImageFont.FreeTypeFont, float, List[float]]:
+        font = _load_font(font_path, px, weight)
+        letter = spacing * px / font_px
+        return font, letter, [_text_width(font, text, letter) + 2 * stroke if text else 0.0 for text in texts]
+
+    def held(widths: List[float], after: float) -> float:
+        """What the widest cell holds across: its image, its text a gap from it, and `after` px of room past the text."""
+        return max((text_w + 2 * after) if image is None else image.width + (gap + text_w + after if text_w else 0)
+                   for text_w, image in zip(widths, images))
+
+    def box_width(widths: List[float]) -> float:
+        """In a box the text keeps a gap's room after it. It gives most of that up where the box then stays at its minimum width."""
+        if not has_box:
+            return held(widths, 0)
+        return min_w if held(widths, gap / 5) + 2 * pad <= min_w else held(widths, gap) + 2 * pad
+
+    font, letter, widths = measured(font_px)
+    if max_w and box_width(widths) > max_w and max(widths) > 0:
+        # Too wide for the cap: the text gets smaller in every box, so the boxes stay alike.
+        spare = max(widths) - (box_width(widths) - max_w)
+        px = max(4, min(font_px - 1, int(font_px * spare / max(widths)))) if spare > 0 else 4
+        font, letter, widths = measured(px)
+        while px > 4 and box_width(widths) > max_w:
+            px -= 1
+            font, letter, widths = measured(px)
+    # The box is as tall as the image, or as the nominal font's capitals when those are taller.
+    nominal = _cap_band(_load_font(font_path, font_px, weight), stroke)
+    tall = max([image.height for image in images if image is not None] + ([nominal[1] - nominal[0]] if any(texts) else []) + [1])
+    box_w, box_h = int(round(box_width(widths))), int(round(tall + 2 * pad))
+    cap_top, cap_bottom = _cap_band(font, stroke)
+    text_y = (box_h - (cap_bottom - cap_top)) / 2 - cap_top  # the capitals sit in the middle of the box
+    image_right = style.get("image_side") == "right"
+    cells = []
+    for image, text, text_w in zip(images, texts, widths):
+        if image is None:
+            image_x, text_x = 0.0, (box_w - text_w) / 2
+        elif image_right:
+            image_x = box_w - pad - image.width
+            text_x = image_x - gap - text_w
+        else:
+            image_x = pad
+            text_x = pad + image.width + gap
+        cells.append({"image": image, "image_at": (int(round(image_x)), (box_h - image.height) // 2 if image is not None else 0),
+                      "text": text, "text_at": (text_x + stroke, text_y)})
+    step = int(round(float(style.get("spacing") or 0) * unit))
+    count = len(cells)
+    across = bool(style.get("across"))
+    spots = [((box_w + step) * at, 0) if across else (0, (box_h + step) * at) for at in range(count)]
+    return {
+        "w": (box_w + step) * count - step if across else box_w, "h": box_h if across else (box_h + step) * count - step,
+        "ss": ss, "stroke": stroke, "cell": (box_w, box_h), "spots": spots, "cells": cells, "font": font, "letter": letter,
+    }
+
+
+def _paint_boxes(layer: Image.Image, boxes: List[Tuple[int, int, int, int]], merged: Dict[str, Any], unit: float, reach: int) -> None:
+    """The backdrop's box at each of `boxes` (left, top, right, bottom in the layer): flat,
+    fading along its angle, or solid and glowing `reach` px past its edges, with its outline."""
+    gradient = merged.get("back_style") == "gradient"
+    glow = gradient and merged.get("gradient_mode") == "center"
+    line_w = int(round(merged["back_line_width"] * unit))
+    back = parse_color(merged["back_color"])
+    line = parse_color(merged["back_line_color"])
+    sized = [(box, box[2] - box[0] + 1, box[3] - box[1] + 1) for box in boxes]
+    radii = [min(int(round(merged["back_radius"] * unit)), min(w, h) // 2) for _box, w, h in sized]
+    if glow:
+        # One mask for every box: where two glows meet they do not add up to a darker seam.
+        mask = Image.new("L", layer.size, 0)
+        for box, radius in zip(boxes, radii):
+            mask = ImageChops.lighter(mask, _glow_mask(layer.size, box, radius, reach))
+        fill = Image.new("RGBA", layer.size, _fade_color(merged))
+        fill.putalpha(ImageChops.multiply(fill.getchannel("A"), mask))
+        layer.alpha_composite(fill, (0, 0))
+    draw = ImageDraw.Draw(layer)
+    for (box, w, h), radius in zip(sized, radii):
+        if gradient and not glow:
+            # The box takes the fade instead of its flat color (outline drawn after).
+            mask = Image.new("L", (w, h), 0)
+            ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=255)
+            fill = _fade_layer(w, h, _fade_color(merged), merged["gradient_angle"])
+            fill.putalpha(ImageChops.multiply(fill.getchannel("A"), mask))
+            layer.alpha_composite(fill, (box[0], box[1]))
+        if (back[3] > 0 and not gradient) or (line_w > 0 and line[3] > 0):
+            draw.rounded_rectangle(
+                box, radius=radius,
+                fill=back if back[3] > 0 and not gradient else None,
+                outline=line if line_w > 0 and line[3] > 0 else None,
+                width=line_w if line_w > 0 else 0,
+            )
+
+
 def _paste_clipped(canvas: Image.Image, layer: Image.Image, lx: int, ly: int) -> None:
     """Alpha-paste `layer` with its top-left at (lx, ly), clipped to the canvas (a badge
     dragged past an edge is partially visible, never an error)."""
@@ -572,7 +698,10 @@ def _anchor(align: str, offset: float, size: float, extent: float) -> float:
 def measure_badge(badge: OverlayBadge, placement: Dict[str, Any]) -> Rect:
     """The badge rect in 1000x1500 reference space (what the page's drag handle covers)."""
     merged = {**placement, **(badge.placement_overrides or {})}
-    geo = _image_geometry(badge, merged, 1.0) if badge.image else _badge_geometry(badge.text, merged, 1.0, badge.box, badge.gap)
+    if badge.cells:
+        geo = _cells_geometry(badge, merged, 1.0)
+    else:
+        geo = _image_geometry(badge, merged, 1.0) if badge.image else _badge_geometry(badge.text, merged, 1.0, badge.box, badge.gap)
     w = geo["w"] / geo["ss"]
     h = geo["h"] / geo["ss"]
     x = _anchor(merged["horizontal_align"], merged["horizontal_offset"], w, REF_WIDTH)
@@ -637,7 +766,7 @@ def _ink_overflow(badge: OverlayBadge, geo: Dict[str, Any]) -> Tuple[int, int]:
     """Rows the text's ink reaches above and below the badge's own height (a "g" or a symbol in
     a badge without a backdrop), in whole output pixels: the layer grows by that much on that
     side so none is cut off."""
-    if badge.image or not badge.text:
+    if badge.image or badge.cells or not badge.text:
         return 0, 0
     first = _line_ink(geo["lines"][0], geo["stroke"])
     last = _line_ink(geo["lines"][-1], geo["stroke"])
@@ -671,7 +800,10 @@ def render_badge(image: Image.Image, badge: OverlayBadge, placement: Dict[str, A
 
     scale = image.width / ref_width
     # An image badge (a logo) takes the same backdrop as text: a box, a fading box or the band.
-    geo = _image_geometry(badge, merged, scale, ref_width) if badge.image else _badge_geometry(badge.text, merged, scale, badge.box, badge.gap, ref_width, badge.side_crop)
+    if badge.cells:
+        geo = _cells_geometry(badge, merged, scale)
+    else:
+        geo = _image_geometry(badge, merged, scale, ref_width) if badge.image else _badge_geometry(badge.text, merged, scale, badge.box, badge.gap, ref_width, badge.side_crop)
     ss = geo["ss"]
     w, h = geo["w"], geo["h"]
     if w <= 0 or h <= 0:
@@ -688,30 +820,10 @@ def render_badge(image: Image.Image, badge: OverlayBadge, placement: Dict[str, A
     mt, mb = max(m, over_top), max(m, over_bottom)
     layer = Image.new("RGBA", (w + 2 * m, h + mt + mb), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
-    box = (m, mt, m + w - 1, mt + h - 1)
-    radius = min(int(round(merged["back_radius"] * scale * ss)), min(w, h) // 2)
-    line_w = int(round(merged["back_line_width"] * scale * ss))
-    back = parse_color(merged["back_color"])
-    line = parse_color(merged["back_line_color"])
-    if box_gradient:
-        # The backdrop box takes the fade instead of its flat color (outline drawn after).
-        color = _fade_color(merged)
-        if glow:
-            mask = _glow_mask(layer.size, box, radius, m)
-            fill = Image.new("RGBA", layer.size, color)
-        else:
-            mask = Image.new("L", (w, h), 0)
-            ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=255)
-            fill = _fade_layer(w, h, color, merged["gradient_angle"])
-        fill.putalpha(ImageChops.multiply(fill.getchannel("A"), mask))
-        layer.alpha_composite(fill, (0, 0) if glow else (m, mt))
-    if has_box and ((back[3] > 0 and not box_gradient) or (line_w > 0 and line[3] > 0)):
-        draw.rounded_rectangle(
-            box, radius=radius,
-            fill=back if back[3] > 0 and not box_gradient else None,
-            outline=line if line_w > 0 and line[3] > 0 else None,
-            width=line_w if line_w > 0 else 0,
-        )
+    if has_box:
+        # One box behind the badge, or one behind each of its cells.
+        spots, (cell_w, cell_h) = (geo["spots"], geo["cell"]) if badge.cells else ([(0, 0)], (w, h))
+        _paint_boxes(layer, [(m + cx, mt + cy, m + cx + cell_w - 1, mt + cy + cell_h - 1) for cx, cy in spots], merged, scale * ss, m)
     if badge.box and geo.get("inner"):
         # The badge's own box, centered inside the backdrop (or alone when the backdrop is off).
         iw, ih = geo["inner"]
@@ -727,7 +839,15 @@ def render_badge(image: Image.Image, badge: OverlayBadge, placement: Dict[str, A
                 outline=iline if iline_w > 0 and iline[3] > 0 else None,
                 width=iline_w if iline_w > 0 else 0,
             )
-    if badge.image:
+    if badge.cells:
+        fill = parse_color(merged["font_color"], (255, 255, 255, 255))
+        stroke_fill = parse_color(merged["stroke_color"], (0, 0, 0, 255))
+        for (cx, cy), cell in zip(geo["spots"], geo["cells"]):
+            if cell["image"] is not None:
+                layer.alpha_composite(cell["image"], (m + cx + cell["image_at"][0], mt + cy + cell["image_at"][1]))
+            if cell["text"]:
+                _draw_spaced(draw, m + cx + cell["text_at"][0], mt + cy + cell["text_at"][1], cell["text"], geo["font"], geo["letter"], fill, geo["stroke"], stroke_fill)
+    elif badge.image:
         layer.alpha_composite(geo["logo"], (m + (w - geo["logo_w"]) // 2, mt + (h - geo["logo_h"]) // 2))
     elif badge.text:
         # Stacked lines share the block's edge on the side the badge is anchored to (centered otherwise).
