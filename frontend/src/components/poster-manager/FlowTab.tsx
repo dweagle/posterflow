@@ -352,7 +352,7 @@ function FlowTab({
               <span className="toggle-slider"></span>
             </label>
           </div>
-          <p className="job-description">Upload organized posters to your media server libraries. Automatically re-uploads when a better style poster (e.g. CL2K over MM2K) replaces an existing one. With overlays on, posters go up badged and badges that went stale are refreshed.</p>
+          <p className="job-description">Upload organized posters to your media server libraries. Automatically re-uploads when a better style poster (e.g. CL2K over MM2K) replaces an existing one. With overlays on, posters go up badged and badges that went stale are refreshed. If the Overlays page is set to badge items or episodes that have no Posterflow file, the upload badges those too.</p>
           {flowConfig.plex_upload.enabled && (
             <div className="job-options">
               <label className="checkbox-option">

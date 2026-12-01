@@ -53,6 +53,76 @@ def test_run_full_upload_live_reapply_clears_cache(test_db, monkeypatch):
     assert calls["clear"] == 1
 
 
+class _RestHook:
+    """Enough of the overlay engine for the end of a full run."""
+
+    def __init__(self, badges=True, error=None):
+        self.badges, self.error, self.runs, self.off_turn = badges, error, [], None
+
+    def badges_server_images(self):
+        return self.badges
+
+    def run(self, **kwargs):
+        self.runs.append({k: v for k, v in kwargs.items() if k != "progress"})
+        kwargs["progress"]("processing", 3, 10, "Overlays: Film")
+        if self.error:
+            raise self.error
+        return {}
+
+
+def _full_run(test_db, monkeypatch, hook, *, dry_run=False, progress_callback=None):
+    service = PlexUploadService(test_db)
+    order = []
+    monkeypatch.setattr(service, "_prepare_upload_context", lambda: (None, Path("/tmp"), {}, {}))
+    monkeypatch.setattr(service, "_discover_local_assets", lambda _destination: [{"asset_type": "main", "path": "a.jpg"}])
+    monkeypatch.setattr(service, "_build_arr_availability_index", lambda *args, **kwargs: {})
+    monkeypatch.setattr(service, "_process_assets_for_upload", lambda **_kwargs: order.append("posters"))
+    monkeypatch.setattr(service, "_persist_upload_cache", lambda: None)
+    service._overlay_hook = hook
+    if hook is not None:
+        run = hook.run
+        hook.run = lambda **kwargs: (order.append("the rest"), run(**kwargs))[1]
+    result = service.run_full_upload(dry_run=dry_run, reapply=False, remove_overlay_label=False, progress_callback=progress_callback)
+    return result, order
+
+
+def test_full_run_ends_by_badging_what_it_had_no_file_for(test_db, monkeypatch):
+    """Items with no Posterflow poster and episodes with no Posterflow card: with those options
+    on, the upload run badges them itself, after the posters it sends."""
+    hook = _RestHook()
+    heard = []
+    result, order = _full_run(test_db, monkeypatch, hook, progress_callback=lambda done, total, stats, message: heard.append((done, total, message)))
+    assert result["success"] is True and order == ["posters", "the rest"]
+    assert hook.runs == [{"mode": "incremental", "dry_run": False, "rest_only": True}]
+    assert heard == [(3, 10, "Overlays: Film")]  # the job's progress line follows the pass
+
+    dry = _RestHook()
+    _full_run(test_db, monkeypatch, dry, dry_run=True)
+    assert dry.runs == [{"mode": "incremental", "dry_run": True, "rest_only": True}]
+
+
+def test_full_run_skips_the_pass_when_nothing_asks_for_it(test_db, monkeypatch):
+    off = _RestHook(badges=False)  # overlays off, or neither "no Posterflow file" option on
+    result, order = _full_run(test_db, monkeypatch, off)
+    assert result["success"] is True and order == ["posters"] and off.runs == []
+    result, order = _full_run(test_db, monkeypatch, None)  # no engine: overlays off and nothing badged
+    assert result["success"] is True and order == ["posters"]
+
+
+def test_a_failed_pass_never_fails_the_upload(test_db, monkeypatch):
+    result, order = _full_run(test_db, monkeypatch, _RestHook(error=RuntimeError("TMDB did not answer")))
+    assert result["success"] is True and order == ["posters", "the rest"]
+
+
+def test_single_uploads_do_not_run_the_pass(test_db, monkeypatch):
+    service = PlexUploadService(test_db)
+    hook = _RestHook()
+    service._overlay_hook = hook
+    monkeypatch.setattr(service, "_prepare_upload_context", lambda **_kwargs: ({"success": False, "error": "stop here"}, None, None, None))
+    service.run_single_upload(media_type="movie", title="Film", year=2020)
+    assert hook.runs == []
+
+
 def test_manual_single_background_job_passes_dry_run_to_preupload(test_db, monkeypatch):
     """Manual single background jobs should propagate dry_run to preupload prep."""
     import modules.upload as upload_module

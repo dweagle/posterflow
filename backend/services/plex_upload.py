@@ -803,6 +803,7 @@ class PlexUploadService:
                 at_once=True,
             )
             # Full runs log artwork from the job layer; run_single_upload has no summary.
+        self._badge_the_rest(dry_run=dry_run, progress_callback=progress_callback)
         self._log_routing_summary()
         stats["year_discrepancies"] = list(self._year_discrepancies)
         stats["servers_skipped"] = self.unanswered_servers()
@@ -3763,6 +3764,23 @@ class PlexUploadService:
                 log_warning(LogTags.UPLOADER, f"Overlays are unavailable for this run: {e}")
                 self._overlay_hook = None
         return self._overlay_hook
+
+    def _badge_the_rest(self, *, dry_run: bool, progress_callback: Optional[PlexUploadProgressCallback] = None) -> None:
+        """The end of a full run: what it had no file to send for. With those options on, an item
+        with no Posterflow poster and an episode with no Posterflow card get their badge on the
+        image the server already has. Never fails the run."""
+        hook = self.overlays
+        if hook is None or not hook.badges_server_images():
+            return
+
+        def progress(_phase: str, current: int, total: int, message: str) -> None:
+            if progress_callback:
+                progress_callback(current, total, {}, message)
+
+        try:
+            hook.run(mode="incremental", dry_run=dry_run, progress=progress, rest_only=True)
+        except Exception as e:
+            log_warning(LogTags.UPLOADER, f"Could not badge the items without a Posterflow poster or card: {e}")
 
     def finish_overlays(self) -> None:
         """At the end of a job: keep what the overlay engine learned (TMDB records, badge state)

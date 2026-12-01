@@ -939,6 +939,54 @@ def test_items_without_a_file_are_badged_on_the_servers_own_poster_when_asked(te
     assert stats["refreshed"] == 1 and len(client.fetches) == 2 and _state_items(test_db)["srv|20"]["source_path"] == later[("srv", "20")]
 
 
+def test_the_end_of_an_upload_run_only_looks_at_items_without_a_file(test_db, isolated_overlay_files):
+    """rest_only: the upload has just badged every poster it had a file for. The pass after it
+    badges the others on the server's own poster and never touches the file-backed ones."""
+    client = FakeClient()
+    client.own = {"20": {"prov://pick": _red_poster_bytes()}}
+    meta = FakeMetadata({1: {"status": "Ended", "first_air_date": "2020-01-01"}, 2: {"status": "Ended", "first_air_date": "2010-01-01"}})
+    sources = _sources(isolated_overlay_files, 30)  # Posterflow has a file for one of the two shows
+
+    dry = _engine(test_db, client, meta, _server_config(), sources=sources)
+    assert dry.run(dry_run=True, rest_only=True)["applied"] == 1 and client.uploads == []
+
+    engine = _engine(test_db, client, meta, _server_config(), sources=sources)
+    seen = []
+    stats = engine.run(rest_only=True, progress=lambda phase, done, total, message: seen.append(message))
+    engine.flush()
+    assert (stats["applied"], stats["server_sourced"], stats["failed"]) == (1, 1, 0)
+    assert [item_id for item_id, _ in client.uploads] == ["20"] and client.fetches == [("20", "")]
+    assert set(_state_items(test_db)) == {"srv|20"}  # show 30 is the upload's: not looked at, nothing recorded
+    assert "Overlays: Live" in seen and "Overlays: Done" not in seen
+
+    assert engine.badges_server_images()
+    assert not _engine(test_db, client, meta, sources=sources).badges_server_images()  # neither option on
+    assert not _engine(test_db, client, meta, _off(_server_config()), sources=sources).badges_server_images()  # overlays off
+
+
+def test_the_end_of_an_upload_run_reads_that_runs_uploads(test_db, isolated_overlay_files):
+    """The engine learned which items have a file before the run sent anything. A poster the
+    run uploaded must not be taken for an item without one."""
+    from models.plex_upload import PlexUploadRecord
+
+    client = FakeClient()
+    client.server_id = "abc"
+    client.own = {"20": {"prov://pick": _red_poster_bytes()}, "30": {"prov://pick": _red_poster_bytes()}}
+    meta = FakeMetadata({1: {"status": "Ended", "first_air_date": "2020-01-01"}, 2: {"status": "Ended", "first_air_date": "2010-01-01"}})
+    engine = _engine(test_db, client, meta, _server_config())
+    assert engine.source_for(client, client.items["2"][1]) is None  # nothing on record yet
+
+    poster = isolated_overlay_files / "assets" / "Done (2010)" / "poster.jpg"
+    poster.parent.mkdir(parents=True)
+    poster.write_bytes(_flat_poster_bytes())
+    test_db.add(PlexUploadRecord(file_path=str(poster), uploaded_to_rating_keys=json.dumps(["30"]),
+                                 uploaded_to_library_keys=json.dumps(["abc:/library/sections/2"])))
+    test_db.commit()
+
+    stats = engine.run(rest_only=True)
+    assert stats["server_sourced"] == 1 and [item_id for item_id, _ in client.uploads] == ["20"]  # 30 went up with the run
+
+
 def test_a_server_without_a_poster_of_its_own_leaves_the_item_alone(test_db, isolated_overlay_files):
     client = FakeClient()  # the server offers nothing for any item
     meta = FakeMetadata({1: {"status": "Ended", "first_air_date": "2020-01-01"}, 2: {"status": "Ended", "first_air_date": "2010-01-01"}})

@@ -1047,6 +1047,11 @@ class ServerOverlayEngine:
     def badges_seasons(self) -> bool:
         return self._apply_to_seasons()
 
+    def badges_server_images(self) -> bool:
+        """Overlays are on and set to badge what Posterflow has no file for: the poster or the
+        episode card the server already has."""
+        return bool(self.active) and (self.server_sources or self.server_cards)
+
     def badge_stale(self, instance_name: str, item: Any, source_path: str, parent: Any = None) -> bool:
         """For a poster the uploader would otherwise skip (its file is unchanged): does the badge
         on the server need redoing? A status that moved on, edited settings, or a badge that no
@@ -1225,12 +1230,16 @@ class ServerOverlayEngine:
                 if e.get("library") and str(e["library"]).rsplit("/", 1)[-1] not in keys.get(str(e.get("instance")), set())}
 
     def run(self, *, mode: str = "incremental", dry_run: bool = False,
-            progress: Optional[ProgressCallback] = None, job_id: Optional[int] = None) -> Dict[str, Any]:
+            progress: Optional[ProgressCallback] = None, job_id: Optional[int] = None,
+            rest_only: bool = False) -> Dict[str, Any]:
         """incremental: skip items whose badge, settings, poster file and server poster are
         unchanged (a settings edit is seen per item: each record carries the settings it was drawn
         with). full: recompose every badge, upload the ones whose pixels changed. rebuild:
         recompose and upload every badge, whatever is on the server, asking TMDB again for every
-        title instead of trusting the cache."""
+        title instead of trusting the cache.
+
+        rest_only: the end of a full Asset Upload run, which has just badged every poster and
+        card it had a file for. Only the items without one are looked at."""
         if not self.active:
             return self.restore_all(dry_run=dry_run, progress=progress, job_id=job_id)
         selected = self.selected_libraries()
@@ -1239,7 +1248,13 @@ class ServerOverlayEngine:
             return self.stats
         names = ", ".join(otype.label for otype, _ in self.active)
         source = "TMDB key set" if (not self._needs_tmdb or self.metadata.available) else "no TMDB key — status badges will be skipped"
-        log_info(LogTags.OVERLAYS, f"Overlays on: {names} ({source}); mode: {mode}{' (dry run)' if dry_run else ''}")
+        if rest_only:
+            # This run's uploads are on record now: read them before the workers ask.
+            self._source_index = None
+            self._upload_index()
+            log_info(LogTags.OVERLAYS, f"Badging the items with no Posterflow poster or card, on the image the server has: {names} ({source}){' (dry run)' if dry_run else ''}")
+        else:
+            log_info(LogTags.OVERLAYS, f"Overlays on: {names} ({source}); mode: {mode}{' (dry run)' if dry_run else ''}")
         self.metadata.begin_run(refresh=mode == "rebuild")
         self.lookups.begin_run(refresh=mode == "rebuild")
         if mode == "rebuild" and self._needs_tmdb and self.metadata.available:
@@ -1313,12 +1328,15 @@ class ServerOverlayEngine:
                     check_cancelled(job_id)
                 done += 1
                 episode = item.item_type == "episode"
+                parent = shows.get(item.show_id) if episode else shows.get(item.parent_id) if item.item_type == "season" else None
+                source = self.source_for(client, item, parent)
+                if rest_only and source is not None:
+                    return  # the upload sent it, badged
                 if progress:
                     progress("processing", done, total, f"Overlays: {item.parent_title} S{item.season_index or 0:02}E{item.index or 0:02}" if episode else f"Overlays: {item.title}")
-                parent = shows.get(item.show_id) if episode else shows.get(item.parent_id) if item.item_type == "season" else None
                 library = self._library_of(item, lib_key)
                 try:
-                    self._process(name, client, item, library=library, source=self.source_for(client, item, parent),
+                    self._process(name, client, item, library=library, source=source,
                                   parent=parent, mode=mode, dry_run=dry_run)
                 except Exception as exc:
                     self.stats["failed"] += 1
