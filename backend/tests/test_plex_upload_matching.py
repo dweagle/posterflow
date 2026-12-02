@@ -1379,3 +1379,95 @@ def test_process_assets_keeps_what_waits_for_a_season(test_db, monkeypatch):
 
     assert stats["awaiting_plex"] == 1 and stats["awaiting_items"] == [entry]
     assert "  - Reacher (2022): Season 01 (4k TV Shows)" in format_outcome_breakdown("poster", stats, dry_run=False)
+
+
+def _girl_taken_and_man_down(tmp_path):
+    """A show's poster set named only by its TMDB TV id (296523), beside the folder of the
+    unrelated movie that holds TMDB movie id 296523."""
+    show_dir = tmp_path / "Girl Taken (2026) {tmdb-296523}"
+    show_dir.mkdir()
+    for name in ["poster.jpg", "Season01.jpg"]:
+        (show_dir / name).write_bytes(b"x")
+    movie_dir = tmp_path / "Man Down (2015) {tmdb-296523}"
+    movie_dir.mkdir()
+    (movie_dir / "poster.jpg").write_bytes(b"x")
+
+
+def test_discover_marks_folder_with_season_posters_as_series(test_db, tmp_path):
+    """A folder holding SeasonNN posters is a show's: its main poster resolves to series
+    even when its name carries only a TMDB id."""
+    _girl_taken_and_man_down(tmp_path)
+
+    service = PlexUploadService(test_db)
+    mains = {
+        a["folder_name"]: a for a in service._discover_local_assets(tmp_path) if a["asset_type"] == "main"
+    }
+
+    assert service._infer_media_type_filter_from_asset(mains["Girl Taken (2026) {tmdb-296523}"]) == "series"
+    assert service._infer_media_type_filter_from_asset(mains["Man Down (2015) {tmdb-296523}"]) is None
+
+
+def test_upload_asset_show_folder_does_not_reach_movie_with_same_tmdb_number(test_db, tmp_path):
+    """Full run: the show folder's poster is not uploaded to the movie that shares its TMDB
+    number, even when Radarr knows that movie by the number."""
+    _girl_taken_and_man_down(tmp_path)
+    service = PlexUploadService(test_db)
+    asset = next(
+        a for a in service._discover_local_assets(tmp_path)
+        if a["asset_type"] == "main" and a["folder_name"].startswith("Girl Taken")
+    )
+    man_down = _FakePlexItem("movie", "Man Down", 2015, "Movies", rating_key="42548")
+    index = {
+        "movies": {"mandown": [man_down], "id:tmdb:296523": [man_down]},
+        "shows": {},
+        "collections": {},
+    }
+    arr_availability = {"movies": {"id:tmdb:296523": {"has_file": True}}, "shows": {}}
+
+    outcome = service._upload_asset(asset, index, dry_run=True, arr_availability=arr_availability)
+
+    assert outcome.uploaded == 0
+    assert outcome.media_counts["movies"] == 0
+
+
+def test_movie_webhook_keeps_the_movies_own_folder_over_a_show_with_same_tmdb_number(test_db, tmp_path):
+    """Movie webhook for Man Down (tmdb 296523): the show folder carrying the same number must
+    not replace the movie's own folder."""
+    _girl_taken_and_man_down(tmp_path)
+    service = PlexUploadService(test_db)
+
+    selected = service._select_local_assets_for_target(
+        service._discover_local_assets(tmp_path),
+        media_type="movie",
+        title="Man Down",
+        year=2015,
+        tmdb_id=296523,
+    )
+
+    assert [Path(a["path"]).parent.name for a in selected] == ["Man Down (2015) {tmdb-296523}"]
+
+
+def test_movie_filter_never_sends_a_show_asset_to_a_movie(test_db):
+    """An explicit movie filter (webhook) still refuses a show's files: a folder with season
+    posters, or one carrying a {tvdb-} id."""
+    service = PlexUploadService(test_db)
+    man_down = _FakePlexItem("movie", "Man Down", 2015, "Movies", rating_key="42548")
+    show_assets = [
+        {"path": "/a/Girl Taken (2026) {tmdb-296523}/poster.jpg", "asset_type": "main", "series_folder": True},
+        {"path": "/a/Girl Taken (2026) {tmdb-296523} {tvdb-465411}/poster.jpg", "asset_type": "main"},
+    ]
+    for asset in show_assets:
+        assert service._resolve_target_media_type(
+            {"media_key": "girltaken", "folder_year": 2026, **asset},
+            media_type_filter="movie",
+            arr_availability=None,
+            movies_raw=[man_down],
+            shows_raw=[],
+            collections_raw=[],
+        ) == (None, None)
+    movie_asset = {"media_key": "mandown", "folder_year": 2015, "asset_type": "main",
+                   "path": "/a/Man Down (2015) {tmdb-296523}/poster.jpg"}
+    assert service._resolve_target_media_type(
+        movie_asset, media_type_filter="movie", arr_availability=None,
+        movies_raw=[man_down], shows_raw=[], collections_raw=[],
+    ) == ("movie", None)

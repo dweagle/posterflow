@@ -1269,6 +1269,10 @@ class PlexUploadService:
                     media_keys |= self._candidate_media_keys(variant, year)
 
         target_id_keys = self._target_asset_id_keys(tmdb_id=tmdb_id, tvdb_id=tvdb_id, imdb_id=imdb_id)
+        if media_type in {"movie", "collection"}:
+            # A show folder named "Girl Taken (2026) {tmdb-296523}" shares its number with the movie
+            # Man Down: it must not displace the movie's own folder.
+            all_assets = [asset for asset in all_assets if not self._is_series_asset(asset)]
 
         local_assets = [asset for asset in all_assets if asset.get("media_key") in media_keys]
         id_matched = False
@@ -1728,6 +1732,7 @@ class PlexUploadService:
         assets.sort(key=self._asset_sort_key)
         self._mark_shadowed_collection_assets(assets)
         cards = [card for card in (self._parse_local_card_file(path, destination) for path in sides) if card]
+        self._mark_series_folders(assets, (*assets, *cards))
         cards.sort(key=lambda c: (str(c["media_key"]), c["season_number"], c["episode_number"]))
         self._local_cards_cache[str(destination)] = cards
 
@@ -1757,6 +1762,28 @@ class PlexUploadService:
                 continue
             if not self._extract_asset_id_keys(asset):
                 asset["shadowed_by_year"] = True
+
+    @staticmethod
+    def _mark_series_folders(assets: List[Dict[str, Any]], siblings: Sequence[Dict[str, Any]]) -> None:
+        """A folder holding season posters or episode cards is a show's, whatever ids its name carries."""
+        show_folders = {
+            str(Path(str(a.get("path") or "")).parent)
+            for a in siblings
+            if a.get("folder_name") and a.get("asset_type") in ("season", "episode")
+        }
+        for asset in assets:
+            if asset.get("folder_name") and str(Path(str(asset.get("path") or "")).parent) in show_folders:
+                asset["series_folder"] = True
+
+    @staticmethod
+    def _is_series_asset(asset: Dict[str, Any]) -> bool:
+        """Clearly a show's file: a season poster or card, a folder holding those, or a {tvdb-} id.
+        TMDB numbers movies and shows separately, so a show's {tmdb-N} can name an unrelated movie."""
+        return (
+            asset.get("asset_type") in ("season", "episode")
+            or bool(asset.get("series_folder"))
+            or "{tvdb-" in str(asset.get("path") or "").lower()
+        )
 
     def _skip_shadowed_collection_asset(
         self, asset: Dict[str, Any], media_counts: Dict[str, int], *, dry_run: bool, kind: str = "poster"
@@ -1881,7 +1908,9 @@ class PlexUploadService:
                 assets.append(parsed)
         assets.sort(key=lambda a: (str(a.get("media_key") or ""), str(a.get("artwork_type") or "")))
         # A movie folder may hold only a poster, so the poster list supplies year-tagged siblings too.
-        self._mark_shadowed_collection_assets(assets, self._local_assets_cache.get(str(destination)) or [])
+        posters = self._local_assets_cache.get(str(destination)) or []
+        self._mark_shadowed_collection_assets(assets, posters)
+        self._mark_series_folders(assets, (*posters, *(self._local_cards_cache.get(str(destination)) or [])))
         log = log_debug if self.quiet_scan_logging else log_info
         log(LogTags.UPLOADER, f"Found {len(assets):,} placed artwork file(s) under {destination} ({time.monotonic() - started:.1f}s)", count=len(assets))
         return assets
@@ -4032,6 +4061,9 @@ class PlexUploadService:
         # resolution in _resolve_target_media_type handle ambiguous cases.
         if "{tvdb-" in file_path:
             return "series"
+        # So is a folder that also holds season posters or episode cards.
+        if asset.get("series_folder"):
+            return "series"
 
         return None
 
@@ -4125,6 +4157,9 @@ class PlexUploadService:
         if media_type_filter == "movie":
             # Explicit movie filter: honour it directly.  Don't redirect to a
             # collection even when one with the same normalized title exists.
+            # A show's files never go onto a movie, even one sharing its TMDB number.
+            if self._is_series_asset(asset):
+                return None, None
             return "movie", None
 
         explicit_filter = self._infer_media_type_filter_from_asset(asset)

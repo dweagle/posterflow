@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Fixed
+- Asset Upload: a show's poster folder is never uploaded onto a movie that shares its TMDB number (TMDB numbers movies and shows separately). A folder holding season posters or episode cards, or carrying a {tvdb-} id, counts as a show, on full runs and on movie webhooks alike.
 
 ## [0.20.3] - 2026-11-30
 ### Fixed
