@@ -50,7 +50,7 @@ PlexUploadProgressCallback = Callable[[int, int, Dict[str, int], str], None]
 # the index covers selected libraries only, so "absent from Plex" is never said.
 UNMATCHED_REASONS = (
     "no_plex_match", "year_mismatch", "not_downloaded", "type_unresolved", "edition_pending", "collection_shadowed",
-    "season_numbering_unverified",
+    "season_numbering_unverified", "other_items_folder",
 )
 UNMATCHED_REASON_LABELS = {
     "no_plex_match": "no server match",
@@ -60,6 +60,7 @@ UNMATCHED_REASON_LABELS = {
     "edition_pending": "edition pending",
     "collection_shadowed": "stale collection folder",
     "season_numbering_unverified": "season numbering unverified",
+    "other_items_folder": "another item's folder",
 }
 # The same reasons spelled out, for the log where there is room to be unambiguous.
 UNMATCHED_REASON_DETAIL = {
@@ -73,6 +74,8 @@ UNMATCHED_REASON_DETAIL = {
                            "year-tagged folder; the server has no collection by that name, so it was not applied to the movie/show",
     "season_numbering_unverified": "the show matched by folder name only (the server item carries no ids), so its season "
                                    "numbering can't be checked against the poster set; the show poster still applies",
+    "other_items_folder": "the folder is a show's (season posters, cards or a {tvdb-} id) or is named like the movie or "
+                          "show that shares its TMDB number, so it was not applied to this item",
 }
 
 
@@ -202,6 +205,7 @@ class PlexUploadService:
     SERVER_ASK_ATTEMPTS = 3
     SERVER_ASK_WAIT_SECONDS = 30
     REASON_COLLECTION_SHADOWED = "collection_shadowed"
+    REASON_OTHER_ITEMS_FOLDER = "other_items_folder"
     # Assets of a full run handled at once. Their upload logic takes turns; what overlaps is
     # the wait on the media server and the drawing of a badge.
     UPLOAD_WORKERS = WORKERS
@@ -885,6 +889,7 @@ class PlexUploadService:
             tmdb_id=tmdb_id,
             tvdb_id=tvdb_id,
             imdb_id=imdb_id,
+            index=index,
         ) if all_assets else []
 
         # Artwork is per-title (no seasons), so match the item regardless of the
@@ -898,6 +903,7 @@ class PlexUploadService:
             tmdb_id=tmdb_id,
             tvdb_id=tvdb_id,
             imdb_id=imdb_id,
+            index=index,
         ), season_number) if artwork_all else []
 
         if not local_assets and not target_artwork:
@@ -979,6 +985,7 @@ class PlexUploadService:
             tmdb_id=tmdb_id,
             tvdb_id=tvdb_id,
             imdb_id=imdb_id,
+            index=index,
         )
         if not local_assets:
             return False
@@ -1005,6 +1012,7 @@ class PlexUploadService:
                 tmdb_id=tmdb_id,
                 tvdb_id=tvdb_id,
                 imdb_id=imdb_id,
+                index=index,
             ), season_number)
             for asset in target_artwork:
                 if not self._is_artwork_cached_for_targets(asset, index=index, arr_availability=arr_availability):
@@ -1042,6 +1050,7 @@ class PlexUploadService:
             tmdb_id=tmdb_id,
             tvdb_id=tvdb_id,
             imdb_id=imdb_id,
+            index=index,
         )
         if not local_assets:
             return False
@@ -1257,6 +1266,7 @@ class PlexUploadService:
         tmdb_id: Optional[int] = None,
         tvdb_id: Optional[int] = None,
         imdb_id: Optional[str] = None,
+        index: Optional[Dict[str, Dict[str, List[Any]]]] = None,
     ) -> List[Dict[str, Any]]:
         media_keys = self._candidate_media_keys(title, year)
 
@@ -1269,6 +1279,9 @@ class PlexUploadService:
                     media_keys |= self._candidate_media_keys(variant, year)
 
         target_id_keys = self._target_asset_id_keys(tmdb_id=tmdb_id, tvdb_id=tvdb_id, imdb_id=imdb_id)
+        if media_type in {"movie", "collection"}:
+            # Season posters, cards and the folders holding them are a show's, whatever ids the name carries.
+            all_assets = [asset for asset in all_assets if not self._is_series_asset(asset)]
 
         local_assets = [asset for asset in all_assets if asset.get("media_key") in media_keys]
         id_matched = False
@@ -1278,6 +1291,8 @@ class PlexUploadService:
                 for asset in all_assets
                 if bool(target_id_keys & set(self._extract_asset_id_keys(asset)))
             ]
+            if index is not None and media_type in {"movie", "series"}:
+                id_matched_assets = [a for a in id_matched_assets if not self._is_other_items_folder(a, media_type, index)]
             if id_matched_assets:
                 local_assets = id_matched_assets
                 id_matched = True
@@ -1728,6 +1743,7 @@ class PlexUploadService:
         assets.sort(key=self._asset_sort_key)
         self._mark_shadowed_collection_assets(assets)
         cards = [card for card in (self._parse_local_card_file(path, destination) for path in sides) if card]
+        self._mark_series_folders(assets, (*assets, *cards))
         cards.sort(key=lambda c: (str(c["media_key"]), c["season_number"], c["episode_number"]))
         self._local_cards_cache[str(destination)] = cards
 
@@ -1757,6 +1773,61 @@ class PlexUploadService:
                 continue
             if not self._extract_asset_id_keys(asset):
                 asset["shadowed_by_year"] = True
+
+    @staticmethod
+    def _mark_series_folders(assets: List[Dict[str, Any]], siblings: Sequence[Dict[str, Any]]) -> None:
+        # A folder holding season posters or episode cards is a show's, whatever ids its name carries.
+        show_folders = {
+            os.path.dirname(str(a.get("path") or ""))
+            for a in siblings
+            if a.get("folder_name") and a.get("asset_type") in ("season", "episode")
+        }
+        if not show_folders:
+            return
+        for asset in assets:
+            if asset.get("folder_name") and os.path.dirname(str(asset.get("path") or "")) in show_folders:
+                asset["series_folder"] = True
+
+    @staticmethod
+    def _is_series_asset(asset: Dict[str, Any]) -> bool:
+        # A season poster or card, a folder holding those, or a {tvdb-} id: never a movie's.
+        return (
+            asset.get("asset_type") in ("season", "episode")
+            or bool(asset.get("series_folder"))
+            or "{tvdb-" in str(asset.get("path") or "").lower()
+        )
+
+    @staticmethod
+    def _item_named_like_folder(asset: Dict[str, Any], item: Any) -> bool:
+        # Same normalized title, and the same year when both the folder and the item carry one.
+        if normalize_titles(str(getattr(item, "title", "") or "")) != str(asset.get("media_key") or ""):
+            return False
+        folder_year = asset.get("folder_year")
+        year = getattr(item, "year", None)
+        return folder_year is None or year is None or folder_year == year
+
+    def _folder_owner(self, asset: Dict[str, Any], movies: Iterable[Any], shows: Iterable[Any]) -> Optional[str]:
+        # TMDB numbers movies and shows apart: when both sections match, the item named like the folder owns it.
+        movie = any(self._item_named_like_folder(asset, item) for item in movies)
+        show = any(self._item_named_like_folder(asset, item) for item in shows)
+        if movie == show:
+            return None
+        return "movie" if movie else "series"
+
+    def _is_other_items_folder(self, asset: Dict[str, Any], media_type: str, index: Dict[str, Dict[str, List[Any]]]) -> bool:
+        tmdb_keys = [key for key in self._extract_asset_id_keys(asset) if key.startswith("id:tmdb:")]
+        if not tmdb_keys:
+            return False
+        movies = [item for key in tmdb_keys for item in index.get("movies", {}).get(key, [])]
+        shows = [item for key in tmdb_keys for item in index.get("shows", {}).get(key, [])]
+        owner = self._folder_owner(asset, movies, shows)
+        return owner is not None and owner != media_type
+
+    @staticmethod
+    def _other_items_folder_message(label: str, media_type_filter: Optional[str]) -> str:
+        if media_type_filter == "series":
+            return f"Skipping {label}: a movie's folder sharing the show's TMDB number"
+        return f"Skipping {label}: a show's folder, which never goes onto a movie"
 
     def _skip_shadowed_collection_asset(
         self, asset: Dict[str, Any], media_counts: Dict[str, int], *, dry_run: bool, kind: str = "poster"
@@ -1881,7 +1952,9 @@ class PlexUploadService:
                 assets.append(parsed)
         assets.sort(key=lambda a: (str(a.get("media_key") or ""), str(a.get("artwork_type") or "")))
         # A movie folder may hold only a poster, so the poster list supplies year-tagged siblings too.
-        self._mark_shadowed_collection_assets(assets, self._local_assets_cache.get(str(destination)) or [])
+        posters = self._local_assets_cache.get(str(destination)) or []
+        self._mark_shadowed_collection_assets(assets, posters)
+        self._mark_series_folders(assets, (*posters, *(self._local_cards_cache.get(str(destination)) or [])))
         log = log_debug if self.quiet_scan_logging else log_info
         log(LogTags.UPLOADER, f"Found {len(assets):,} placed artwork file(s) under {destination} ({time.monotonic() - started:.1f}s)", count=len(assets))
         return assets
@@ -2841,6 +2914,9 @@ class PlexUploadService:
         if not inferred_filter:
             if resolution_reason == self.REASON_COLLECTION_SHADOWED:
                 return self._skip_shadowed_collection_asset(asset, media_counts, dry_run=dry_run)
+            if resolution_reason == self.REASON_OTHER_ITEMS_FOLDER:
+                log_info(LogTags.UPLOADER, self._other_items_folder_message(asset_label, media_type_filter), file=file_path)
+                return AssetOutcome(0, False, 0, media_counts, skip_reason=self.REASON_OTHER_ITEMS_FOLDER)
             if resolution_reason:
                 log_info(
                     LogTags.UPLOADER,
@@ -4032,6 +4108,8 @@ class PlexUploadService:
         # resolution in _resolve_target_media_type handle ambiguous cases.
         if "{tvdb-" in file_path:
             return "series"
+        if asset.get("series_folder"):
+            return "series"
 
         return None
 
@@ -4082,6 +4160,7 @@ class PlexUploadService:
         *,
         has_movies: bool,
         has_shows: bool,
+        owner: Optional[str] = None,
     ) -> Tuple[Optional[str], Optional[str]]:
         """Disambiguate a movie-vs-series asset via the ARR title index, falling
         back to which Plex sections produced matches.
@@ -4090,6 +4169,8 @@ class PlexUploadService:
         that found it unambiguously is trusted over the title-based ARR collision;
         otherwise the collision is reported to the caller.
         """
+        if owner:
+            return owner, None
         arr_inferred_filter = self._infer_media_type_filter_from_arr(asset, arr_availability)
         if arr_inferred_filter == "ambiguous":
             if has_movies and not has_shows:
@@ -4118,6 +4199,8 @@ class PlexUploadService:
         collections_raw: List[Any],
     ) -> Tuple[Optional[str], Optional[str]]:
         if media_type_filter in {"series", "collection"}:
+            if media_type_filter == "series" and self._folder_owner(asset, movies_raw, shows_raw) == "movie":
+                return None, self.REASON_OTHER_ITEMS_FOLDER
             if media_type_filter != "collection" and self._dedupe_plex_items(collections_raw):
                 return "collection", None
             return media_type_filter, None
@@ -4125,6 +4208,8 @@ class PlexUploadService:
         if media_type_filter == "movie":
             # Explicit movie filter: honour it directly.  Don't redirect to a
             # collection even when one with the same normalized title exists.
+            if self._is_series_asset(asset) or self._folder_owner(asset, movies_raw, shows_raw) == "series":
+                return None, self.REASON_OTHER_ITEMS_FOLDER
             return "movie", None
 
         explicit_filter = self._infer_media_type_filter_from_asset(asset)
@@ -4137,6 +4222,7 @@ class PlexUploadService:
         has_movies = bool(self._dedupe_plex_items(movies_raw))
         has_shows = bool(self._dedupe_plex_items(shows_raw))
         has_collections = bool(self._dedupe_plex_items(collections_raw))
+        owner = self._folder_owner(asset, movies_raw, shows_raw) if has_movies and has_shows else None
 
         # Folders that carry a year follow the movie/show naming convention
         # (e.g. "300 (2007) {tmdb-1271}").  Resolve against movies/shows first
@@ -4145,7 +4231,7 @@ class PlexUploadService:
         # normalized media_key "300".
         if asset.get("folder_year") is not None:
             return self._resolve_movie_show_filter(
-                asset, arr_availability, has_movies=has_movies, has_shows=has_shows
+                asset, arr_availability, has_movies=has_movies, has_shows=has_shows, owner=owner
             )
 
         # No folder year → collection-style asset; prefer collections when available.
@@ -4155,7 +4241,7 @@ class PlexUploadService:
             return None, self.REASON_COLLECTION_SHADOWED
 
         return self._resolve_movie_show_filter(
-            asset, arr_availability, has_movies=has_movies, has_shows=has_shows
+            asset, arr_availability, has_movies=has_movies, has_shows=has_shows, owner=owner
         )
 
     @staticmethod
