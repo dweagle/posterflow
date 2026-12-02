@@ -6,6 +6,16 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.20.4] - 2026-12-02
+### Added
+- Overlays: a new Languages overlay shows a flag and a code (EN, JA) for each audio or subtitle language, on posters and episode cards.
+  - Three styles: Round, Square and Half, with Kometa's flags and the Inter Bold font bundled.
+  - Choose which languages show, their order, flag and code. Six start switched on.
+  - A second Languages overlay can cover the same library, so audio and subtitle flags can sit on one poster.
+
+### Fixed
+- Asset Upload: a show's poster no longer lands on the movie that shares its TMDB number, or the other way round. (Thanks, raphhgg!)
+
 ## [0.20.3] - 2026-11-30
 ### Fixed
 - Overlays: Workflow and Asset Upload correctly badge items and episodes that have no PosterFlow file, when those switches are on in the Overlays page settings.
