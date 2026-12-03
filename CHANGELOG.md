@@ -6,6 +6,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.20.5] - 2026-12-02
+### Fixed
+- Overlays: Plex shows correctly get their language, HDR and audio badges when their poster is uploaded.
+
 ## [0.20.4] - 2026-12-02
 ### Added
 - Overlays: a new Languages overlay shows a flag and a code (EN, JA) for each audio or subtitle language, on posters and episode cards.
