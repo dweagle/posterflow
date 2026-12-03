@@ -3140,6 +3140,62 @@ class FlakyMediaClient(FakeClient):
         return [] if self._gone() else list(self.media.get(item.item_id, []))
 
 
+def test_media_read_up_front_serves_the_uploads_and_the_pass_after_them(test_db, isolated_overlay_files):
+    """An upload asks the server for each item's files as it badges it. A full run that ends by
+    badging the rest lists every library for that pass anyway: read up front, one listing per
+    library serves the posters too, and the pass does not read it again."""
+    def setup(config, client=None):
+        client = client or FakeClient()
+        for lib in list(client.items.values()) + list(client.seasons.values()):
+            for it in lib:
+                it.client = client
+        episodes = [_file(f"Live S01E{i:02d} [WEBDL-1080p][EAC3 5.1].mkv", "1080") for i in range(1, 4)]
+        client.media = {"10": [_file("Film (2026) [Remux-2160p][DV HDR10][TrueHD Atmos 7.1].mkv", "4k", dovi=True, hdr=True)], "20": episodes, "21": episodes}
+        sources = _sources(isolated_overlay_files, 10, 20)  # the second show has no Posterflow poster
+        return client, sources, _engine(test_db, client, FakeMetadata({}), normalize_config({"enabled": True, "badge_server_posters": True, **config}), sources=sources)
+
+    both = {"types": {"resolution": {"enabled": True}, "audio": {"enabled": True}}}
+    client, sources, engine = setup(both)
+    engine.preload_media()
+    assert client.media_calls == [("library", "1"), ("library", "2")]
+    film, show = client.get_item("10"), client.get_item("20")
+    assert engine.compose_for_upload("srv", film, sources[("srv", "10")]) and engine.compose_for_upload("srv", show, sources[("srv", "20")])
+    assert engine.badge_stale("srv", film, sources[("srv", "10")]) is True  # nothing recorded yet
+    assert [line.split("|")[0] for line in engine._signature(engine._context("srv", show), engine._resolve(engine._context("srv", show))[0]).split("\n")[:2]] == ["resolution:1080p", "audio:plus"]
+    assert client.media_calls == [("library", "1"), ("library", "2")]  # no item was asked for its own files
+    engine.run(rest_only=True)
+    assert client.media_calls == [("library", "1"), ("library", "2")]  # and the pass after the posters used the same listings
+    # Without the read up front nothing changes: an upload asks for the one item, a run lists the library itself.
+    client, sources, engine = setup(both)
+    assert engine.compose_for_upload("srv", client.get_item("10"), sources[("srv", "10")]) and client.media_calls == [("item", "10")]
+    engine.run(rest_only=True)
+    assert client.media_calls == [("item", "10"), ("library", "1"), ("library", "2")]
+    # Only the libraries an overlay reads files for are listed, and none when no overlay does.
+    client, _sources_, engine = setup({"types": {"resolution": {"enabled": True, "overlays": [{"name": "Movies", "all_libraries": False, "libraries": ["srv:1"]}]}}})
+    engine.preload_media()
+    assert client.media_calls == [("library", "1")]
+    engine._context("srv", client.get_item("20"))
+    assert client.media_calls == [("library", "1")]  # the show's library has no such overlay: nothing is asked for it at all
+    client, _sources_, engine = setup({"types": {"status": {"enabled": True}}})
+    engine.preload_media()
+    assert client.media_calls == []
+    # A listing that was cut short leaves its items as they are; one that fails outright falls back to asking item by item.
+    flaky = FlakyMediaClient()
+    flaky.mode = "quiet"
+    client, sources, engine = setup(both, flaky)
+    engine.preload_media()
+    engine._context("srv", client.get_item("10"))
+    assert ("srv", "10") in engine._media_unread and client.media_calls == [("library", "1"), ("library", "2")]
+    flaky = FlakyMediaClient()
+    flaky.mode = "raise"
+    client, sources, engine = setup(both, flaky)
+    engine.preload_media()
+    assert engine._listed == {}
+    flaky.mode = ""
+    engine._context("srv", client.get_item("10"))
+    assert client.media_calls[-1] == ("item", "10") and ("srv", "10") not in engine._media_unread
+
+
 def test_server_engine_leaves_badges_alone_when_the_media_details_do_not_arrive(test_db, isolated_overlay_files, monkeypatch):
     """Read from no files, a resolution badge would say "no badge" and come off every poster: a
     read that failed is no answer, so the posters keep what they have until the next run."""

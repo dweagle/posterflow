@@ -783,6 +783,7 @@ class PlexUploadService:
 
         stats = self._build_run_stats(local_assets, library_totals)
         self._begin_upload_run(single_target=False)
+        self._preload_overlay_media(progress_callback)
         arr_availability = self._get_arr_availability_index()
         if local_assets:
             self._process_assets_for_upload(
@@ -3840,6 +3841,20 @@ class PlexUploadService:
                 log_warning(LogTags.UPLOADER, f"Overlays are unavailable for this run: {e}")
                 self._overlay_hook = None
         return self._overlay_hook
+
+    def _preload_overlay_media(self, progress_callback: Optional[PlexUploadProgressCallback] = None) -> None:
+        """A full run that ends by badging the rest lists each library's media files for that pass
+        anyway. They are read once, up front, so the posters use the listing instead of asking
+        the server item by item. Never fails the run."""
+        hook = self.overlays
+        if hook is None or not hook.badges_server_images():
+            return
+        if progress_callback:
+            progress_callback(0, 1, {}, "Overlays: reading file details")
+        try:
+            hook.preload_media()
+        except Exception as e:
+            log_warning(LogTags.UPLOADER, f"Could not read the media details up front, so each item is asked for its own: {e}")
 
     def _badge_the_rest(self, *, dry_run: bool, progress_callback: Optional[PlexUploadProgressCallback] = None) -> None:
         """The end of a full run: what it had no file to send for. With those options on, an item

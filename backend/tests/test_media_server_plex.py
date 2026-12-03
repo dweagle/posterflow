@@ -998,10 +998,55 @@ def test_library_media_lists_every_file_with_its_streams_in_one_listing():
     assert [f["path"] for f in tv["21"]] == ["/tv/S01E01.mkv", "/tv/S01E02.mkv"] and [f["resolution"] for f in tv["22"]] == ["4k"]
     assert client.library_media("nope") == {}
 
-    # One item at a time (an upload): the movie itself, a show's leaves, a season's children.
+    # One item at a time (an upload): the movie itself, a season's children.
     asked.clear()
     client.server.query = lambda path, **kwargs: (asked.append(path), Element("MediaContainer"))[1]
-    for item_type, expected in (("movie", "/library/metadata/7?X-Plex"), ("show", "/library/metadata/7/allLeaves?includeElements=Stream&X-Plex"), ("season", "/library/metadata/7/children?includeElements=Stream&X-Plex")):
+    for item_type, expected in (("movie", "/library/metadata/7?X-Plex"), ("season", "/library/metadata/7/children?includeElements=Stream&X-Plex")):
         assert client.item_media(MediaServerItem(item_id="7", item_type=item_type, title="X")) == [] and asked[-1].startswith(expected)
     assert client.item_media(MediaServerItem(item_id="7", item_type="collection", title="X")) == []
+
+
+def test_item_media_reads_a_shows_episodes_with_their_streams():
+    """Plex leaves the streams out of a show's allLeaves, so a show read that way has no audio
+    titles, HDR or languages. Its library's episode listing, narrowed to the show, has them."""
+    client = make_client([FakeSection("2", "TV", "show")])
+    asked = []
+    episodes = [_video(301, "720", "/tv/S01E01.mkv", parent=21, grandparent=20, audio=["Japanese (AAC Stereo)"]),
+                _video(303, "4k", "/tv/S02E01.mkv", parent=22, grandparent=20, dovi=True)]
+    for stream in episodes[0].iter("Stream"):
+        if stream.get("streamType") == "2":
+            stream.set("languageTag", "ja")
+
+    def query(path, **kwargs):
+        asked.append(path)
+        root = Element("MediaContainer")
+        if "X-Plex-Container-Start=0&" not in path:
+            return root
+        if path.startswith("/library/sections/2/all?type=4&show.id=20&"):
+            root.extend(episodes)
+        elif path.startswith("/library/metadata/20/children?"):
+            SubElement(root, "Directory", title="All episodes")  # the row Plex puts first: no season, no key
+            SubElement(root, "Directory", type="season", ratingKey="21")
+            SubElement(root, "Directory", type="season", ratingKey="22")
+        elif path.startswith("/library/metadata/21/children?"):
+            root.append(episodes[0])
+        elif path.startswith("/library/metadata/22/children?"):
+            root.append(episodes[1])
+        return root
+
+    client.server.query = query
+    show = MediaServerItem(item_id="20", item_type="show", title="Show", library_key="machine1:/library/sections/2")
+    files = client.item_media(show)
+    assert asked == ["/library/sections/2/all?type=4&show.id=20&includeElements=Stream&X-Plex-Container-Start=0&X-Plex-Container-Size=500"]  # one request, never allLeaves
+    assert [(f["path"], f["audio_languages"], f["audio_titles"], f["dovi"]) for f in files] == [
+        ("/tv/S01E01.mkv", ["ja"], ["Japanese (AAC Stereo)"], False), ("/tv/S02E01.mkv", [], [], True)]
+    # A show whose library is not known is read season by season: a season's children carry their streams.
+    asked.clear()
+    bare = client.item_media(MediaServerItem(item_id="20", item_type="show", title="Show"))
+    assert bare == files
+    assert [path.split("X-Plex")[0] for path in asked] == ["/library/metadata/20/children?", "/library/metadata/21/children?includeElements=Stream&",
+                                                          "/library/metadata/22/children?includeElements=Stream&"]
+    # A request that fails gives no files, as before.
+    client.server.query = lambda path, **kwargs: (_ for _ in ()).throw(ConnectionError("down"))
+    assert client.item_media(show) == [] and client.item_media(MediaServerItem(item_id="20", item_type="show", title="Show")) == []
 

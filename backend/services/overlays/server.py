@@ -123,6 +123,8 @@ class ServerOverlayEngine:
         self._links_used = any(o.get("borders") for _otype, tcfg in self.active for o in self._type_configs(tcfg))  # an overlay is linked to a holiday or border rule
         self._media: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}  # (instance, item id) → its media files, once looked up
         self._media_unread: Set[Tuple[str, str]] = set()  # items whose media files the server did not give: what they would badge is unknown
+        # (instance, library key) → (its media files by item id, whether the listing was cut short): libraries read up front (see preload_media)
+        self._listed: Dict[Tuple[str, str], Tuple[Dict[str, List[Dict[str, Any]]], bool]] = {}
         self._media_warned: Set[str] = set()  # servers already warned about for an item's media read
         self.metadata = metadata or MetadataProvider(get_setting_value(db, SETTING_TMDB_API_KEY, "") if self._needs_tmdb else "", db=db,
                                                      finales=FinaleLookup.from_db(db) if self._needs_tmdb else None,
@@ -757,10 +759,26 @@ class ServerOverlayEngine:
 
     # ── the item's context: ids, ratings, and its media files when an overlay reads them ──
     def _load_library_media(self, instance_name: str, client: Any, library_key: str, items: List[Any], label: str = "") -> None:
-        """One listing per library fills in the media files of all its items. A big library takes
-        a while: once the read runs long the log says how far it is, so it never looks stalled."""
+        """One listing per library fills in the media files of all its items: the one read up
+        front when there is one, else one asked for now."""
+        listed = self._listed.get((instance_name, str(library_key or "").rsplit("/", 1)[-1]))
+        if listed is None:
+            noun = "episodes" if any(getattr(i, "item_type", "") == "show" for i in items) else "movies"
+            listed = self._read_library_media(instance_name, client, library_key, noun, label)
+        if listed is None:
+            return
+        by_id, cut_short = listed
+        for item in items:
+            key = (instance_name, str(item.item_id))
+            self._media[key] = by_id.get(str(item.item_id), [])
+            if cut_short:
+                self._media_unread.add(key)
+
+    def _read_library_media(self, instance_name: str, client: Any, library_key: str, noun: str, label: str = "") -> Optional[Tuple[Dict[str, List[Dict[str, Any]]], bool]]:
+        """A library's media files by item id, in one listing, and whether the listing was cut
+        short; None when it could not be read. A big library takes a while: once the read runs
+        long the log says how far it is, so it never looks stalled."""
         label = label or f"{instance_name} library {library_key}"
-        noun = "episodes" if any(getattr(i, "item_type", "") == "show" for i in items) else "movies"
         started = said_at = time.monotonic()
         said = False
 
@@ -776,7 +794,7 @@ class ServerOverlayEngine:
             by_id = client.library_media(library_key, on_page=on_page) or {}
         except Exception as exc:
             log_warning(LogTags.OVERLAYS, f"{instance_name}: could not read the media details of library {library_key}: {exc}")
-            return
+            return None
         if said:
             log_info(LogTags.OVERLAYS, f"{label}: file details read in {time.monotonic() - started:.0f}s")
         # A client that hands back what it got when a request failed (Jellyfin's): the listing is not the whole library.
@@ -784,11 +802,27 @@ class ServerOverlayEngine:
         if cut_short:
             log_warning(LogTags.OVERLAYS, f"{instance_name}: the media details of library {library_key} did not arrive (a request failed). "
                                           "Its items are left as they are this run.")
-        for item in items:
-            key = (instance_name, str(item.item_id))
-            self._media[key] = by_id.get(str(item.item_id), [])
-            if cut_short:
-                self._media_unread.add(key)
+        return by_id, cut_short
+
+    def preload_media(self) -> None:
+        """Before a full upload run: read the media files of every library an overlay reads them
+        for, one listing each. The run's posters then ask nothing item by item, and the pass
+        that badges the rest after them uses the same listings instead of reading them again."""
+        if not self._media_overlays:
+            return
+        instances = {inst["name"]: inst for inst in self.instances()}
+        for name, libs in self.selected_libraries().items():
+            wanted = [lib for lib in libs if self._reads_media(name, str(lib.get("key")), CANVAS_POSTER)
+                      or (str(lib.get("type")) == "show" and self._reads_media(name, str(lib.get("key")), CANVAS_CARD))]
+            client = self._client_factory(instances[name]) if wanted else None
+            if client is None:
+                continue  # its items are asked one by one, as without this
+            client.instance_name = name
+            for lib in wanted:
+                key = str(lib.get("key"))
+                listed = self._read_library_media(name, client, key, "episodes" if str(lib.get("type")) == "show" else "movies", f"{name} · {lib.get('title')}")
+                if listed is not None:
+                    self._listed[(name, key.rsplit("/", 1)[-1])] = listed
 
     def _context(self, instance_name: str, item: Any, parent: Any = None, client: Any = None, source: Optional[str] = None) -> ItemContext:
         """`source` is the poster file being badged: the border pass noted where its border came from."""
@@ -797,6 +831,11 @@ class ServerOverlayEngine:
             ctx.border = border_of(self.db, source)
         if self._reads_media(instance_name, ctx.library_key, ctx.canvas):
             key = (instance_name, str(item.item_id))
+            listed = self._listed.get((instance_name, ctx.library_key)) if key not in self._media else None
+            if listed is not None:  # its library was read up front
+                self._media[key] = listed[0].get(str(item.item_id), [])
+                if listed[1]:
+                    self._media_unread.add(key)
             if key not in self._media:  # outside a run (an upload): asked for this one item
                 source = client or getattr(item, "client", None)
                 failed = getattr(source, "failed_requests", 0)

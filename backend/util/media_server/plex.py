@@ -1052,18 +1052,28 @@ class PlexClient(MediaServerClient):
         return out
 
     def item_media(self, item: MediaServerItem) -> List[Dict[str, Any]]:
-        paths = {"movie": f"/library/metadata/{item.item_id}", "show": f"/library/metadata/{item.item_id}/allLeaves?includeElements=Stream",
-                 "season": f"/library/metadata/{item.item_id}/children?includeElements=Stream", "episode": f"/library/metadata/{item.item_id}"}
-        path = paths.get(str(item.item_type))
-        if not path or not item.item_id:
+        paths = {"movie": f"/library/metadata/{item.item_id}", "season": f"/library/metadata/{item.item_id}/children?includeElements=Stream",
+                 "episode": f"/library/metadata/{item.item_id}"}
+        kind = str(item.item_type)
+        if not item.item_id or (kind != "show" and kind not in paths):
             return []
         try:
-            rows = list(self._raw_rows(path))
+            rows = self._show_episode_rows(item) if kind == "show" else list(self._raw_rows(paths[kind]))
         except Exception as ex:
             if self.logger:
                 self.logger.debug(f"Plex media lookup failed for ratingKey {item.item_id}: {ex}")
             return []
         return [f for row in rows for f in self._media_files(row)]
+
+    def _show_episode_rows(self, show: MediaServerItem) -> List[Any]:
+        """A show's episodes with their streams. Plex leaves the streams out of a show's allLeaves,
+        so its library's episode listing is asked, narrowed to the show: one request. A show
+        whose library is not known is read season by season."""
+        section = str(show.library_key or "").rsplit("/", 1)[-1]
+        if section.isdigit():
+            return list(self._raw_rows(f"/library/sections/{section}/all?type=4&show.id={show.item_id}&includeElements=Stream"))
+        seasons = [row.attrib.get("ratingKey") for row in self._raw_rows(f"/library/metadata/{show.item_id}/children") if row.attrib.get("type") == "season"]
+        return [row for key in seasons if key for row in self._raw_rows(f"/library/metadata/{key}/children?includeElements=Stream")]
 
     @staticmethod
     def _poster_key(poster: Any) -> str:
