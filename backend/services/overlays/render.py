@@ -18,6 +18,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
+from services.border_replacer import _rounded_box_mask
+from services.poster_borders import NO_SHAPE, Shape
 from services.text_logo import BUNDLED_FONT_DIR, _resolve_font
 
 from .base import OverlayBadge, SIDE_MARGIN, TEXT_FIT, TEXT_FIT_END, TEXT_GAP, TEXT_GAP_BREAK
@@ -242,10 +244,12 @@ def _band_edge(merged: Dict[str, Any]) -> str:
     return "bottom" if merged.get("gradient_band_edge") == "bottom" else "top"
 
 
-def _paste_band(canvas: Image.Image, merged: Dict[str, Any], scale: float) -> None:
+def _paste_band(canvas: Image.Image, merged: Dict[str, Any], scale: float, border: Shape = NO_SHAPE) -> None:
     """The edge band behind the badge: solid `gradient_band_offset` px in from its edge (the top
     one, or the bottom one: `gradient_band_edge`), fading to clear over `gradient_band_height`
-    px toward the middle, narrowed by the left/right insets. A bottom band is the top one mirrored."""
+    px toward the middle, narrowed by the left/right insets. A bottom band is the top one mirrored.
+    `border` is the poster's rounded border, in reference px: the band stays on the art inside
+    it, following its corners."""
     x0 = int(round(merged["gradient_band_left"] * scale))
     x1 = canvas.width - int(round(merged["gradient_band_right"] * scale))
     y0 = int(round(merged["gradient_band_offset"] * scale))
@@ -258,6 +262,11 @@ def _paste_band(canvas: Image.Image, merged: Dict[str, Any], scale: float) -> No
         band.putalpha(band.getchannel("A").point([int(round(color[3] * _soft_fade(v / color[3]))) for v in range(256)]))
     if _band_edge(merged) == "bottom":
         band, y0 = band.transpose(Image.FLIP_TOP_BOTTOM), canvas.height - y1
+    width, radius = int(round(border[0] * scale)), int(round(border[1] * scale))
+    if radius > 0:
+        # The same mask the border pass cut the art with: nothing on the band or its corner fill.
+        art = _rounded_box_mask(canvas.size, (width, width, canvas.width - width - 1, canvas.height - width - 1), radius)
+        band.putalpha(ImageChops.multiply(band.getchannel("A"), art.crop((x0, y0, x0 + band.width, y0 + band.height))))
     canvas.paste(band, (x0, y0), band)
 
 
@@ -715,7 +724,7 @@ def _merged_placement(badge: OverlayBadge, placement: Dict[str, Any]) -> Dict[st
     return merged
 
 
-def _wants_band(merged: Dict[str, Any]) -> bool:
+def wants_band(merged: Dict[str, Any]) -> bool:
     return bool(merged.get("back_enabled", True)) and merged.get("back_style") == "band"
 
 
@@ -742,19 +751,26 @@ def join_lines(layers: List[Tuple[str, OverlayBadge, Dict[str, Any]]]) -> List[T
     return out
 
 
-def render_badges(image: Image.Image, layers: List[Tuple[OverlayBadge, Dict[str, Any]]], ref_width: int = REF_WIDTH) -> Tuple[Image.Image, List[Rect]]:
+def draws_band(layers: List[Tuple[OverlayBadge, Dict[str, Any]]]) -> bool:
+    """Does one of these badges ask for the edge band?"""
+    return any(wants_band(_merged_placement(badge, placement)) for badge, placement in layers)
+
+
+def render_badges(image: Image.Image, layers: List[Tuple[OverlayBadge, Dict[str, Any]]], ref_width: int = REF_WIDTH,
+                  border: Shape = NO_SHAPE) -> Tuple[Image.Image, List[Rect]]:
     """Composite several badges (one per overlay type, in order) onto a copy of `image`.
     The edge band is painted once per edge for the whole poster, even when more than one overlay
     asks for it: the most opaque one wins (the taller one on a tie, then the first), so two
     banded overlays do not stack into a darker top. `ref_width` is the width the placements
-    are measured against. Returns (image, one rect per badge)."""
+    are measured against. `border` is the poster's rounded border (see poster_borders.Shape):
+    the band stays inside it and follows its corners. Returns (image, one rect per badge)."""
     merged = [_merged_placement(badge, placement) for badge, placement in layers]
     canvas = image.convert("RGB")
     scale = canvas.width / ref_width
     for edge in ("top", "bottom"):
-        bands = [m for m in merged if _wants_band(m) and _band_edge(m) == edge]
+        bands = [m for m in merged if wants_band(m) and _band_edge(m) == edge]
         if bands:
-            _paste_band(canvas, max(bands, key=lambda m: (_fade_color(m)[3], m.get("gradient_band_height", 0), -bands.index(m))), scale)
+            _paste_band(canvas, max(bands, key=lambda m: (_fade_color(m)[3], m.get("gradient_band_height", 0), -bands.index(m))), scale, border)
     rects: List[Rect] = []
     for (badge, _placement), m in zip(layers, merged):
         canvas, rect = render_badge(canvas, badge, m, band=False, ref_width=ref_width)
@@ -873,7 +889,7 @@ def render_badge(image: Image.Image, badge: OverlayBadge, placement: Dict[str, A
     x, y = int(round(x)), int(round(y))
 
     canvas = image.convert("RGB")
-    if band and _wants_band(merged):
+    if band and wants_band(merged):
         _paste_band(canvas, merged, scale)
     _paste_clipped(canvas, layer, x - out_m, y - out_mt)  # where the (possibly glow-padded) layer lands
     rect = (int(round(x / scale)), int(round(y / scale)), int(round(out_w / scale)), int(round(out_h / scale)))

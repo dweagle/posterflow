@@ -34,7 +34,7 @@ from core.logging import (
     log_section_end,
 )
 from models.setting import get_setting, upsert_setting
-from services.poster_borders import HOLIDAY, RULE, BorderNotes, border_key
+from services.poster_borders import HOLIDAY, NO_SHAPE, RULE, BorderNotes, Shape, border_key
 from util.poster_settings import note_placement
 from util.posters.scanner import artwork_type_of, is_side_image
 from util.fs_scan import iter_file_entries
@@ -617,6 +617,19 @@ def style_band_width(style_opts: Optional[Dict[str, Any]], default: int) -> int:
     except (TypeError, ValueError):
         own = 0
     return own if own > 0 else default
+
+
+def rounded_band(style_opts: Optional[Dict[str, Any]], band_width: int) -> Shape:
+    """The shape _render_bordered_image gives a border with rounded corners: the band's width
+    and the radius of the art's corners inside it. NO_SHAPE for square corners, a frame image
+    or no band at all."""
+    opts = style_opts or {}
+    style = (opts.get("style") or "solid").lower()
+    framed = style == "image" and bool(opts.get("overlay_path")) and os.path.isfile(str(opts.get("overlay_path")))
+    if style == "remove" or framed:
+        return NO_SHAPE
+    radius = _inner_corner_radius(opts, band_width, (1000, 1500))
+    return (band_width, radius) if radius > 0 else NO_SHAPE
 
 
 def build_border_run_settings(db: Session, run_type: str = "manual", plex_rules: bool = True) -> Dict[str, Any]:
@@ -1423,6 +1436,26 @@ class BorderReplacerService:
                     return border_key(HOLIDAY, active_holiday_name)
                 return None
 
+            def _applied_shape(match: Optional[Any], season_file: bool) -> Shape:
+                """The rounded border such a poster gets: the same choice as the pass makes below."""
+                if match is not None:
+                    return NO_SHAPE if match.skip else rounded_band(match.style_opts, style_band_width(match.style_opts, border_width))
+                if season_file and effective_season_mode == "remove":
+                    return NO_SHAPE
+                if season_file and effective_season_mode == "custom" and rgb_season_colors:
+                    return rounded_band(season_render_opts, effective_season_width)
+                if season_file and effective_season_mode == "colors" and rgb_season_colors:
+                    return rounded_band(legacy_season_style_opts, effective_season_width)
+                if not remove_borders and rgb_border_colors:
+                    return rounded_band(run_style_opts, style_band_width(run_style_opts, border_width))
+                return NO_SHAPE
+
+            def _note_border(dest_file: str, match: Optional[Any], season_file: bool, untouched: bool = False) -> None:
+                if untouched:
+                    border_notes.note(dest_file, None)
+                else:
+                    border_notes.note(dest_file, _applied_border(match, season_file), _applied_shape(match, season_file))
+
             action = "Removing borders" if remove_borders else "Replacing borders"
             mode_str = "(incremental)" if mode == "incremental" else "(full)"
             log_info(LogTags.BORDER_REPLACER, f"{action} {mode_str}")
@@ -1678,11 +1711,13 @@ class BorderReplacerService:
                     for dest_file, (_input_file, _mtime, _size, folder) in source_files_with_mtime.items():
                         if dry_run or dest_file in files_needing_processing:
                             continue
-                        season_file = self._is_season_file(os.path.basename(dest_file))
+                        name = os.path.basename(dest_file)
+                        season_file = self._is_season_file(name)
+                        side = is_side_image(name, os.path.basename(folder) if folder else None)
                         if plex_matcher is not None:
-                            border_notes.note(dest_file, _applied_border(plex_matcher.resolve(folder), season_file))
+                            _note_border(dest_file, plex_matcher.resolve(folder), season_file, side)
                         elif tracked_metadata[dest_file][3] is None:
-                            border_notes.note(dest_file, _applied_border(None, season_file))
+                            _note_border(dest_file, None, season_file, side)
 
                 placed_paths = set(source_files_with_mtime)
 
@@ -1895,7 +1930,7 @@ class BorderReplacerService:
                         # own border to matching items, skips items marked skip, and leaves
                         # everything else to the normal season/main handling below.
                         plex_match = plex_matcher.resolve(folder) if plex_matcher else None
-                        border_notes.note(dest_file, None if untouched else _applied_border(plex_match, is_season))
+                        _note_border(dest_file, plex_match, is_season, untouched)
 
                         # Determine the action for this specific file based on whether it's a season poster
                         if untouched:

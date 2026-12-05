@@ -1,5 +1,7 @@
 """Overlays linked to a holiday or a border rule: the border pass notes which posters got one,
-and the engine draws the linked overlay on those posters in place of the type's normal one."""
+and the engine draws the linked overlay on those posters in place of the type's normal one.
+The pass also notes the shape of a border with rounded corners: an overlay's edge band stays
+inside such a border and follows its corners."""
 
 import io
 import json
@@ -9,13 +11,14 @@ from PIL import Image
 
 from models.poster_border import PosterBorder
 from models.setting import Setting
-from services.border_replacer import BorderReplacerService
-from services.overlays.base import ItemContext
+from services.border_replacer import BorderReplacerService, _render_bordered_image, rounded_band
+from services.overlays.base import ItemContext, OverlayBadge, normalize_placement
 from services.overlays.config import normalize_config, overlay_signature
 from services.overlays.registry import get_type
+from services.overlays.render import render_badges
 from services.overlays.server import ServerOverlayEngine
 from services.plex_border_rules import PlexBorderRule, PlexRuleMatcher, folder_match_keys
-from services.poster_borders import BorderNotes, border_choices, border_of, normalize_border_keys
+from services.poster_borders import NO_SHAPE, BorderNotes, border_choices, border_note, normalize_border_keys
 from test_overlays import FakeClient, FakeMetadata, _engine, _sources, _state_items
 
 ALWAYS = "range(01/01-12/31)"
@@ -66,8 +69,8 @@ def test_border_pass_notes_holiday_and_rule_borders(test_db, tmp_path):
         "Heat (1995)/poster.png": "rule:Classics",   # a rule goes before the holiday
         "Jaws (1975)/poster.png": "rule:Hands off",  # left untouched by its rule
     }  # the season poster has its own border mode, so the holiday is not on it
-    assert border_of(test_db, str(tmp_path / "dest" / "Elf (2003)" / "poster.png")) == "holiday:Winter"
-    assert border_of(test_db, str(tmp_path / "dest" / "Elf (2003)" / "Season01.png")) == ""
+    assert border_note(test_db, str(tmp_path / "dest" / "Elf (2003)" / "poster.png")) == ("holiday:Winter", NO_SHAPE)
+    assert border_note(test_db, str(tmp_path / "dest" / "Elf (2003)" / "Season01.png")) == ("", NO_SHAPE)
 
     _run(test_db, tmp_path, plex_matcher=matcher)  # seasons follow the main border: the holiday is on them too
     assert _notes(test_db)["Elf (2003)/Season01.png"] == "holiday:Winter"
@@ -252,7 +255,7 @@ def test_engine_reads_no_notes_while_no_overlay_is_linked(test_db, tmp_path, mon
     sources = _sources(tmp_path, 30)
     _note(test_db, sources[("srv", "30")], "holiday:Winter")
     asked = []
-    monkeypatch.setattr(server_mod, "border_of", lambda db, path: asked.append(path) or "holiday:Winter")
+    monkeypatch.setattr(server_mod, "border_note", lambda db, path: asked.append(path) or ("holiday:Winter", NO_SHAPE))
     plain = normalize_config({"enabled": True, "types": {"status": {"enabled": True, "overlays": [{"name": "Normal"}]}}})
     engine = _engine(test_db, client, FakeMetadata({}), plain, sources=sources)
     assert engine._context("srv", client.items["2"][1], None, client, sources[("srv", "30")]).border == "" and asked == []
@@ -360,3 +363,228 @@ def test_webhook_promotion_drops_the_note_of_a_poster_it_replaces(test_db, tmp_p
     assert (dest / "Elf (2003)" / "poster.jpg").read_bytes() == b"new"
     assert (dest / "Heat (1995)" / "poster.jpg").read_bytes() == b"bordered"
     assert _notes(test_db) == {"Heat (1995)/poster.jpg": "holiday:Winter"}  # left alone by the copy: its note stays
+
+
+# ── a rounded border's shape, for an overlay's edge band ─────────────────────
+
+ROUNDED = {"style": "solid", "corner_radius": 80}
+FLUSH = {"back_enabled": True, "back_style": "band", "gradient_start": "#000000FF", "gradient_band_height": 1500}  # from the poster's very edge, as the band starts out
+INSIDE = {**FLUSH, "gradient_band_offset": 26, "gradient_band_left": 26, "gradient_band_right": 26}  # set in by the border's width
+WHITE, GREY = (255, 255, 255), (128, 128, 128)
+
+
+def _shapes(db) -> dict:
+    return {Path(row.file_path).parent.name + "/" + Path(row.file_path).name: (row.band_width, row.inner_radius) for row in db.query(PosterBorder)}
+
+
+def _dark(pixel) -> bool:
+    """Under the band near its solid end (black, a few rows into a long fade)."""
+    return max(pixel) < 40
+
+
+def _rounded_poster() -> Image.Image:
+    """A grey poster in a white 26 px border with rounded corners, as the border pass draws it."""
+    return _render_bordered_image(Image.new("RGB", (1000, 1500), GREY), 26, WHITE, ROUNDED)
+
+
+def test_rounded_band_is_the_shape_the_border_is_drawn_with(tmp_path):
+    assert rounded_band(ROUNDED, 26) == (26, 54)
+    assert rounded_band({"style": "gradient", "gradient_colors": ["#FF0000", "#0000FF"], "corner_radius": 80, "remove_existing": True}, 30) == (30, 50)
+    assert rounded_band({"style": "solid"}, 26) == rounded_band(None, 26) == rounded_band({"style": "solid", "corner_radius": 26}, 26) == NO_SHAPE
+    assert rounded_band({"style": "remove", "corner_radius": 80}, 26) == NO_SHAPE
+    frame = tmp_path / "frame.png"
+    Image.new("RGBA", (1000, 1500)).save(frame)
+    assert rounded_band({"style": "image", "overlay_path": str(frame), "corner_radius": 80}, 26) == NO_SHAPE  # a frame image brings its own corners
+    assert rounded_band({"style": "image", "overlay_path": str(tmp_path / "gone.png"), "corner_radius": 80}, 26) == (26, 54)  # no frame file: a solid band is drawn
+    poster = _rounded_poster()
+    assert poster.getpixel((30, 30)) == WHITE and poster.getpixel((26 + 54, 26 + 54)) == GREY  # the corner fill, and the art past the arc
+
+
+def test_notes_keep_a_rounded_borders_shape(test_db):
+    notes = BorderNotes(test_db)
+    notes.note("/dest/A/poster.jpg", None, (26, 54))
+    notes.note("/dest/B/poster.jpg", "holiday:Winter", (40, 50))
+    notes.note("/dest/C/poster.jpg", None, (26, 0))  # square corners: nothing to keep
+    notes.save()
+    assert _shapes(test_db) == {"A/poster.jpg": (26, 54), "B/poster.jpg": (40, 50)}
+    assert border_note(test_db, "/dest/A//poster.jpg") == ("", (26, 54))
+    assert border_note(test_db, "/dest/B/poster.jpg") == ("holiday:Winter", (40, 50))
+    assert border_note(test_db, "/dest/C/poster.jpg") == border_note(test_db, None) == ("", NO_SHAPE)
+    again = BorderNotes(test_db)
+    again.note("/dest/A/poster.jpg", None, (26, 34))  # the rounding was changed
+    again.note("/dest/B/poster.jpg", "holiday:Winter")  # the holiday's border is square now
+    again.save()
+    assert _shapes(test_db) == {"A/poster.jpg": (26, 34), "B/poster.jpg": (0, 0)}
+    last = BorderNotes(test_db)
+    last.note("/dest/A/poster.jpg", None)
+    last.save()
+    assert _shapes(test_db) == {"B/poster.jpg": (0, 0)}
+
+
+def test_border_pass_notes_the_shape_of_rounded_borders(test_db, tmp_path):
+    for name in ("Elf (2003)/poster.png", "Elf (2003)/Season01.png", "Elf (2003)/S01E01.png", "Heat (1995)/poster.png", "Jaws (1975)/poster.png"):
+        _poster(tmp_path / "tmp" / name)
+    classics = PlexBorderRule(name="Classics", match="label", value="X", mode="include", colors=["#00FF00"],
+                              style_opts={"style": "solid", "corner_radius": 90, "band_width": 40}, match_keys=folder_match_keys("Heat (1995)"))
+    matcher = PlexRuleMatcher([classics, _rule("Hands off", "Jaws (1975)", mode="skip")])
+    assert _run(test_db, tmp_path, style_opts=ROUNDED, plex_matcher=matcher)["success"] is True
+    assert _shapes(test_db) == {
+        "Elf (2003)/poster.png": (26, 54),
+        "Elf (2003)/Season01.png": (26, 54),  # seasons follow the main border
+        "Heat (1995)/poster.png": (40, 50),   # its rule's own width and rounding
+        "Jaws (1975)/poster.png": (0, 0),     # left untouched by its rule: noted for the rule alone
+    }  # an episode's card gets no border
+    for name, (width, radius), color in (("Elf (2003)/poster.png", (26, 54), (0, 0, 255)), ("Heat (1995)/poster.png", (40, 50), (0, 255, 0))):
+        with Image.open(tmp_path / "dest" / name) as img:  # the noted shape is the drawn one
+            placed = img.convert("RGB")
+        assert placed.getpixel((width + 3, width + 3)) == color and placed.getpixel((width + radius, width + radius)) == WHITE
+
+    _run(test_db, tmp_path, style_opts=ROUNDED, season_mode="custom", season_border_colors=["#FF0000"], season_border_width=30,
+         season_style_opts={"style": "solid", "corner_radius": 60}, plex_matcher=matcher)
+    assert _shapes(test_db)["Elf (2003)/Season01.png"] == (30, 30)  # the seasons' own style
+    _run(test_db, tmp_path, style_opts=ROUNDED, season_mode="remove", plex_matcher=matcher)
+    assert "Elf (2003)/Season01.png" not in _shapes(test_db)
+    _run(test_db, tmp_path, style_opts={"style": "solid"}, plex_matcher=None)  # square corners again
+    assert _shapes(test_db) == {}
+
+
+def test_incremental_pass_notes_the_shape_of_posters_it_leaves_as_they_are(test_db, tmp_path):
+    """Posters rounded before the shape was noted get it on the next pass, though nothing is processed again."""
+    _poster(tmp_path / "tmp" / "Elf (2003)" / "poster.png")
+    _poster(tmp_path / "tmp" / "Elf (2003)" / "S01E01.png")
+    assert _run(test_db, tmp_path, mode="incremental", style_opts=ROUNDED)["success"] is True
+    assert _shapes(test_db) == {"Elf (2003)/poster.png": (26, 54)}
+    test_db.query(PosterBorder).delete()
+    test_db.commit()
+    assert _run(test_db, tmp_path, mode="incremental", style_opts=ROUNDED)["changed"] == 0
+    assert _shapes(test_db) == {"Elf (2003)/poster.png": (26, 54)}  # the card is still left out
+
+
+def test_band_stays_inside_a_rounded_border_and_follows_its_corners():
+    poster, shape, badge = _rounded_poster(), rounded_band(ROUNDED, 26), OverlayBadge(key="x", text="X")
+    flush = normalize_placement(FLUSH)
+    square, _rects = render_badges(poster, [(badge, flush)])
+    out, _rects = render_badges(poster, [(badge, flush)], border=shape)
+    for spot in ((500, 5), (5, 100), (994, 100), (30, 30), (969, 30)):  # the top strip, the sides, the two corner fills
+        assert _dark(square.getpixel(spot))   # without the shape the band lies over the border too
+        assert out.getpixel(spot) == WHITE    # with it the border is left alone
+    assert _dark(out.getpixel((500, 30))) and _dark(out.getpixel((80, 80)))  # the art is under the band, up to the arc
+    for strip in ((0, 0, 1000, 26), (0, 0, 26, 1500), (974, 0, 1000, 1500), (0, 1474, 1000, 1500)):
+        assert out.crop(strip).tobytes() == poster.crop(strip).tobytes()
+    # On the art, away from the corner squares, the band is what it was (this long one reaches the bottom corners too).
+    assert out.crop((80, 26, 920, 1474)).tobytes() == square.crop((80, 26, 920, 1474)).tobytes()
+    assert out.crop((26, 80, 974, 1420)).tobytes() == square.crop((26, 80, 974, 1420)).tobytes()
+
+    # Wherever the band is set, it ends at the border: part way into it, at its inner edge, or further in.
+    for inset, corner in ((10, (30, 30)), (26, (30, 30)), (30, (31, 31))):
+        placement = normalize_placement({**FLUSH, "gradient_band_offset": inset, "gradient_band_left": inset, "gradient_band_right": inset})
+        cut = render_badges(poster, [(badge, placement)], border=shape)[0]
+        assert cut.getpixel(corner) == WHITE and cut.getpixel((500, 20)) == WHITE and _dark(cut.getpixel((500, 40)))
+        assert _dark(render_badges(poster, [(badge, placement)])[0].getpixel(corner))
+
+    small = poster.resize((500, 750))  # a poster uploaded smaller: the shape scales with it
+    assert render_badges(small, [(badge, flush)], border=shape)[0].getpixel((15, 15)) == WHITE
+    assert _dark(render_badges(small, [(badge, flush)])[0].getpixel((15, 15)))
+
+    upward = {**flush, "gradient_band_edge": "bottom"}  # the mirrored band meets the bottom corners the same way
+    mirrored = render_badges(poster, [(badge, upward)], border=shape)[0]
+    assert mirrored.getpixel((30, 1469)) == WHITE and mirrored.getpixel((500, 1495)) == WHITE and _dark(mirrored.getpixel((500, 1469)))
+    assert _dark(render_badges(poster, [(badge, upward)])[0].getpixel((30, 1469)))
+
+
+def _band_config(**band):
+    return normalize_config({"enabled": True, "types": {"status": {"enabled": True, "overlays": [
+        {"name": "Banded", "all_libraries": True, "placement": {**FLUSH, **band}},
+    ]}}})
+
+
+def _note_shape(db, path, shape):
+    notes = BorderNotes(db)
+    notes.note(path, None, shape)
+    notes.save()
+
+
+def _corner(raw: bytes):
+    with Image.open(io.BytesIO(raw)) as img:
+        return img.convert("RGB").getpixel((30, 30))
+
+
+def test_engine_keeps_the_band_inside_a_posters_rounded_border(test_db, tmp_path):
+    buf = io.BytesIO()
+    _rounded_poster().save(buf, format="PNG")
+    client = FakeClient()
+    sources = _sources(tmp_path, 30, raw=buf.getvalue())
+    path, show = sources[("srv", "30")], client.items["2"][1]
+    meta = FakeMetadata({2: {"status": "Ended", "first_air_date": "2010-01-01"}})
+    run = lambda: _engine(test_db, client, meta, _band_config(), sources=sources)  # noqa: E731
+
+    first = run()
+    assert first.run()["applied"] == 1
+    first.flush()
+    assert "cfg:border" not in _state_items(test_db)["srv|30"]["sig"] and max(_corner(client.uploads[-1][1])) < 60  # no shape noted yet: the band lies over the border
+
+    # The next border pass notes the shape of the poster it leaves as it is: the badge is redone on the same file.
+    _note_shape(test_db, path, (26, 54))
+    assert run().badge_stale("srv", show, path) is True
+    second = run()
+    assert second.run()["refreshed"] == 1
+    second.flush()
+    assert _state_items(test_db)["srv|30"]["sig"].endswith("\ncfg:border:26:54") and min(_corner(client.uploads[-1][1])) > 240
+    assert run().run()["current"] == 1 and run().badge_stale("srv", show, path) is False
+
+    uploads = len(client.uploads)
+    composite = run().compose_for_upload("srv", show, path)  # the uploader's own push is drawn the same way
+    assert min(_corner(Path(composite).read_bytes())) > 240 and len(client.uploads) == uploads
+
+
+def test_engine_reads_the_shape_only_for_a_poster_under_an_edge_band(test_db, tmp_path):
+    client = FakeClient()
+    sources = _sources(tmp_path, 20, 30)
+    _note_shape(test_db, sources[("srv", "30")], (26, 54))  # the other show's poster has square corners: no note
+    meta = FakeMetadata({1: {"status": "Ended", "first_air_date": "2010-01-01"}, 2: {"status": "Ended", "first_air_date": "2010-01-01"}})
+    square, rounded = client.items["2"]
+
+    def badged(show, **band):
+        engine = _engine(test_db, client, meta, _band_config(**band), sources=sources)
+        ctx = engine._context("srv", show, None, client, sources[("srv", show.item_id)])
+        return ctx.rounded_border, "cfg:border" in engine._signature(ctx, engine._resolve(ctx)[0])
+
+    assert badged(rounded) == badged(rounded, **INSIDE) == ((26, 54), True)
+    assert badged(square) == (NO_SHAPE, False)
+    for band in ({"back_style": "solid"}, {"back_enabled": False}):  # no band: no note is read, and the poster is badged as before
+        assert badged(rounded, **band) == (NO_SHAPE, False)
+    banded = _engine(test_db, client, meta, _band_config(), sources=sources)
+    assert banded._context("srv", rounded, None, client).rounded_border == NO_SHAPE  # badged on the server's own poster: no file, no note
+
+
+def test_preview_keeps_the_band_inside_the_saved_rounded_border(client, test_db, monkeypatch):
+    import api.poster_manager as pm
+
+    monkeypatch.setattr(pm, "_load_preview_base", lambda _db: Image.new("RGB", (1000, 1500), GREY))
+    test_db.add(Setting(key="border_replacer_colors", value=json.dumps(["#FFFFFF"])))
+    test_db.add(Setting(key="border_replacer_corner_radius", value="80"))
+    test_db.commit()
+
+    def shot(base: str, placement: dict) -> Image.Image:
+        resp = client.post("/api/overlays/preview", json={"type": "status", "variant": "ended", "base": base, "placement": placement})
+        assert resp.status_code == 200
+        with Image.open(io.BytesIO(resp.content)) as img:
+            return img.convert("RGB")
+
+    for placement in (FLUSH, INSIDE):
+        bordered = shot("bordered", placement)
+        assert bordered.getpixel((30, 30)) == bordered.getpixel((500, 5)) == WHITE and _dark(bordered.getpixel((500, 40)))
+    assert _dark(shot("plain", FLUSH).getpixel((30, 30)))  # no border on the sample: the band runs to the edge
+
+
+def test_a_holidays_own_rounded_border_is_the_shape_noted(test_db, tmp_path):
+    _poster(tmp_path / "tmp" / "Elf (2003)" / "poster.png")
+    test_db.add(Setting(key="border_replacer_holidays", value=json.dumps([
+        {"name": "Winter", "schedule": ALWAYS, "colors": ["#FF0000"], "style": {"style": "solid", "corner_radius": 90, "band_width": 40}},
+    ])))
+    test_db.commit()
+    assert _run(test_db, tmp_path, style_opts={"style": "solid"})["success"] is True  # the main border has square corners
+    assert _notes(test_db) == {"Elf (2003)/poster.png": "holiday:Winter"} and _shapes(test_db) == {"Elf (2003)/poster.png": (40, 50)}
+    with Image.open(tmp_path / "dest" / "Elf (2003)" / "poster.png") as img:
+        placed = img.convert("RGB")
+    assert placed.getpixel((43, 43)) == (255, 0, 0) and placed.getpixel((90, 90)) == WHITE  # drawn as noted

@@ -12,7 +12,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from services.text_logo import _resolve_font
 
@@ -109,6 +109,7 @@ class ItemContext:
     content_rating: Optional[str] = None  # the age rating as the server shows it (R, TV-14, gb/15); seasons take the show's
     library_id: str = ""  # "<instance>:<library key>" the item was listed in; picks a per-library overlay configuration
     border: str = ""  # the holiday or border rule its poster file's border came from ("holiday:<name>" / "rule:<name>"); picks a linked overlay
+    rounded_border: Tuple[int, int] = (0, 0)  # its poster file's rounded border (poster_borders.Shape); an edge band stays inside it
     # The media files behind the item (see media.py): a movie's versions, a show's or a season's
     # episodes, an episode's own file. None = not looked up (no active overlay needs it).
     media: Optional[List[Dict[str, Any]]] = None

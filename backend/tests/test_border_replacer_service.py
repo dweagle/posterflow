@@ -1340,8 +1340,10 @@ def test_the_overlay_preview_shows_an_active_holidays_own_border_width(test_db):
         {"name": "Always On", "schedule": "range(01/01-12/31)", "colors": ["#FF0000"], "style": {"style": "solid", "band_width": 60}},
     ])))
     test_db.commit()
-    out = _apply_saved_borders(test_db, Image.new("RGB", (1000, 1500), (255, 255, 255))).convert("RGB")
+    out, rounded = _apply_saved_borders(test_db, Image.new("RGB", (1000, 1500), (255, 255, 255)))
+    out = out.convert("RGB")
     assert out.getpixel((40, 750)) == (255, 0, 0) and out.getpixel((80, 750)) != (255, 0, 0)
+    assert rounded == (0, 0)  # square corners
 
 
 def test_an_own_border_width_is_part_of_what_makes_a_poster_due_again(test_db):

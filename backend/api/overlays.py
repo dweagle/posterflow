@@ -27,7 +27,7 @@ from services.overlays.registry import describe_types, get_type
 from services.overlays.server import ServerOverlayEngine
 from services.overlays.render import join_lines, render_badges
 from services.overlays.types.custom import KEY as CUSTOM_KEY, badge_file, prune_badges, store_badge
-from services.poster_borders import HOLIDAY, RULE, border_choices, match_key
+from services.poster_borders import HOLIDAY, NO_SHAPE, RULE, border_choices, match_key
 from services.text_logo import list_fonts
 
 router = APIRouter(prefix="/api/overlays", tags=["overlays"])
@@ -345,13 +345,15 @@ def _apply_saved_borders(db: Session, base, border: str = ""):
     """The sample poster after the user's saved main-poster border settings (holiday
     schedule included), following the same decisions as the border pass: remove, replace,
     or leave untouched when nothing renderable is configured. `border` names a holiday or a
-    border rule: the sample then gets that one's border, whatever the date."""
+    border rule: the sample then gets that one's border, whatever the date. Returns the poster
+    and its rounded border's shape, for the edge band."""
     from services.border_replacer import (
         BorderReplacerService,
         _hex_to_rgb,
         _render_bordered_image,
         _strip_existing_border,
         build_border_run_settings,
+        rounded_band,
         style_band_width,
     )
     from services.plex_border_rules import load_plex_rules
@@ -362,10 +364,11 @@ def _apply_saved_borders(db: Session, base, border: str = ""):
     rule = next((r for r in load_plex_rules(db) if match_key(r.name) == name), None) if kind == RULE else None
     if rule is not None:
         if rule.mode == "skip":
-            return base
-        return _render_bordered_image(base, style_band_width(rule.style_opts, width), _hex_to_rgb(rule.colors[0] if rule.colors else "#000000"), rule.style_opts)
+            return base, NO_SHAPE
+        band = style_band_width(rule.style_opts, width)
+        return _render_bordered_image(base, band, _hex_to_rgb(rule.colors[0] if rule.colors else "#000000"), rule.style_opts), rounded_band(rule.style_opts, band)
     if rs["remove_borders"]:
-        return _strip_existing_border(base, width, exclude=False).resize((1000, 1500)).convert("RGB")
+        return _strip_existing_border(base, width, exclude=False).resize((1000, 1500)).convert("RGB"), NO_SHAPE
     service = BorderReplacerService(db)
     named = next((h for h in service._load_holiday_schedules() if match_key(h.get("name")) == name), None) if kind == HOLIDAY else None
     if named is not None:
@@ -380,8 +383,9 @@ def _apply_saved_borders(db: Session, base, border: str = ""):
         or style == "remove"
     )
     if not colors and not renderable:
-        return base
-    return _render_bordered_image(base, style_band_width(style_opts, width), _hex_to_rgb(colors[0] if colors else "#000000"), style_opts)
+        return base, NO_SHAPE
+    band = style_band_width(style_opts, width)
+    return _render_bordered_image(base, band, _hex_to_rgb(colors[0] if colors else "#000000"), style_opts), rounded_band(style_opts, band)
 
 
 _SAMPLE_CARD = Path(__file__).resolve().parents[1] / "assets" / "overlay_preview_card.jpg"
@@ -421,9 +425,10 @@ def overlay_preview(payload: OverlayPreviewRequest, db: Session = Depends(get_db
 
     base = _load_card_base() if canvas == CANVAS_CARD else _load_preview_base(db)
     rect = (0, 0, 0, 0)
+    rounded = NO_SHAPE
     try:
         if payload.base == "bordered" and canvas == CANVAS_POSTER:
-            base = _apply_saved_borders(db, base, payload.border)
+            base, rounded = _apply_saved_borders(db, base, payload.border)
         # The other overlays under the edited one, then the edited one on top; the edge band once for all.
         layers = []
         layer_ids: Dict[int, str] = {}  # id(badge) → the id its layer was sent with
@@ -442,7 +447,7 @@ def overlay_preview(payload: OverlayPreviewRequest, db: Session = Depends(get_db
             layers.append((otype.key, badge, placement))
         # A badge that shares another type's line has no rectangle of its own: that type's covers the line.
         layers = join_lines(layers)
-        base, rects = render_badges(base, [(b, p) for _key, b, p in layers], CANVAS_SIZES[canvas][0])
+        base, rects = render_badges(base, [(b, p) for _key, b, p in layers], CANVAS_SIZES[canvas][0], rounded)
         # In the order the badges are drawn. A layer joined onto a line is a new badge: its type names it.
         drawn = [(layer_ids.get(id(b), "" if b is badge or key == otype.key else key), key, r) for (key, b, _p), r in zip(layers, rects)]
         rect = next((r for layer_id, _key, r in drawn if not layer_id), rect)

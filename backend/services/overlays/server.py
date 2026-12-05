@@ -40,7 +40,7 @@ from core.logging import LogTags, log_debug, log_info, log_warning
 from models.overlay import OverlayItem
 from models.plex_upload import PlexUploadRecord
 from models.setting import get_setting_value
-from services.poster_borders import border_of, match_key
+from services.poster_borders import border_note, match_key
 from services.plex_bundles import is_plex_metadata_root, load_plex_metadata_paths, prune_plex_uploads, upload_gone
 from services.server_posters import PLEX_NO_POSTER, poster_key, stable_poster_key, upload_sha
 from util.library_configs import media_libraries_only
@@ -55,7 +55,7 @@ from .finales import FinaleLookup
 from .lookups import Lookups
 from .metadata import MetadataProvider, describe_record
 from .registry import all_types
-from .render import join_lines, render_badges, stand_in_mark
+from .render import draws_band, join_lines, render_badges, stand_in_mark, wants_band
 from .rules import Unavailable
 
 ProgressCallback = Callable[[str, int, int, str], None]
@@ -121,6 +121,8 @@ class ServerOverlayEngine:
         # Resolution / audio badges read the items' media files: only the libraries one of these overlays covers are asked for them.
         self._media_overlays = [cfg for cfg, n in switched_on if "media" in n]
         self._links_used = any(o.get("borders") for _otype, tcfg in self.active for o in self._type_configs(tcfg))  # an overlay is linked to a holiday or border rule
+        self._bands_used = any(wants_band(o.get("placement") or {})
+                               for _otype, tcfg in self.active for o in self._type_configs(tcfg, CANVAS_POSTER))  # a poster overlay draws the edge band
         self._media: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}  # (instance, item id) → its media files, once looked up
         self._media_unread: Set[Tuple[str, str]] = set()  # items whose media files the server did not give: what they would badge is unknown
         # (instance, library key) → (its media files by item id, whether the listing was cut short): libraries read up front (see preload_media)
@@ -569,7 +571,8 @@ class ServerOverlayEngine:
     def _signature(self, ctx: ItemContext, resolved: List[Tuple[OverlayType, OverlayBadge, Dict[str, Any]]]) -> str:
         """What was drawn, and the settings it was drawn with: one line per badge, then one
         "cfg:<type>:<hash>" line per badge for the overlay definition that produced it. A settings
-        edit changes the lines of every item it touches, so any run or upload sees it per item."""
+        edit changes the lines of every item it touches, so any run or upload sees it per item.
+        An edge band on a poster with a rounded border adds "cfg:border:<width>:<radius>"."""
         lines = [f"{otype.key}:{badge.signature}{stand_in_mark(badge, placement)}" for otype, badge, placement in resolved]
         for otype, _badge, placement in resolved:
             tcfg = next((t for o, t in self.active if o.key == otype.key), None)
@@ -579,6 +582,8 @@ class ServerOverlayEngine:
                 overlay = self._overlay_for(tcfg, ctx.library_id, ctx.border, ctx.canvas)
             if overlay is not None:
                 lines.append(f"cfg:{otype.key}:{self._overlay_hashes.setdefault(id(overlay), overlay_signature(overlay))}")
+        if ctx.rounded_border[1] > 0 and draws_band([(badge, placement) for _otype, badge, placement in resolved]):
+            lines.append("cfg:border:%d:%d" % ctx.rounded_border)
         return "\n".join(lines)
 
     def _count_states(self, resolved: List[Tuple[OverlayType, OverlayBadge, Dict[str, Any]]], step: int = 1) -> None:
@@ -620,8 +625,10 @@ class ServerOverlayEngine:
         return img if img.size == size else ImageOps.fit(img, size, Image.LANCZOS)
 
     @staticmethod
-    def _compose_bytes(source: Any, resolved: List[Tuple[OverlayType, OverlayBadge, Dict[str, Any]]], canvas: str = CANVAS_POSTER) -> Tuple[bytes, str]:
-        """`source` is a poster file path, or the bytes of the media server's own poster."""
+    def _compose_bytes(source: Any, resolved: List[Tuple[OverlayType, OverlayBadge, Dict[str, Any]]], canvas: str = CANVAS_POSTER,
+                       border: Tuple[int, int] = (0, 0)) -> Tuple[bytes, str]:
+        """`source` is a poster file path, or the bytes of the media server's own poster.
+        `border` is the poster file's rounded border (ItemContext.rounded_border)."""
         with Image.open(io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source) as img:
             if canvas == CANVAS_CARD:
                 img.draft("RGB", CANVAS_SIZES[CANVAS_CARD])  # a JPEG twice a card's size or more is decoded smaller
@@ -629,7 +636,7 @@ class ServerOverlayEngine:
         if canvas == CANVAS_CARD:
             out = ServerOverlayEngine.card_base(out)
         layers = join_lines([(otype.key, badge, placement) for otype, badge, placement in resolved])  # badges that share a line become one
-        out, _rects = render_badges(out, [(badge, placement) for _key, badge, placement in layers], CANVAS_SIZES[canvas][0])  # the edge band once, then every badge
+        out, _rects = render_badges(out, [(badge, placement) for _key, badge, placement in layers], CANVAS_SIZES[canvas][0], border)  # the edge band once, then every badge
         buf = io.BytesIO()
         out.save(buf, format="JPEG", quality=_JPEG_QUALITY[canvas])
         data = buf.getvalue()
@@ -825,10 +832,15 @@ class ServerOverlayEngine:
                     self._listed[(name, key.rsplit("/", 1)[-1])] = listed
 
     def _context(self, instance_name: str, item: Any, parent: Any = None, client: Any = None, source: Optional[str] = None) -> ItemContext:
-        """`source` is the poster file being badged: the border pass noted where its border came from."""
+        """`source` is the poster file being badged: the border pass noted where its border came
+        from, and its shape when its corners are rounded."""
         ctx = ItemContext.from_server_item(item, instance_name, parent)
-        if self._links_used and source:
-            ctx.border = border_of(self.db, source)
+        if (self._links_used or self._bands_used) and source:
+            border, shape = border_note(self.db, source)
+            if self._links_used:
+                ctx.border = border
+            if self._bands_used and ctx.canvas == CANVAS_POSTER:
+                ctx.rounded_border = shape
         if self._reads_media(instance_name, ctx.library_key, ctx.canvas):
             key = (instance_name, str(item.item_id))
             listed = self._listed.get((instance_name, ctx.library_key)) if key not in self._media else None
@@ -955,7 +967,7 @@ class ServerOverlayEngine:
             source_path, image, source_name = source, source, os.path.basename(source)
         try:
             with self.off_turn():
-                data, composite_sha = self._compose_bytes(image, resolved, ctx.canvas)
+                data, composite_sha = self._compose_bytes(image, resolved, ctx.canvas, ctx.rounded_border)
         except Exception as exc:
             self.stats["failed"] += 1
             log_warning(LogTags.OVERLAYS, f"Could not compose the badge for {label} from {source_name}: {exc}")
@@ -1068,7 +1080,7 @@ class ServerOverlayEngine:
         source = source_path or upload_file
         try:
             with self.off_turn():
-                data, composite_sha = self._compose_bytes(upload_file, resolved, ctx.canvas)
+                data, composite_sha = self._compose_bytes(upload_file, resolved, ctx.canvas, ctx.rounded_border)
         except Exception as exc:
             log_warning(LogTags.OVERLAYS, f"Could not badge {label} at upload ({exc}); uploading the plain {self._noun(item)}")
             self._pending[key] = None
@@ -1114,7 +1126,7 @@ class ServerOverlayEngine:
             if self._badge_lines(entry.get("sig")) != self._badge_lines(sig) or entry.get("source_path") != source_path:
                 return True
             try:
-                _data, composite_sha = self._compose_bytes(source_path, resolved, ctx.canvas)
+                _data, composite_sha = self._compose_bytes(source_path, resolved, ctx.canvas, ctx.rounded_border)
             except Exception:
                 return True
             if composite_sha != entry.get("composite_sha1"):
