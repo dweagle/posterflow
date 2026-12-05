@@ -132,7 +132,7 @@ class FinaleLookup:
                     missed.append(said)
                 continue
             if not any("finaleType" in r for r in rows if isinstance(r, dict)):
-                log_debug(LogTags.OVERLAYS, f"Sonarr '{instance['name']}' carries no finale markers (needs Sonarr v4)")
+                log_debug(LogTags.OVERLAYS, f"Sonarr '{instance['name']}' has no finale marks for series {series_id} (Sonarr 3 never has them)")
                 continue
             episodes = [
                 {"season": int(r.get("seasonNumber") or 0), "episode": int(r.get("episodeNumber") or 0),

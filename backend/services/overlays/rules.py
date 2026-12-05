@@ -130,7 +130,7 @@ FIELD_LIST: List[Field] = [
                "Jellyfin copies a tag you add to a show onto its episodes. The number beside a Plex label is how many episodes carry it."),
     Field("finale", "Finale (Sonarr)", G_ARR, "choice", _HAS, options=FINALES,
           help="Whether the episode is marked as a finale. The marks come from Sonarr 4. A show Sonarr does not have is looked up on TheTVDB "
-               "when its API key is set. An episode with no mark is not a finale."),
+               "when its API key is set. An episode with no mark is not a finale. A show's last episode is a Series finale, not a Season finale."),
     Field("season_number", "Season number", G_ITEM, "number", _COUNT, start=1, help="The episode's season. Specials are season 0."),
     Field("episode_number", "Episode number", G_ITEM, "number", _COUNT, start=1, help="The episode's number in its season."),
     Field("label", "Label or tag", G_SERVER, "tag", _TAG, suggest="list",
