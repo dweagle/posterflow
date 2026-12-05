@@ -233,6 +233,11 @@ class MediaServerClient(ABC):
         the server has none to give. Not supported by default."""
         return None
 
+    def is_video_frame(self, ref: str) -> bool:
+        """Does `ref` name a frame the server cut from the video? That is what a server shows
+        for an item no provider has an image of, and it is never badged. None is by default."""
+        return False
+
     def restore_server_poster(self, item: MediaServerItem, ref: str = "") -> bool:
         """Show the server's own poster again (the one `ref` names, where the server keeps
         several), discarding the uploaded one."""

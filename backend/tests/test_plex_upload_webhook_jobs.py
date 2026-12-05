@@ -1962,3 +1962,203 @@ def test_webhook_does_not_wait_for_cards_of_episodes_the_import_did_not_name(tes
 
     assert test_db.query(Job).filter(Job.id == job_id).first().status == "completed"
     assert len(run_calls) == 1
+
+
+# ── what a webhook's title has no Posterflow file for: badged on the image the server has ──
+
+class _BadgingFakeService(_PendingServerFakeService):
+    """Overlays is set to badge the servers' own images; `outcomes` are what each look finds."""
+    outcomes: list = []
+    looks: list = []
+    searches: list = []
+    uploads: list = []
+    wants = True
+
+    def prepare_webhook_context(self, **kwargs):
+        self.searches.append(kwargs.get("only_instances"))
+        return None
+
+    def badges_the_rest(self):
+        return self.wants
+
+    def badge_target_server_images(self, **target):
+        self.looks.append(target)
+        return {"posters": 0, "cards": 0, "failed": 0, "waiting": {}, **self.outcomes[min(len(self.looks), len(self.outcomes)) - 1]}
+
+    def webhook_pending_servers(self):
+        return []
+
+    def run_single_upload(self, **_kwargs):
+        self.uploads.append(1)
+        return _single_upload_result(uploaded=1)
+
+
+def _run_badging_job(test_db, monkeypatch, payload, outcomes, *, attempts=3, **members):
+    import modules.upload as upload_module
+
+    job_id = _queue_webhook_job(test_db, monkeypatch)
+    sent = _capture_notifications(monkeypatch)
+    fake = type("_Fake", (_BadgingFakeService,), {"outcomes": outcomes, "looks": [], "searches": [], "uploads": [], **members})
+    monkeypatch.setattr("modules.upload.PlexUploadService", fake)
+    upload_module.run_plex_webhook_background_job(job_id, dict(payload), False, False, attempts, 1)
+    return test_db.query(Job).filter(Job.id == job_id).first(), fake, sent
+
+
+def test_webhook_badges_the_servers_own_card_of_a_new_episode_when_its_posters_are_already_up(test_db, monkeypatch):
+    """A new episode of a season whose posters went up long ago, and no drive has a card for it:
+    the job used to end at "already uploaded"; now the episode's own card gets its badge first."""
+    job, fake, sent = _run_badging_job(test_db, monkeypatch, _CARD_PAYLOAD, [{"cards": 1}],
+                                       is_single_target_fully_cached=lambda self, **_kw: True, is_series_show_poster_cached=lambda self, **_kw: True)
+    assert job.status == "completed" and fake.uploads == []
+    assert job.message == "Webhook skipped (already uploaded) complete: Andor already uploaded for matched libraries; badged 1 episode card on the image the server has"
+    assert len(fake.looks) == 1
+    look = fake.looks[0]
+    assert (look["media_type"], look["title"], look["year"], look["season_number"], look["tvdb_id"]) == ("series", "Andor", 2022, 2, 393189)
+    assert look["imported_episodes"] == [[2, 5]]
+    assert sent == []  # badging the server's own image is not news
+
+
+def test_webhook_waits_for_the_imported_episode_before_badging_its_own_card(test_db, monkeypatch):
+    waiting = {"waiting": {"S02E05": ["Plex 'plexy'"]}}
+    job, fake, _sent = _run_badging_job(test_db, monkeypatch, _CARD_PAYLOAD, [waiting, waiting, {"cards": 1}],
+                                        is_single_target_fully_cached=lambda self, **_kw: True, is_series_show_poster_cached=lambda self, **_kw: True)
+    assert len(fake.looks) == 3 and job.status == "completed" and "badged 1 episode card" in job.message
+    assert fake.searches == [None] * 4  # the job's own search, then every server again before each look
+
+
+def test_webhook_stops_waiting_to_badge_an_episode_that_never_arrives(test_db, monkeypatch):
+    waiting = {"waiting": {"S02E05": ["Plex 'plexy'"]}}
+    job, fake, _sent = _run_badging_job(test_db, monkeypatch, _CARD_PAYLOAD, [waiting],
+                                        is_single_target_fully_cached=lambda self, **_kw: True, is_series_show_poster_cached=lambda self, **_kw: True)
+    assert len(fake.looks) == 3 and job.status == "completed"
+    assert job.message == "Webhook skipped (already uploaded) complete: Andor already uploaded for matched libraries"
+
+
+def test_webhook_badges_the_servers_own_poster_of_a_title_no_drive_has_a_poster_for(test_db, monkeypatch):
+    job, fake, sent = _run_badging_job(test_db, monkeypatch, _PENDING_PAYLOAD, [{"posters": 1}], _get_local_assets=lambda self, _destination: [])
+    assert job.status == "completed" and fake.uploads == [] and len(fake.looks) == 1
+    assert job.message.startswith("Webhook skipped (no local assets) complete: ") and job.message.endswith(" Badged 1 poster on the image the server has.")
+    assert fake.looks[0]["media_type"] == "movie" and fake.looks[0]["imported_episodes"] == []
+    # The "no poster" notice goes out as before and says nothing of the badge.
+    assert [n["title"] for n in sent] == ["Asset Upload Skipped"] and "adged" not in sent[0]["description"]
+
+
+def test_webhook_waits_for_a_server_to_have_a_title_with_no_poster_before_badging_it(test_db, monkeypatch):
+    def still_pending(self):
+        return ["Jellyfin 'jelly'"] if len(self.looks) < 2 else []
+
+    job, fake, _sent = _run_badging_job(test_db, monkeypatch, _PENDING_PAYLOAD, [{"posters": 1}, {"posters": 1}],
+                                        _get_local_assets=lambda self, _destination: [], webhook_pending_servers=still_pending)
+    assert len(fake.looks) == 2 and "Badged 2 posters on the image the server has." in job.message
+
+
+def test_webhook_badges_what_is_left_after_its_uploads_without_waiting_for_servers_again(test_db, monkeypatch):
+    """The uploads have waited out their attempts for a server that never scanned the title: the
+    badging that follows looks once and does not wait for that server a second time."""
+    job, fake, sent = _run_badging_job(test_db, monkeypatch, _PENDING_PAYLOAD, [{"posters": 1, "cards": 2}], attempts=2,
+                                       webhook_pending_servers=lambda self: ["Jellyfin 'jelly'"])
+    assert job.status == "completed" and len(fake.uploads) == 2 and len(fake.looks) == 1
+    assert job.message.startswith("Webhook upload complete: ") and job.message.endswith("; badged 1 poster and 2 episode cards on the image the server has")
+    assert [n["title"] for n in sent] == ["Asset Upload"]  # the upload's own notice, as before
+
+
+def test_webhook_leaves_the_servers_own_images_alone_when_overlays_do_not_badge_them(test_db, monkeypatch):
+    job, fake, _sent = _run_badging_job(test_db, monkeypatch, _CARD_PAYLOAD, [{"cards": 1}], wants=False,
+                                        is_single_target_fully_cached=lambda self, **_kw: True, is_series_show_poster_cached=lambda self, **_kw: True)
+    assert job.status == "completed" and fake.looks == [] and fake.searches == [None]
+    assert job.message == "Webhook skipped (already uploaded) complete: Andor already uploaded for matched libraries"
+
+
+def test_a_failed_look_at_the_servers_own_images_never_fails_the_webhook(test_db, monkeypatch):
+    def broken(self, **_target):
+        raise RuntimeError("the server went away")
+
+    job, _fake, _sent = _run_badging_job(test_db, monkeypatch, _CARD_PAYLOAD, [{}], badge_target_server_images=broken,
+                                         is_single_target_fully_cached=lambda self, **_kw: True, is_series_show_poster_cached=lambda self, **_kw: True)
+    assert job.status == "completed" and job.message == "Webhook skipped (already uploaded) complete: Andor already uploaded for matched libraries"
+
+
+class _TitleHook:
+    """Enough of the overlay engine for a webhook's title: it notes the items it is handed."""
+
+    def __init__(self, *, seasons=True, tracked=()):
+        self.seasons, self.tracked, self.handed = seasons, set(tracked), []
+
+    def badges_server_images(self):
+        return True
+
+    def badges_seasons(self):
+        return self.seasons
+
+    def wants_server_cards(self, show):
+        return show.client.instance_name != "no-cards"
+
+    def tracks(self, instance_name, item_id):
+        return (instance_name, item_id) in self.tracked
+
+    def badge_on_server(self, items):
+        self.handed = [(item.client.instance_name, item.item_type, item.item_id, parent.item_id if parent else None) for item, parent in items]
+        return {"posters": 1, "cards": len([1 for item, _ in items if item.item_type == "episode"]), "failed": 0}
+
+
+def _title_server(name, kind, show_id, episodes):
+    from types import SimpleNamespace
+
+    from util.media_server.types import MediaServerItem
+
+    client = SimpleNamespace(instance_name=name, server_type=kind, server_id=f"id-{name}")
+    show = MediaServerItem(item_id=show_id, item_type="show", title="Andor", year=2022, provider_ids={"tvdb": "393189"},
+                           library_key=f"id-{name}:2", client=client)
+    seasons = [MediaServerItem(item_id=f"{show_id}s{n}", item_type="season", title=f"Season {n}", index=n, parent_id=show_id, client=client) for n in (1, 2)]
+    listed = [MediaServerItem(item_id=f"{show_id}e{s}{e}", item_type="episode", title=f"Episode {e}", index=e, season_index=s, show_id=show_id, client=client)
+              for s, e in episodes]
+    client.get_seasons = lambda _show: seasons
+    client.get_episodes = lambda _show: listed
+    return show
+
+
+def test_a_webhooks_title_hands_the_engine_what_it_has_no_file_for(test_db):
+    """The show's poster, the imported season's poster, and that season's episodes that carry no
+    badge yet or were just imported, on every server the search found the show on."""
+    service = PlexUploadService(test_db)
+    plex = _title_server("plexy", "plex", "20", [(1, 1), (2, 4), (2, 5)])
+    jelly = _title_server("jelly", "jellyfin", "j20", [(2, 4)])          # has not scanned the new episode in
+    service._preflight_context_cache = (None, Path("/tmp"), {"movies": {}, "shows": {"id:tvdb:393189": [plex, jelly]}, "collections": {}}, [])
+    hook = _TitleHook(tracked={("plexy", "20e24")})                       # S02E04 on Plex already carries its badge
+    service._overlay_hook = hook
+    target = dict(media_type="series", title="Andor", year=2022, tvdb_id=393189)
+
+    outcome = service.badge_target_server_images(**target, season_number=2, imported_episodes=[[2, 5]])
+    assert hook.handed == [
+        ("plexy", "show", "20", None), ("jelly", "show", "j20", None),
+        ("plexy", "season", "20s2", "20"), ("plexy", "episode", "20e25", "20"),
+        ("jelly", "season", "j20s2", "j20"), ("jelly", "episode", "j20e24", "j20"),
+    ]
+    assert outcome == {"posters": 1, "cards": 2, "failed": 0, "waiting": {"S02E05": ["Jellyfin 'jelly'"]}}
+
+    # An upgrade's episode is looked at again though it carries a badge; no season named means every season.
+    hook.tracked = {("plexy", "20e24"), ("plexy", "20e25"), ("plexy", "20e11")}
+    service.badge_target_server_images(**target, imported_episodes=[[2, 5]])
+    assert [row[2] for row in hook.handed if row[0] == "plexy"] == ["20", "20s1", "20s2", "20e25"]
+
+    # Season posters not badged, and a library no card overlay covers: only the show's poster is handed over.
+    hook.seasons = False
+    plex.client.instance_name = jelly.client.instance_name = "no-cards"
+    assert service.badge_target_server_images(**target, season_number=2, imported_episodes=[[2, 5]])["waiting"] == {}
+    assert [row[1] for row in hook.handed] == ["show", "show"]
+
+
+def test_a_webhooks_title_is_left_alone_without_a_search_or_the_option(test_db):
+    service = PlexUploadService(test_db)
+    hook = _TitleHook()
+    service._overlay_hook = hook
+    nothing = {"posters": 0, "cards": 0, "failed": 0, "waiting": {}}
+    assert service.badge_target_server_images(media_type="movie", title="Verity", year=2026, tmdb_id=1) == nothing and hook.handed == []  # no full index is built for it
+    movie = _title_server("plexy", "plex", "7", [])
+    movie.item_type = "movie"
+    service._preflight_context_cache = (None, Path("/tmp"), {"movies": {"id:tmdb:1": [movie]}, "shows": {}, "collections": {}}, [])
+    hook.badges_server_images = lambda: False
+    assert service.badge_target_server_images(media_type="movie", title="Verity", year=2026, tmdb_id=1) == nothing and hook.handed == []
+    hook.badges_server_images = lambda: True
+    assert service.badge_target_server_images(media_type="movie", title="Verity", year=2026, tmdb_id=1)["posters"] == 1
+    assert hook.handed == [("plexy", "movie", "7", None)]

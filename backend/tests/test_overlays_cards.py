@@ -718,6 +718,122 @@ def test_an_episode_with_no_card_of_the_servers_own_is_left_alone(test_db, isola
     assert stats["applied"] == 2 and stats["no_poster"] == 1 and sorted(_state_items(test_db)) == ["srv|201", "srv|203"]
 
 
+FRAME, STILL = "media://5/abc.bundle/Contents/Thumbnails/thumb1.jpg", "metadata://still/201"
+
+
+class FrameClient(CardClient):
+    """A server that, like Plex, lists a frame from the video for an episode no provider has a
+    still of, and never offers that frame as an image of its own."""
+
+    def is_video_frame(self, ref):
+        return str(ref).startswith("media://")
+
+    def server_poster(self, item, ref=""):
+        self.fetches.append((item.item_id, ref))
+        own = {key: raw for key, raw in (self.own.get(item.item_id) or {}).items() if not self.is_video_frame(key)}
+        if not own:
+            return None
+        key = ref if ref in own else next(iter(own))
+        return key, own[key]
+
+
+def test_an_episode_with_only_a_frame_from_the_video_waits_for_a_still(test_db, isolated_overlay_files):
+    client = FrameClient()
+    client.own["201"] = {FRAME: _card_bytes(color=(10, 10, 10))}
+    cfg = _config({"episode_info": [_card("episode_info")]})
+    engine = _engine(test_db, client, FakeMetadata({}), cfg)
+    stats = engine.run()
+    engine.flush()
+    assert stats["applied"] == 2 and stats["no_poster"] == 1 and sorted(_state_items(test_db)) == ["srv|202", "srv|203"]
+    # The still arrives: the next run badges the episode on it.
+    client.own["201"] = {STILL: _card_bytes(color=(200, 200, 200)), FRAME: client.own["201"][FRAME]}
+    later = _engine(test_db, client, FakeMetadata({}), cfg)
+    assert later.run()["applied"] == 1
+    later.flush()
+    assert _state_items(test_db)["srv|201"]["source_path"] == f"server:{STILL}"
+
+
+def test_a_badge_drawn_on_a_frame_moves_to_the_still_or_gives_the_frame_back(test_db, isolated_overlay_files):
+    frame, still = _card_bytes(color=(10, 10, 10)), _card_bytes(color=(200, 200, 200))
+    cfg = _config({"episode_info": [_card("episode_info")]})
+    before = CardClient()                                    # a server whose frames were badged like any card
+    before.own["201"], before.own["202"] = {FRAME: frame}, {FRAME: frame}
+    first = _engine(test_db, before, FakeMetadata({}), cfg)
+    assert first.run()["applied"] == 3
+    first.flush()
+    assert _state_items(test_db)["srv|201"]["source_path"] == f"server:{FRAME}"
+
+    client = FrameClient()
+    client.own["201"], client.own["202"] = {FRAME: frame}, {STILL: still, FRAME: frame}   # a still has arrived for 202 only
+    dry = _engine(test_db, client, FakeMetadata({}), cfg)
+    stats = dry.run(dry_run=True)
+    assert (stats["restored"], stats["refreshed"], stats["current"]) == (1, 1, 1) and client.uploads == [] and client.resets == []
+
+    engine = _engine(test_db, client, FakeMetadata({}), cfg)
+    stats = engine.run()
+    engine.flush()
+    assert (stats["restored"], stats["refreshed"], stats["current"], stats["failed"]) == (1, 1, 1, 0)
+    assert client.resets == [("201", FRAME)] and [iid for iid, _raw in client.uploads] == ["202"]   # the frame is shown again; 202 is redrawn
+    state = _state_items(test_db)
+    assert sorted(state) == ["srv|202", "srv|203"]
+    assert state["srv|202"]["source_path"] == f"server:{STILL}" and state["srv|202"]["source_sha1"] == hashlib.sha1(still).hexdigest()
+    # From here on the frame-only episode is left alone, and nothing else moves.
+    again = _engine(test_db, client, FakeMetadata({}), cfg)
+    stats = again.run()
+    assert (stats["no_poster"], stats["current"], stats["restored"]) == (1, 2, 0) and len(client.uploads) == 1
+
+
+def _of(client, item):
+    """A listed item as the uploader holds it: with the client it came from."""
+    return replace(item, client=client)
+
+
+def test_a_webhooks_title_gets_the_badges_a_run_would_give_what_has_no_file(test_db, isolated_overlay_files):
+    client = CardClient()
+    client.instance_name = "srv"
+    client.own["20"] = {"prov://pick": _card_bytes(size=(1000, 1500))}
+    show = _of(client, client.items["2"][0])
+    episodes = [(_of(client, e), show) for e in client.episodes["2"]]
+    cfg = _config({"episode_info": [_card("episode_info")], "rating": [{"name": "Posters", "options": {"fallback_tmdb": False}}]}, badge_server_posters=True)
+    client.items["2"][0].ratings = show.ratings = {"audience": 9.5}
+
+    # A card file went up for S01E02: that episode is the upload's, the others are badged on the server's card.
+    card = isolated_overlay_files / "S01E02.jpg"
+    card.write_bytes(_card_bytes())
+    engine = _engine(test_db, client, FakeMetadata({}), cfg, sources={("srv", "202"): str(card)})
+    counts = engine.badge_on_server([(show, None), *episodes])
+    assert counts == {"posters": 1, "cards": 2, "failed": 0}
+    assert sorted(iid for iid, _raw in client.uploads) == ["20", "201", "203"] and sorted(_state_items(test_db)) == ["srv|20", "srv|201", "srv|203"]
+    # Again: everything is current, nothing goes up.
+    assert _engine(test_db, client, FakeMetadata({}), cfg, sources={("srv", "202"): str(card)}).badge_on_server([(show, None), *episodes]) == {"posters": 0, "cards": 0, "failed": 0}
+    assert len(client.uploads) == 3
+    # Each kind follows its own option, and a library overlays do not cover is left alone.
+    cards_only = _config({"episode_info": [_card("episode_info")], "rating": [{"name": "Posters", "options": {"fallback_tmdb": False}}]})
+    other = CardClient()
+    other.instance_name = "srv"
+    other.own["20"] = client.own["20"]
+    show2 = _of(other, other.items["2"][0])
+    show2.ratings = {"audience": 9.5}
+    eps2 = [(_of(other, e), show2) for e in other.episodes["2"]]
+    for row in test_db.query(OverlayItem):
+        test_db.delete(row)
+    test_db.commit()
+    assert _engine(test_db, other, FakeMetadata({}), cards_only).badge_on_server([(show2, None), *eps2]) == {"posters": 0, "cards": 3, "failed": 0}
+    off = normalize_config({"enabled": True, "types": {"episode_info": {"enabled": True, "overlays": [_card("episode_info")]}}})
+    assert _engine(test_db, other, FakeMetadata({}), off).badge_on_server([(show2, None), *eps2]) == {"posters": 0, "cards": 0, "failed": 0}
+
+
+def test_wants_server_cards_follows_the_option_and_the_card_overlays_libraries(test_db, isolated_overlay_files):
+    client = CardClient()
+    client.instance_name = "srv"
+    show = _of(client, client.items["2"][0])
+    assert _engine(test_db, client, FakeMetadata({}), _config({"episode_info": [_card("episode_info")]})).wants_server_cards(show)
+    elsewhere = _config({"episode_info": [_card("episode_info", all_libraries=False, libraries=["srv:9"])]})
+    assert not _engine(test_db, client, FakeMetadata({}), elsewhere).wants_server_cards(show)
+    switched_off = normalize_config({"enabled": True, "types": {"episode_info": {"enabled": True, "overlays": [_card("episode_info")]}}})
+    assert not _engine(test_db, client, FakeMetadata({}), switched_off).wants_server_cards(show)
+
+
 def test_badge_server_cards_is_an_opt_in_setting():
     assert normalize_config({})["badge_server_cards"] is False
     assert normalize_config({"badge_server_cards": True})["badge_server_cards"] is True

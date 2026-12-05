@@ -15,7 +15,8 @@ source file and its hash, and the hash of the composite on the server.
 An episode's card the uploader has sent is badged like a poster. A card file that was never
 uploaded is not looked at. An episode with no uploaded card is left alone, unless
 `badge_server_cards` is on: then a card overlay badges the card the media server has for it,
-and removing it puts the server's own card back."""
+and removing it puts the server's own card back. A frame a server cut from the video is not
+a card of its own: an episode with nothing else waits until its server has one."""
 
 from __future__ import annotations
 
@@ -602,6 +603,12 @@ class ServerOverlayEngine:
         return source[len(_SERVER_SOURCE):] if source.startswith(_SERVER_SOURCE) else None
 
     @staticmethod
+    def _video_frame(client: Any, ref: Optional[str]) -> bool:
+        """Is the image a badge was composed on a frame the server cut from the video?"""
+        check = getattr(client, "is_video_frame", None)
+        return bool(ref) and callable(check) and bool(check(ref))
+
+    @staticmethod
     def _fetch_server_poster(client: Any, item: Any, ref: str) -> Optional[Tuple[str, bytes]]:
         """The media server's own clean poster for the item, (reference, bytes); None when it has none."""
         fetch = getattr(client, "server_poster", None)
@@ -924,12 +931,24 @@ class ServerOverlayEngine:
                            + (" (badged by an earlier upload; its file is gone)" if entry else ""))
             return
 
+        # A badge drawn on a frame from the video moves to the image the server has of its own
+        # now; with none, the frame goes back as it was and the item waits for one.
+        fetched: Optional[Tuple[str, bytes]] = None
+        from_frame = on_server and self._video_frame(client, ref)
+        if from_frame:
+            with self.off_turn():
+                fetched = self._fetch_server_poster(client, item, "")
+            if fetched is None:
+                self._log_item(f"{label} | badged on a frame from the video, and {instance_name} has no {noun} of its own for it")
+                self._restore(instance_name, client, item, key, entry, label, dry_run, parent)
+                return
+
         self._count_states(resolved)
         source_sha = "" if on_server else self._sha1_of(source)
         change = self._server_poster_changed(key, item, entry, label, persist=not dry_run) if entry else ""
         replaced = change == "replaced"
         # A server poster is fetched only to draw: unchanged means the same badge on the same kind of source.
-        same_source = (ref is not None) if on_server else entry.get("source_sha1") == source_sha
+        same_source = (ref is not None and not from_frame) if on_server else entry.get("source_sha1") == source_sha
         # Plex shows no poster: none is selected, or it still points at our upload whose file is gone on disk.
         lost = change == "blank" or (bool(entry) and not replaced and self._upload_lost(instance_name, item, parent, str(entry.get("composite_sha1") or "")))
         lost_why = f"Plex showed no {noun}" if change == "blank" else f"its {noun} file was gone from the Plex bundle"
@@ -954,8 +973,9 @@ class ServerOverlayEngine:
 
         if on_server:
             # The poster recorded before, unless someone changed the item's poster: then the server's pick now.
-            with self.off_turn():
-                fetched = self._fetch_server_poster(client, item, "" if replaced else (ref or ""))
+            if fetched is None:
+                with self.off_turn():
+                    fetched = self._fetch_server_poster(client, item, "" if replaced else (ref or ""))
             if fetched is None:
                 self._count_states(resolved, -1)
                 self.stats["no_poster"] += 1
@@ -999,7 +1019,8 @@ class ServerOverlayEngine:
         else:
             self.stats["refreshed"] += 1
             was = self._texts(entry.get("sig") or "")
-            source_changed = f"{instance_name}'s own {noun} changed" if on_server and ref is not None else f"{noun} file changed"
+            source_changed = (f"{instance_name} has a {noun} of its own now" if from_frame
+                              else f"{instance_name}'s own {noun} changed" if on_server and ref is not None else f"{noun} file changed")
             why = (f"{noun} replaced on the server" if replaced else lost_why if lost
                    else source_changed if entry.get("source_sha1") != source_sha else "settings changed" if was == text else f"was {was}")
             if lost:
@@ -1102,6 +1123,12 @@ class ServerOverlayEngine:
         """Overlays are on and set to badge what Posterflow has no file for: the poster or the
         episode card the server already has."""
         return bool(self.active) and (self.server_sources or self.server_cards)
+
+    def wants_server_cards(self, show: Any) -> bool:
+        """Do this show's episodes with no card file get their badge on the server's own card?"""
+        name = str(getattr(getattr(show, "client", None), "instance_name", "") or "")
+        return (bool(self.active) and self.server_cards and self._library_selected(name, show)
+                and self.badges_cards(name, self._library_of(show).rsplit("/", 1)[-1]))
 
     def badge_stale(self, instance_name: str, item: Any, source_path: str, parent: Any = None) -> bool:
         """For a poster the uploader would otherwise skip (its file is unchanged): does the badge
@@ -1279,6 +1306,35 @@ class ServerOverlayEngine:
         keys = {name: {str(lib.get("key", "")).rsplit("/", 1)[-1] for lib in libs} for name, libs in selected.items()}
         return {k: e for k, e in self._state["items"].items()
                 if e.get("library") and str(e["library"]).rsplit("/", 1)[-1] not in keys.get(str(e.get("instance")), set())}
+
+    def badge_on_server(self, items: List[Tuple[Any, Any]]) -> Dict[str, int]:
+        """A webhook's title, right after its uploads: each of `items` (an item and, for a season
+        or an episode, its show) that has no Posterflow file gets the badge a run would give it,
+        on the image the server has, when the option for its kind is on. Returns how many
+        posters and cards went up and how many items failed."""
+        counts = {"posters": 0, "cards": 0, "failed": 0}
+        if not self.badges_server_images():
+            return counts
+        self._source_index = None  # the job's uploads are on record now
+        for item, parent in items:
+            episode = item.item_type == "episode"
+            client = getattr(item, "client", None)
+            name = str(getattr(client, "instance_name", "") or "")
+            if client is None or not (self.server_cards if episode else self.server_sources):
+                continue
+            if not self._library_selected(name, item, parent) or self.source_for(client, item, parent) is not None:
+                continue
+            sent, failed = self.stats["server_sourced"], self.stats["failed"]
+            try:
+                self._process(name, client, item, library=self._library_of(item) or (self._library_of(parent) if parent is not None else ""),
+                              source=None, parent=parent)
+            except Exception as exc:
+                self.stats["failed"] += 1
+                log_warning(LogTags.OVERLAYS, f"Overlay failed for {item.title}: {exc}")
+            counts["cards" if episode else "posters"] += self.stats["server_sourced"] - sent
+            counts["failed"] += self.stats["failed"] - failed
+        self._commit_state()
+        return counts
 
     def run(self, *, mode: str = "incremental", dry_run: bool = False,
             progress: Optional[ProgressCallback] = None, job_id: Optional[int] = None,

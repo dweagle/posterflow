@@ -522,7 +522,7 @@ function Overlays() {
             badged on the poster the media server already has, and removing overlays puts the server&rsquo;s own poster back.
             A <strong>card overlay</strong> badges episode cards the same way. An episode whose card Posterflow uploaded is badged on that card.
             Other episodes are left alone, unless you switch on <strong>Badge episodes with no Posterflow card</strong>: those are
-            badged on the card the media server already has, by an Overlays run.
+            badged on the card the media server already has.
           </>
         }
       >
@@ -595,11 +595,11 @@ function Overlays() {
               <div className="overlays-global-row">
                 <div className="overlays-global-item overlays-server-posters">
                   <Toggle checked={config.badge_server_posters === true} onChange={(v) => setConfig({ ...config, badge_server_posters: v })} label="Badge items with no Posterflow poster" />
-                  <InfoIcon help="Items without a Posterflow poster are badged on the poster your media server already has. This happens on Apply Changes, on an Overlays schedule, and at the end of every full Asset Upload run. Nothing is saved. Removing overlays puts the server's own poster back." />
+                  <InfoIcon help="Items without a Posterflow poster are badged on the poster your media server already has. This happens on Apply Changes, on an Overlays schedule, at the end of every full Asset Upload run, and when a webhook brings in the title. Nothing is saved. Removing overlays puts the server's own poster back." />
                 </div>
                 <div className="overlays-global-item overlays-server-posters">
                   <Toggle checked={config.badge_server_cards === true} onChange={(v) => setConfig({ ...config, badge_server_cards: v })} label="Badge episodes with no Posterflow card" />
-                  <InfoIcon help="For card overlays. Episodes with no card uploaded by Posterflow are badged on the card your media server already has. This happens on Apply Changes, on an Overlays schedule, and at the end of every full Asset Upload run. Nothing is saved. Removing overlays puts the server's own card back." />
+                  <InfoIcon help="For card overlays. Episodes with no card uploaded by Posterflow are badged on the card your media server already has. This happens on Apply Changes, on an Overlays schedule, at the end of every full Asset Upload run, and when a webhook brings in the episode. On Plex, an episode that only has a frame from the video waits until Plex has a card for it. Nothing is saved. Removing overlays puts the server's own card back." />
                 </div>
                 <div className="overlays-global-item overlays-server-posters">
                   <Toggle checked={config.prune_plex_uploads !== false} onChange={(v) => setConfig({ ...config, prune_plex_uploads: v })} label="Clean up Plex uploads after badging" />

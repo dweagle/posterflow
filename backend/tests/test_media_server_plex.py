@@ -879,11 +879,27 @@ def test_a_recorded_bundle_image_is_fetched_by_name_without_the_listing():
     assert ref == "metadata://posters/tv.plex.agents.series_abc" and listings == []
     assert served == ["http://plex.local/library/metadata/7/file?url=metadata%3A%2F%2Fposters%2Ftv.plex.agents.series_abc&token"]
     assert raw == f"image at {served[0]}".encode()
-    assert client.server_poster(item, "media://f/abc.bundle/Contents/Thumbnails/thumb1.jpg")[0].startswith("media://") and listings == []
     # Plex no longer serves it: the listing answers, as it does for a provider's own address and for no reference.
     assert client.server_poster(item, "metadata://posters/gone")[0] == "metadata://posters/tmdb1" and len(listings) == 1
     assert client.server_poster(item, "https://image.example/p2.jpg")[0] == "metadata://posters/tmdb1" and len(listings) == 2
     assert client.server_poster(item)[0] == "metadata://posters/tmdb1" and len(listings) == 3
+
+
+def test_a_frame_from_the_video_is_not_an_image_of_plexs_own():
+    item = MediaServerItem(item_id="7", item_type="episode", title="Pilot")
+    name = "media://5/abc.bundle/Contents/Thumbnails/thumb1.jpg"
+    frame = FakePoster(name, "/library/metadata/7/file?url=frame", selected=True)
+    # An episode no provider has a still of: the frame is all Plex lists, so there is nothing to badge.
+    client, served = _poster_client([frame])
+    assert client.server_poster(item) is None and client.server_poster(item, name) is None and served == []
+    assert client.is_video_frame(name) and not client.is_video_frame("metadata://posters/tmdb1") and not client.is_video_frame("")
+    # A still has arrived: it is the source, though the frame is the image Plex still shows.
+    still = FakePoster("metadata://posters/tmdb1", "/library/metadata/7/file?url=still")
+    client, _ = _poster_client([still, frame])
+    assert client.server_poster(item)[0] == "metadata://posters/tmdb1" and client.server_poster(item, name)[0] == "metadata://posters/tmdb1"
+    # Giving the frame back is still a matter of selecting it.
+    native = FakeItem(unlockPoster=lambda: None)
+    assert client.restore_server_poster(MediaServerItem(item_id="7", item_type="episode", title="Pilot", native=native), name) is True and frame.selects == 1
 
 
 def test_restore_server_poster_selects_the_recorded_one_or_resets():

@@ -29,8 +29,10 @@ UPLOAD_ENDPOINTS = {
 
 # selected_image_key's answer when Plex lists the item's images and shows none of them (a blank poster)
 NO_IMAGE_SELECTED = "none://"
-# Keys of the provider images Plex holds in an item's bundle and serves by name
-_BUNDLE_REFS = ("metadata://", "media://")
+# Key of a provider image Plex holds in an item's bundle and serves by name
+_BUNDLE_REF = "metadata://"
+# Key of a frame Plex cut from the video: all it has for an item no provider has an image of
+_VIDEO_FRAME_REF = "media://"
 
 MEDIA_TYPE_TO_SECTION_TYPE = {
     "movie": "movie",
@@ -1092,17 +1094,21 @@ class PlexClient(MediaServerClient):
             return None
         return resp.content or None
 
+    def is_video_frame(self, ref: str) -> bool:
+        return str(ref or "").startswith(_VIDEO_FRAME_REF)
+
     def server_poster(self, item: MediaServerItem, ref: str = "") -> Optional[Tuple[str, bytes]]:
         """Plex keeps its provider posters after an upload is selected: the one `ref` names,
         asked for by name while it is an image in the item's bundle, else the selected one of
         those it lists, else the first. An upload is never the source (it could be a badged
-        poster of ours)."""
-        if ref.startswith(_BUNDLE_REFS):
+        poster of ours), and neither is a frame Plex cut from the video: an item with nothing
+        else has no image of its own yet."""
+        if ref.startswith(_BUNDLE_REF):
             raw = self._bundle_image(item, ref)
             if raw:
                 return ref, raw
         try:
-            own = [p for p in self._posters(item) if not self._poster_key(p).startswith("upload://")]
+            own = [p for p in self._posters(item) if not self._poster_key(p).startswith(("upload://", _VIDEO_FRAME_REF))]
         except Exception as ex:
             if self.logger:
                 self.logger.debug(f"Plex posters lookup failed for ratingKey {item.item_id}: {ex}")

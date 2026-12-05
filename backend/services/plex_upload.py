@@ -3842,6 +3842,11 @@ class PlexUploadService:
                 self._overlay_hook = None
         return self._overlay_hook
 
+    def badges_the_rest(self) -> bool:
+        """Does a run or a webhook end by badging what it has no file for (see _badge_the_rest)?"""
+        hook = self.overlays
+        return hook is not None and bool(hook.badges_server_images())
+
     def _preload_overlay_media(self, progress_callback: Optional[PlexUploadProgressCallback] = None) -> None:
         """A full run that ends by badging the rest lists each library's media files for that pass
         anyway. They are read once, up front, so the posters use the listing instead of asking
@@ -3861,7 +3866,7 @@ class PlexUploadService:
         with no Posterflow poster and an episode with no Posterflow card get their badge on the
         image the server already has. Never fails the run."""
         hook = self.overlays
-        if hook is None or not hook.badges_server_images():
+        if not self.badges_the_rest():
             return
 
         def progress(_phase: str, current: int, total: int, message: str) -> None:
@@ -3872,6 +3877,51 @@ class PlexUploadService:
             hook.run(mode="incremental", dry_run=dry_run, progress=progress, rest_only=True)
         except Exception as e:
             log_warning(LogTags.UPLOADER, f"Could not badge the items without a Posterflow poster or card: {e}")
+
+    def badge_target_server_images(self, *, media_type: str, title: str, year: Optional[int] = None, season_number: Optional[int] = None,
+                                   tmdb_id: Optional[int] = None, tvdb_id: Optional[int] = None, imdb_id: Optional[str] = None,
+                                   imported_episodes: Iterable[Tuple[int, int]] = ()) -> Dict[str, Any]:
+        """A webhook's title, once its files are sent: what it has no file for gets its badge on
+        the image the server has (as _badge_the_rest gives a full run), wherever the last
+        targeted search found the title. That is the movie's or the show's poster, the season's
+        poster, and the season's episodes that carry no badge yet or were just imported.
+        Returns the posters and cards badged, the items that failed and, under `waiting`, the
+        imported episodes a server has not scanned in: {'S02E05': ["Jellyfin 'main'"]}."""
+        outcome: Dict[str, Any] = {"posters": 0, "cards": 0, "failed": 0, "waiting": {}}
+        context = self._preflight_context_cache  # the targeted search only: a full index is never built for this
+        index = context[2] if context else None
+        if not index or not self.badges_the_rest():
+            return outcome
+        hook = self.overlays
+        movie = str(media_type or "").lower().strip() == "movie"
+        id_keys = sorted(self._target_asset_id_keys(tmdb_id=tmdb_id, tvdb_id=tvdb_id, imdb_id=imdb_id))
+        bucket = index["movies" if movie else "shows"]
+        found = self._dedupe_plex_items([item for key in sorted(self._candidate_media_keys(title, year))
+                                         for item in self._resolve_index_candidates(bucket, key, id_keys, year)])
+        items: List[Tuple[MediaServerItem, Optional[MediaServerItem]]] = [(item, None) for item in found]
+        if not movie:
+            self._single_target = True
+            self._season_list_cache.clear()
+            self._episode_list_cache.clear()
+            wanted = {(int(season), int(number)) for season, number in imported_episodes}
+            listed: Dict[str, Set[Tuple[int, int]]] = {}  # per server: the episodes any of its copies of the show lists
+            for show in found:
+                if hook.badges_seasons():
+                    items += [(season, show) for season in self._seasons_for_show(show) if season_number is None or season.index == season_number]
+                if not hook.wants_server_cards(show):
+                    continue
+                episodes = self._episodes_of(show)
+                listed.setdefault(self._item_server_label(show) or "media server", set()).update(episodes)
+                instance_name = getattr(show.client, "instance_name", None)
+                items += [(episode, show) for number, episode in sorted(episodes.items())
+                          if (season_number is None or number[0] == season_number)
+                          and (number in wanted or not hook.tracks(instance_name, episode.item_id))]
+            for number in sorted(wanted):
+                missing = sorted(server for server, has in listed.items() if number not in has)
+                if missing:
+                    outcome["waiting"][card_key(*number)] = missing
+        outcome.update(hook.badge_on_server(items))
+        return outcome
 
     def finish_overlays(self) -> None:
         """At the end of a job: keep what the overlay engine learned (TMDB records, badge state)

@@ -2687,6 +2687,94 @@ def _cards_waiting_text(waiting: Dict[str, list[str]]) -> str:
     return f"{' and '.join(servers)} {verb} not scanned {', '.join(sorted(waiting))} yet"
 
 
+def _server_badge_note(badged: Dict[str, int]) -> str:
+    """"badged 2 episode cards on the image the server has" for a job's closing message; "" when none were."""
+    parts = [f"{count:,} {noun}{'' if count == 1 else 's'}"
+             for noun, count in (("poster", int(badged.get("posters", 0))), ("episode card", int(badged.get("cards", 0)))) if count]
+    return f"badged {' and '.join(parts)} on the image the server has" if parts else ""
+
+
+def _badge_server_images(
+    db: Session, job: Any, job_id: int, service: Any, parsed_payload: Dict[str, Any], media_type: Any, item: str,
+    attempts: int, delay_seconds: int, wait_for_servers: bool = True,
+) -> Dict[str, int]:
+    """A webhook's last step. What its title has no Posterflow file for gets its badge on the image
+    the server has, when Overlays is set to badge those (PlexUploadService.badge_target_server_images).
+    An imported episode a server has not scanned in yet is waited for, as its card would be, and so
+    is a server that does not have the title ready, unless the uploads waited for it already.
+    Returns the posters and cards badged. Never fails the job."""
+    badged = {"posters": 0, "cards": 0}
+    badge = getattr(service, "badge_target_server_images", None)
+    wanted = getattr(service, "badges_the_rest", None)
+    try:
+        if not callable(badge) or not callable(wanted) or not wanted():
+            return badged
+    except Exception as e:
+        log_warning(LogTags.UPLOADER, f"Could not tell whether the servers' own images are to be badged: {e}")
+        return badged
+    for attempt in range(1, max(1, int(attempts)) + 1):
+        # Every server again: an upload retry may have narrowed the last search to the servers it waited for
+        service.quiet_targeted_logging = True
+        try:
+            service.prepare_webhook_context(
+                tmdb_id=parsed_payload.get("tmdb_id"),
+                tvdb_id=parsed_payload.get("tvdb_id"),
+                imdb_id=parsed_payload.get("imdb_id"),
+                title=parsed_payload.get("title"),
+                year=parsed_payload.get("year"),
+                media_type=media_type,
+                allow_full_fallback=False,
+                arr_instance=parsed_payload.get("arr_instance"),
+            )
+            outcome = badge(
+                media_type=str(media_type or ""),
+                title=str(parsed_payload.get("title") or "").strip(),
+                year=parsed_payload.get("year"),
+                season_number=parsed_payload.get("season_number") if isinstance(parsed_payload.get("season_number"), int) else None,
+                tmdb_id=parsed_payload.get("tmdb_id"),
+                tvdb_id=parsed_payload.get("tvdb_id"),
+                imdb_id=parsed_payload.get("imdb_id"),
+                imported_episodes=parsed_payload.get("imported_episodes") or [],
+            )
+        except JobCancelled:
+            raise
+        except Exception as e:
+            log_warning(LogTags.UPLOADER, f"Could not badge the image the server has for {item}: {e}")
+            break
+        finally:
+            service.quiet_targeted_logging = False
+        for kind in badged:
+            badged[kind] += int(outcome.get(kind, 0) or 0)
+        episodes = outcome.get("waiting") or {}
+        servers = _webhook_pending_servers(service) if wait_for_servers else []
+        if not episodes and not servers:
+            break
+        waiting_on = _cards_waiting_text(episodes) if episodes else f"{', '.join(servers)} {'does' if len(servers) == 1 else 'do'} not have {item} ready yet"
+        if attempt >= attempts:
+            log_warning(
+                LogTags.UPLOADER,
+                f"{waiting_on}; the next full upload run badges the image that server has",
+                media_type=media_type,
+                title=parsed_payload.get("title"),
+            )
+            break
+        log_info(
+            LogTags.UPLOADER,
+            f"{waiting_on}, so the badge on the image it has waits; checking again in {delay_seconds}s (attempt {attempt} of {attempts})",
+            media_type=media_type,
+            title=parsed_payload.get("title"),
+        )
+        update_job_state(db, job, message=f"Waiting to badge the server's own image: {waiting_on}")
+        for _ in range(int(delay_seconds)):
+            check_cancelled(job_id)
+            time.sleep(1)
+    note = _server_badge_note(badged)
+    if note:
+        log_info(LogTags.UPLOADER, f"{item}: {note} (no Posterflow file for {'it' if sum(badged.values()) == 1 else 'them'})",
+                 media_type=media_type, title=parsed_payload.get("title"))
+    return badged
+
+
 def _format_year_discrepancy_text(year_discrepancies: list) -> str:
     """Human-readable summary of ID-matched uploads whose on-disk asset folder year
     disagrees with the server item year. Returns '' when there are none."""
@@ -2747,6 +2835,7 @@ def _complete_no_local_assets_warning(
     title: str | None,
     season_number: int | None,
     reason: str,
+    badged: str = "",
 ) -> None:
     _increment_webhook_stat(db, "skipped_no_asset")
 
@@ -2755,7 +2844,7 @@ def _complete_no_local_assets_warning(
         job,
         status=JOB_STATUS_COMPLETED,
         progress=100,
-        message=format_complete_message("Webhook skipped (no local assets)", reason),
+        message=format_complete_message("Webhook skipped (no local assets)", f"{reason} {badged[:1].upper()}{badged[1:]}." if badged else reason),
         completed_at=datetime.now(timezone.utc),
     )
 
@@ -3003,6 +3092,7 @@ def _webhook_completion_message(
     pending_servers: list[str] | None = None,
     loading_servers: list[str] | None = None,
     unanswered_servers: list[str] | None = None,
+    badged: str = "",
 ) -> str:
     missing = ", ".join(missing_targets)
     not_scanned = [
@@ -3011,7 +3101,7 @@ def _webhook_completion_message(
     ]
     pending = (f"; {', '.join(not_scanned)} not scanned yet" if not_scanned else "") + (
         f"; {', '.join(loading_servers)} still loading it" if loading_servers else ""
-    ) + _did_not_answer_note(unanswered_servers)
+    ) + _did_not_answer_note(unanswered_servers) + (f"; {badged}" if badged else "")
     if uploaded_count > 0:
         note = f"; no local poster for {missing}" if missing else ""
         return format_complete_message("Webhook upload", f"{title} — {match_detail}{note}{pending}")
@@ -3421,6 +3511,30 @@ def run_plex_webhook_background_job(
                 title=title,
             )
 
+        attempts = _coerce_webhook_retry_int(
+            retry_attempts,
+            default=PLEX_WEBHOOK_RETRY_ATTEMPTS,
+            minimum=1,
+            maximum=PLEX_WEBHOOK_RETRY_ATTEMPTS_MAX,
+        )
+        delay_seconds = _coerce_webhook_retry_int(
+            retry_delay_seconds,
+            default=PLEX_WEBHOOK_RETRY_DELAY_SECONDS,
+            minimum=1,
+            maximum=PLEX_WEBHOOK_RETRY_DELAY_SECONDS_MAX,
+        )
+
+        def badge_the_rest(attempts_left: int, wait_for_servers: bool = True) -> str:
+            # What the title has no Posterflow file for; the note goes in the job's closing message.
+            return _server_badge_note(_badge_server_images(
+                db, job, job_id, service, parsed_payload, media_type, item_label, attempts_left, delay_seconds, wait_for_servers,
+            ))
+
+        def complete_without_assets(reason: str, attempts_left: int) -> None:
+            badged = badge_the_rest(attempts_left)
+            _finish_overlays(service)  # the overlay summary reads inside the section, before its end line
+            _complete_no_local_assets_warning(db, job, job_id, media_type, title, season_number, reason, badged=badged)
+
         pending_servers = _webhook_pending_servers(service)
         all_targets_cached = bool(target_cache_checks) and all(
             bool(check.get("cached", False)) for check in target_cache_checks
@@ -3440,6 +3554,15 @@ def run_plex_webhook_background_job(
                 pending_servers=pending_servers,
             )
         if all_targets_cached and not pending_servers:
+            log_info(
+                LogTags.UPLOADER,
+                f"{_found_servers_text(service)} the poster for {title}{year_label}; nothing to upload",
+                media_type=media_type,
+                title=title,
+                season_number=season_number,
+                targets_checked=len(target_cache_checks),
+            )
+            badged = badge_the_rest(attempts)
             _increment_webhook_stat(db, "skipped_cached")
             update_job_state(
                 db,
@@ -3448,18 +3571,9 @@ def run_plex_webhook_background_job(
                 progress=100,
                 message=format_complete_message(
                     "Webhook skipped (already uploaded)",
-                    f"{title} already uploaded for matched libraries",
+                    f"{title} already uploaded for matched libraries" + (f"; {badged}" if badged else ""),
                 ),
                 completed_at=datetime.now(timezone.utc),
-            )
-
-            log_info(
-                LogTags.UPLOADER,
-                f"{_found_servers_text(service)} the poster for {title}{year_label}; nothing to upload",
-                media_type=media_type,
-                title=title,
-                season_number=season_number,
-                targets_checked=len(target_cache_checks),
             )
             _finish_overlays(service)  # the overlay summary reads inside the section, before its end line
             log_section_end(LogTags.UPLOADER, "Webhook Upload Complete")
@@ -3506,9 +3620,7 @@ def run_plex_webhook_background_job(
                     rename_attempted=bool(rename_info.get("attempted", False)) if isinstance(rename_info, dict) else False,
                     rename_matched=rename_matched,
                 )
-                _complete_no_local_assets_warning(
-                    db, job, job_id, media_type, title, season_number, _no_poster_reason(item_label, rename_summary)
-                )
+                complete_without_assets(_no_poster_reason(item_label, rename_summary), attempts)
                 success = True
                 return
 
@@ -3527,9 +3639,7 @@ def run_plex_webhook_background_job(
                     rename_attempted=bool(rename_summary.get("rename", {}).get("attempted", False)),
                     rename_matched=int(rename_summary.get("rename", {}).get("matched", 0)),
                 )
-                _complete_no_local_assets_warning(
-                    db, job, job_id, media_type, title, season_number, _no_poster_reason(item_label, rename_summary)
-                )
+                complete_without_assets(_no_poster_reason(item_label, rename_summary), attempts)
                 success = True
                 return
 
@@ -3552,9 +3662,7 @@ def run_plex_webhook_background_job(
                 title=title,
                 season_number=season_number,
             )
-            _complete_no_local_assets_warning(
-                db, job, job_id, media_type, title, season_number, _no_poster_reason(item_label, drives_searched=False)
-            )
+            complete_without_assets(_no_poster_reason(item_label, drives_searched=False), attempts)
             success = True
             return
 
@@ -3566,19 +3674,6 @@ def run_plex_webhook_background_job(
                 title=title,
                 season_number=season_number,
             )
-
-        attempts = _coerce_webhook_retry_int(
-            retry_attempts,
-            default=PLEX_WEBHOOK_RETRY_ATTEMPTS,
-            minimum=1,
-            maximum=PLEX_WEBHOOK_RETRY_ATTEMPTS_MAX,
-        )
-        delay_seconds = _coerce_webhook_retry_int(
-            retry_delay_seconds,
-            default=PLEX_WEBHOOK_RETRY_DELAY_SECONDS,
-            minimum=1,
-            maximum=PLEX_WEBHOOK_RETRY_DELAY_SECONDS_MAX,
-        )
 
         result = None
         last_uploading_result: Dict[str, Any] | None = None
@@ -3840,10 +3935,7 @@ def run_plex_webhook_background_job(
                     media_type=media_type,
                     season_number=season_number,
                 )
-                _complete_no_local_assets_warning(
-                    db, job, job_id, media_type, title, season_number,
-                    f"No placed poster for {item_label} was found, so nothing was uploaded.",
-                )
+                complete_without_assets(f"No placed poster for {item_label} was found, so nothing was uploaded.", attempts - attempt + 1)
                 success = True
                 return
 
@@ -4041,6 +4133,9 @@ def run_plex_webhook_background_job(
                 + _did_not_answer_note(unanswered_servers)
             )
 
+        # The uploads waited for the servers already; an imported episode may still be on its way in.
+        badged = badge_the_rest(attempts - attempt + 1, wait_for_servers=False)
+
         update_job_state(
             db,
             job,
@@ -4049,7 +4144,7 @@ def run_plex_webhook_background_job(
             message=_webhook_completion_message(
                 title, match_detail, any_uploaded, missing_targets,
                 pending_servers=pending_servers, loading_servers=loading_servers,
-                unanswered_servers=unanswered_servers,
+                unanswered_servers=unanswered_servers, badged=badged,
             ),
             completed_at=datetime.now(timezone.utc),
         )
