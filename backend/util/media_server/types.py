@@ -30,6 +30,7 @@ class MediaServerLibrary:
     title: str
     type: str  # "movie" | "show" | other native types
     locations: List[str] = field(default_factory=list)  # library root folders (flat-layout detection)
+    language: str = ""  # the language its metadata is in, as the server writes it (en, en-US); '' = the server does not say
 
 
 @dataclass

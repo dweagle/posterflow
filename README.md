@@ -151,7 +151,7 @@ PosterFlow is released under the [MIT License](LICENSE).
 
 Bundled third-party files keep their own licenses, and each license sits beside the files it covers:
 
-- Fonts in `backend/assets/fonts`: Albert Sans, Bebas Neue, Inter, Liberation Sans and Noto Serif (SIL OFL 1.1), Roboto Condensed (Apache 2.0), DejaVu Sans (Bitstream Vera license).
+- Fonts in `backend/assets/fonts`: Albert Sans, Bebas Neue, Inter, Liberation Sans, Noto Serif and Noto Sans CJK (SIL OFL 1.1), Roboto Condensed (Apache 2.0), DejaVu Sans (Bitstream Vera license).
 - Badge images in `backend/assets/overlays`: Kometa's default overlay images are MIT (`LICENSE-Kometa.txt`). Every folder's `CREDITS.txt` says where its images come from.
 
 ## Credits

@@ -609,7 +609,7 @@ class FakeClient:
         self.unlocked = []  # (item ids, kinds) of every batch unlock
         self.stay_locked = set()  # item ids whose images cannot be unlocked
 
-    def server_poster(self, item, ref=""):
+    def server_poster(self, item, ref="", frame=False):
         self.fetches.append((item.item_id, ref))
         own = self.own.get(item.item_id)
         if not own:
@@ -2240,7 +2240,7 @@ def test_every_bundled_image_set_and_font_says_where_it_comes_from():
     licenses = [p.name for p in BUNDLED_FONT_DIR.glob("*.txt")]
     fonts = sorted(BUNDLED_FONT_DIR.glob("*.ttf"))
     assert fonts and all(any(name.endswith(f"-{font.stem.split('-')[0]}.txt") for name in licenses) for font in fonts), [f.name for f in fonts]
-    assert (BUNDLED_FONT_DIR / "fallback" / "LICENSE-DejaVu.txt").is_file()
+    assert (BUNDLED_FONT_DIR / "fallback" / "LICENSE-DejaVu.txt").is_file() and (BUNDLED_FONT_DIR / "fallback" / "OFL-NotoSansCJK.txt").is_file()
 
 
 def test_every_type_ends_its_cards_with_the_seasons_toggle():

@@ -111,6 +111,7 @@ class JellyfinClient(MediaServerClient):
         self._libraries_unanswered = False  # the last library list request got no answer
         self._user_id_cache: Optional[str] = None
         self._language_cache: Optional[Dict[str, str]] = None
+        self._server_language: Optional[str] = None
         self.failed_requests = 0  # requests given up on; a listing then comes back empty, which is no answer
 
         info = self.get_server_info()
@@ -178,6 +179,7 @@ class JellyfinClient(MediaServerClient):
                     title=str(folder.get("Name") or ""),
                     type=LIBRARY_TYPE_MAP.get(collection_type, collection_type),
                     locations=[str(loc) for loc in (folder.get("Locations") or [])],
+                    language=str((folder.get("LibraryOptions") or {}).get("PreferredMetadataLanguage") or ""),
                 )
             )
         if libraries:
@@ -189,6 +191,16 @@ class JellyfinClient(MediaServerClient):
         if self._libraries_unanswered:
             raise ConnectionError("no answer to the library list request")
         return libraries
+
+    def library_language(self, library_key: str) -> str:
+        """A library with no language of its own takes the server's (asked once)."""
+        own = super().library_language(library_key)
+        if own:
+            return own
+        if self._server_language is None:
+            data = self._request("GET", "/System/Configuration")
+            self._server_language = str(data.get("PreferredMetadataLanguage") or "") if isinstance(data, dict) else ""
+        return self._server_language
 
     def _library_title(self, local_id: str) -> Optional[str]:
         for library in self.get_libraries():
@@ -745,10 +757,11 @@ class JellyfinClient(MediaServerClient):
             return None
         return resp.content or None
 
-    def server_poster(self, item: MediaServerItem, ref: str = "") -> Optional[Tuple[str, bytes]]:
+    def server_poster(self, item: MediaServerItem, ref: str = "", frame: bool = False) -> Optional[Tuple[str, bytes]]:
         """Jellyfin holds one poster per item, so an upload replaces it. Its clean source is the
         provider poster it would download itself: the address `ref` names while that still
-        works, else the first one its providers list for the item."""
+        works, else the first one its providers list for the item. A frame it grabbed from the
+        video is never the source, `frame` or not: an upload replaces it, so it cannot be read again."""
         if ref:
             raw = self._download(ref)
             if raw:

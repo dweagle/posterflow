@@ -16,7 +16,9 @@ An episode's card the uploader has sent is badged like a poster. A card file tha
 uploaded is not looked at. An episode with no uploaded card is left alone, unless
 `badge_server_cards` is on: then a card overlay badges the card the media server has for it,
 and removing it puts the server's own card back. A frame a server cut from the video is not
-a card of its own: an episode with nothing else waits until its server has one."""
+a card of its own. An episode with nothing else is badged on it while `badge_video_frames` is
+on, and every run looks for a card of the server's own to move the badge to; with it off the
+episode waits until its server has one."""
 
 from __future__ import annotations
 
@@ -50,7 +52,7 @@ from util.media_server.instances import instance_type
 from util.posters.scanner import card_numbers, is_side_image
 from util.side_by_side import WORKERS, SideBySide
 
-from .base import CANVAS_CARD, CANVAS_POSTER, CANVAS_SIZES, TARGET_EPISODE, ItemContext, OverlayBadge, OverlayType, canvas_of
+from .base import CANVAS_CARD, CANVAS_POSTER, CANVAS_SIZES, TARGET_EPISODE, ItemContext, OverlayBadge, OverlayType, canvas_of, cjk_face, is_wide
 from .config import SETTING_TMDB_API_KEY, overlay_signature
 from .finales import FinaleLookup
 from .lookups import Lookups
@@ -134,7 +136,8 @@ class ServerOverlayEngine:
                                                      providers=any("providers" in n for n in needs),
                                                      keywords=any("keywords" in n for n in needs),
                                                      details=any("details" in n for n in needs),
-                                                     show_keywords=any("show_keywords" in n for n in needs))
+                                                     show_keywords=any("show_keywords" in n for n in needs),
+                                                     names=any("episode_names" in n for n in needs))
         # What custom overlays' conditions ask the server, the Arrs and lists.
         self.lookups = Lookups(db, server_names=lambda: [inst["name"] for inst in self.instances()])
         self._instances = instances
@@ -143,6 +146,7 @@ class ServerOverlayEngine:
         self._sources = sources  # tests: {(instance name, item id): poster file}; else the upload records
         self.server_sources = bool(config.get("badge_server_posters"))  # badge items without a Posterflow file too
         self.server_cards = bool(config.get("badge_server_cards"))  # the same switch for episodes without a card file
+        self.video_frames = bool(config.get("badge_video_frames", True))  # and for an episode whose only card is a frame from the video
         self.prune_plex = bool(config.get("prune_plex_uploads", True))  # tidy Plex bundles after each badge
         self._selected: Optional[Dict[str, List[Dict[str, Any]]]] = None
         self._source_index: Optional[Dict[Tuple[str, str], str]] = None
@@ -549,6 +553,10 @@ class ServerOverlayEngine:
             crop = int(getattr(ctx.client, "card_crop", 0) or 0) if ctx.canvas == CANVAS_CARD else 0
             if crop:  # the server shows only the card's middle: the badge is drawn inside that
                 badge = replace(badge, side_crop=crop)
+            if not (badge.cjk and badge.cjk[0]) and any(is_wide(ch) for ch in badge.text or ""):
+                face = self._library_face(ctx)  # Chinese, Japanese or Korean text: written the way the library's language writes it
+                if face:
+                    badge = replace(badge, cjk=(face, *badge.cjk[1:]))
             if otype.multi:  # named after its overlay (and its own name, when it has one), in the logs and the totals
                 name = str(cfg.get("name") or otype.label)
                 name = f"{name}: {badge.key}" if badge.key else name
@@ -563,6 +571,15 @@ class ServerOverlayEngine:
                 groups[group] = len(out)
             out.append((otype, badge, cfg["placement"]))
         return out, had_data, True, meta
+
+    @staticmethod
+    def _library_face(ctx: ItemContext) -> str:
+        """The face (see cjk_face) of the language the item's library is in; '' when it is none
+        of Chinese, Japanese and Korean, or the server does not say."""
+        try:
+            return cjk_face(ctx.client.library_language(ctx.library_key)) if ctx.client is not None else ""
+        except Exception:
+            return ""
 
     @staticmethod
     def _badge_lines(sig: str) -> List[str]:
@@ -609,13 +626,14 @@ class ServerOverlayEngine:
         return bool(ref) and callable(check) and bool(check(ref))
 
     @staticmethod
-    def _fetch_server_poster(client: Any, item: Any, ref: str) -> Optional[Tuple[str, bytes]]:
-        """The media server's own clean poster for the item, (reference, bytes); None when it has none."""
+    def _fetch_server_poster(client: Any, item: Any, ref: str, frame: bool = False) -> Optional[Tuple[str, bytes]]:
+        """The media server's own clean poster for the item, (reference, bytes); None when it has
+        none. With `frame`, an item with nothing else gives the frame cut from its video."""
         fetch = getattr(client, "server_poster", None)
         if not callable(fetch):
             return None
         try:
-            got = fetch(item, ref)
+            got = fetch(item, ref, frame)
         except Exception as exc:
             log_debug(LogTags.OVERLAYS, f"Could not fetch the server's own poster for {item.title}: {exc}")
             return None
@@ -842,6 +860,7 @@ class ServerOverlayEngine:
         """`source` is the poster file being badged: the border pass noted where its border came
         from, and its shape when its corners are rounded."""
         ctx = ItemContext.from_server_item(item, instance_name, parent)
+        ctx.has_file = bool(source)
         if (self._links_used or self._bands_used) and source:
             border, shape = border_note(self.db, source)
             if self._links_used:
@@ -874,6 +893,7 @@ class ServerOverlayEngine:
             ctx.media = self._media[key]
         ctx.client = client or ctx.client
         ctx.lookups = self.lookups
+        ctx.metadata = self.metadata
         return ctx
 
     # ── the per-item decision ──────────────────────────────────────────────
@@ -932,13 +952,15 @@ class ServerOverlayEngine:
             return
 
         # A badge drawn on a frame from the video moves to the image the server has of its own
-        # now; with none, the frame goes back as it was and the item waits for one.
+        # now. With none it stays on the frame while frames are badged; otherwise the frame goes
+        # back as it was and the item waits for one.
+        frames = self.video_frames and ctx.is_episode
         fetched: Optional[Tuple[str, bytes]] = None
         from_frame = on_server and self._video_frame(client, ref)
         if from_frame:
             with self.off_turn():
                 fetched = self._fetch_server_poster(client, item, "")
-            if fetched is None:
+            if fetched is None and not frames:
                 self._log_item(f"{label} | badged on a frame from the video, and {instance_name} has no {noun} of its own for it")
                 self._restore(instance_name, client, item, key, entry, label, dry_run, parent)
                 return
@@ -948,7 +970,7 @@ class ServerOverlayEngine:
         change = self._server_poster_changed(key, item, entry, label, persist=not dry_run) if entry else ""
         replaced = change == "replaced"
         # A server poster is fetched only to draw: unchanged means the same badge on the same kind of source.
-        same_source = (ref is not None and not from_frame) if on_server else entry.get("source_sha1") == source_sha
+        same_source = (ref is not None and (not from_frame or fetched is None)) if on_server else entry.get("source_sha1") == source_sha
         # Plex shows no poster: none is selected, or it still points at our upload whose file is gone on disk.
         lost = change == "blank" or (bool(entry) and not replaced and self._upload_lost(instance_name, item, parent, str(entry.get("composite_sha1") or "")))
         lost_why = f"Plex showed no {noun}" if change == "blank" else f"its {noun} file was gone from the Plex bundle"
@@ -971,18 +993,20 @@ class ServerOverlayEngine:
                 self._log_item(f"{label} → {text} | would refresh (was {self._texts(entry.get('sig') or '')}){tmdb_part}")
             return
 
+        on_frame = False
         if on_server:
             # The poster recorded before, unless someone changed the item's poster: then the server's pick now.
             if fetched is None:
                 with self.off_turn():
-                    fetched = self._fetch_server_poster(client, item, "" if replaced else (ref or ""))
+                    fetched = self._fetch_server_poster(client, item, "" if replaced else (ref or ""), frames)
             if fetched is None:
                 self._count_states(resolved, -1)
                 self.stats["no_poster"] += 1
                 self._log_item(f"{label} → {text} | no Posterflow {noun} and {instance_name} has none of its own, left alone")
                 return
+            on_frame = self._video_frame(client, fetched[0])
             source_path, image = _SERVER_SOURCE + fetched[0], fetched[1]
-            source_sha, source_name = hashlib.sha1(image).hexdigest(), f"{instance_name}'s own {noun}"
+            source_sha, source_name = hashlib.sha1(image).hexdigest(), "a frame from the video" if on_frame else f"{instance_name}'s own {noun}"
         else:
             source_path, image, source_name = source, source, os.path.basename(source)
         try:
@@ -1019,7 +1043,8 @@ class ServerOverlayEngine:
         else:
             self.stats["refreshed"] += 1
             was = self._texts(entry.get("sig") or "")
-            source_changed = (f"{instance_name} has a {noun} of its own now" if from_frame
+            source_changed = (f"{instance_name} has a {noun} of its own now" if from_frame and not on_frame
+                              else "the frame from the video changed" if from_frame
                               else f"{instance_name}'s own {noun} changed" if on_server and ref is not None else f"{noun} file changed")
             why = (f"{noun} replaced on the server" if replaced else lost_why if lost
                    else source_changed if entry.get("source_sha1") != source_sha else "settings changed" if was == text else f"was {was}")

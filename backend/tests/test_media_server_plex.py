@@ -885,7 +885,7 @@ def test_a_recorded_bundle_image_is_fetched_by_name_without_the_listing():
     assert client.server_poster(item)[0] == "metadata://posters/tmdb1" and len(listings) == 3
 
 
-def test_a_frame_from_the_video_is_not_an_image_of_plexs_own():
+def test_a_frame_from_the_video_is_plexs_own_image_only_when_asked_for():
     item = MediaServerItem(item_id="7", item_type="episode", title="Pilot")
     name = "media://5/abc.bundle/Contents/Thumbnails/thumb1.jpg"
     frame = FakePoster(name, "/library/metadata/7/file?url=frame", selected=True)
@@ -893,10 +893,16 @@ def test_a_frame_from_the_video_is_not_an_image_of_plexs_own():
     client, served = _poster_client([frame])
     assert client.server_poster(item) is None and client.server_poster(item, name) is None and served == []
     assert client.is_video_frame(name) and not client.is_video_frame("metadata://posters/tmdb1") and not client.is_video_frame("")
+    # Asked for, the frame is the source, and it still is with a badge of ours selected over it.
+    assert client.server_poster(item, frame=True) == (name, b"image at http://plex.local/library/metadata/7/file?url=frame&token")
+    ours = FakePoster("upload://posters/abc", "/library/metadata/7/file?url=upload", selected=True)
+    client, _ = _poster_client([ours, frame])
+    assert client.server_poster(item, name, frame=True)[0] == name and client.server_poster(item, name) is None
     # A still has arrived: it is the source, though the frame is the image Plex still shows.
     still = FakePoster("metadata://posters/tmdb1", "/library/metadata/7/file?url=still")
     client, _ = _poster_client([still, frame])
     assert client.server_poster(item)[0] == "metadata://posters/tmdb1" and client.server_poster(item, name)[0] == "metadata://posters/tmdb1"
+    assert client.server_poster(item, name, frame=True)[0] == "metadata://posters/tmdb1"
     # Giving the frame back is still a matter of selecting it.
     native = FakeItem(unlockPoster=lambda: None)
     assert client.restore_server_poster(MediaServerItem(item_id="7", item_type="episode", title="Pilot", native=native), name) is True and frame.selects == 1
@@ -936,6 +942,15 @@ def _video(rating_key, resolution, file, *, dovi=False, transfer=None, audio=(),
     for title in audio:
         SubElement(part, "Stream", streamType="2", extendedDisplayTitle=title)
     return row
+
+
+def test_a_library_says_which_language_its_metadata_is_in():
+    tv, anime = FakeSection(2, "TV", "show"), FakeSection(3, "Anime", "show")
+    tv.language = "en-US"
+    client = make_client([tv, anime])
+    assert [(l.key, l.language) for l in client.get_libraries()] == [("2", "en-US"), ("3", "")]
+    assert client.library_language("2") == "en-US" and client.library_language(client.global_library_key("2")) == "en-US"
+    assert client.library_language("3") == "" and client.library_language("9") == ""
 
 
 def test_media_files_read_codecs_channels_runtime_and_languages():

@@ -599,8 +599,14 @@ function Overlays() {
                 </div>
                 <div className="overlays-global-item overlays-server-posters">
                   <Toggle checked={config.badge_server_cards === true} onChange={(v) => setConfig({ ...config, badge_server_cards: v })} label="Badge episodes with no Posterflow card" />
-                  <InfoIcon help="For card overlays. Episodes with no card uploaded by Posterflow are badged on the card your media server already has. This happens on Apply Changes, on an Overlays schedule, at the end of every full Asset Upload run, and when a webhook brings in the episode. On Plex, an episode that only has a frame from the video waits until Plex has a card for it. Nothing is saved. Removing overlays puts the server's own card back." />
+                  <InfoIcon help="For card overlays. Episodes with no card uploaded by Posterflow are badged on the card your media server already has. This happens on Apply Changes, on an Overlays schedule, at the end of every full Asset Upload run, and when a webhook brings in the episode. Nothing is saved. Removing overlays puts the server's own card back." />
                 </div>
+                <div className="overlays-global-item overlays-server-posters">
+                  <Toggle checked={config.badge_video_frames !== false} disabled={config.badge_server_cards !== true} onChange={(v) => setConfig({ ...config, badge_video_frames: v })} label="Badge video frames too" />
+                  <InfoIcon help="For episodes with no Posterflow card. Some episodes have no real card on your media server, only a frame it cut from the video. On: the frame is badged, and every run checks for a real card and moves the badge to it. Off: the episode waits for a real card. Plex and Tofa only. A frame Jellyfin grabbed is left alone." />
+                </div>
+              </div>
+              <div className="overlays-global-row">
                 <div className="overlays-global-item overlays-server-posters">
                   <Toggle checked={config.prune_plex_uploads !== false} onChange={(v) => setConfig({ ...config, prune_plex_uploads: v })} label="Clean up Plex uploads after badging" />
                   <InfoIcon help="After a badge goes up, the superseded uploads are removed from the item's Plex bundle. Needs the Plex Metadata folder set on the Tools page. With no folder set, nothing is touched." />

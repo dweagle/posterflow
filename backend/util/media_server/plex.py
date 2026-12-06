@@ -372,6 +372,7 @@ class PlexClient(MediaServerClient):
                 title=str(s.title),
                 type=str(s.type),
                 locations=[str(loc) for loc in (self._safe_getattr(s, "locations") or [])],
+                language=str(self._safe_getattr(s, "language") or ""),
             )
             for s in self._sections()
         ]
@@ -1097,18 +1098,21 @@ class PlexClient(MediaServerClient):
     def is_video_frame(self, ref: str) -> bool:
         return str(ref or "").startswith(_VIDEO_FRAME_REF)
 
-    def server_poster(self, item: MediaServerItem, ref: str = "") -> Optional[Tuple[str, bytes]]:
+    def server_poster(self, item: MediaServerItem, ref: str = "", frame: bool = False) -> Optional[Tuple[str, bytes]]:
         """Plex keeps its provider posters after an upload is selected: the one `ref` names,
         asked for by name while it is an image in the item's bundle, else the selected one of
         those it lists, else the first. An upload is never the source (it could be a badged
-        poster of ours), and neither is a frame Plex cut from the video: an item with nothing
-        else has no image of its own yet."""
+        poster of ours). A frame Plex cut from the video is the source only with `frame`, for
+        an item with nothing else: it stays listed beside an upload, so it can be read again."""
         if ref.startswith(_BUNDLE_REF):
             raw = self._bundle_image(item, ref)
             if raw:
                 return ref, raw
         try:
-            own = [p for p in self._posters(item) if not self._poster_key(p).startswith(("upload://", _VIDEO_FRAME_REF))]
+            listed = self._posters(item)
+            own = [p for p in listed if not self._poster_key(p).startswith(("upload://", _VIDEO_FRAME_REF))]
+            if not own and frame:
+                own = [p for p in listed if self.is_video_frame(self._poster_key(p))]
         except Exception as ex:
             if self.logger:
                 self.logger.debug(f"Plex posters lookup failed for ratingKey {item.item_id}: {ex}")

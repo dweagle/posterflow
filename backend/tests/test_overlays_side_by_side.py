@@ -51,9 +51,9 @@ def test_a_run_fetches_its_cards_side_by_side_and_records_each(test_db, monkeypa
     together = threading.Barrier(2, timeout=10)  # passes only while two cards are being fetched at once
     fetch = client.server_poster
 
-    def server_poster(item, ref=""):
+    def server_poster(item, ref="", frame=False):
         together.wait()
-        return fetch(item, ref)
+        return fetch(item, ref, frame)
 
     monkeypatch.setattr(client, "server_poster", server_poster)
     engine = _side_by_side(test_db, client)

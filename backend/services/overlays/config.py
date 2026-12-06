@@ -43,6 +43,8 @@ def default_config() -> Dict[str, Any]:
         "badge_server_posters": False,
         # The same for episode cards: badge episodes Posterflow has no card file for, on the server's own card.
         "badge_server_cards": False,
+        # With that on: also badge an episode whose only card is a frame its server cut from the video.
+        "badge_video_frames": True,
         # After a badge goes up, remove the superseded uploads from the item's Plex bundle
         # (needs the Plex Metadata folder from the Tools page).
         "prune_plex_uploads": True,
@@ -68,6 +70,8 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
     base["badge_server_posters"] = server_posters if isinstance(server_posters, bool) else str(server_posters).lower() == "true"
     server_cards = raw.get("badge_server_cards", base["badge_server_cards"])
     base["badge_server_cards"] = server_cards if isinstance(server_cards, bool) else str(server_cards).lower() == "true"
+    frames = raw.get("badge_video_frames", base["badge_video_frames"])
+    base["badge_video_frames"] = frames if isinstance(frames, bool) else str(frames).lower() != "false"
     prune = raw.get("prune_plex_uploads", base["prune_plex_uploads"])
     base["prune_plex_uploads"] = prune if isinstance(prune, bool) else str(prune).lower() != "false"
     raw_types = raw.get("types") if isinstance(raw.get("types"), dict) else {}

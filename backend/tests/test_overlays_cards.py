@@ -4,8 +4,10 @@ the episode listings of both servers, the cards' Plex upload folders and the Too
 import hashlib
 import io
 import json
+import time
 import zipfile
 from dataclasses import replace
+from datetime import date, timedelta
 from xml.etree.ElementTree import Element
 
 import pytest
@@ -14,17 +16,20 @@ from PIL import Image
 from models.overlay import OverlayItem
 from modules.tools import TOOLS
 from services.overlays import sharing, text_vars
-from services.overlays.base import (CANVAS_CARD, CANVAS_POSTER, TEXT_FIT, TEXT_FIT_END, TEXT_GAP, TEXT_GAP_BREAK, ItemContext, OverlayBadge,
+from services.overlays.base import (CANVAS_CARD, CANVAS_POSTER, TEXT_FIT, TEXT_FIT_ALT, TEXT_FIT_END, TEXT_GAP, TEXT_GAP_BREAK, ItemContext, OverlayBadge, cjk_face,
                                     normalize_placement)
 from services.overlays.config import normalize_config
+from services.overlays.metadata import NAMES_RETRY_SECONDS, MetadataProvider, stand_in_name
 from services.overlays.registry import all_types, get_type
-from services.overlays.render import measure_badge, render_badge, render_badges
+from services.overlays.render import _badge_geometry, measure_badge, render_badge, render_badges
+from services.overlays.rules import Unavailable
+from services.overlays.types.episode_info import UNDECIDED_DAYS, _short, _two_rows, original_languages
 from services.overlays.server import ServerOverlayEngine
 from services.plex_bundles import plex_bundle_dir, plex_uploads_dir, prune_plex_uploads, save_plex_metadata_paths
 from services.poster_tools import IMAGE_KINDS, RESET_DEFAULT_KINDS, PosterTools, kind_applies, server_kind
 from test_media_server_jellyfin import make_client as make_jellyfin
 from test_media_server_plex import FakeSection, _video, make_client as make_plex
-from test_overlays import INSTANCE, LIBRARIES, FakeClient, FakeMetadata, _engine, _item, _sources, _state_items
+from test_overlays import INSTANCE, LIBRARIES, FakeClient, FakeMetadata, _engine, _item, _Resp, _sources, _state_items
 from util.media_server.jellyfin import JellyfinClient
 from util.media_server.plex import PlexClient, bundle_identity
 from util.media_server.types import IMAGE_KIND_CARD, IMAGE_KIND_POSTER, MediaServerItem
@@ -88,8 +93,16 @@ def _ctx(season=2, episode=5, **kw):
 
 
 def _shown(badge):
-    """The badge's text with the part that may shrink to fit the card in brackets."""
-    return badge.text.replace(TEXT_FIT, "[").replace(TEXT_FIT_END, "]")
+    """The badge's text with the parts that may shrink to fit the card marked: the name in [ ],
+    the name in a second language in { }."""
+    out, close = [], "]"
+    for ch in badge.text:
+        if ch in (TEXT_FIT, TEXT_FIT_ALT):
+            close = "]" if ch == TEXT_FIT else "}"
+            out.append("[" if ch == TEXT_FIT else "{")
+        else:
+            out.append(close if ch == TEXT_FIT_END else ch)
+    return "".join(out)
 
 
 # ── types and settings ───────────────────────────────────────────────────────
@@ -281,6 +294,23 @@ def test_episode_info_adds_the_episodes_name():
     for stand_in in ("Episode 5", "episode #5", "TBA", ""):
         assert info.resolve(_ctx(episode_title=stand_in), opts, {}).text == "S02E05"
     assert info.resolve(_ctx(episode_title="TBA"), {**opts, "number": "none"}, {}) is None
+    # Some shows really name their episodes "Episode 5": an episode still called that once it has aired has it as its name.
+    aired, coming = {"release_date": "2013-09-12"}, {"release_date": "2999-01-01"}
+    assert _shown(info.resolve(_ctx(episode_title="Episode 5", **aired), opts, {})) == "S02E05 · [Episode 5]"
+    assert info.resolve(_ctx(episode_title="Episode 5", **coming), opts, {}).text == "S02E05"
+    for stand_in in ("episode #5", "Episode #2.5"):                                   # these are nobody's name, aired or not
+        assert info.resolve(_ctx(episode_title=stand_in, **aired), opts, {}).text == "S02E05"
+    # TBA and TBD wait longer: a fresh episode is still getting its name, one long out is really called that.
+    lately = {"release_date": (date.today() - timedelta(days=UNDECIDED_DAYS - 1)).isoformat()}
+    for undecided in ("TBA", "tbd"):
+        assert info.resolve(_ctx(episode_title=undecided, **lately), opts, {}).text == "S02E05"
+        assert info.resolve(_ctx(episode_title=undecided, **coming), opts, {}).text == "S02E05"
+        assert _shown(info.resolve(_ctx(episode_title=undecided, **aired), opts, {})) == f"S02E05 · [{undecided}]"
+    assert _shown(info.resolve(_ctx(episode_title="Episode 5", **lately), opts, {})) == "S02E05 · [Episode 5]"
+    # Written as the number too, it is there once, with the air date beside it or not.
+    assert info.resolve(_ctx(episode_title="Episode 5", **aired), {**opts, "number": "episode"}, {}).text == "Episode 5"
+    assert info.resolve(_ctx(episode_title="Episode 5", **aired), {**opts, "number": "episode_date"}, {}).text == "Episode 5 · Sep 12, 2013"
+    assert _shown(info.resolve(_ctx(episode_title="Episode 5", **aired), {**opts, "number": "words"}, {})) == "Season 2 · Episode 5 · [Episode 5]"
     # A name is never cut unless asked; then it is cut at a word's end.
     long = _ctx(episode_title="The One Where Everybody Finds Out About It")
     one_row = {**opts, "name_split": 0}
@@ -345,8 +375,9 @@ def test_episode_info_takes_a_wording_of_your_own_when_asked():
     worded = info.normalize_options({"custom": "true", "text": "  <<title>> · <<runtimeH>>h <<runtimeM>>m  ", "specials": "false", "number": "junk",
                                      "name": "after", "separator": "?", "name_limit": 999, "name_gap": "-500", "date_style": "ymd", "date_separator": "bar",
                                      "capitals": "true", "junk": 1})
-    assert worded == {"number": "s00e00", "date_style": "mdy", "date_separator": "bar", "name": "after", "separator": "dot", "name_gap": -100, "name_split": 30,
-                      "name_limit": 120, "capitals": True, "specials": False, "custom": True, "text": "<<title>> · <<runtimeH>>h <<runtimeM>>m"}
+    assert worded == {"number": "s00e00", "date_style": "mdy", "date_separator": "bar", "name": "after", "separator": "dot", "name_gap": -100, "name_size": 0,
+                      "name_split": 30, "name_limit": 120, "second_name": "off", "second_language": "original", "second_size": 0, "capitals": True,
+                      "specials": False, "own_cards": True, "custom": True, "text": "<<title>> · <<runtimeH>>h <<runtimeM>>m"}
     assert info.needs_for(worded) == ("media",)
     assert _shown(info.resolve(_ctx(media=[{"minutes": 64.6}]), worded, {})) == "[THE ONE] · 1H 4M"            # all capitals covers a wording of your own too
     worded = {**worded, "capitals": False}
@@ -364,23 +395,454 @@ def test_episode_info_takes_a_wording_of_your_own_when_asked():
     assert shown["text"] == {"custom": "true"} and shown["number"] == {"custom": "false"} and shown["specials"] is None
 
 
-def test_episode_info_is_set_up_in_three_boxes():
+def test_episode_info_is_set_up_in_four_boxes():
     schema = get_type("episode_info").schema()
     fields = {f["key"]: f for f in schema}
     boxes = {}
     for f in schema:
         boxes.setdefault(f["section"], []).append(f["key"])
     assert fields["capitals"]["in_text_card"] == "cell"                         # text styling: drawn in the Text box's free cell, with the font
+    # Three boxes on the second row: the number, the name, the second language. Which episodes are badged has the fourth, under them.
     assert boxes == {"Episode number": ["number", "text", "custom", "date_style", "date_separator", "capitals"],
-                     "Episode name": ["name", "separator", "name_gap", "name_length"], "Specials": ["specials"]}
-    # The two character counts share one cell, so the name's box stays two rows tall.
-    counts = fields["name_length"]
+                     "Episode name": ["name", "separator", "name_look", "name_size", "name_length"],
+                     "Second language": ["second_name", "second_language", "second_size"], "Episodes": ["specials", "own_cards"]}
+    assert list(boxes) == ["Episode number", "Episode name", "Second language", "Episodes"]
+    # The two character counts share one cell, and so do the spacing and the size, so the name's box stays two rows tall.
+    counts, look = fields["name_length"], fields["name_look"]
     assert counts["kind"] == "pair" and counts["compact"] is True and [(f["key"], f["label"]) for f in counts["pair"]] == [("name_split", "Split at"), ("name_limit", "Cut at")]
+    assert look["kind"] == "pair" and look["compact"] is True and [(f["key"], f["label"]) for f in look["pair"]] == [("name_gap", "Spacing"), ("name_size", "Size")]
+    # With no number there is nothing to space: the size stands alone in that cell.
+    numbered = look["show_when"]["number"]
+    assert "none" not in numbered and "s00e00" in numbered and fields["name_size"]["show_when"] == {"name": look["show_when"]["name"], "number": ["none"]}
     # The name's settings stay in view, grayed out, while the wording is typed by hand.
-    assert all(f["disabled_when"] == {"custom": "true"} for f in (fields["name"], fields["separator"], fields["name_gap"], *counts["pair"]))
+    assert all(f["disabled_when"] == {"custom": "true"}
+               for f in (fields["name"], fields["separator"], fields["name_size"], *look["pair"], *counts["pair"], *(fields[key] for key in boxes["Second language"])))
     assert [o["value"] for o in fields["name"]["options"]] == ["off", "after", "before", "above", "below"]
     shown = ["after", "before", "above", "below"]
-    assert fields["separator"]["show_when"]["name"] == ["after", "before"] and fields["name_gap"]["show_when"]["name"] == counts["show_when"]["name"] == shown
+    assert fields["separator"]["show_when"]["name"] == ["after", "before"] and look["show_when"]["name"] == counts["show_when"]["name"] == shown
+    # The second language: where it goes first, then which one and how large once it is shown.
+    assert [o["value"] for o in fields["second_name"]["options"]] == ["off", "below", "above", "instead"] and "show_when" not in fields["second_name"]
+    assert fields["second_language"]["show_when"] == {"second_name": ["below", "above", "instead"]} and fields["second_size"]["show_when"] == {"second_name": ["below", "above"]}
+    languages = [o["value"] for o in fields["second_language"]["options"]]
+    assert languages[0] == "original" and {"ja", "ko", "zh-TW", "en", "pt-BR"} <= set(languages) and not {"ar", "he", "hi", "th"} & set(languages)
+    # The languages most shows are made in come first, a language's regions together.
+    labels = [o["label"] for o in fields["second_language"]["options"]]
+    assert labels[:11] == ["Original language", "English", "Japanese", "Spanish (Latin America)", "Spanish (Spain)", "Korean",
+                           "Chinese (Simplified)", "Chinese (Traditional)", "Chinese (Hong Kong)", "French", "Turkish"]
+    assert len(labels) == 29 and len(set(labels)) == 29 and labels[-1] == "Vietnamese"
+
+
+class _Names:
+    """MetadataProvider stand-in for an episode's name in another language: {(season, number,
+    language): name}. A name of None is TMDB not answering."""
+
+    paused = False
+
+    def __init__(self, names):
+        self.names, self.asked = names, []
+
+    def episode_name(self, tmdb_id, season, number, language, *, episode_id=None, aired=None, seasons=()):
+        self.asked.append((tmdb_id, season, number, language, episode_id, aired, list(seasons)))
+        return self.names.get((season, number, language), "")
+
+
+class _Served:
+    """A media server that says which language a library's metadata is in."""
+
+    def __init__(self, language):
+        self.language = language
+
+    def library_language(self, library_key):
+        return self.language
+
+
+_JAPANESE_SHOW = {"tmdb_id": 1, "tmdb": {"original_language": "ja", "countries": ["JP"], "season_episode_counts": {"1": 10, "2": 10}}}
+
+
+def test_episode_info_gives_the_name_a_size_of_its_own():
+    info = get_type("episode_info")
+    opts = {**info.default_options(), "name": "above"}
+    plain = info.resolve(_ctx(), opts, {})
+    assert plain.sizes == () and "|sizes" not in plain.signature
+    sized = info.resolve(_ctx(), {**opts, "name_size": 30}, {})
+    assert sized.text == plain.text and sized.sizes == (30, 0) and sized.signature == plain.signature + "|sizes=30,0"
+    # No name on the card: nothing to size.
+    assert info.resolve(_ctx(), {**opts, "name": "off", "name_size": 30}, {}).sizes == ()
+    assert info.resolve(_ctx(episode_title="TBA"), {**opts, "name_size": 30}, {}).sizes == ()
+    assert info.resolve(_ctx(), {**opts, "name": "after", "number": "none", "name_size": 30}, {}).sizes == (30, 0)
+    limits = info.normalize_options({"name_size": 9999, "second_size": "-4"})
+    assert (limits["name_size"], limits["second_size"]) == (400, 0) and info.default_options()["name_size"] == 0
+
+    placement = normalize_placement({"horizontal_align": "center", "horizontal_offset": 0, "vertical_align": "bottom", "vertical_offset": 30,
+                                     "back_color": "#000000FF", "font_color": "#FFFFFFFF", "font_size": 60}, canvas=CANVAS_CARD)
+
+    def drawn_at(badge):
+        """The text size of each line's parts, in px of the card."""
+        geo = _badge_geometry(badge.text, placement, 1.0, gap=badge.gap, ref_width=1920, sizes=badge.sizes)
+        return [[font.size // geo["ss"] for _part, font, *_rest in line["parts"]] for line in geo["lines"]]
+
+    assert drawn_at(plain) == [[60], [60]] and drawn_at(sized) == [[30], [60]]
+    assert drawn_at(info.resolve(_ctx(), {**opts, "name_size": 90}, {})) == [[90], [60]]              # the name may be the larger one
+    beside = info.resolve(_ctx(), {**opts, "name": "after", "name_size": 30}, {})
+    assert drawn_at(beside) == [[60, 30]]                                                             # on the number's line too
+    card = Image.new("RGB", (1920, 1080), (90, 90, 90))
+    heights = [render_badge(card, info.resolve(_ctx(), {**opts, "name_size": size}, {}), placement, ref_width=1920)[1][3] for size in (30, 0, 90)]
+    assert heights[0] < heights[1] < heights[2]
+    # The number's own size written out is no change at all.
+    same = info.resolve(_ctx(), {**opts, "name_size": 60}, {})
+    assert render_badge(card, same, placement, ref_width=1920)[0].tobytes() == render_badge(card, plain, placement, ref_width=1920)[0].tobytes()
+    # A long name still gets smaller to fit, from the size it was given.
+    long = info.resolve(_ctx(episode_title="The One Where Everybody Finds Out About It And Then Some More Of It " * 2), {**opts, "name_size": 90, "name_split": 0}, {})
+    _out, (x, _y, w, _h) = render_badge(card, long, placement, ref_width=1920)
+    assert x >= 35 and x + w <= 1920 - 35 and drawn_at(long)[0][0] < 90 and drawn_at(long)[1] == [60]
+
+
+def test_episode_info_writes_the_name_in_a_second_language():
+    info = get_type("episode_info")
+    names = _Names({(2, 5, "ja"): "ザ・ワン", (2, 5, "ko"): "더 원"})
+    ctx = lambda **kw: _ctx(metadata=names, release_date="2024-03-02", **kw)
+    opts = {**info.default_options(), "name": "above", "second_name": "below"}
+    below = info.resolve(ctx(), opts, _JAPANESE_SHOW)
+    assert _shown(below) == "[The One]\n{ザ・ワン}\nS02E05" and below.signature == "episode|The One ⏎ ザ・ワン ⏎ S02E05|||fit=35"
+    assert below.cjk == ("", "jp")                                                  # the second name is drawn the way its language writes
+    # The show's original language, asked for by the episode's number and air date, with the show's seasons to look through.
+    assert names.asked == [(1, 2, 5, "ja", None, "2024-03-02", [1, 2])]
+    assert _shown(info.resolve(ctx(), {**opts, "second_name": "above"}, _JAPANESE_SHOW)) == "{ザ・ワン}\n[The One]\nS02E05"
+    instead = info.resolve(ctx(), {**opts, "second_name": "instead"}, _JAPANESE_SHOW)
+    assert _shown(instead) == "[ザ・ワン]\nS02E05" and instead.cjk == ("jp", "")       # in the name's place it is the badge's own text
+    # It follows the name wherever the name is.
+    assert _shown(info.resolve(ctx(), {**opts, "name": "below", "name_gap": 20}, _JAPANESE_SHOW)) == f"S02E05{TEXT_GAP_BREAK}[The One]\n{{ザ・ワン}}"
+    assert _shown(info.resolve(ctx(), {**opts, "name": "after"}, _JAPANESE_SHOW)) == "S02E05 · [The One]\n{ザ・ワン}"
+    assert _shown(info.resolve(ctx(), {**opts, "name": "before", "second_name": "above"}, _JAPANESE_SHOW)) == "{ザ・ワン}\n[The One] · S02E05"
+    assert _shown(info.resolve(ctx(), {**opts, "number": "none"}, _JAPANESE_SHOW)) == "[The One]\n{ザ・ワン}"
+    assert _shown(info.resolve(ctx(), {**opts, "capitals": True}, _JAPANESE_SHOW)) == "[THE ONE]\n{ザ・ワン}\nS02E05"
+    # A language picked by hand is asked for as it is.
+    korean = info.resolve(ctx(), {**opts, "second_language": "ko"}, _JAPANESE_SHOW)
+    assert _shown(korean) == "[The One]\n{더 원}\nS02E05" and names.asked[-1][3] == "ko" and korean.cjk == ("", "kr")
+    assert info.normalize_options({"second_language": "xx", "second_name": "sideways"})["second_language"] == "original"
+    assert info.normalize_options({"second_language": "zh-TW", "second_name": "instead"})["second_name"] == "instead"
+
+    # What it asks the engine for: TMDB's names, and the show's details for its original language.
+    assert info.needs_for(opts) == ("tmdb", "details", "episode_names") and info.needs_for({**opts, "second_language": "ko"}) == ("tmdb", "episode_names")
+    asked = len(names.asked)
+    for off in ({**opts, "second_name": "off"}, {**opts, "name": "off"}, {**opts, "custom": True}):
+        assert info.needs_for(off) in ((), ("media",)) and "ザ" not in info.resolve(ctx(media=[{"minutes": 30}]), off, _JAPANESE_SHOW).text
+    assert len(names.asked) == asked                                                # and TMDB is not asked
+
+    # No name in that language: the card keeps the name it has, in its place too.
+    assert _shown(info.resolve(ctx(), {**opts, "second_language": "fr"}, _JAPANESE_SHOW)) == "[The One]\nS02E05"
+    assert info.resolve(ctx(), {**opts, "second_language": "fr"}, _JAPANESE_SHOW).cjk == () and info.resolve(ctx(), {**opts, "second_name": "off"}, _JAPANESE_SHOW).cjk == ()
+    assert _shown(info.resolve(ctx(), {**opts, "second_language": "fr", "second_name": "instead"}, _JAPANESE_SHOW)) == "[The One]\nS02E05"
+    # A name that reads the same in both is written once.
+    assert _shown(info.resolve(_ctx(metadata=_Names({(2, 5, "ja"): "the one!"})), opts, _JAPANESE_SHOW)) == "[The One]\nS02E05"
+    # The server has no name for the episode yet, TMDB has one in the second language: that is the name.
+    assert _shown(info.resolve(_ctx(metadata=names, episode_title="TBA"), opts, _JAPANESE_SHOW)) == "[ザ・ワン]\nS02E05"
+    # An aired episode really called "Episode 5" keeps that name, with the second one under it.
+    assert _shown(info.resolve(ctx(episode_title="Episode 5"), opts, _JAPANESE_SHOW)) == "[Episode 5]\n{ザ・ワン}\nS02E05"
+    # A script the renderer cannot write is left out.
+    arabic = {"tmdb_id": 1, "tmdb": {"original_language": "ar", "countries": ["EG"]}}
+    assert _shown(info.resolve(_ctx(metadata=_Names({(2, 5, "ar"): "الحلقة الخامسة"})), opts, arabic)) == "[The One]\nS02E05"
+    # Specials are looked for among the specials only.
+    names.asked.clear()
+    info.resolve(ctx(season=0, episode=3), opts, _JAPANESE_SHOW)
+    assert names.asked == [(1, 0, 3, "ja", None, "2024-03-02", [])]
+    # The episode's own TMDB id goes along when the server gives one.
+    info.resolve(ctx(episode_tmdb_id=777), opts, _JAPANESE_SHOW)
+    assert names.asked[-1][4] == 777
+
+
+def test_the_second_language_is_skipped_where_the_server_already_names_the_show_in_it():
+    info = get_type("episode_info")
+    opts = {**info.default_options(), "name": "above", "second_name": "below"}
+    english_show = {"tmdb_id": 2, "tmdb": {"original_language": "en", "countries": ["US"]}}
+    for served, meta, picked, written in (
+        ("en-US", english_show, "original", False),      # an English show in an English library: its original name is the name
+        ("en-US", _JAPANESE_SHOW, "original", True),
+        ("ja", _JAPANESE_SHOW, "original", False),
+        ("de", english_show, "original", True),          # the same show in a German library has an original name to show
+        ("en-US", _JAPANESE_SHOW, "en", False),          # English picked by hand over an English library
+        ("pt-PT", _JAPANESE_SHOW, "pt-BR", True),        # two regions of one language are two languages
+        ("", _JAPANESE_SHOW, "original", True),          # a server that does not say: asked
+    ):
+        names = _Names({(2, 5, "ja"): "ザ・ワン", (2, 5, "en"): "Number Five", (2, 5, "pt-BR"): "O Único"})
+        badge = info.resolve(_ctx(metadata=names, client=_Served(served)), {**opts, "second_language": picked}, meta)
+        assert ("{" in _shown(badge)) is written and bool(names.asked) is written, (served, picked)
+    # No answer from the server about its language is no reason to leave the name out.
+    class Broken:
+        def library_language(self, library_key):
+            raise ConnectionError("down")
+    assert "{" in _shown(info.resolve(_ctx(metadata=_Names({(2, 5, "ja"): "ザ・ワン"}), client=Broken()), opts, _JAPANESE_SHOW))
+
+
+def test_a_show_is_asked_for_in_the_region_its_original_language_is_written_in():
+    assert original_languages("ko", ["KR"]) == ["ko"] and original_languages("", ["US"]) == [] and original_languages(None, []) == []
+    assert original_languages("zh", ["TW"]) == ["zh-TW", "zh-CN", "zh-HK"] and original_languages("zh", ["CN"]) == ["zh-CN", "zh-TW", "zh-HK"]
+    assert original_languages("zh", ["HK", "CN"])[0] == "zh-HK" and original_languages("cn", [])[0] == "zh-HK"     # cn is Cantonese on TMDB
+    assert original_languages("pt", ["BR"]) == ["pt-BR", "pt-PT"] and original_languages("pt", ["PT"]) == ["pt-PT", "pt-BR"]
+    assert original_languages("es", ["ES"]) == ["es-ES", "es-MX"] and original_languages("es", ["AR"]) == ["es-MX", "es-ES"] and original_languages("es", [])[0] == "es-ES"
+    # The next region is asked when the first has no name.
+    info = get_type("episode_info")
+    names = _Names({(2, 5, "zh-CN"): "第五个"})
+    taiwanese = {"tmdb_id": 3, "tmdb": {"original_language": "zh", "countries": ["TW"]}}
+    badge = info.resolve(_ctx(metadata=names), {**info.default_options(), "name": "above", "second_name": "below"}, taiwanese)
+    assert _shown(badge) == "[The One]\n{第五个}\nS02E05" and [asked[3] for asked in names.asked] == ["zh-TW", "zh-CN"]
+    assert badge.cjk == ("", "sc")                                                  # the face of the region that had the name
+
+
+def test_a_card_is_left_as_it_is_while_tmdb_does_not_answer_for_the_second_name():
+    info = get_type("episode_info")
+    opts = {**info.default_options(), "name": "above", "second_name": "below"}
+    with pytest.raises(Unavailable):
+        info.resolve(_ctx(metadata=_Names({(2, 5, "ja"): None})), opts, _JAPANESE_SHOW)
+    # The show itself is not on TMDB, or there is no key: the name alone. TMDB gave up during the run: unknown.
+    names = _Names({})
+    assert _shown(info.resolve(_ctx(metadata=names), opts, {})) == "[The One]\nS02E05" and names.asked == []
+    names.paused = True
+    with pytest.raises(Unavailable):
+        info.resolve(_ctx(metadata=names), opts, {})
+    assert _shown(info.resolve(_ctx(), opts, _JAPANESE_SHOW)) == "[The One]\nS02E05"          # no engine behind the item (a preview)
+
+
+def test_the_second_language_has_a_size_of_its_own_and_a_sample_in_the_preview():
+    info = get_type("episode_info")
+    names = _Names({(2, 5, "ja"): "ザ・ワン"})
+    opts = {**info.default_options(), "name": "above", "second_name": "below"}
+    size_of = lambda **over: info.resolve(_ctx(metadata=names), {**opts, **over}, _JAPANESE_SHOW).sizes
+    assert size_of() == () and size_of(second_size=30) == (0, 30) and size_of(name_size=50) == (50, 50) and size_of(name_size=50, second_size=30) == (50, 30)
+    # In the name's place it is the name: the name's size.
+    assert size_of(name_size=50, second_size=30, second_name="instead") == (50, 0)
+    assert info.resolve(_ctx(metadata=names), {**opts, "second_size": 30}, _JAPANESE_SHOW).signature.endswith("|fit=35|sizes=0,30")
+    # The preview shows the picked language, Japanese for the original one.
+    assert _shown(info.resolve_variant("", opts)) == "[Episode Title]\n{エピソードのタイトル}\nS02E05"
+    assert _shown(info.resolve_variant("", {**opts, "second_language": "ko", "second_name": "above"})) == "{에피소드 제목}\n[Episode Title]\nS02E05"
+    assert _shown(info.resolve_variant("", {**opts, "second_language": "de", "second_name": "instead"})) == "[Titel der Folge]\nS02E05"
+    assert [info.resolve_variant("", {**opts, "second_language": code}).cjk for code in ("original", "ko", "zh-TW", "zh-CN", "de")] == [
+        ("", "jp"), ("", "kr"), ("", "tc"), ("", "sc"), ()]
+    assert _shown(info.resolve_variant("", {**opts, "name": "off"})) == "S02E05" and info.resolve_variant("", {**opts, "second_size": 30}).sizes == (0, 30)
+
+
+def test_a_name_written_without_spaces_goes_over_two_rows_between_two_characters():
+    # A full-width character counts as two: this name is 31 characters and 62 wide.
+    name = "何も上手くいかない時って誰だって？決まってるさただひたすら走るんだよ"
+    assert _two_rows(name, 80) == [name] and _two_rows(name, 0) == [name]
+    assert _two_rows(name, 30) == ["何も上手くいかない時って誰だって？", "決まってるさただひたすら走るんだよ"]       # after the question mark, close to the middle
+    # No row starts with a small kana, a long vowel mark or a closing bracket, and none ends with an opening one.
+    assert _two_rows("あいうえおかきっくけこさしすせ", 10) == ["あいうえおかきっ", "くけこさしすせ"]
+    assert _two_rows("あいうえおか「きくけこさし」", 10) == ["あいうえおか", "「きくけこさし」"]
+    # Korean keeps its words whole where it can, and text with spaces breaks at them.
+    assert _two_rows("누구에게나 뭐 하나 제대로 안 풀릴 때가 있는데", 20) == ["누구에게나 뭐 하나 제대로", "안 풀릴 때가 있는데"]
+    assert _two_rows("The One Where Everybody Finds Out About It", 30) == ["The One Where Everybody", "Finds Out About It"]
+    assert _two_rows("Supercalifragilisticexpialidocious", 10) == ["Supercalifragilisticexpialidocious"]
+    # A cut counts the same way.
+    assert _short("エピソードのタイトルがとても長い", 10) == "エピソード…" and _short("The One Where Everybody Finds Out", 12) == "The One…"
+    info = get_type("episode_info")
+    opts = {**info.default_options(), "name": "above", "second_name": "below"}
+    badge = info.resolve(_ctx(metadata=_Names({(2, 5, "ja"): name})), opts, _JAPANESE_SHOW)
+    assert _shown(badge) == "[The One]\n{何も上手くいかない時って誰だって？\n決まってるさただひたすら走るんだよ}\nS02E05"
+    assert _shown(info.resolve(_ctx(metadata=_Names({(2, 5, "ja"): name})), {**opts, "name_limit": 12, "name_split": 0}, _JAPANESE_SHOW)) == "[The One]\n{何も上手くい…}\nS02E05"
+
+
+def test_each_name_gets_smaller_by_itself_to_stay_off_the_cards_sides():
+    placement = normalize_placement({"horizontal_align": "center", "horizontal_offset": 0, "vertical_align": "bottom", "vertical_offset": 30,
+                                     "back_color": "#000000FF", "font_color": "#FFFFFFFF", "font_size": 60}, canvas=CANVAS_CARD)
+    long = "Everyone Knows What It's Like When Nothing Goes Right, but What Do I Do When That Happens? Why, It's Obvious!"
+    badge = OverlayBadge(key="e", text=f"{TEXT_FIT}Short Name{TEXT_FIT_END}\n{TEXT_FIT_ALT}{long}{TEXT_FIT_END}\nS01E01", sizes=(0, 50))
+    geo = _badge_geometry(badge.text, placement, 1.0, ref_width=1920, sizes=badge.sizes)
+    name, second, number = ([font.size // geo["ss"] for _part, font, *_rest in line["parts"]] for line in geo["lines"])
+    assert name == [60] and number == [60] and 10 < second[0] < 50                # only the line that was too wide
+    card = Image.new("RGB", (1920, 1080), (90, 90, 90))
+    _out, (x, _y, w, _h) = render_badge(card, badge, placement, ref_width=1920)
+    assert x >= 35 and x + w <= 1920 - 35 and w > 1850 - 30
+    # Both too wide: both fit, each from its own size.
+    both = OverlayBadge(key="e", text=f"{TEXT_FIT}{long}{TEXT_FIT_END}\n{TEXT_FIT_ALT}{long} {long}{TEXT_FIT_END}\nS01E01", sizes=(0, 50))
+    geo = _badge_geometry(both.text, placement, 1.0, ref_width=1920, sizes=both.sizes)
+    name, second, number = ([font.size // geo["ss"] for _part, font, *_rest in line["parts"]] for line in geo["lines"])
+    assert name[0] < 60 and second[0] < name[0] and number == [60]
+    _out, (x, _y, w, _h) = render_badge(card, both, placement, ref_width=1920)
+    assert x >= 35 and x + w <= 1920 - 35
+    assert both.plain_text.count("⏎") == 2 and TEXT_FIT_ALT not in both.plain_text and both.signature.endswith("|fit=35|sizes=0,50")
+
+
+def test_japanese_korean_and_chinese_names_are_drawn_by_a_bundled_font():
+    from services.overlays import render
+    from services.overlays.render import stand_in_mark
+
+    for name in ("RobotoCondensed-Variable", "Inter-Bold", "BebasNeue-Regular"):
+        font = render._load_font(render.resolve_font_path(name), 60, "")
+        for ch in "無の〜アー무화个個「」？！・、。":
+            used = render._font_for(ch, font)
+            assert used is not font and used.path.endswith("NotoSansCJK-Bold.ttc") and used.size == font.size, (name, ch)
+    assert render._font_for("♪", font).path.endswith("DejaVuSans.ttf")          # what the other stand-ins have stays theirs
+    placement = normalize_placement({"horizontal_align": "center", "horizontal_offset": 0, "vertical_align": "bottom", "vertical_offset": 30,
+                                     "back_enabled": False, "font_color": "#FFFFFFFF", "font_size": 60}, canvas=CANVAS_CARD)
+    badge = OverlayBadge(key="e", text=f"{TEXT_FIT_ALT}無職転生{TEXT_FIT_END}")
+    assert stand_in_mark(badge, placement) == "|glyphs=1"
+    # Four characters of four different shapes: none is the empty box a missing one would be.
+    card = Image.new("RGB", (1920, 1080), (90, 90, 90))
+    drawn = lambda badge: render_badge(card, badge, placement, ref_width=1920)[0].tobytes()  # noqa: E731
+    assert len({drawn(OverlayBadge(key="e", text=ch)) for ch in "無職転生"}) == 4
+    # A full-width space in a name from TMDB is written as a plain one.
+    info = get_type("episode_info")
+    opts = {**info.default_options(), "name": "above", "second_name": "below"}
+    assert _shown(info.resolve(_ctx(metadata=_Names({(2, 5, "ja"): "第5話\u3000帰還 "})), opts, _JAPANESE_SHOW)) == "[The One]\n{第5話 帰還}\nS02E05"
+
+
+def test_a_character_the_three_share_is_drawn_the_way_its_language_writes_it():
+    from services.overlays.render import stand_in_mark
+
+    assert [cjk_face(code) for code in ("ja", "ja-JP", "ko", "zh", "zh-CN", "zh-SG", "zh-TW", "zh-Hant", "zh_HK", "cn")] == [
+        "jp", "jp", "kr", "sc", "sc", "sc", "tc", "tc", "hk", "hk"]                       # cn is TMDB's Cantonese
+    assert [cjk_face(code) for code in ("en-US", "pt-BR", "", None)] == ["", "", "", ""]
+    placement = normalize_placement({"horizontal_align": "center", "horizontal_offset": 0, "vertical_align": "center", "vertical_offset": 0,
+                                     "back_enabled": False, "font_color": "#FFFFFFFF", "font_size": 200}, canvas=CANVAS_CARD)
+    card = Image.new("RGB", (1920, 1080), (90, 90, 90))
+    drawn = lambda badge: render_badge(card, badge, placement, ref_width=1920)[0].tobytes()  # noqa: E731
+    # 骨 is one character with three shapes: Japanese, Simplified Chinese, Traditional Chinese.
+    bone = {face: drawn(OverlayBadge(key="e", text="骨", cjk=(face,))) for face in ("", "jp", "kr", "sc", "tc", "hk")}
+    assert bone[""] == bone["jp"] and len({bone["jp"], bone["sc"], bone["tc"]}) == 3      # no language known: the Japanese one
+    assert drawn(OverlayBadge(key="e", text="骨", cjk=("nowhere",))) == bone["jp"]
+    # Kana and Hangul are the same in every face, and so is what the badge's own font draws.
+    for text in ("あア", "한글", "Red Light"):
+        assert drawn(OverlayBadge(key="e", text=text, cjk=("sc",))) == drawn(OverlayBadge(key="e", text=text)), text
+    # The name and the second name each have their own.
+    both = f"{TEXT_FIT}骨{TEXT_FIT_END}\n{TEXT_FIT_ALT}骨{TEXT_FIT_END}"
+    mixed, plain = drawn(OverlayBadge(key="e", text=both, cjk=("sc", "tc"))), drawn(OverlayBadge(key="e", text=both))
+    assert mixed != plain and mixed != drawn(OverlayBadge(key="e", text=both, cjk=("tc", "sc"))) and plain == drawn(OverlayBadge(key="e", text=both, cjk=("jp", "jp")))
+    assert measure_badge(OverlayBadge(key="e", text=both, cjk=("sc", "tc")), placement)[2] > 0
+    # A named face is part of what was drawn, where the bundled font draws something.
+    assert stand_in_mark(OverlayBadge(key="e", text=both, cjk=("sc", "tc")), placement) == "|glyphs=1|cjk=sc,tc"
+    assert stand_in_mark(OverlayBadge(key="e", text=both, cjk=("", "tc")), placement) == "|glyphs=1|cjk=,tc"
+    assert stand_in_mark(OverlayBadge(key="e", text=both), placement) == "|glyphs=1"
+    assert stand_in_mark(OverlayBadge(key="e", text="S01E01 ●", cjk=("sc", "tc")), placement) == "|glyphs=1"
+    assert stand_in_mark(OverlayBadge(key="e", text="S01E01", cjk=("sc", "tc")), placement) == ""
+
+
+def _season(*episodes):
+    return {"episodes": [{"episode_number": number, "id": tmdb_id, "name": name, "air_date": aired} for number, tmdb_id, name, aired in episodes]}
+
+
+def test_tmdb_names_an_episode_in_another_language(test_db, isolated_overlay_files, monkeypatch):
+    calls = []
+    seasons = {
+        ("1", "ja"): _season((1, 11, "始まり", "2024-01-05"), (2, 12, "第2話", "2024-01-12"), (3, 13, "", "2024-01-19"), (4, 14, "第4話", "2023-09-01")),
+        ("2", "ja"): _season((1, 21, "帰還", "2025-01-03"), (2, 22, "決戦", "2025-01-10")),
+    }
+
+    def fake_get(url, params=None, timeout=None):
+        season = url.rsplit("/season/", 1)[-1]
+        calls.append((season, params.get("language")))
+        return _Resp(seasons[(season, params["language"])]) if (season, params["language"]) in seasons else _Resp({}, 404)
+
+    t0 = time.mktime((2024, 2, 1, 12, 0, 0, 0, 0, -1))  # the season's episodes aired in the weeks before
+    provider = MetadataProvider("key", now=t0, db=test_db, names=True)
+    monkeypatch.setattr(provider._session, "get", fake_get)
+    assert provider.episode_name(7, 1, 1, "ja", aired="2024-01-05") == "始まり"
+    assert provider.episode_name(7, 1, 1, "ja", aired="2024-01-06T00:00:00Z") == "始まり"        # a day apart is the same airing
+    assert provider.episode_name(7, 1, 1, "ja") == "始まり" and calls == [("1", "ja")]            # one request for the season
+    # What TMDB writes for an episode it has no name for is no name.
+    assert provider.episode_name(7, 1, 2, "ja", aired="2024-01-12") == "" and provider.episode_name(7, 1, 3, "ja") == "" and provider.episode_name(7, 1, 9, "ja") == ""
+    assert calls == [("1", "ja")]                                                                # asked in this run: not again
+    # The server numbers the show another way: its S01E05 aired the day TMDB's S02E02 did.
+    assert provider.episode_name(7, 1, 5, "ja", aired="2025-01-10", seasons=[1, 2]) == "決戦" and calls == [("1", "ja"), ("2", "ja")]
+    assert provider.episode_name(7, 1, 1, "ja", aired="2025-01-03", seasons=[1, 2]) == "帰還"      # the same number on another day is not the episode
+    assert provider.episode_name(7, 1, 1, "ja", aired="2030-01-01", seasons=[1, 2]) == ""
+    # A server that gives the episode's own TMDB id is taken at its word.
+    assert provider.episode_name(7, 1, 2, "ja", episode_id=22, aired="2024-01-12", seasons=[1, 2]) == "決戦"
+    assert provider.episode_name(7, 1, 1, "ja", episode_id=99, aired="2024-01-05", seasons=[1, 2]) == ""
+    # A season TMDB does not have, and a language nothing is written in.
+    assert provider.episode_name(7, 3, 1, "ja") == "" and provider.episode_name(7, 1, 1, "") == "" and provider.episode_name(None, 1, 1, "ja") == ""
+    assert provider.stats["requests"] == 3 and len(calls) == 3
+    provider.flush()
+
+    # The next day: a season with every name there is kept, and so is one whose nameless episode aired long ago.
+    seasons[("1", "ja")] = _season((1, 11, "始まり", "2024-01-05"), (2, 12, "約束", "2024-01-12"), (3, 13, "", "2024-01-19"), (4, 14, "第4話", "2023-09-01"))
+    later = MetadataProvider("key", now=t0 + NAMES_RETRY_SECONDS + 60, db=test_db, names=True)
+    monkeypatch.setattr(later._session, "get", fake_get)
+    assert later.episode_name(7, 2, 1, "ja", aired="2025-01-03") == "帰還" and later.episode_name(7, 1, 4, "ja", aired="2023-09-01") == "" and len(calls) == 3
+    # A nameless episode of the last weeks has its season asked again, once.
+    assert later.episode_name(7, 1, 2, "ja", aired="2024-01-12") == "約束" and later.episode_name(7, 1, 3, "ja") == "" and len(calls) == 4
+    # Within the day it is not asked again, and a run that reads no names does not load them.
+    soon = MetadataProvider("key", now=t0 + 3600, db=test_db, names=True)
+    monkeypatch.setattr(soon._session, "get", fake_get)
+    assert soon.episode_name(7, 1, 2, "ja") == "" and len(calls) == 4
+    assert not any(key.startswith("names:") for key in MetadataProvider("key", db=test_db)._cache) and any(key.startswith("names:") for key in soon._cache)
+    # TMDB down: a kept answer still serves, a season never asked for is unknown.
+    down = MetadataProvider("key", now=t0 + 30 * 86400, db=test_db, names=True)
+    monkeypatch.setattr(down._session, "get", lambda *a, **k: (_ for _ in ()).throw(ConnectionError("down")))
+    assert down.episode_name(7, 2, 2, "ja") == "決戦" and down.episode_name(7, 1, 1, "ko") is None
+
+
+class _NamedMetadata(FakeMetadata):
+    """FakeMetadata that names episodes in another language too: {(season, number, language): name}."""
+
+    paused = False
+
+    def __init__(self, by_id, names):
+        super().__init__(by_id)
+        self.names = names
+
+    def for_item(self, ctx):
+        meta = super().for_item(ctx)
+        return {**meta, "tmdb_id": ctx.tmdb_id} if meta else meta
+
+    def episode_name(self, tmdb_id, season, number, language, **_kw):
+        return self.names.get((season, number, language), "") if self.names is not None else None
+
+
+def test_a_run_writes_the_second_language_on_the_cards(test_db, isolated_overlay_files):
+    client = CardClient()
+    client.episodes = {"2": [_episode(201, 1, 1, title="Red Light, Green Light", released="2021-09-17"), _episode(202, 1, 2, title="Hell", released="2021-09-17")]}
+    client.own = {e.item_id: {f"metadata://card/{e.item_id}": _card_bytes()} for e in client.episodes["2"]}
+    info = get_type("episode_info")
+    stacked = _config({"episode_info": [_card("episode_info", options={**info.default_options(), "name": "above", "second_name": "below"})]})
+    korean = {1: {"original_language": "ko", "countries": ["KR"], "season_episode_counts": {"1": 9}}}
+    engine = _engine(test_db, client, _NamedMetadata(korean, {(1, 1, "ko"): "무궁화 꽃이 피던 날"}), stacked)
+    stats = engine.run()
+    engine.flush()
+    assert stats["applied"] == 2 and stats["unanswered"] == 0 and len(client.uploads) == 2
+    state = _state_items(test_db)
+    assert state["srv|201"]["sig"].startswith("episode_info:episode|Red Light, Green Light ⏎ 무궁화 꽃이 피던 날 ⏎ S01E01|")
+    assert state["srv|202"]["sig"].startswith("episode_info:episode|Hell ⏎ S01E02|")                 # TMDB has no Korean name for it: its own name alone
+
+    # TMDB away: the cards stay as they are, none is drawn again without its second name.
+    client.uploads.clear()
+    away = _engine(test_db, client, _NamedMetadata(korean, None), stacked)
+    stats = away.run()
+    away.flush()
+    assert stats["unanswered"] == 2 and stats["refreshed"] == 0 and client.uploads == [] and _state_items(test_db) == state
+    # TMDB names the second episode: that card alone is drawn again.
+    named = _engine(test_db, client, _NamedMetadata(korean, {(1, 1, "ko"): "무궁화 꽃이 피던 날", (1, 2, "ko"): "지옥"}), stacked)
+    stats = named.run()
+    named.flush()
+    assert (stats["current"], stats["refreshed"]) == (1, 1) and [iid for iid, _raw in client.uploads] == ["202"]
+
+    # A library in Traditional Chinese: its own names are drawn that way, the second name its own.
+    class Taiwanese(CardClient):
+        def library_language(self, library_key):
+            return "zh-TW"
+
+    there = Taiwanese()
+    there.episodes = {"2": [_episode(201, 1, 1, title="一二三，木頭人", released="2021-09-17"), _episode(202, 1, 2, title="Hell", released="2021-09-17")]}
+    there.own = {e.item_id: {f"metadata://card/{e.item_id}": _card_bytes()} for e in there.episodes["2"]}
+    engine = _engine(test_db, there, _NamedMetadata(korean, {(1, 1, "ko"): "무궁화 꽃이 피던 날"}), stacked)
+    engine.run()
+    engine.flush()
+    state = _state_items(test_db)
+    assert "一二三，木頭人 ⏎ 무궁화 꽃이 피던 날 ⏎ S01E01|" in state["srv|201"]["sig"] and "|glyphs=1|cjk=tc,kr" in state["srv|201"]["sig"]
+    assert "|glyphs" not in state["srv|202"]["sig"] and "|cjk" not in state["srv|202"]["sig"]     # nothing the bundled font draws
+
+    # Only a run that writes a second language reads TMDB's episode names.
+    assert ServerOverlayEngine(test_db, stacked, instances=[INSTANCE], library_configs=LIBRARIES, client_factory=lambda inst: client).metadata.want_names is True
+    plain = _config({"episode_info": [_card("episode_info", options={**info.default_options(), "name": "above"})]})
+    assert ServerOverlayEngine(test_db, plain, instances=[INSTANCE], library_configs=LIBRARIES, client_factory=lambda inst: client).metadata.want_names is False
+
+
+def test_what_tmdb_writes_for_an_episode_without_a_name():
+    for name, number in (("Episode 5", 5), ("Avsnitt 5", 5), ("Folge 5", 5), ("Capítulo 5", 5), ("第5話", 5), ("第 5 集", 5), ("5화", 5), ("5. Bölüm", 5), ("פרק 5", 5),
+                         ("Episode #1.5", 5), ("5", 5), ("TBA", 5), ("tbd", 5), ("", 5), (None, 5)):
+        assert stand_in_name(name, number), name
+    for name, number in (("Episode 5", 6), ("The One", 5), ("Chapter Five", 5), ("5 Days Later", 5), ("Catch 22", 5), ("第5話 帰還", 5), ("Episode 5", None)):
+        assert not stand_in_name(name, number), name
 
 
 def test_wording_variables_on_a_card():
@@ -723,24 +1185,92 @@ FRAME, STILL = "media://5/abc.bundle/Contents/Thumbnails/thumb1.jpg", "metadata:
 
 class FrameClient(CardClient):
     """A server that, like Plex, lists a frame from the video for an episode no provider has a
-    still of, and never offers that frame as an image of its own."""
+    still of. The frame is an image of its own only when asked for, for an item with nothing else."""
 
     def is_video_frame(self, ref):
         return str(ref).startswith("media://")
 
-    def server_poster(self, item, ref=""):
+    def server_poster(self, item, ref="", frame=False):
         self.fetches.append((item.item_id, ref))
-        own = {key: raw for key, raw in (self.own.get(item.item_id) or {}).items() if not self.is_video_frame(key)}
+        listed = self.own.get(item.item_id) or {}
+        own = {key: raw for key, raw in listed.items() if not self.is_video_frame(key)} or (listed if frame else {})
         if not own:
             return None
         key = ref if ref in own else next(iter(own))
         return key, own[key]
 
 
-def test_an_episode_with_only_a_frame_from_the_video_waits_for_a_still(test_db, isolated_overlay_files):
+def test_a_frame_from_the_video_is_badged_and_every_run_looks_for_a_still(test_db, isolated_overlay_files):
+    frame, still = _card_bytes(color=(10, 10, 10)), _card_bytes(color=(200, 200, 200))
+    client = FrameClient()
+    client.own["201"] = {FRAME: frame}
+    cfg = _config({"episode_info": [_card("episode_info")]})
+    assert cfg["badge_video_frames"] is True                 # frames are badged unless switched off
+    engine = _engine(test_db, client, FakeMetadata({}), cfg)
+    stats = engine.run()
+    engine.flush()
+    assert stats["applied"] == 3 and stats["no_poster"] == 0
+    state = _state_items(test_db)["srv|201"]
+    assert state["source_path"] == f"server:{FRAME}" and state["source_sha1"] == hashlib.sha1(frame).hexdigest()
+
+    # Nothing new: the server is asked once for a card of its own, and no image is read or sent.
+    client.fetches.clear()
+    again = _engine(test_db, client, FakeMetadata({}), cfg)
+    assert again.run()["current"] == 3 and len(client.uploads) == 3 and client.fetches == [("201", "")]
+    # Edited settings: the badge is drawn again on the same frame.
+    edited = _config({"episode_info": [_card("episode_info", options={**get_type("episode_info").default_options(), "number": "0x00"})]})
+    redo = _engine(test_db, client, FakeMetadata({}), edited)
+    assert redo.run()["refreshed"] == 3
+    redo.flush()
+    assert _state_items(test_db)["srv|201"]["source_path"] == f"server:{FRAME}" and client.resets == []
+
+    # The still arrives: the badge moves to it, in a dry run only in words.
+    client.own["201"] = {STILL: still, FRAME: frame}
+    sent = len(client.uploads)
+    assert _engine(test_db, client, FakeMetadata({}), edited).run(dry_run=True)["refreshed"] == 1 and len(client.uploads) == sent
+    later = _engine(test_db, client, FakeMetadata({}), edited)
+    stats = later.run()
+    later.flush()
+    assert (stats["refreshed"], stats["current"], stats["restored"]) == (1, 2, 0) and [iid for iid, _raw in client.uploads[sent:]] == ["201"]
+    state = _state_items(test_db)["srv|201"]
+    assert state["source_path"] == f"server:{STILL}" and state["source_sha1"] == hashlib.sha1(still).hexdigest() and client.resets == []
+
+
+def test_switching_frames_off_gives_the_frame_back(test_db, isolated_overlay_files):
     client = FrameClient()
     client.own["201"] = {FRAME: _card_bytes(color=(10, 10, 10))}
-    cfg = _config({"episode_info": [_card("episode_info")]})
+    first = _engine(test_db, client, FakeMetadata({}), _config({"episode_info": [_card("episode_info")]}))
+    assert first.run()["applied"] == 3
+    first.flush()
+    off = _engine(test_db, client, FakeMetadata({}), _config({"episode_info": [_card("episode_info")]}, badge_video_frames=False))
+    stats = off.run()
+    off.flush()
+    assert (stats["restored"], stats["current"]) == (1, 2) and client.resets == [("201", FRAME)]
+    assert sorted(_state_items(test_db)) == ["srv|202", "srv|203"]
+
+
+def test_only_an_episode_is_ever_badged_on_a_frame(test_db, isolated_overlay_files):
+    """A movie Plex has no poster for shows a frame too: that is no poster to badge."""
+    client = FrameClient()
+    client.own["10"] = {FRAME: _card_bytes(color=(10, 10, 10))}
+    cfg = _config({"rating": [{"name": "Posters", "options": {"fallback_tmdb": False}}]}, badge_server_posters=True)
+    client.items["1"][0].ratings["audience"] = 8.0
+    engine = _engine(test_db, client, FakeMetadata({}), cfg)
+    engine.run()
+    assert "10" not in [iid for iid, _raw in client.uploads] and ("10", "") in client.fetches
+
+
+def test_video_frames_are_badged_unless_switched_off():
+    assert normalize_config({})["badge_video_frames"] is True
+    assert normalize_config({"badge_video_frames": False})["badge_video_frames"] is False
+    assert normalize_config({"badge_video_frames": "false"})["badge_video_frames"] is False
+    assert normalize_config({"badge_video_frames": "nope"})["badge_video_frames"] is True
+
+
+def test_with_frames_off_an_episode_with_only_a_frame_waits_for_a_still(test_db, isolated_overlay_files):
+    client = FrameClient()
+    client.own["201"] = {FRAME: _card_bytes(color=(10, 10, 10))}
+    cfg = _config({"episode_info": [_card("episode_info")]}, badge_video_frames=False)
     engine = _engine(test_db, client, FakeMetadata({}), cfg)
     stats = engine.run()
     engine.flush()
@@ -753,9 +1283,9 @@ def test_an_episode_with_only_a_frame_from_the_video_waits_for_a_still(test_db, 
     assert _state_items(test_db)["srv|201"]["source_path"] == f"server:{STILL}"
 
 
-def test_a_badge_drawn_on_a_frame_moves_to_the_still_or_gives_the_frame_back(test_db, isolated_overlay_files):
+def test_with_frames_off_a_badge_drawn_on_a_frame_moves_to_the_still_or_gives_the_frame_back(test_db, isolated_overlay_files):
     frame, still = _card_bytes(color=(10, 10, 10)), _card_bytes(color=(200, 200, 200))
-    cfg = _config({"episode_info": [_card("episode_info")]})
+    cfg = _config({"episode_info": [_card("episode_info")]}, badge_video_frames=False)
     before = CardClient()                                    # a server whose frames were badged like any card
     before.own["201"], before.own["202"] = {FRAME: frame}, {FRAME: frame}
     first = _engine(test_db, before, FakeMetadata({}), cfg)
@@ -952,6 +1482,28 @@ def test_an_episode_with_a_card_file_is_badged_on_that_file(test_db, isolated_ov
     off = _engine(test_db, client, FakeMetadata({}), _config({"rating": [{"name": "Posters"}]}), sources={("srv", "201"): str(card)})
     assert off.run()["restored"] == 3
     assert [raw for iid, raw in client.uploads if iid == "201"] == [card.read_bytes()] and ("201", "") not in client.resets
+
+
+def test_episode_info_can_leave_out_the_episodes_with_a_posterflow_card(test_db, isolated_overlay_files):
+    info = get_type("episode_info")
+    assert info.default_options()["own_cards"] is True and info.normalize_options({"own_cards": "false"})["own_cards"] is False
+    off = {**info.default_options(), "own_cards": False}
+    assert info.resolve(_ctx(has_file=True), off, {}) is None and info.resolve(_ctx(), off, {}).text == "S02E05"
+    assert info.resolve(_ctx(has_file=True), info.default_options(), {}).text == "S02E05"
+
+    # A card made with its number on it keeps its other badges: the rating goes on the file, the number only on the server's own cards.
+    client = CardClient()
+    card = _own_card(isolated_overlay_files)
+    cfg = _config({"episode_info": [_card("episode_info", options=off)], "rating": [_card("rating", options={**get_type("rating").default_options(), "fallback_tmdb": False})]})
+    engine = _engine(test_db, client, FakeMetadata({}), cfg, sources={("srv", "201"): str(card)})
+    engine.run()
+    engine.flush()
+    state = _state_items(test_db)
+    assert state["srv|201"]["source_path"] == str(card) and "episode_info:" not in state["srv|201"]["sig"] and "rating:" in state["srv|201"]["sig"]
+    assert "episode_info:" in state["srv|202"]["sig"] and "rating:" in state["srv|202"]["sig"]
+    # With nothing else to draw, the card file goes up as it is.
+    alone = _engine(test_db, CardClient(), FakeMetadata({}), _config({"episode_info": [_card("episode_info", options=off)]}), sources={("srv", "201"): str(card)})
+    assert alone.compose_for_upload("srv", _of(client, client.episodes["2"][0]), str(card), parent=client.items["2"][0]) is None
 
 
 def test_an_episode_with_no_number_is_still_an_episode(test_db, isolated_overlay_files):

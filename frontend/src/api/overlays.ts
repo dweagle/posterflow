@@ -247,6 +247,8 @@ export interface OverlaysConfig {
   badge_server_posters: boolean
   // The same for episode cards: badge episodes Posterflow has uploaded no card to, on the server's own card.
   badge_server_cards: boolean
+  // With that on: also badge an episode whose only card is a frame its server cut from the video.
+  badge_video_frames: boolean
   // After a badge goes up, remove the superseded uploads from the item's Plex bundle
   // (needs the Plex Metadata folder from the Tools page).
   prune_plex_uploads: boolean

@@ -22,6 +22,7 @@ class MediaServerClient(ABC):
         self.server_name: Optional[str] = None
         self.server_version: Optional[str] = None
         self.instance_name: Optional[str] = None  # user-configured name, set by callers for log labels
+        self._library_languages: Dict[str, str] = {}
 
     def supports(self, capability: str) -> bool:
         return capability in self.capabilities
@@ -48,6 +49,13 @@ class MediaServerClient(ABC):
     def require_libraries(self) -> List[MediaServerLibrary]:
         """The libraries, raising when the server did not answer for them."""
         return self.get_libraries()
+
+    def library_language(self, library_key: str) -> str:
+        """The language a library's metadata is in (en, en-US), '' when the server does not say."""
+        local_id = self._local_library_id(str(library_key))
+        if local_id not in self._library_languages:
+            self._library_languages[local_id] = next((library.language for library in self.get_libraries() if library.key == local_id), "")
+        return self._library_languages[local_id]
 
     @abstractmethod
     def get_library_items(
@@ -227,15 +235,16 @@ class MediaServerClient(ABC):
         """The media files behind one movie, show, season or episode (as library_media gives them)."""
         return []
 
-    def server_poster(self, item: MediaServerItem, ref: str = "") -> Optional[Tuple[str, bytes]]:
+    def server_poster(self, item: MediaServerItem, ref: str = "", frame: bool = False) -> Optional[Tuple[str, bytes]]:
         """The server's own clean poster for an item, as (reference, image bytes): the poster
         `ref` names when the server still has it, else the server's current pick. None when
-        the server has none to give. Not supported by default."""
+        the server has none to give. With `frame`, an item that has nothing else gives the
+        frame the server cut from the video. Not supported by default."""
         return None
 
     def is_video_frame(self, ref: str) -> bool:
         """Does `ref` name a frame the server cut from the video? That is what a server shows
-        for an item no provider has an image of, and it is never badged. None is by default."""
+        for an item no provider has an image of. None is by default."""
         return False
 
     def restore_server_poster(self, item: MediaServerItem, ref: str = "") -> bool:

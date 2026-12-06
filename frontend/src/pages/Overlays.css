@@ -57,7 +57,7 @@
   border-left: none;
 }
 
-/* The switches stack in two rows on the left (state + libraries, then the two options), so
+/* The switches stack in rows on the left (state + libraries, what to badge, Plex cleanup), so
    the hint beside them has the room to stay short. */
 .overlays-global-main {
   display: flex;

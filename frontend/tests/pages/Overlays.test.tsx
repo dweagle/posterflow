@@ -151,6 +151,7 @@ const baseConfig = () => ({
   libraries: [],
   badge_server_posters: false,
   badge_server_cards: false,
+  badge_video_frames: true,
   prune_plex_uploads: true,
   types: {
     status: { enabled: false, overlays: [{ name: 'Airing Status', enabled: true, all_libraries: true, libraries: [], borders: [], placement: { ...placement }, options: JSON.parse(JSON.stringify(statusType.default_options)) }] },
@@ -578,6 +579,20 @@ describe('Overlays', () => {
     await user.click(box)
     await user.click(screen.getAllByRole('button', { name: /^Save$/ })[0])
     await waitFor(() => expect(mockSaveOverlaysConfig.mock.calls[0][0]).toMatchObject({ badge_server_cards: true, badge_server_posters: false }))
+  })
+
+  it('badges video frames unless switched off, a choice open only while episodes with no card are badged', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await screen.findByRole('heading', { level: 2, name: 'Airing Status' })
+    const frames = screen.getByLabelText('Badge video frames too') as HTMLInputElement
+    expect(frames.checked).toBe(true)
+    expect(frames.disabled).toBe(true)  // nothing to choose while the server's cards are left alone
+    await user.click(screen.getByLabelText('Badge episodes with no Posterflow card'))
+    expect(frames.disabled).toBe(false)
+    await user.click(frames)
+    await user.click(screen.getAllByRole('button', { name: /^Save$/ })[0])
+    await waitFor(() => expect(mockSaveOverlaysConfig.mock.calls[0][0]).toMatchObject({ badge_server_cards: true, badge_video_frames: false }))
   })
 
   it('cleans up Plex uploads after badging unless switched off, and saves the choice', async () => {

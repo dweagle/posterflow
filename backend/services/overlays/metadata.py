@@ -8,6 +8,9 @@ Freshness rules — a run should reflect TMDB as of that run, so:
 - Id mappings (tvdb/imdb → tmdb id, via /find) never change; kept FIND_TTL_SECONDS.
 - A rebuild (begin_run(refresh=True)) ignores everything cached before the run: every title
   is asked again once, and the run then reuses its own answers as usual.
+- A season's episode names in a language (episode_name) are kept SETTLED_TTL_SECONDS. A season
+  an episode of the last NAMES_RETRY_DAYS has no name in is asked again once a run, at most
+  every NAMES_RETRY_SECONDS.
 The cache lives in the overlay_metadata_cache table.
 """
 
@@ -17,7 +20,8 @@ import json
 import re
 import threading
 import time
-from typing import Any, Dict, Optional, Tuple, Set
+from datetime import date
+from typing import Any, Dict, Iterable, Optional, Tuple, Set
 
 import requests
 from sqlalchemy.exc import SQLAlchemyError
@@ -34,6 +38,9 @@ TMDB_BASE = "https://api.themoviedb.org/3"
 SETTLED_TTL_SECONDS = 7 * 86400
 LIVE_REFRESH_FLOOR_SECONDS = 5 * 60
 FIND_TTL_SECONDS = 30 * 86400
+NAMES_RETRY_SECONDS = 20 * 3600
+NAMES_RETRY_DAYS = 90
+_NAMES_KEY = "names:"  # a season's episode names: "names:<tmdb id>:<season>:<language>"
 _MAX_FAILURES_BEFORE_PAUSE = 5
 _MIN_REQUEST_INTERVAL = 0.04  # ~25 req/s, under TMDB's limit
 _LIVE_STATUSES = ("returning series", "in production", "planned", "pilot")
@@ -94,6 +101,27 @@ def _trim_keywords(raw: Any) -> list:
     return sorted({str(k["name"]).strip().lower() for k in entries if isinstance(k, dict) and k.get("name")})
 
 
+# What TMDB writes for an episode it has no name for in a language: one word and the episode's
+# number, in that language ("Episode 5", "Avsnitt 5", "第5話", "5화", "5. Bölüm").
+_NUMBERED_NAME = re.compile(r"[\W_]*(?:[^\W\d_]+[\W_]*)?(?:\d+\.)?(\d+)[\W_]*(?:[^\W\d_]+[\W_]*)?")
+
+
+def stand_in_name(name: Any, number: Any) -> bool:
+    """Is `name` no name of the episode's own: nothing, TBA, or a word and its number?"""
+    name = str(name or "").strip()
+    if not name or name.casefold() in ("tba", "tbd"):
+        return True
+    numbered = _NUMBERED_NAME.fullmatch(name)
+    return numbered is not None and str(number).isdigit() and int(numbered.group(1)) == int(number)
+
+
+def _day(value: Any) -> Optional[date]:
+    try:
+        return date.fromisoformat(str(value or "")[:10])
+    except ValueError:
+        return None
+
+
 _KEY_IN_URL = re.compile(r"api_key=[^&\s]+")
 
 
@@ -107,7 +135,7 @@ class MetadataProvider:
 
     def __init__(self, api_key: str, *, now: Optional[float] = None, db: Optional[Session] = None,
                  finales: Optional[Any] = None, providers: bool = False, keywords: bool = False,
-                 details: bool = False, show_keywords: bool = False) -> None:
+                 details: bool = False, show_keywords: bool = False, names: bool = False) -> None:
         self.api_key = (api_key or "").strip()
         # Streaming badges need each record's watch providers: fetched with the details (one
         # request) and kept trimmed; a cached record without them is refetched once.
@@ -117,6 +145,8 @@ class MetadataProvider:
         # Custom conditions read a show's keywords too, and the genres and original language.
         self.want_show_keywords = bool(show_keywords)
         self.want_details = bool(details)
+        # Episode names in another language: their cached seasons are only loaded for a run that reads them.
+        self.want_names = bool(names)
         self._lock = threading.Lock()
         self._db = db  # None = this run's answers are kept in memory only (previews, tests)
         self._finales = finales  # FinaleLookup (Sonarr → TheTVDB); None = TMDB inference only
@@ -143,6 +173,11 @@ class MetadataProvider:
     def available(self) -> bool:
         return bool(self.api_key) and not self._paused
 
+    @property
+    def paused(self) -> bool:
+        """TMDB stopped answering during this run: what it would say is unknown."""
+        return self._paused
+
     def _clock(self) -> float:
         return self._now if self._now is not None else time.time()
 
@@ -150,7 +185,8 @@ class MetadataProvider:
         if self._db is None:
             return
         try:
-            for row in self._db.query(OverlayMetadataCache):
+            rows = self._db.query(OverlayMetadataCache)
+            for row in rows if self.want_names else rows.filter(~OverlayMetadataCache.key.startswith(_NAMES_KEY)):
                 try:
                     self._cache[row.key] = json.loads(row.value)
                 except (json.JSONDecodeError, TypeError):
@@ -453,10 +489,82 @@ class MetadataProvider:
             details, how = self._details(media, int(tmdb_id))
             if not details:
                 return {"lookup": how + via}
-            meta: Dict[str, Any] = {"tmdb": details, "lookup": how + via}
+            meta: Dict[str, Any] = {"tmdb": details, "tmdb_id": int(tmdb_id), "lookup": how + via}
             if media == MEDIA_SHOW and self._is_live(media, details):
                 finales = self._finale_record(ctx)
                 if finales:
                     meta["finales"] = finales
                     meta["lookup"] += f"; finales via {finales.get('source')}"
             return meta
+
+    def _season_names(self, tmdb_id: int, season: int, language: str, *, retry: bool = False) -> Optional[Dict[str, Any]]:
+        """A TMDB season's episodes as a language names them, {episode number: {id, name, air_date}}:
+        {} when TMDB has no such season, None when TMDB did not answer and nothing is kept.
+        `retry` asks again for an answer from before this run that is NAMES_RETRY_SECONDS old."""
+        key = f"{_NAMES_KEY}{tmdb_id}:{season}:{language}"
+        entry = self._cache.get(key)
+        kept = entry.get("episodes") if isinstance(entry, dict) and isinstance(entry.get("episodes"), dict) else None
+        if kept is not None:
+            fetched = float(entry.get("fetched_at") or 0)
+            age = self._clock() - fetched
+            before_run = fetched < self.run_started
+            if not ((self.refresh_all and before_run) or age > SETTLED_TTL_SECONDS or (retry and before_run and age > NAMES_RETRY_SECONDS)):
+                return kept
+        data = self._get(f"/tv/{tmdb_id}/season/{season}", {"language": language})
+        if data is None:
+            return kept  # better a stale answer than none during an outage
+        episodes = {
+            str(ep["episode_number"]): {"id": ep.get("id"), "name": str(ep.get("name") or "").strip(), "air_date": ep.get("air_date")}
+            for ep in data.get("episodes") or [] if isinstance(ep, dict) and ep.get("episode_number") is not None
+        }
+        self._store(key, {"episodes": episodes})
+        return episodes
+
+    @staticmethod
+    def _named_episode(episodes: Dict[str, Any], number: Any, episode_id: Optional[int], aired: Optional[date], same_season: bool) -> Optional[Tuple[str, Dict[str, Any]]]:
+        """(number, record) of the server's episode in a TMDB season: the one with its TMDB id when
+        the server gives one. Otherwise the one with its number, in its own season and when the
+        air dates are no more than a day apart, or else the only one that aired on its day."""
+        if episode_id is not None:
+            return next(((at, row) for at, row in episodes.items() if row.get("id") == episode_id), None)
+        row = episodes.get(str(number)) if same_season else None
+        if row is not None:
+            listed = _day(row.get("air_date"))
+            if aired is None or listed is None or abs((listed - aired).days) <= 1:
+                return str(number), row
+        if aired is None:
+            return None
+        that_day = [(at, row) for at, row in episodes.items() if _day(row.get("air_date")) == aired]
+        return that_day[0] if len(that_day) == 1 else None
+
+    def episode_name(self, tmdb_id: Any, season: Any, number: Any, language: str, *, episode_id: Optional[int] = None,
+                     aired: Any = None, seasons: Iterable[Any] = ()) -> Optional[str]:
+        """The name TMDB gives a show's episode in a language (ja, zh-TW): '' when it has none
+        there, None when TMDB did not answer. `seasons` are the show's seasons on TMDB: a server
+        that numbers the show another way has the episode in a different one (see _named_episode)."""
+        if tmdb_id is None or season is None or number is None or not language:
+            return ""
+        day = _day(aired)
+        # An episode that aired lately may have been given its name since the season was kept.
+        recent = day is None or (date.fromtimestamp(self._clock()) - day).days <= NAMES_RETRY_DAYS
+        with self._lock:
+            found = None
+            for retry in (False, True) if recent else (False,):
+                episodes = self._season_names(int(tmdb_id), int(season), language, retry=retry)
+                if episodes is None:
+                    return None
+                found = self._named_episode(episodes, number, episode_id, day, True)
+                if found is not None and not stand_in_name(found[1].get("name"), found[0]):
+                    return str(found[1]["name"])
+            if found is not None:
+                return ""
+            for other in seasons:
+                if str(other) == str(season):
+                    continue
+                episodes = self._season_names(int(tmdb_id), int(other), language)
+                if episodes is None:
+                    return None
+                found = self._named_episode(episodes, number, episode_id, day, False)
+                if found is not None:
+                    return "" if stand_in_name(found[1].get("name"), found[0]) else str(found[1]["name"])
+            return ""

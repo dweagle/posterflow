@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -105,11 +106,13 @@ class ItemContext:
     episode_number: Optional[int] = None  # an episode's number; None for one the server gives no number
     episode_title: str = ""         # an episode's own title (`title` is its show's)
     episode: bool = False           # the item is an episode, numbered or not
+    episode_tmdb_id: Optional[int] = None  # an episode's own TMDB id, from a server that gives it
     ratings: Dict[str, float] = field(default_factory=dict)  # the server's audience / critic / user ratings, 0-10
     content_rating: Optional[str] = None  # the age rating as the server shows it (R, TV-14, gb/15); seasons take the show's
     library_id: str = ""  # "<instance>:<library key>" the item was listed in; picks a per-library overlay configuration
     border: str = ""  # the holiday or border rule its poster file's border came from ("holiday:<name>" / "rule:<name>"); picks a linked overlay
     rounded_border: Tuple[int, int] = (0, 0)  # its poster file's rounded border (poster_borders.Shape); an edge band stays inside it
+    has_file: bool = False  # badged on a Posterflow file of its own; False = on the image its server has
     # The media files behind the item (see media.py): a movie's versions, a show's or a season's
     # episodes, an episode's own file. None = not looked up (no active overlay needs it).
     media: Optional[List[Dict[str, Any]]] = None
@@ -123,6 +126,7 @@ class ItemContext:
     release_date: Optional[str] = None
     client: Any = field(default=None, repr=False)   # the item's media server
     lookups: Any = field(default=None, repr=False)  # the engine's rules.Lookups
+    metadata: Any = field(default=None, repr=False)  # the engine's metadata.MetadataProvider
 
     @property
     def is_episode(self) -> bool:
@@ -191,6 +195,8 @@ class ItemContext:
             episode_number=int(item.index) if episode and item.index is not None else None,
             episode_title=str(item.title or "") if episode else "",
             episode=episode,
+            # With no parent the ids above are the episode's own, so nothing tells the two apart.
+            episode_tmdb_id=as_int({str(k).lower(): v for k, v in (item.provider_ids or {}).items()}.get("tmdb")) if episode and parent is not None else None,
             ratings=dict(getattr(facts, "ratings", None) or {}),
             content_rating=str(getattr(facts, "content_rating", None) or getattr(ids_source, "content_rating", None) or "").strip() or None,
             library_id=f"{instance_name}:{lib_key}" if lib_key else "",
@@ -208,10 +214,30 @@ LINE_BREAK_MARK = " ⏎ "  # a badge's line break as its signature writes it: an
 TEXT_GAP = "\x1f"  # in a badge's text: a space the badge's `gap` widens or narrows
 TEXT_GAP_BREAK = "\x0b"  # in a badge's text: a line break the badge's `gap` widens or narrows
 # In a badge's text: the part between TEXT_FIT and TEXT_FIT_END gets smaller, on its own, when the
-# badge would come closer than SIDE_MARGIN reference px to the image's sides.
+# badge would come closer than SIDE_MARGIN reference px to the image's sides. TEXT_FIT_ALT opens
+# a second such part (a name in another language), which may be sized apart: see OverlayBadge.sizes.
 TEXT_FIT = "\x0e"
+TEXT_FIT_ALT = "\x10"
 TEXT_FIT_END = "\x0f"
 SIDE_MARGIN = 35
+
+
+# A language's face of the bundled Chinese, Japanese and Korean font, by the language code's first part or its region
+_CJK_FACES = {"ja": "jp", "ko": "kr", "zh": "sc", "cn": "hk", "yue": "hk"}
+_CJK_REGIONS = {"tw": "tc", "hant": "tc", "hk": "hk", "mo": "hk", "cn": "sc", "sg": "sc", "hans": "sc"}
+
+
+def cjk_face(language: Any) -> str:
+    """The face that writes a language's characters: jp, kr, sc (Simplified Chinese), tc
+    (Traditional) or hk. '' for any other language (en-US) and for none."""
+    first, *rest = str(language or "").lower().replace("_", "-").split("-")
+    face = _CJK_FACES.get(first, "")
+    return next((_CJK_REGIONS[part] for part in rest if part in _CJK_REGIONS), face) if first == "zh" else face
+
+
+def is_wide(ch: str) -> bool:
+    """Is the character a full-width one (Japanese, Chinese, Korean)? It takes the room of two letters."""
+    return unicodedata.east_asian_width(ch) in ("W", "F")
 
 
 @dataclass
@@ -254,6 +280,11 @@ class OverlayBadge:
     gap: float = 0
     # Reference px the server's view of the image cuts off each side: the badge is kept SIDE_MARGIN inside what is left.
     side_crop: int = 0
+    # Text size, in reference px, of the TEXT_FIT parts and of the TEXT_FIT_ALT parts; 0 or missing = the placement's size.
+    sizes: tuple = ()
+    # Chinese, Japanese and Korean share characters each writes its own way: the face (see cjk_face)
+    # that draws them in the badge's text, and the one for its TEXT_FIT_ALT parts. '' or missing = not known.
+    cjk: tuple = ()
     # A badge of several boxes, stacked or side by side, each an image with a text beside it (a
     # flag and its language code): ((image path or "", text), ...). `text` then only labels the
     # badge in logs. `cell_style` is {image_height, gap (image to text), spacing (box to box),
@@ -264,7 +295,7 @@ class OverlayBadge:
     @property
     def plain_text(self) -> str:
         """The text on one line, as logs, the preview's label and the signature write it."""
-        text = self.text.replace(TEXT_GAP, " ").replace(TEXT_FIT, "").replace(TEXT_FIT_END, "")
+        text = self.text.replace(TEXT_GAP, " ").replace(TEXT_FIT, "").replace(TEXT_FIT_ALT, "").replace(TEXT_FIT_END, "")
         return LINE_BREAK_MARK.join(text.splitlines())
 
     @property
@@ -272,8 +303,10 @@ class OverlayBadge:
         sig = f"{self.key}|{self.plain_text}|{self.back_color or ''}|{self.font_color or ''}"
         if self.gap:
             sig += f"|gap={self.gap:g}"
-        if TEXT_FIT in self.text:
+        if TEXT_FIT in self.text or TEXT_FIT_ALT in self.text:
             sig += f"|fit={SIDE_MARGIN}"
+        if any(self.sizes):
+            sig += "|sizes=" + ",".join(f"{size:g}" for size in self.sizes)
         if self.side_crop:
             sig += f"|crop={self.side_crop}"
         if self.box:

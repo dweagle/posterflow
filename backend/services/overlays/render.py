@@ -22,15 +22,18 @@ from services.border_replacer import _rounded_box_mask
 from services.poster_borders import NO_SHAPE, Shape
 from services.text_logo import BUNDLED_FONT_DIR, _resolve_font
 
-from .base import OverlayBadge, SIDE_MARGIN, TEXT_FIT, TEXT_FIT_END, TEXT_GAP, TEXT_GAP_BREAK
+from .base import OverlayBadge, SIDE_MARGIN, TEXT_FIT, TEXT_FIT_ALT, TEXT_FIT_END, TEXT_GAP, TEXT_GAP_BREAK
 
 REF_WIDTH = 1000
 REF_HEIGHT = 1500
 _SUPERSAMPLE = 2
 LINE_GAP = 0.6  # between the lines of a badge that stacks them, in capital heights
 _FALLBACK_FONTS = ["RobotoCondensed-Variable", "LiberationSans-Regular", "BebasNeue-Regular"]
+# The bundled collection that writes Japanese, Korean and Chinese, and where each face is in it (OverlayBadge.cjk). The first draws where none is named.
+_CJK_FONT = str(BUNDLED_FONT_DIR / "fallback" / "NotoSansCJK-Bold.ttc")
+_CJK_FACES = {"jp": 0, "kr": 1, "sc": 2, "tc": 3, "hk": 4}
 # Bundled fonts that stand in, in this order, for a character the badge's own font has no glyph for
-_GLYPH_FALLBACKS = ("fallback/DejaVuSans.ttf", "LiberationSans-Regular.ttf")
+_GLYPH_FALLBACKS = ("fallback/DejaVuSans.ttf", "LiberationSans-Regular.ttf", "fallback/NotoSansCJK-Bold.ttc")
 
 Rect = Tuple[int, int, int, int]  # x, y, w, h in reference space
 
@@ -54,9 +57,10 @@ def resolve_font_path(font_id: Optional[str]) -> str:
     return str(path)
 
 
-@lru_cache(maxsize=64)
-def _load_font(path: str, size: int, weight: str) -> ImageFont.FreeTypeFont:
-    font = ImageFont.truetype(path, size)
+@lru_cache(maxsize=128)
+def _cached_font(path: str, size: int, weight: str, cjk: str, index: int) -> ImageFont.FreeTypeFont:
+    font = ImageFont.truetype(path, size, index=index)
+    font.cjk = cjk  # read back by _font_for
     if weight:
         try:
             names = [n.decode() if isinstance(n, bytes) else str(n) for n in font.get_variation_names()]
@@ -66,6 +70,12 @@ def _load_font(path: str, size: int, weight: str) -> ImageFont.FreeTypeFont:
         except OSError:
             pass  # not a variable font
     return font
+
+
+def _load_font(path: str, size: int, weight: str, cjk: str = "") -> ImageFont.FreeTypeFont:
+    """The font at a size and weight. `cjk` names the face that stands in for the Chinese,
+    Japanese and Korean characters it lacks."""
+    return _cached_font(path, size, weight, cjk if cjk in _CJK_FACES else "", 0)
 
 
 def _glyph_print(font: ImageFont.FreeTypeFont, ch: str) -> Tuple[Tuple[int, int], bytes, float]:
@@ -95,7 +105,9 @@ def _font_for(ch: str, font: ImageFont.FreeTypeFont) -> ImageFont.FreeTypeFont:
     """The font that draws `ch`: the badge's own, or a bundled stand-in at the same size when
     that font has no glyph for it (a symbol such as ● would come out as an empty box)."""
     stand_in = _stand_in_path(str(font.path), ch)
-    return _load_font(stand_in, int(font.size), "") if stand_in else font
+    if not stand_in:
+        return font
+    return _cached_font(stand_in, int(font.size), "", "", _CJK_FACES.get(getattr(font, "cjk", ""), 0) if stand_in == _CJK_FONT else 0)
 
 
 def _stand_in_path(path: str, ch: str) -> Optional[str]:
@@ -109,11 +121,19 @@ def _stand_in_path(path: str, ch: str) -> Optional[str]:
 def stand_in_mark(badge: OverlayBadge, placement: Dict[str, Any]) -> str:
     """'|glyphs=1' when a stand-in font draws part of the badge's text, '' otherwise. It is part
     of an item's signature, so a poster badged while such a character came out as an empty box
-    is badged again."""
+    is badged again. Chinese, Japanese or Korean drawn in a named face adds the face
+    ('|cjk=sc'): another face draws the characters another way."""
     if badge.image or not badge.text:
         return ""
     path = resolve_font_path(_merged_placement(badge, placement).get("font"))
-    return "|glyphs=1" if any(_stand_in_path(path, ch) for ch in badge.text) else ""
+    kind, stood_in, faces = 0, False, ["", ""]
+    for ch in badge.text:
+        kind = _PART_KINDS.get(ch, kind)
+        stand_in = _stand_in_path(path, ch)
+        stood_in = stood_in or bool(stand_in)
+        if stand_in == _CJK_FONT:
+            faces[kind == 2] = _face(badge.cjk, kind)
+    return ("|glyphs=1" if stood_in else "") + (f"|cjk={','.join(faces)}" if any(faces) else "")
 
 
 @lru_cache(maxsize=4096)
@@ -270,8 +290,15 @@ def _paste_band(canvas: Image.Image, merged: Dict[str, Any], scale: float, borde
     canvas.paste(band, (x0, y0), band)
 
 
-Part = Tuple[str, bool]  # a run of a line's text, and whether it is a TEXT_FIT part
+def _face(cjk: tuple, kind: int) -> str:
+    """The face (OverlayBadge.cjk) for a part of a badge's text: the TEXT_FIT_ALT parts have their own."""
+    name = (*cjk, "", "")[1 if kind == 2 else 0]
+    return name if name in _CJK_FACES else ""
+
+
+Part = Tuple[str, int]  # a run of a line's text, and its kind: 0 = the badge's own, 1 = a TEXT_FIT part, 2 = a TEXT_FIT_ALT part
 Style = Tuple[ImageFont.FreeTypeFont, float, float]  # font, letter spacing, gap
+_PART_KINDS = {TEXT_FIT: 1, TEXT_FIT_ALT: 2, TEXT_FIT_END: 0}
 
 
 def _text_lines(text: str) -> List[Tuple[List[Part], bool]]:
@@ -280,30 +307,30 @@ def _text_lines(text: str) -> List[Tuple[List[Part], bool]]:
     lines: List[Tuple[List[Part], bool]] = []
     parts: List[Part] = []
     run: List[str] = []
-    fit = gapped = False
+    kind, gapped = 0, False
     for ch in text + "\n":
-        if ch not in (TEXT_FIT, TEXT_FIT_END, "\n", TEXT_GAP_BREAK):
+        if ch not in _PART_KINDS and ch not in ("\n", TEXT_GAP_BREAK):
             run.append(ch)
             continue
         if run:
-            parts.append(("".join(run), fit))
+            parts.append(("".join(run), kind))
             run = []
-        if ch in (TEXT_FIT, TEXT_FIT_END):
-            fit = ch == TEXT_FIT
+        if ch in _PART_KINDS:
+            kind = _PART_KINDS[ch]
             continue
-        if "".join(part for part, _fit in parts).strip():
+        if "".join(part for part, _kind in parts).strip():
             lines.append((parts, gapped))
         parts, gapped = [], ch == TEXT_GAP_BREAK
-    return lines or [([(text.replace(TEXT_FIT, "").replace(TEXT_FIT_END, ""), False)], False)]
+    return lines or [([("".join(ch for ch in text if ch not in _PART_KINDS), 0)], False)]
 
 
-def _part_starts(parts: List[Part], styles: Dict[bool, Style]) -> Tuple[List[float], float]:
+def _part_starts(parts: List[Part], styles: Dict[int, Style]) -> Tuple[List[float], float]:
     """Where each of a line's parts starts, side by side in its own style, and the line's width.
     Two parts are a letter spacing apart, as their letters were in one run (a TEXT_GAP between
     them carries its own)."""
     starts, x = [], 0.0
-    for at, (part, fit) in enumerate(parts):
-        font, spacing, gap = styles[fit]
+    for at, (part, kind) in enumerate(parts):
+        font, spacing, gap = styles[kind]
         if at and not parts[at - 1][0].endswith(TEXT_GAP) and not part.startswith(TEXT_GAP):
             x += styles[parts[at - 1][1]][1]
         starts.append(x)
@@ -311,7 +338,7 @@ def _part_starts(parts: List[Part], styles: Dict[bool, Style]) -> Tuple[List[flo
     return starts, x
 
 
-def _parts_width(parts: List[Part], styles: Dict[bool, Style]) -> float:
+def _parts_width(parts: List[Part], styles: Dict[int, Style]) -> float:
     return _part_starts(parts, styles)[1]
 
 
@@ -342,13 +369,16 @@ def _cap_band(font: ImageFont.FreeTypeFont, stroke: int) -> Tuple[int, int]:
 
 
 def _badge_geometry(text: str, placement: Dict[str, Any], scale: float, box: Optional[Dict[str, Any]] = None, gap: float = 0.0,
-                    ref_width: int = REF_WIDTH, crop: int = 0) -> Dict[str, Any]:
+                    ref_width: int = REF_WIDTH, crop: int = 0, sizes: tuple = (), cjk: tuple = ()) -> Dict[str, Any]:
     """Everything needed to draw: the badge rect (pixels, in the target image) and each line's
     parts with the font and spot each is drawn at, so the text centers on the backdrop. With
     `box` (the badge's own box) the text sits in that box and the backdrop wraps it as a
     separate layer ("inner" = its size). `gap` is the badge's own (reference px): see
     OverlayBadge.gap. A TEXT_FIT part gets smaller until the badge stays SIDE_MARGIN in from
-    the sides of an image `ref_width` reference px wide (from `crop` px in from them)."""
+    the sides of an image `ref_width` reference px wide (from `crop` px in from them), and so
+    does a TEXT_FIT_ALT part, each by itself. `sizes` gives those parts a text size of their
+    own (reference px), `cjk` the face their Chinese, Japanese and Korean characters are drawn
+    in: see OverlayBadge.sizes and OverlayBadge.cjk."""
     ss = _SUPERSAMPLE
     font_px = max(4, int(round(placement["font_size"] * scale * ss)))
     font_path = resolve_font_path(placement.get("font"))
@@ -356,14 +386,21 @@ def _badge_geometry(text: str, placement: Dict[str, Any], scale: float, box: Opt
     stroke = int(round(placement["stroke_width"] * scale * ss))
     lines = _text_lines(text)
 
-    def styles(px: int, spacing: float, gap_px: float, ratio: float) -> Dict[bool, Style]:
-        """The style of a line's own text at `px`, and of its TEXT_FIT parts `ratio` times that size."""
-        own = (_load_font(font_path, px, weight), spacing, gap_px)
-        if ratio >= 1:
-            return {False: own, True: own}
-        return {False: own, True: (_load_font(font_path, max(4, int(round(px * ratio))), weight), spacing * ratio, gap_px * ratio)}
+    # A sized part's share of the badge's own text size.
+    own_size = float(placement["font_size"])
+    share = {kind: float(size) / own_size if size and own_size > 0 else 1.0 for kind, size in zip((1, 2), (*sizes, 0, 0))}
 
-    def text_width(sized: Dict[bool, Style]) -> float:
+    def styles(px: int, spacing: float, gap_px: float, ratios: Dict[int, float]) -> Dict[int, Style]:
+        """The style of a line's own text at `px`, and of its sized parts: their share of that size, times their ratio."""
+        own = (_load_font(font_path, px, weight, _face(cjk, 0)), spacing, gap_px)
+        out = {0: own}
+        for kind in (1, 2):
+            factor, face = share[kind] * ratios.get(kind, 1.0), _face(cjk, kind)
+            same = factor == 1 and face == _face(cjk, 0)
+            out[kind] = own if same else (_load_font(font_path, max(4, int(round(px * factor))), weight, face), spacing * factor, gap_px * factor)
+        return out
+
+    def text_width(sized: Dict[int, Style]) -> float:
         return max(_parts_width(parts, sized) for parts, _gapped in lines) + 2 * stroke
 
     has_box = _has_box(placement)
@@ -386,39 +423,49 @@ def _badge_geometry(text: str, placement: Dict[str, Any], scale: float, box: Opt
 
     spacing = placement["letter_spacing"] * scale * ss
     gap_px = gap * scale * ss
-    full = styles(font_px, spacing, gap_px, 1.0)
-    whole = [_parts_width(parts, full) for parts, _gapped in lines]
-    measured = {1.0: max(whole) + 2 * stroke}  # the text's width by the TEXT_FIT parts' share of their size
-
-    def width_at(ratio: float) -> float:
-        if ratio not in measured:
-            measured[ratio] = text_width(styles(font_px, spacing, gap_px, ratio))
-        return measured[ratio]
-
-    ratio = 1.0
+    full = styles(font_px, spacing, gap_px, {})
+    ratios: Dict[int, float] = {}  # a sized part's kind → how much smaller it is drawn to fit
     room = _side_room(placement, ref_width, crop) * scale * ss
-    if room > 0 and any(fit for parts, _gapped in lines for _part, fit in parts) and badge_width(measured[1.0]) > room:
-        # Too wide for the image: the TEXT_FIT parts get smaller, the largest size that fits. When the
-        # rest is too wide by itself they stop at its width, and stay as they are when it is the widest.
+    for kind in (1, 2):
+        mine = [parts for parts, _gapped in lines if any(k == kind for _part, k in parts)]  # the lines the kind is on
+        if room <= 0 or not mine:
+            continue
+        measured: Dict[float, float] = {}  # those lines' width by the kind's share of its size
+
+        def width_at(ratio: float) -> float:
+            if ratio not in measured:
+                sized = styles(font_px, spacing, gap_px, {**ratios, kind: ratio})
+                measured[ratio] = max(_parts_width(parts, sized) for parts in mine) + 2 * stroke
+            return measured[ratio]
+
+        if badge_width(width_at(1.0)) <= room:
+            continue
+        # Too wide for the image: the kind's parts get smaller, the largest size that fits. When the
+        # badge's own text is too wide by itself they stop at its width, and stay as they are when it is the widest.
         rest = [_parts_width([p for p in parts if not p[1]], full) for parts, _gapped in lines]
         goal = max(room, badge_width(max(rest) + 2 * stroke))
-        if badge_width(measured[1.0]) > goal:
-            # A part's width follows its size almost exactly, so the size the full-size widths
-            # point to is close and a step or two settles it.
-            spare = goal - badge_width(measured[1.0]) + measured[1.0] - 2 * stroke  # what the widest line may take
-            share = min((spare - other) / (line_w - other) for line_w, other in zip(whole, rest) if line_w > other)
+        if badge_width(width_at(1.0)) <= goal:
+            continue
+        # A part's width follows its size almost exactly, so the size the full-size widths
+        # point to is close and a step or two settles it.
+        sized = styles(font_px, spacing, gap_px, ratios)
+        spare = goal - badge_width(width_at(1.0)) + width_at(1.0) - 2 * stroke  # what the widest line may take
+        shares = [(spare - other) / (line_w - other)
+                  for line_w, other in ((_parts_width(parts, sized), _parts_width([p for p in parts if p[1] != kind], sized)) for parts in mine) if line_w > other]
+        if not shares:
+            continue
 
-            def fits(px: int) -> bool:
-                return badge_width(width_at(px / font_px)) <= goal
+        def fits(px: int) -> bool:
+            return badge_width(width_at(px / font_px)) <= goal
 
-            px = max(4, min(font_px - 1, int(font_px * share)))
-            while px > 4 and not fits(px):
-                px -= 1
-            while px < font_px - 1 and fits(px + 1):
-                px += 1
-            ratio = px / font_px
-    laid = styles(font_px, spacing, gap_px, ratio)  # the sizes the lines are spaced by
-    drawn, text_w = laid, width_at(ratio)
+        px = max(4, min(font_px - 1, int(font_px * min(shares))))
+        while px > 4 and not fits(px):
+            px -= 1
+        while px < font_px - 1 and fits(px + 1):
+            px += 1
+        ratios[kind] = px / font_px
+    laid = styles(font_px, spacing, gap_px, ratios)  # the sizes the lines are spaced by
+    drawn, text_w = laid, text_width(laid)
     cap = max_w - 2 * pad - 2 * stroke  # what the text may take inside a box capped at max_w
     if max_w and text_w - 2 * stroke > cap > 0:
         # Too wide for the cap: shrink this badge's text (spacing along with it) until it fits.
@@ -426,7 +473,7 @@ def _badge_geometry(text: str, placement: Dict[str, Any], scale: float, box: Opt
         factor = cap / (text_w - 2 * stroke)
         small_px = max(4, int(font_px * factor))
         while True:
-            drawn = styles(small_px, spacing * factor, gap_px * factor, ratio)
+            drawn = styles(small_px, spacing * factor, gap_px * factor, ratios)
             text_w = text_width(drawn)
             if text_w - 2 * stroke <= cap or small_px <= 4:
                 break
@@ -437,7 +484,7 @@ def _badge_geometry(text: str, placement: Dict[str, Any], scale: float, box: Opt
     # Descenders hang below a baseline that is the same for every badge. A line is as tall as
     # its tallest part's capitals; its parts share a baseline, centered in that height when the
     # text was shrunk for the cap.
-    bands = [max(_cap_band(laid[fit][0], stroke)[1] - _cap_band(laid[fit][0], stroke)[0] for _part, fit in parts) for parts, _gapped in lines]
+    bands = [max(_cap_band(laid[kind][0], stroke)[1] - _cap_band(laid[kind][0], stroke)[0] for _part, kind in parts) for parts, _gapped in lines]
     tops = [0.0]
     for at in range(1, len(lines)):
         # Lines are LINE_GAP of the taller one's capitals apart, never closer than capital to capital.
@@ -446,12 +493,12 @@ def _badge_geometry(text: str, placement: Dict[str, Any], scale: float, box: Opt
     block_h = tops[-1] + bands[-1]
     laid_out = []
     for (parts, _gapped), band, down in zip(lines, bands, tops):
-        small = max(_cap_band(drawn[fit][0], stroke)[1] - _cap_band(drawn[fit][0], stroke)[0] for _part, fit in parts)
+        small = max(_cap_band(drawn[kind][0], stroke)[1] - _cap_band(drawn[kind][0], stroke)[0] for _part, kind in parts)
         starts, line_w = _part_starts(parts, drawn)
         # Each part: its text, font, letter spacing, gap, and where it is drawn from the line's left and top.
         laid_out.append({
-            "parts": [(part, drawn[fit][0], drawn[fit][1], _gap_advance(*drawn[fit]), start, (band - small) / 2 + small - _cap_band(drawn[fit][0], stroke)[1])
-                      for (part, fit), start in zip(parts, starts)],
+            "parts": [(part, drawn[kind][0], drawn[kind][1], _gap_advance(*drawn[kind]), start, (band - small) / 2 + small - _cap_band(drawn[kind][0], stroke)[1])
+                      for (part, kind), start in zip(parts, starts)],
             "w": line_w + 2 * stroke, "top": down,
         })
     w = badge_width(text_w)
@@ -595,7 +642,7 @@ def _cells_geometry(badge: OverlayBadge, placement: Dict[str, Any], scale: float
     spacing = placement["letter_spacing"] * unit
 
     def measured(px: int) -> Tuple[ImageFont.FreeTypeFont, float, List[float]]:
-        font = _load_font(font_path, px, weight)
+        font = _load_font(font_path, px, weight, _face(badge.cjk, 0))
         letter = spacing * px / font_px
         return font, letter, [_text_width(font, text, letter) + 2 * stroke if text else 0.0 for text in texts]
 
@@ -710,7 +757,7 @@ def measure_badge(badge: OverlayBadge, placement: Dict[str, Any]) -> Rect:
     if badge.cells:
         geo = _cells_geometry(badge, merged, 1.0)
     else:
-        geo = _image_geometry(badge, merged, 1.0) if badge.image else _badge_geometry(badge.text, merged, 1.0, badge.box, badge.gap)
+        geo = _image_geometry(badge, merged, 1.0) if badge.image else _badge_geometry(badge.text, merged, 1.0, badge.box, badge.gap, sizes=badge.sizes, cjk=badge.cjk)
     w = geo["w"] / geo["ss"]
     h = geo["h"] / geo["ss"]
     x = _anchor(merged["horizontal_align"], merged["horizontal_offset"], w, REF_WIDTH)
@@ -819,7 +866,7 @@ def render_badge(image: Image.Image, badge: OverlayBadge, placement: Dict[str, A
     if badge.cells:
         geo = _cells_geometry(badge, merged, scale)
     else:
-        geo = _image_geometry(badge, merged, scale, ref_width) if badge.image else _badge_geometry(badge.text, merged, scale, badge.box, badge.gap, ref_width, badge.side_crop)
+        geo = _image_geometry(badge, merged, scale, ref_width) if badge.image else _badge_geometry(badge.text, merged, scale, badge.box, badge.gap, ref_width, badge.side_crop, badge.sizes, badge.cjk)
     ss = geo["ss"]
     w, h = geo["w"], geo["h"]
     if w <= 0 or h <= 0:

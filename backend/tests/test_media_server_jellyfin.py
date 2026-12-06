@@ -96,6 +96,28 @@ def test_get_libraries_maps_types(monkeypatch):
     assert [(l.key, l.type) for l in libs] == [("lib1", "movie"), ("lib2", "show"), ("lib3", "music")]
 
 
+def test_a_library_says_which_language_its_metadata_is_in(monkeypatch):
+    routes = {
+        "/Library/VirtualFolders": [
+            {"Name": "Anime", "ItemId": "lib1", "CollectionType": "tvshows", "LibraryOptions": {"PreferredMetadataLanguage": "ja"}},
+            {"Name": "TV", "ItemId": "lib2", "CollectionType": "tvshows", "LibraryOptions": {"PreferredMetadataLanguage": ""}},
+            {"Name": "Old", "ItemId": "lib3", "CollectionType": "tvshows"},
+        ],
+        "/System/Configuration": {"PreferredMetadataLanguage": "en"},
+    }
+    client, session = make_client(monkeypatch, routes)
+    assert client.library_language("lib1") == "ja" and client.library_language(client.global_library_key("lib1")) == "ja"
+    # A library with no language of its own takes the server's, asked once.
+    assert client.library_language("lib2") == "en" and client.library_language("lib3") == "en" and client.library_language("lib2") == "en"
+    assert len([c for c in session.calls if c["path"] == "/System/Configuration"]) == 1
+    # A server that does not answer is not asked for every episode.
+    monkeypatch.setattr(jf.time, "sleep", lambda _seconds: None)
+    quiet, session = make_client(monkeypatch, {"/Library/VirtualFolders": routes["/Library/VirtualFolders"]})
+    assert quiet.library_language("lib2") == ""
+    asked = len(session.calls)
+    assert quiet.library_language("lib2") == "" and quiet.library_language("lib3") == "" and len(session.calls) == asked
+
+
 def test_require_libraries_raises_when_the_server_gives_no_answer(monkeypatch):
     """get_libraries reads a failed request as no libraries; require_libraries tells the two apart."""
     import pytest
