@@ -16,6 +16,8 @@ export default defineConfig({
     // Reset mock call history between tests so module-level vi.fn() mocks
     // (e.g. onClose) don't accumulate calls across tests.
     clearMocks: true,
+    // Tests that wait on debounced requests take over 3 s: room for a slow CI runner.
+    testTimeout: 15000,
   },
   build: {
     rollupOptions: {
