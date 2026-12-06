@@ -34,6 +34,7 @@ _EXEMPT_PATHS: frozenset[str] = frozenset({
     "/api/posterflow/plex-upload/webhook",
     "/api/posterflow/plex-upload/webhook/plex",
     "/api/posterflow/plex-upload/webhook/jellyfin",
+    "/api/posterflow/plex-upload/webhook/tofa",
 })
 
 # Path prefixes that are always exempt (static frontend assets, WebSocket, etc.)

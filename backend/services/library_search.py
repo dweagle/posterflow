@@ -41,7 +41,7 @@ def cached_media(db, refresh: bool = False) -> MediaDict:
         if fresh and not refresh:
             return _cache["media"]
         media = PosterRenameService(db).get_media_from_instances(
-            log_tag=LogTags.API, setting_key="poster_renamer_libraries"
+            log_tag=LogTags.API, setting_key="asset_renamer_libraries"
         )
         _cache.update(at=time.monotonic(), media=media)
         return media

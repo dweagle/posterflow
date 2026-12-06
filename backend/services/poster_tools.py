@@ -29,6 +29,8 @@ JELLYFIN_IMAGE_KINDS = (IMAGE_KIND_POSTER, IMAGE_KIND_BACKGROUND, IMAGE_KIND_LOG
 # What a reset covers when it names no kinds: everything but the episode cards. A cleanup covers every kind.
 RESET_DEFAULT_KINDS = tuple(k for k in IMAGE_KINDS if k != IMAGE_KIND_CARD)
 JELLYFIN_RESET_DEFAULT_KINDS = tuple(k for k in JELLYFIN_IMAGE_KINDS if k != IMAGE_KIND_CARD)
+TOFA_IMAGE_KINDS, TOFA_RESET_DEFAULT_KINDS = JELLYFIN_IMAGE_KINDS, JELLYFIN_RESET_DEFAULT_KINDS  # Tofa has no square art either
+NO_SQUAREART_SERVERS = ("jellyfin", "tofa")
 KIND_LABELS = {IMAGE_KIND_POSTER: "posters", IMAGE_KIND_BACKGROUND: "backgrounds", IMAGE_KIND_LOGO: "logos", IMAGE_KIND_SQUAREART: "square art",
                IMAGE_KIND_CARD: "episode cards"}
 RESET_WORKERS = 4  # titles reset at the same time
@@ -51,13 +53,17 @@ def _uploads_in(folder: Any, *, uploads_only: bool = False) -> int:
 
 def kind_applies(client: Any, item: Any, kind: str) -> bool:
     """An episode only carries its card and nothing else does; seasons only carry posters;
-    Jellyfin has no square art."""
+    Jellyfin and Tofa have no square art; for the rest the server says which of its items take
+    the kind (a Tofa collection has no logo)."""
     item_type = getattr(item, "item_type", "")
     if item_type == "episode" or kind == IMAGE_KIND_CARD:
         return item_type == "episode" and kind == IMAGE_KIND_CARD
     if item_type == "season":
         return kind == IMAGE_KIND_POSTER
-    return not (kind == IMAGE_KIND_SQUAREART and getattr(client, "server_type", "") == "jellyfin")
+    if kind == IMAGE_KIND_SQUAREART and getattr(client, "server_type", "") in NO_SQUAREART_SERVERS:
+        return False
+    takes = getattr(client, "takes_image", None)
+    return bool(takes(item, kind)) if callable(takes) else True
 
 
 def server_kind(kind: str) -> str:

@@ -18,10 +18,18 @@ def is_jellyfin_instance(instance: Dict[str, Any]) -> bool:
     return instance_type(instance) == "jellyfin"
 
 
+def is_tofa_instance(instance: Dict[str, Any]) -> bool:
+    return instance_type(instance) == "tofa"
+
+
+# Servers that hold one image per item and tag it in their listings, a new tag with every upload
+TAGGED_IMAGE_SERVERS = ("jellyfin", "tofa")
+
+
 def server_type_label(server_type: str) -> str:
-    """Display name for a server type: "Plex" / "Jellyfin" (unknown types capitalized)."""
+    """Display name for a server type: "Plex" / "Jellyfin" / "Tofa" (unknown types capitalized)."""
     normalized = str(server_type or "").strip().lower()
-    return {"plex": "Plex", "jellyfin": "Jellyfin"}.get(normalized, normalized.capitalize() or "Server")
+    return {"plex": "Plex", "jellyfin": "Jellyfin", "tofa": "Tofa"}.get(normalized, normalized.capitalize() or "Server")
 
 
 def server_label(server_type: str, name: Optional[str]) -> str:

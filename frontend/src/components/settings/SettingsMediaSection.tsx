@@ -1,12 +1,12 @@
 import { Edit2, Eye, EyeOff, List, Lock, Trash2, Zap } from 'lucide-react'
 import SaveActions from '../SaveActions'
-import { MEDIA_SERVER_COPY, instanceServerType, isJellyfinInstance } from '../../utils/mediaServer'
+import { MEDIA_SERVER_COPY, MEDIA_SERVER_TYPES, TOFA_KEY_HELP, instanceServerType, type MediaServerType } from '../../utils/mediaServer'
 
 type ServerInstance = {
   name: string
   url: string
   api_key: string
-  type?: 'plex' | 'jellyfin' // media server instances only; absent = plex
+  type?: MediaServerType // media server instances only; absent = plex
 }
 
 type MediaSettings = {
@@ -112,8 +112,8 @@ function SettingsMediaSection({
               const isEditing = editingPlex.has(index)
               const hasSettings = !!(instance.url || instance.api_key)
               const hasUnsaved = dirtyPlexInstances.has(index)
-              const isJellyfin = isJellyfinInstance(instance)
-              const copy = MEDIA_SERVER_COPY[instanceServerType(instance)]
+              const serverType = instanceServerType(instance)
+              const copy = MEDIA_SERVER_COPY[serverType]
               return (
                 <div key={index} className={`server-card plex-card ${!isEditing && hasSettings ? 'locked' : ''}`}>
                   <div className="card-header">
@@ -146,12 +146,11 @@ function SettingsMediaSection({
                     <div className="form-group">
                       <label>Server Type</label>
                       <select
-                        value={isJellyfin ? 'jellyfin' : 'plex'}
+                        value={serverType}
                         onChange={(e) => onUpdatePlexInstance(index, 'type', e.target.value)}
                         disabled={!isEditing && hasSettings}
                       >
-                        <option value="plex">Plex</option>
-                        <option value="jellyfin">Jellyfin</option>
+                        {MEDIA_SERVER_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
                       </select>
                     </div>
                     <div className="form-group">
@@ -185,15 +184,17 @@ function SettingsMediaSection({
                               : instance.api_key
                           }
                           onChange={(e) => onUpdatePlexInstance(index, 'api_key', e.target.value)}
-                          placeholder={isJellyfin ? 'Jellyfin API Key' : 'X-Plex-Token'}
+                          placeholder={serverType === 'jellyfin' ? 'Jellyfin API Key' : serverType === 'tofa' ? 'Tofa API Key' : 'X-Plex-Token'}
                           readOnly={!isEditing && hasSettings}
                         />
                         <button type="button" className="toggle-visibility" onClick={() => onTogglePlexTokenVisibility(index)} title={showPlexTokens[index] ? 'Hide' : 'Show'}>
                           {showPlexTokens[index] ? <EyeOff size={18} /> : <Eye size={18} />}
                         </button>
                       </div>
-                      {isJellyfin ? (
+                      {serverType === 'jellyfin' ? (
                         <small>Create one in Jellyfin under Dashboard → API Keys</small>
+                      ) : serverType === 'tofa' ? (
+                        <small>{TOFA_KEY_HELP}</small>
                       ) : (
                         <small>Find your token: <a href="https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" target="_blank" rel="noopener noreferrer">Plex Support Article</a></small>
                       )}
@@ -218,7 +219,7 @@ function SettingsMediaSection({
                 <span className="media-source-auto-hint"> (auto — {mediaServerMediaSourceEnabled ? 'on because no Radarr/Sonarr is configured' : 'off while Radarr/Sonarr are configured'})</span>
               )}
               <small>
-                Lets the renamer, unmatched scan, and cleanup match against your Plex/Jellyfin libraries directly.
+                Lets the renamer, unmatched scan, and cleanup match against your media server libraries directly.
                 Works without any Radarr/Sonarr, or alongside them for libraries the arrs don't manage.
               </small>
             </div>

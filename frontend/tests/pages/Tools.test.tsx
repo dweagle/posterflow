@@ -63,6 +63,9 @@ const groups = [
     { id: 'jellyfin_clean_image_cache', label: 'Clean Jellyfin image cache', description: 'Asks the server to clean its cache.', job_type: 'Tools', group: 'jellyfin', confirm: null, dry_run: false, kinds: [], run_label: 'Run', available: true, reason: '', profiles: [], defaults: null },
     { id: 'jellyfin_reset_posters', label: 'Reset Jellyfin images', description: 'Deletes images and refetches.', job_type: 'Tools', group: 'jellyfin', confirm: 'Yes, reset them', dry_run: true, kinds: ['poster', 'background', 'logo'], run_label: 'Reset', available: true, reason: '', profiles: one(3, { kinds: ['poster', 'background', 'logo'], posterflow_only: false }), defaults: { kinds: ['poster', 'background', 'logo'], posterflow_only: false } },
   ] },
+  { id: 'tofa', label: 'Tofa', instances: ['den'], tools: [
+    { id: 'tofa_reset_posters', label: 'Reset Tofa images', description: 'Puts images back to the ones Tofa picks.', job_type: 'Tools', group: 'tofa', confirm: 'Yes, reset them', dry_run: true, kinds: ['poster', 'background', 'logo'], run_label: 'Reset', available: true, reason: '', profiles: one(7, { kinds: ['poster', 'background', 'logo'], posterflow_only: false }), defaults: { kinds: ['poster', 'background', 'logo'], posterflow_only: false } },
+  ] },
   { id: 'sonarr', label: 'Sonarr', instances: ['sonarr-1'], tools: [
     { id: 'sonarr_rename', label: 'Rename Sonarr files', description: 'Asks Sonarr to rename drifted files.', job_type: 'Tools', group: 'sonarr', confirm: 'Yes, rename them', dry_run: true, kinds: [], run_label: 'Run', available: true, reason: '', per_instance: true, instances: ['sonarr-1'], profiles: one(4, renameDefaults, 'sonarr-1'), defaults: renameDefaults },
   ] },
@@ -102,6 +105,10 @@ describe('Tools page', () => {
     expect(within(jellyfin).getByText(/nothing to prune/)).toBeTruthy()
     expect(within(jellyfin).queryByRole('button', { name: 'Dry run' })).toBeTruthy()  // the reset offers one
     expect(within(screen.getByRole('region', { name: 'Clean Jellyfin image cache' })).queryByRole('button', { name: 'Dry run' })).toBeNull()
+    const tofa = screen.getByRole('region', { name: 'Tofa tools' })
+    expect(within(tofa).getByText('den')).toBeTruthy()
+    expect(within(tofa).getByText(/has Tofa delete the old upload/)).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'Reset Tofa images' })).queryByRole('checkbox', { name: 'Square art' })).toBeNull()  // Tofa has no square art
     expect((within(card).getByRole('button', { name: 'Clean' }) as HTMLButtonElement).disabled).toBe(true)
     expect((within(card).getByRole('button', { name: 'Dry run' }) as HTMLButtonElement).disabled).toBe(true)
     expect((within(card).getByRole('checkbox', { name: 'Logos' }) as HTMLInputElement).disabled).toBe(true)  // the kind switches sleep with the tool

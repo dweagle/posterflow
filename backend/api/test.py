@@ -203,6 +203,87 @@ async def get_jellyfin_libraries(config: PlexTestRequest, db: Session = Depends(
         raise HTTPException(status_code=500, detail=f"Error fetching libraries: {str(e)}")
 
 
+@router.post("/tofa")
+async def test_tofa(config: PlexTestRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Test Tofa connection"""
+    try:
+        resolved_token = _resolve_masked_plex_token(db, config.url, config.token)
+        log_info(LogTags.API, f"Testing Tofa connection to {config.url}")
+        async with httpx.AsyncClient(timeout=10) as client:
+            response = await client.get(
+                f"{config.url.rstrip('/')}/api/v1/system/info",
+                headers={"Authorization": f"Bearer {resolved_token}", "Accept": "application/json"},
+            )
+
+        if response.status_code == 200:
+            data = response.json()
+            return {
+                "success": True,
+                "message": "Connected to Tofa",
+                "version": data.get("version", "Unknown"),
+            }
+        elif response.status_code in (401, 403):
+            raise HTTPException(status_code=400, detail="Invalid Tofa API key - create one under Server → Settings → API keys")
+        elif response.status_code == 404:
+            raise HTTPException(status_code=400, detail="URL not found - ensure the Tofa URL is correct (e.g. http://localhost:33333)")
+        else:
+            raise HTTPException(status_code=400, detail=f"Tofa returned unexpected status {response.status_code} - check URL and API key")
+
+    except HTTPException:
+        raise
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=408, detail="Connection timed out - check that the URL is reachable")
+    except httpx.ConnectError:
+        raise HTTPException(status_code=503, detail="Cannot connect to Tofa - check the URL and that Tofa is running")
+    except httpx.RequestError as e:
+        log_error(LogTags.API, f"Tofa request error: {str(e)}")
+        raise HTTPException(status_code=503, detail="Cannot connect to Tofa - check the URL and that Tofa is running")
+    except ValueError as e:
+        log_error(LogTags.API, f"Tofa response parsing error: {str(e)}")
+        raise HTTPException(status_code=500, detail="Invalid response from Tofa server")
+    except Exception as e:
+        log_error(LogTags.API, f"Tofa test error: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/tofa/libraries")
+async def get_tofa_libraries(config: PlexTestRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Get available libraries from a Tofa server"""
+    try:
+        resolved_token = _resolve_masked_plex_token(db, config.url, config.token)
+        log_user_action(f"Fetching Tofa libraries from {config.url}")
+
+        def fetch_libraries() -> List[Dict[str, Any]]:
+            from util.media_server.tofa import TofaClient
+
+            client = TofaClient(config.url, resolved_token)
+            if not client.connect_status:
+                raise RuntimeError("Cannot connect to Tofa - check the URL and API key")
+            # Only movie/show libraries are selectable: a mixed or other library isn't consumed by any library-scoped feature
+            return [
+                {
+                    "title": library.title,
+                    "key": library.key,  # Tofa library id (UUID string)
+                    "type": library.type,
+                    "enabled": True,
+                }
+                for library in client.get_libraries()
+                if library.type in ("movie", "show")
+            ]
+
+        libraries = await asyncio.to_thread(fetch_libraries)
+
+        log_info(LogTags.API, f"Found {len(libraries)} libraries on Tofa server")
+        return {
+            "success": True,
+            "libraries": libraries,
+        }
+
+    except Exception as e:
+        log_error(LogTags.API, f"Error fetching Tofa libraries: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error fetching libraries: {str(e)}")
+
+
 @router.post("/plex/libraries")
 async def get_plex_libraries(config: PlexTestRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Get available libraries from a Plex server"""

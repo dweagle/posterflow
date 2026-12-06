@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import re
 import traceback
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -39,7 +39,7 @@ from models.drive import Drive
 from models.poster import Poster
 from models.setting import get_setting, upsert_setting
 from util.library_configs import media_libraries_only
-from util.media_server.instances import is_jellyfin_instance, thumb_proxy_url
+from util.media_server.instances import is_jellyfin_instance, is_tofa_instance, thumb_proxy_url
 from modules.upload import (
     PLEX_WEBHOOK_RETRY_ATTEMPTS,
     PLEX_WEBHOOK_RETRY_ATTEMPTS_MAX,
@@ -88,6 +88,7 @@ from modules.upload import (
     _parse_arr_webhook_payload as parse_arr_webhook_payload,
     _parse_jellyfin_webhook_payload as parse_jellyfin_webhook_payload,
     _parse_plex_webhook_payload as parse_plex_webhook_payload,
+    _parse_tofa_webhook_payload as parse_tofa_webhook_payload,
     _record_unknown_instance_token as record_unknown_instance_token,
     _reset_webhook_stats as reset_webhook_stats,
     _search_webhook_dedupe_entries as search_webhook_dedupe_entries,
@@ -731,7 +732,7 @@ def get_plex_thumb(
     key: str,
     db: Session = Depends(get_db),
 ) -> Response:
-    """Proxy a Plex thumbnail image through the backend to avoid CORS issues."""
+    """Proxy a media server thumbnail image through the backend to avoid CORS issues."""
     try:
         import requests as _requests
 
@@ -767,6 +768,10 @@ def get_plex_thumb(
                 timeout=10,
                 headers={"Authorization": build_auth_header(token)},
             )
+        elif is_tofa_instance(plex_cfg):
+            # Only a title's artwork route resizes; a season's, episode's or collection's image comes as stored
+            sized = f"{key}{'&' if '?' in key else '?'}w=240" if key.startswith("/api/v1/artwork/") else key
+            resp = _requests.get(f"{url}{sized}", timeout=10, headers={"Authorization": f"Bearer {token}"})
         else:
             transcode = urlencode({"width": 240, "height": 360, "minSize": 1, "upscale": 1, "url": key, "X-Plex-Token": token})
             resp = _requests.get(f"{url}/photo/:/transcode?{transcode}", timeout=10)
@@ -1130,10 +1135,36 @@ async def handle_jellyfin_media_server_webhook(
     ``X-Webhook-Token`` request header on the destination.
     """
     raw = await request.body()
-    return await run_in_threadpool(_handle_jellyfin_webhook, db, request, raw)
+    return await run_in_threadpool(
+        _handle_server_webhook, db, request, raw, "Jellyfin", parse_jellyfin_webhook_payload,
+        "enable 'Send All Properties' on the Webhook plugin destination",
+    )
 
 
-def _handle_jellyfin_webhook(db: Session, request: Request, raw: bytes) -> Dict[str, Any]:
+@router.post("/plex-upload/webhook/tofa")
+async def handle_tofa_media_server_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Handle a Tofa notification (an "Any URL" destination; New movies, New episodes) and
+    queue a single-item upload, so arr-less installs get event-driven uploads.
+
+    The path is exempt from the app-password middleware. When a password IS set,
+    the caller must supply the webhook token via ``?token=``.
+    """
+    raw = await request.body()
+    return await run_in_threadpool(
+        _handle_server_webhook, db, request, raw, "Tofa", parse_tofa_webhook_payload,
+        "leave the destination's JSON body empty",
+    )
+
+
+def _handle_server_webhook(
+    db: Session, request: Request, raw: bytes, server: str,
+    parse: Callable[[Dict[str, Any]], Dict[str, Any]], body_hint: str,
+) -> Dict[str, Any]:
+    """A Jellyfin or Tofa webhook: a JSON body, read with that server's parser."""
     try:
         # Same batched stats convention as the arr route: each terminal path counts
         # "received" plus its outcome in a single write
@@ -1148,7 +1179,7 @@ def _handle_jellyfin_webhook(db: Session, request: Request, raw: bytes) -> Dict[
                 )
                 log_warning(
                     LogTags.UPLOADER,
-                    "Rejected Jellyfin webhook: missing/invalid token while app password is set",
+                    f"Rejected {server} webhook: missing/invalid token while app password is set",
                 )
                 raise HTTPException(
                     status_code=401,
@@ -1164,17 +1195,17 @@ def _handle_jellyfin_webhook(db: Session, request: Request, raw: bytes) -> Dict[
         except (json.JSONDecodeError, UnicodeDecodeError):
             log_warning(
                 LogTags.UPLOADER,
-                f"Jellyfin webhook body failed JSON parse; first 300 bytes: {raw[:300]!r}",
+                f"{server} webhook body failed JSON parse; first 300 bytes: {raw[:300]!r}",
             )
-            raise ValueError("Invalid Jellyfin webhook payload: the request body is not valid JSON — enable 'Send All Properties' on the Webhook plugin destination")
+            raise ValueError(f"Invalid {server} webhook payload: the request body is not valid JSON — {body_hint}")
         if not isinstance(payload_data, dict):
-            raise ValueError("Invalid Jellyfin webhook payload: expected a JSON object")
+            raise ValueError(f"Invalid {server} webhook payload: expected a JSON object")
 
-        parsed = parse_jellyfin_webhook_payload(payload_data)
+        parsed = parse(payload_data)
 
         if parsed.get("skip"):
-            # Non-actionable notification types the user left enabled, not test pings
-            increment_webhook_stat(db, "received", "skipped_ignored")
+            # Notification types the user left enabled, or a test message (Tofa has a Test button)
+            increment_webhook_stat(db, "received", parsed.get("stat") or "skipped_ignored")
             return {
                 "success": True,
                 "queued": False,
@@ -1234,7 +1265,7 @@ def _handle_jellyfin_webhook(db: Session, request: Request, raw: bytes) -> Dict[
     except Exception as e:
         db.rollback()  # discard any deferred bookkeeping before counting the error
         increment_webhook_stat(db, "received", "internal_errors", last_error=str(e))
-        raise_internal_error("Failed processing jellyfin media server webhook", e)
+        raise_internal_error(f"Failed processing {server.lower()} media server webhook", e)
 
 
 @router.get("/plex-upload/webhook-token")

@@ -208,7 +208,8 @@ export interface OverlayTypeInfo {
   // with no label hides the variant (e.g. the fallback logo when "On no service" is Nothing).
   // One that stands for a row of a states table names it (`group` = the table's option key,
   // `item` = the row): shown only while that row is on, ordered by the row's priority if any.
-  variants: { key: string; label: string; option?: string; labels?: Record<string, string>; group?: string; item?: string }[]
+  // One for a kind of media server (`server`) shows only while the overlay covers such a server.
+  variants: { key: string; label: string; option?: string; labels?: Record<string, string>; group?: string; item?: string; server?: string }[]
   default_placement: OverlayPlacement
   default_options: Record<string, unknown>
 }
@@ -271,7 +272,7 @@ export interface OverlaysConfigResponse {
   // Items currently carrying a badge on a server (per the overlay state).
   badged_count: number
   borders: OverlayBorderChoice[]
-  // Each media server's kind ('plex' | 'jellyfin'), by instance name.
+  // Each media server's kind ('plex' | 'jellyfin' | 'tofa'), by instance name.
   server_types?: Record<string, string>
 }
 

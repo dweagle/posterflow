@@ -10,7 +10,7 @@ from util.media_server.types import (
 
 
 class MediaServerClient(ABC):
-    """Provider-agnostic client for a media server (Plex, Jellyfin)."""
+    """Provider-agnostic client for a media server (Plex, Jellyfin, Tofa)."""
 
     server_type: str = ""
     capabilities: FrozenSet[str] = frozenset()
@@ -143,6 +143,11 @@ class MediaServerClient(ABC):
         limit: int = 30,
     ) -> List[MediaServerItem]:
         ...
+
+    def takes_image(self, item: MediaServerItem, kind: str) -> bool:
+        """Does the server hold an image of this kind for this item at all? (A Tofa collection
+        has no logo.) Square art goes by its capability instead. Every kind by default."""
+        return True
 
     @abstractmethod
     def upload_image(self, item: MediaServerItem, kind: str, filepath: str) -> bool:
@@ -295,6 +300,12 @@ def create_media_server_client(
             from util.media_server.jellyfin import JellyfinClient
 
             client = JellyfinClient(
+                url, api_key, logger=logger, app_version=app_version or _default_app_version()
+            )
+        elif server_type == "tofa":
+            from util.media_server.tofa import TofaClient
+
+            client = TofaClient(
                 url, api_key, logger=logger, app_version=app_version or _default_app_version()
             )
         elif server_type == "plex":

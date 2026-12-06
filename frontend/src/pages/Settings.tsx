@@ -37,6 +37,7 @@ import SettingsSecuritySection from '../components/settings/SettingsSecuritySect
 import SettingsScriptsSection from '../components/settings/SettingsScriptsSection'
 import { useSettingsSchedules } from '../hooks/useSettingsSchedules'
 import { useSettingsMedia } from '../hooks/useSettingsMedia'
+import { instanceServerType, type MediaServerType } from '../utils/mediaServer'
 import { useSettingsOperations } from '../hooks/useSettingsOperations'
 import { API_KEY_SETTINGS, ApiKeyName, useSettingsCore } from '../hooks/useSettingsCore'
 import './Settings.css'
@@ -62,7 +63,7 @@ type MediaInstanceSnapshot = {
   name: string
   url: string
   api_key: string
-  type?: 'plex' | 'jellyfin' // media server instances only; absent = plex
+  type?: MediaServerType // media server instances only; absent = plex
 }
 
 type MediaSettingsSnapshot = {
@@ -85,7 +86,7 @@ const normalizeMediaInstances = (instances: MediaInstanceSnapshot[]): MediaInsta
     name: instance.name || '',
     url: instance.url || '',
     api_key: instance.api_key || '',
-    type: instance.type === 'jellyfin' ? 'jellyfin' : 'plex',
+    type: instanceServerType(instance),
   }))
 }
 
@@ -107,7 +108,7 @@ const mediaInstanceChanged = (current: MediaInstanceSnapshot | undefined, baseli
   return current.name !== baseline.name
     || current.url !== baseline.url
     || current.api_key !== baseline.api_key
-    || (current.type === 'jellyfin') !== (baseline.type === 'jellyfin')
+    || instanceServerType(current) !== instanceServerType(baseline)
 }
 
 const calculateDirtyMediaIndices = (

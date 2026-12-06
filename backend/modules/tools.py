@@ -40,6 +40,8 @@ from services.poster_tools import (
     IMAGE_KINDS,
     JELLYFIN_RESET_DEFAULT_KINDS,
     JELLYFIN_IMAGE_KINDS,
+    TOFA_RESET_DEFAULT_KINDS,
+    TOFA_IMAGE_KINDS,
     KIND_LABELS,
     WRITE_ACCESS_HINT,
     PosterTools,
@@ -53,7 +55,7 @@ Settings = Dict[str, Any]  # a profile's settings, in the shape the tool's norma
 Execute = Callable[..., str]  # (db, progress, job_id, dry_run, settings, instance=None) → result detail; `instance` limits a per-instance tool to one
 
 
-GROUPS = (("plex", "Plex"), ("jellyfin", "Jellyfin"), ("sonarr", "Sonarr"), ("radarr", "Radarr"))  # one card per app, in page order
+GROUPS = (("plex", "Plex"), ("jellyfin", "Jellyfin"), ("tofa", "Tofa"), ("sonarr", "Sonarr"), ("radarr", "Radarr"))  # one card per app, in page order
 
 # Tool job id → tool id, for every queued or running tool job: the page shows a tool as busy
 # after a reload. A job row does not say which tool it runs, and stale jobs are failed at startup.
@@ -76,7 +78,7 @@ ARR_GROUPS = ("sonarr", "radarr")
 
 
 def group_instance_names(db: Session, group: str) -> List[str]:
-    """The configured instances behind a card: media servers for plex/jellyfin, arrs otherwise."""
+    """The configured instances behind a card: media servers for plex/jellyfin/tofa, arrs otherwise."""
     return arr_instance_names(db, group) if group in ARR_GROUPS else instance_names(db, group)
 
 
@@ -380,6 +382,20 @@ TOOLS: Dict[str, Tool] = {tool.id: tool for tool in (
         kinds=JELLYFIN_IMAGE_KINDS,
         run_label="Reset",
         **_with_settings(_reset_settings(JELLYFIN_IMAGE_KINDS, JELLYFIN_RESET_DEFAULT_KINDS)),
+    ),
+    Tool(
+        id="tofa_reset_posters",
+        label="Reset Tofa images",
+        description="Puts one image kind, or all of them, of every item in every enabled Tofa library back to Tofa's own. An uploaded image is deleted from Tofa, which then shows its own again. A movie or show image picked in Tofa is unlocked and refreshed. Badge records are dropped. With Only Posterflow's on, only the images Posterflow uploaded or badged are reset. The next Asset Upload run pushes yours again, badged where overlays apply. Episode cards are off until you switch them on.",
+        action="tofa image reset",
+        execute=_reset_posters("tofa"),
+        group="tofa",
+        ready=_has_servers("tofa"),
+        confirm="Yes, reset them",
+        dry_run=True,
+        kinds=TOFA_IMAGE_KINDS,
+        run_label="Reset",
+        **_with_settings(_reset_settings(TOFA_IMAGE_KINDS, TOFA_RESET_DEFAULT_KINDS)),
     ),
     Tool(
         id="sonarr_rename",

@@ -23,7 +23,7 @@ from util.arr.client import create_arr_client
 from util.constants import POSTER_ID_PATTERN
 from util.data.normalization import normalize_titles
 from util.media_server.client import MediaServerClient, create_media_server_client
-from util.media_server.instances import instance_type, server_label, server_type_label
+from util.media_server.instances import TAGGED_IMAGE_SERVERS, instance_type, server_label, server_type_label
 from util.media_server.plex import bundle_identity
 from util.media_server.types import (
     CAP_EDITIONS,
@@ -785,6 +785,10 @@ class PlexUploadService:
         self._begin_upload_run(single_target=False)
         self._preload_overlay_media(progress_callback)
         arr_availability = self._get_arr_availability_index()
+        # Each part counts its own items; the job's bar gets each part's share of the whole run.
+        # The files take the first half when the badging of what has no file follows them.
+        files_end = 0.5 if self.badges_the_rest() else 1.0
+        posters_end = files_end * len(local_assets) / (len(local_assets) + len(artwork_assets))
         if local_assets:
             self._process_assets_for_upload(
                 local_assets=local_assets,
@@ -793,7 +797,7 @@ class PlexUploadService:
                 dry_run=dry_run,
                 arr_availability=arr_availability,
                 remove_overlay_label=remove_overlay_label,
-                progress_callback=progress_callback,
+                progress_callback=self._part_progress(progress_callback, 0.0, posters_end),
                 at_once=True,
             )
         if artwork_assets:
@@ -804,11 +808,11 @@ class PlexUploadService:
                 stats=stats,
                 dry_run=dry_run,
                 arr_availability=arr_availability,
-                progress_callback=progress_callback,
+                progress_callback=self._part_progress(progress_callback, posters_end, files_end),
                 at_once=True,
             )
             # Full runs log artwork from the job layer; run_single_upload has no summary.
-        self._badge_the_rest(dry_run=dry_run, progress_callback=progress_callback)
+        self._badge_the_rest(dry_run=dry_run, progress_callback=self._part_progress(progress_callback, files_end, 1.0))
         self._log_routing_summary()
         stats["year_discrepancies"] = list(self._year_discrepancies)
         stats["servers_skipped"] = self.unanswered_servers()
@@ -3504,8 +3508,8 @@ class PlexUploadService:
         return self._server_card_changed(episode, file_path, show, persist=persist)
 
     def _server_card_changed(self, episode: MediaServerItem, file_path: str, show: MediaServerItem, *, persist: bool = True) -> bool:
-        """The poster check (`_server_poster_changed`) for an episode's card. Jellyfin is the
-        same code. Plex has the same rule (any upload stands, the server's own image or none is
+        """The poster check (`_server_poster_changed`) for an episode's card. Jellyfin and Tofa
+        are the same code. Plex has the same rule (any upload stands, the server's own image or none is
         a loss) but answers from the ledger: the listing's hint as last recorded means nothing
         moved, so Plex is asked which image it shows only when the hint moved. Episodes are too
         many for the per-item lock fetch posters use."""
@@ -3820,11 +3824,15 @@ class PlexUploadService:
         return f"{server} / {library}" if library else server
 
     def _item_supports_image_kind(self, item: MediaServerItem, kind: str) -> bool:
-        """Only squareart is capability-gated (no Jellyfin image type for it)."""
-        if kind != IMAGE_KIND_SQUAREART:
-            return True
+        """Squareart is capability-gated (no Jellyfin or Tofa image type for it); for the rest
+        the server says which of its items take the kind (a Tofa collection has no logo)."""
         client = item.client
-        return bool(client is None or client.supports(CAP_SQUAREART))
+        if client is None:
+            return True
+        if kind == IMAGE_KIND_SQUAREART:
+            return bool(client.supports(CAP_SQUAREART))
+        takes = getattr(client, "takes_image", None)
+        return bool(takes(item, kind)) if callable(takes) else True
 
     @property
     def overlays(self) -> Any:
@@ -3841,6 +3849,22 @@ class PlexUploadService:
                 log_warning(LogTags.UPLOADER, f"Overlays are unavailable for this run: {e}")
                 self._overlay_hook = None
         return self._overlay_hook
+
+    PROGRESS_STEPS = 1000  # how finely a full run tells the job where it is
+
+    @classmethod
+    def _part_progress(cls, callback: Optional[PlexUploadProgressCallback], start: float, end: float) -> Optional[PlexUploadProgressCallback]:
+        """A part of a full run counts its own items (posters, artwork, the badging after them).
+        The job hears where that puts the whole run: the part's share of it runs from `start` to
+        `end`, so the bar keeps moving through every part instead of filling up in the first."""
+        if callback is None:
+            return None
+
+        def report(done: int, total: int, stats: Dict[str, int], message: str) -> None:
+            share = min(max(done / max(int(total or 0), 1), 0.0), 1.0)
+            callback(int((start + (end - start) * share) * cls.PROGRESS_STEPS), cls.PROGRESS_STEPS, stats, message)
+
+        return report
 
     def badges_the_rest(self) -> bool:
         """Does a run or a webhook end by badging what it has no file for (see _badge_the_rest)?"""
@@ -4030,11 +4054,11 @@ class PlexUploadService:
             return None
 
     def _record_server_poster_after_upload(self, item: MediaServerItem, sent_sha1: Optional[str], file_path: str) -> None:
-        """Remember what we just sent to Jellyfin: its image tag, fetched now, is the content
-        hash the listing shows later. Plex needs no row: its listing says whether the poster
-        field is locked, and a lookup settles the rest."""
+        """Remember what we just sent to Jellyfin or Tofa: its image tag, fetched now, is what
+        the listing shows later. Plex needs no row: its listing says whether the poster field is
+        locked, and a lookup settles the rest."""
         client = item.client
-        if getattr(client, "server_type", "") != "jellyfin":
+        if getattr(client, "server_type", "") not in TAGGED_IMAGE_SERVERS:
             return
         try:
             with self._off_turn():
@@ -4102,8 +4126,8 @@ class PlexUploadService:
         return False
 
     def _server_lost(self, item: MediaServerItem) -> bool:
-        """Jellyfin only: did this run find the item's poster no longer ours? Then Jellyfin has
-        most likely brought the item back with its own images, artwork included."""
+        """Jellyfin and Tofa: did this run find the item's poster no longer ours? Then the server
+        most likely shows its own images again, artwork included."""
         if not isinstance(getattr(item, "native", None), dict):
             return False
         key = self._server_item_key(item)

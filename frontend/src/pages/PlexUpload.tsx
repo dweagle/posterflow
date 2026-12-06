@@ -336,6 +336,15 @@ function PlexUpload() {
     return base
   }, [webhookUrl, webhookToken, passwordSet])
 
+  // A Tofa "Any URL" destination posts its JSON to its own route
+  const tofaWebhookUrl = useMemo(() => {
+    const base = `${webhookUrl}/tofa`
+    if (passwordSet && webhookToken) {
+      return `${base}?token=${encodeURIComponent(webhookToken)}`
+    }
+    return base
+  }, [webhookUrl, webhookToken, passwordSet])
+
   const copyWebhookUrl = async (url: string) => {
     try {
       await navigator.clipboard.writeText(url)
@@ -364,7 +373,7 @@ function PlexUpload() {
 
   const handleRegenerateToken = async () => {
     const confirmed = window.confirm(
-      'Generate a new webhook token? Any webhook URLs using the current token — Radarr/Sonarr, Plex, and Jellyfin alike — will stop working until you update them with the new URL.',
+      'Generate a new webhook token? Any webhook URLs using the current token — Radarr/Sonarr, Plex, Jellyfin, and Tofa alike — will stop working until you update them with the new URL.',
     )
     if (!confirmed) {
       return
@@ -1475,7 +1484,7 @@ function PlexUpload() {
                       <div className="webhook-token-warning">
                         <strong>App password is enabled.</strong> You must use the URL above — it
                         includes a <code>?token=</code> that authenticates the webhook. Without it,
-                        webhook requests (Radarr/Sonarr, Plex, and Jellyfin alike) are rejected with
+                        webhook requests (Radarr/Sonarr, Plex, Jellyfin, and Tofa alike) are rejected with
                         <code> 401 Unauthorized</code> and no posters upload. If you remove the app
                         password later, the plain URL (without the token) works again.
                         <div className="webhook-token-actions">
@@ -1537,7 +1546,7 @@ function PlexUpload() {
                   <li>
                     <strong>No Radarr/Sonarr?</strong> Your media server can fire the webhook itself.
                     New library items trigger a targeted rename + upload; playback and other events are
-                    ignored automatically. Both options work alongside the Radarr/Sonarr connectors.
+                    ignored automatically. Each option works alongside the Radarr/Sonarr connectors.
                     <ul className="walkthrough-substeps">
                       <li>
                         <strong>Plex</strong> (requires <strong>Plex Pass</strong>): open
@@ -1580,6 +1589,30 @@ function PlexUpload() {
                           doesn't work on network mounts (SMB/NFS/rclone).
                         </p>
                       </li>
+                      <li>
+                        <strong>Tofa:</strong> open <strong>Server → Notifications → Add destination</strong>,
+                        choose <strong>Any URL</strong> and paste:
+                        <div className="walkthrough-endpoint webhook-url-block">
+                          <code className="webhook-url-value">{tofaWebhookUrl}</code>
+                          <button
+                            type="button"
+                            className="btn-secondary webhook-copy-btn"
+                            onClick={() => copyWebhookUrl(tofaWebhookUrl)}
+                          >
+                            Copy
+                          </button>
+                        </div>
+                        <p className="card-description webhook-token-hint">
+                          Tick <strong>New movies</strong> and <strong>New episodes</strong> only, keep
+                          <strong> When to send</strong> on <strong>As it happens</strong>, and leave the
+                          <strong> JSON body</strong> empty, then save.
+                        </p>
+                        <p className="card-description webhook-token-hint">
+                          Tofa sends a title a minute or two after its files land, and a show's new episodes
+                          as one message. A whole library import names no title, so it is ignored. Tofa's
+                          <strong> Test</strong> button counts under <strong>Test events</strong> in Webhook Stats.
+                        </p>
+                      </li>
                     </ul>
                     <p className="card-description webhook-token-hint">
                       Repeats from the same source are deduped — a burst of episode adds collapses to one
@@ -1597,7 +1630,7 @@ function PlexUpload() {
                     Verify activity with <strong>Webhook Stats</strong> on this page and <strong>logs</strong>:
                     <ul className="walkthrough-substeps">
                       <li><strong>Test on a small library or test library.</strong></li>
-                      <li><strong>Real additions:</strong> Add new shows/movies through Sonarr/Radarr — or straight into a media-server library if you use the Plex or Jellyfin webhook — to test auto upload.</li>
+                      <li><strong>Real additions:</strong> Add new shows/movies through Sonarr/Radarr — or straight into a media-server library if you use the Plex, Jellyfin or Tofa webhook — to test auto upload.</li>
                       <li><strong>Kometa 'Overlay':</strong> if the 'Remove Overlay label' setting is off, and you run Kometa overlays, new overlays will not be readded'.</li>
                     </ul>
                   </li>
@@ -2481,7 +2514,7 @@ function PlexUpload() {
               {instanceMapLoading ? (
                 <p className="card-description">Loading instance routing…</p>
               ) : arrInstanceNames.length === 0 ? (
-                <p className="card-description">No Radarr/Sonarr instances configured. Routing only applies to Radarr/Sonarr titles. Plex and Jellyfin webhook uploads use the Media-tab library selection.</p>
+                <p className="card-description">No Radarr/Sonarr instances configured. Routing only applies to Radarr/Sonarr titles. Plex, Jellyfin and Tofa webhook uploads use the Media-tab library selection.</p>
               ) : globalLibraryConfigs.length === 0 ? (
                 <p className="card-description">No global media server library configuration found. Configure libraries in Settings → Media first.</p>
               ) : (

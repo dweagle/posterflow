@@ -110,6 +110,7 @@ export {
   getJellyfinLibraries,
   getPlexLibraries,
   getPlexLibraryConfigs,
+  getTofaLibraries,
   archiveIdarrSourceFile,
   getSettings,
   getTimezones,
@@ -137,6 +138,7 @@ export {
   testPlex,
   testRadarr,
   testSonarr,
+  testTofa,
   uploadMakerIdarrFiles,
   uploadServiceAccountJson,
 } from './settings'

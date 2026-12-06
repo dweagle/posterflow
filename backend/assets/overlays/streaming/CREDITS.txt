@@ -1,3 +1,6 @@
 color/ and white/: Kometa's default overlay images (github.com/Kometa-Team/Kometa, defaults/overlays/images),
 created by Yozora, Bullmoose20 and Sohjiro with base images by Magic815, some modified or added by the project
 author. Kometa is MIT licensed: see ../LICENSE-Kometa.txt.
+
+color/tofa.png and white/tofa.png: made for PosterFlow from Tofa's own logo (the logo.svg a Tofa server
+serves) with its name set in Inter. The logo belongs to Tofa Software and is used with their permission.

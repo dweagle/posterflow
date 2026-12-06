@@ -2455,7 +2455,7 @@ def test_streaming_type_describe_and_variants():
     assert [i["key"] for i in table["items"]] == [d[0] for d in PROVIDER_DEFS]
     assert [f["key"] for f in table["items"][0]["fields"]] == ["ids", "priority"]
     opts = st.default_options()
-    assert opts["style"] == "outline" and opts["watch_region"] == "US" and opts["fallback"] == "plex" and opts["logo_width"] == 300
+    assert opts["style"] == "outline" and opts["watch_region"] == "US" and opts["fallback"] == "server" and opts["logo_width"] == 300
     assert opts["logo_set"] == "white" and [f["key"] for f in desc["schema"] if f.get("section") == "Logo"][:3] == ["logo_set", "style", "logo_width"]
     assert (opts["outline_width"], opts["outline_color"], opts["outline_opacity"]) == (6, "#000000", 100)
     assert (opts["soft_width"], opts["soft_color"], opts["soft_opacity"]) == (4, "#000000", 60)
@@ -2466,17 +2466,26 @@ def test_streaming_type_describe_and_variants():
     }
     assert all(opts[offer] is True for offer in ("flatrate", "free", "ads", "rent", "buy"))
     # Variants list every service from the highest priority down (the page keeps the ones switched
-    # on in the options it edits, in the priorities it edits), the fallback last.
+    # on in the options it edits, in the priorities it edits), the fallbacks last: one for a
+    # named logo, then one per kind of server for the server's own logo.
     keys = [v["key"] for v in st.variants(opts)]
-    assert keys[:4] == ["netflix", "appletv", "disney", "hbo-max"] and keys[-1] == "fallback"
+    assert keys[:4] == ["netflix", "appletv", "disney", "hbo-max"] and keys[-4:] == ["fallback", "fallback:plex", "fallback:jellyfin", "fallback:tofa"]
     assert "all4" in keys and next(v for v in st.variants(opts) if v["key"] == "all4") == {"key": "all4", "label": "Channel 4", "group": "providers", "item": "all4"}
     opts["providers"]["netflix"]["enabled"] = False
     assert "netflix" in [v["key"] for v in st.variants(opts)]
-    assert "fallback" not in [v["key"] for v in st.variants({**opts, "fallback": "none"})]
-    fallback = st.variants({**opts, "fallback": "jellyfin"})[-1]
+    assert not [v["key"] for v in st.variants({**opts, "fallback": "none"}) if v["key"].startswith("fallback")]
+    fallback = st.variants({**opts, "fallback": "jellyfin"})[-4]
     assert (fallback["key"], fallback["label"], fallback["option"]) == ("fallback", "On no service (Jellyfin logo)", "fallback")
-    assert fallback["labels"] == {"plex": "On no service (Plex logo)", "jellyfin": "On no service (Jellyfin logo)"}  # the page relabels live
+    assert fallback["labels"] == {  # the page relabels live
+        "plex": "On no service (Plex logo)", "jellyfin": "On no service (Jellyfin logo)", "tofa": "On no service (Tofa logo)",
+    }
+    # The server's own logo: the page shows these only while that is the choice, for the kinds of server the overlay covers.
+    assert st.variants(opts)[-1] == {"key": "fallback:tofa", "label": "On no service (Tofa logo)", "option": "fallback",
+                                     "labels": {"server": "On no service (Tofa logo)"}, "server": "tofa"}
+    assert [st.resolve_variant(f"fallback:{kind}", opts).key for kind in ("plex", "jellyfin", "tofa")] == ["plex", "jellyfin", "tofa"]
     assert st.resolve_variant("fallback", {**opts, "fallback": "jellyfin"}).image.endswith("/white/jellyfin.png")
+    assert st.resolve_variant("fallback", {**opts, "fallback": "tofa"}).image.endswith("/white/tofa.png")
+    assert st.resolve_variant("fallback", {**opts, "fallback": "tofa", "logo_set": "color"}).image.endswith("/color/tofa.png")
     # One plain logo per service; the style becomes an outline effect drawn at render time, and
     # the signature follows the image, its width and the effect.
     plain = st.resolve_variant("netflix", {**opts, "style": "plain"})
@@ -2487,7 +2496,7 @@ def test_streaming_type_describe_and_variants():
     assert outlined.signature == f"netflix|Netflix|||netflix.png@{plain.image_stamp}|200|color=#000000,opacity=100,soft=1.0,width=6"
     soft = st.resolve_variant("netflix", {**opts, "style": "soft", "soft_color": "#FF0000", "soft_opacity": 45})
     assert soft.image_effect == {"width": 4, "color": "#FF0000", "opacity": 45, "soft": 3.0}
-    assert st.resolve_variant("fallback", opts).image.endswith("/white/plex.png")
+    assert st.resolve_variant("fallback", {**opts, "fallback": "plex"}).image.endswith("/white/plex.png")
     # The color set draws the colored file, and falls back to the white logo for a service without one.
     assert st.resolve_variant("netflix", {**opts, "logo_set": "color"}).image.endswith("/streaming/color/netflix.png")
     assert st.resolve_variant("tnt", {**opts, "logo_set": "color"}).image.endswith("/streaming/color/tnt.png")
@@ -2497,7 +2506,7 @@ def test_streaming_type_describe_and_variants():
 
 def test_streaming_resolves_the_top_priority_service_for_the_region():
     st = get_type("streaming")
-    opts = st.default_options()
+    opts = {**st.default_options(), "fallback": "plex"}
     movie = _ctx("movie", "Film", 2020, tmdb=1)
 
     def meta(**regions):
@@ -2508,6 +2517,14 @@ def test_streaming_resolves_the_top_priority_service_for_the_region():
     assert st.resolve(movie, opts, meta(US={"ads": [2528]})).key == "plex"                   # YouTube TV: no row, so the fallback
     assert st.resolve(movie, {**opts, "fallback": "none"}, meta(US={"ads": [2528]})) is None
     assert st.resolve(movie, {**opts, "fallback": "jellyfin"}, meta(US={"ads": [2528]})).key == "jellyfin"
+    # The server's own logo follows the server the item is on; a service still wins over it.
+    own = st.default_options()
+    for kind in ("plex", "jellyfin", "tofa"):
+        on_server = _ctx("movie", "Film", 2020, tmdb=1)
+        on_server.client = type("Server", (), {"server_type": kind})()
+        assert st.resolve(on_server, own, meta(US={"ads": [2528]})).key == kind
+        assert st.resolve(on_server, own, meta(US={"flatrate": [8]})).key == "netflix"
+    assert st.resolve(movie, own, meta(US={"ads": [2528]})) is None  # no server known: nothing
     assert st.resolve(movie, opts, meta(GB={"flatrate": [8]})).key == "plex"                 # another region does not count
     assert st.resolve(movie, {**opts, "watch_region": "GB"}, meta(GB={"flatrate": [8]})).key == "netflix"
     assert st.resolve(movie, {**opts, "rent": False, "buy": False}, meta(US={"rent": [8]})).key == "plex"  # offer kinds can be left out
@@ -2533,8 +2550,9 @@ def test_streaming_options_normalize():
     assert opts["logo_set"] == "white" and st.normalize_options({"logo_set": "color"})["logo_set"] == "color" and st.normalize_options({"logo_set": "neon"})["logo_set"] == "white"
     assert opts["outline_width"] == 1 and opts["outline_color"] == "#ABCDEF" and opts["soft_opacity"] == 100 and opts["soft_color"] == "#000000"
     assert st.normalize_options({"logo_width": 0})["logo_width"] == 20  # no 0 = own size; the default is the real 300
-    assert opts["rent"] is False and opts["buy"] is True and opts["fallback"] == "plex"
+    assert opts["rent"] is False and opts["buy"] is True and opts["fallback"] == "server"
     assert st.normalize_options({"fallback": "jellyfin"})["fallback"] == "jellyfin"
+    assert st.normalize_options({"fallback": "plex"})["fallback"] == "plex"  # a saved choice is kept
     assert opts["providers"]["hulu"] == {"enabled": False, "ids": "15, 999", "priority": 100}
     assert opts["providers"]["netflix"] == st.default_options()["providers"]["netflix"]
     assert st.normalize_options({"watch_region": "usa"})["watch_region"] == "US"
@@ -2557,13 +2575,14 @@ def test_bundled_streaming_logos_exist_for_every_service_and_style(monkeypatch, 
             assert img.size == (300, 100) and img.mode == "RGBA", key
     # One white logo per listed service plus the fallback-only ones (the outline styles are drawn, not shipped), nothing loose.
     assert {f.name.removesuffix(".png") for f in (lib.bundled_dir / "white").glob("*.png")} == set(keys)
-    assert keys == [d[0] for d in streaming.PROVIDER_DEFS] + ["jellyfin"]
-    for key in ("jellyfin", "plex"):
+    assert keys == [d[0] for d in streaming.PROVIDER_DEFS] + ["jellyfin", "tofa"]
+    for key in ("jellyfin", "tofa", "plex"):
         for logo_set in ("white", "color"):
             with Image.open(lib.path(key, logo_set)) as img:
                 assert img.size == (300, 100) and img.mode == "RGBA", (key, logo_set)
-    with Image.open(lib.bundled_dir / "white" / "jellyfin.png") as img:
-        assert set(img.get_flattened_data()) <= {(255, 255, 255, a) for a in range(256)}  # the white one is the color one's shape
+    for key in ("jellyfin", "tofa"):
+        with Image.open(lib.bundled_dir / "white" / f"{key}.png") as img:
+            assert set(img.get_flattened_data()) <= {(255, 255, 255, a) for a in range(256)}, key  # the white one is the color one's shape
     # Every bundled logo is trimmed and fitted: its artwork touches the 288x88 inner box and keeps a 6 px margin.
     for f in lib.bundled_dir.glob("*/*.png"):
         with Image.open(f) as img:
@@ -2742,7 +2761,10 @@ def test_overlay_image_upload_list_and_delete(client, monkeypatch, tmp_path):
     listed = client.get("/api/overlays/images/streaming").json()
     assert (listed["type"], listed["set"], listed["set_label"], listed["noun"], listed["folder"]) == ("streaming", "white", "White", "logo", str(custom / "white"))
     assert len(listed["images"]) == len(st.image_items())
-    assert listed["images"][-1] == {"key": "jellyfin", "label": "Jellyfin", "source": "bundled", "custom": False}
+    assert listed["images"][-2:] == [
+        {"key": "jellyfin", "label": "Jellyfin", "source": "bundled", "custom": False},
+        {"key": "tofa", "label": "Tofa", "source": "bundled", "custom": False},
+    ]
     assert all(l["custom"] is False for l in listed["images"]) and listed["images"][0] == {"key": "netflix", "label": "Netflix", "source": "bundled", "custom": False}
     colors = client.get("/api/overlays/images/streaming", params={"set": "color"}).json()
     assert colors["folder"] == str(custom / "color") and {l["key"]: l["source"] for l in colors["images"]}["tnt"] == "bundled" and colors["fallback_label"] == "White"

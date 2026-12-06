@@ -229,8 +229,8 @@ def server_values(db: Session, field: str, libraries: List[str], connect: Option
             client = connect(instances[name])
             if client is None:
                 raise ConnectionError("no connection")
-            if field == "collection" and getattr(client, "server_type", "") == "jellyfin":
-                keys = keys[:1]  # box sets are the server's, not a library's
+            if field == "collection" and getattr(client, "server_type", "") in ("jellyfin", "tofa"):
+                keys = keys[:1]  # their collections are the server's, not a library's
             for key in keys:
                 if field == "episode_label":
                     counts = _answered(client, lambda: client.label_counts(key, episodes=True))

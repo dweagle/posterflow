@@ -7,7 +7,7 @@ import re
 import shutil
 import time
 import traceback
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
@@ -1758,16 +1758,102 @@ def _parse_jellyfin_webhook_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _tofa_episode_numbers(episodes: Any) -> list[list[int]]:
+    """The [season, episode] pairs a Tofa message names; a file of two episodes names both."""
+    pairs: list[list[int]] = []
+    for episode in episodes if isinstance(episodes, list) else []:
+        if not isinstance(episode, dict):
+            continue
+        season, first = _to_int(episode.get("season")), _to_int(episode.get("episode"))
+        if season is None or first is None:
+            continue
+        last = min(_to_int(episode.get("episode_end")) or first, first + 20)  # a file holds a few episodes at most
+        for number in range(first, max(first, last) + 1):
+            if [season, number] not in pairs:
+                pairs.append([season, number])
+    return pairs
+
+
+def _parse_tofa_webhook_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Parse a Tofa notification sent to an "Any URL" destination.
+
+    Only "New movies" and "New episodes" for one title queue work. A test or sample message,
+    a library import (it names no title), a digest and every other event are skipped. Tofa
+    groups a show's new files into one message, so all its episodes are named here.
+    """
+    event_type = str(payload.get("event") or "unknown").strip().lower()
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    server = payload.get("server") if isinstance(payload.get("server"), dict) else {}
+
+    def skipped(reason: str, stat: str = "skipped_ignored") -> Dict[str, Any]:
+        return {"skip": True, "stat": stat, "reason": reason, "event_type": event_type, "source": "tofa"}
+
+    if event_type == "test" or data.get("sample"):
+        return skipped("Tofa test message received", "skipped_test")
+    if event_type not in ("movie.imported", "episode.imported"):
+        return skipped(f"Ignored Tofa event '{event_type}'")
+    if data.get("bulk"):
+        return skipped("Ignored a Tofa library import: it names no title")
+    if payload.get("digest") or data.get("digest"):
+        return skipped("Ignored a Tofa digest: set the destination to send as it happens")
+
+    title = str(data.get("title") or "").strip()
+    media_id = str(data.get("media_id") or "").strip()
+    if not title:
+        raise ValueError("Missing title in Tofa webhook payload: leave the destination's JSON body empty")
+    if not media_id:
+        raise ValueError("Missing media_id in Tofa webhook payload")
+
+    movie = event_type == "movie.imported"
+    imported = [] if movie else _tofa_episode_numbers(data.get("episodes"))
+    seasons = {season for season, _ in imported}
+    return {
+        "event_type": event_type,
+        "media_type": "movie" if movie else "series",
+        "title": title,
+        "year": _to_int(data.get("year")),
+        # Episodes of one season target that season, of several the whole show
+        "season_number": next(iter(seasons)) if len(seasons) == 1 else None,
+        "source": "tofa",
+        # A show's TMDB id stays out: series are keyed on tvdb, read from the server
+        "tmdb_id": _to_int(data.get("tmdb_id")) if movie else None,
+        "imdb_id": None,
+        "tvdb_id": None,
+        "imported_episodes": imported,
+        "plex_rating_key": media_id,
+        "plex_server_uuid": str(server.get("id") or "").strip() or None,
+        "instance_name": str(server.get("name") or "").strip() or None,
+        "application_url": None,
+    }
+
+
 def _resolve_jellyfin_webhook_ids(db: Session, parsed_payload: Dict[str, Any]) -> Optional[str]:
     """Fill external ids on a Jellyfin-sourced webhook payload when the payload didn't
     carry usable ones (season/episode adds, or movies the server hasn't identified).
     Returns an error string when the item can't be found on any configured Jellyfin
     server."""
+    from util.media_server.instances import is_jellyfin_instance
+
+    return _resolve_server_webhook_ids(db, parsed_payload, "Jellyfin", is_jellyfin_instance)
+
+
+def _resolve_tofa_webhook_ids(db: Session, parsed_payload: Dict[str, Any]) -> Optional[str]:
+    """Fill external ids on a Tofa-sourced webhook payload from the title on the server: a
+    show's message carries its TMDB id only, and series are keyed on tvdb. Returns an error
+    string when the title can't be found on any configured Tofa server."""
+    from util.media_server.instances import is_tofa_instance
+
+    return _resolve_server_webhook_ids(db, parsed_payload, "Tofa", is_tofa_instance)
+
+
+def _resolve_server_webhook_ids(
+    db: Session, parsed_payload: Dict[str, Any], server: str, is_kind: Callable[[Dict[str, Any]], bool],
+) -> Optional[str]:
+    """The item a Jellyfin or Tofa webhook names, read from the configured server it came from."""
     if parsed_payload.get("tmdb_id") or parsed_payload.get("tvdb_id") or parsed_payload.get("imdb_id"):
         return None
 
     from util.media_server import create_media_server_client
-    from util.media_server.instances import is_jellyfin_instance
 
     rating_key = str(parsed_payload.get("plex_rating_key") or "")
     server_id = str(parsed_payload.get("plex_server_uuid") or "")
@@ -1778,9 +1864,9 @@ def _resolve_jellyfin_webhook_ids(db: Session, parsed_payload: Dict[str, Any]) -
     except json.JSONDecodeError:
         instances = []
 
-    candidates = [i for i in instances if isinstance(i, dict) and is_jellyfin_instance(i)]
+    candidates = [i for i in instances if isinstance(i, dict) and is_kind(i)]
     if not candidates:
-        return "No Jellyfin instances configured to resolve the webhook item against"
+        return f"No {server} instances configured to resolve the webhook item against"
 
     uuid_matched_any = False
     for instance in candidates:
@@ -1814,7 +1900,7 @@ def _resolve_jellyfin_webhook_ids(db: Session, parsed_payload: Dict[str, Any]) -
                 parsed_payload["plex_rating_key"] = str(item.item_id)
             log_info(
                 LogTags.UPLOADER,
-                f"Jellyfin webhook item resolved on '{instance.get('name')}': "
+                f"{server} webhook item resolved on '{instance.get('name')}': "
                 f"tmdb={parsed_payload.get('tmdb_id')} tvdb={parsed_payload.get('tvdb_id')} imdb={parsed_payload.get('imdb_id')}",
                 title=parsed_payload.get("title"),
                 rating_key=rating_key,
@@ -1823,15 +1909,15 @@ def _resolve_jellyfin_webhook_ids(db: Session, parsed_payload: Dict[str, Any]) -
         except Exception as exc:
             log_warning(
                 LogTags.UPLOADER,
-                f"Jellyfin webhook id resolution failed on '{instance.get('name')}': {exc}",
+                f"{server} webhook id resolution failed on '{instance.get('name')}': {exc}",
             )
 
     if server_id and not uuid_matched_any:
-        # Event from a Jellyfin server not configured here — benign, not an error
+        # Event from a server not configured here — benign, not an error
         parsed_payload["_unconfigured_server"] = True
         return None
 
-    return f"Webhook item (id {rating_key}) was not found on any configured Jellyfin server"
+    return f"Webhook item (id {rating_key}) was not found on any configured {server} server"
 
 
 def _load_webhook_dedupe_cache(db: Session) -> Dict[str, Any]:
@@ -3299,7 +3385,7 @@ def run_plex_webhook_background_job(
         )
 
         log_section_start(LogTags.UPLOADER, f"Webhook Upload Job {job_id}")
-        source_name = {"radarr": "Radarr", "sonarr": "Sonarr", "plex": "Plex", "jellyfin": "Jellyfin"}.get(
+        source_name = {"radarr": "Radarr", "sonarr": "Sonarr", "plex": "Plex", "jellyfin": "Jellyfin", "tofa": "Tofa"}.get(
             str(parsed_payload.get("source") or "").lower(), str(parsed_payload.get("source") or "Webhook").title()
         )
         sender = f"{source_name} '{parsed_payload.get('arr_instance')}'" if parsed_payload.get("arr_instance") else source_name
@@ -3344,6 +3430,8 @@ def run_plex_webhook_background_job(
             resolve_error = _resolve_plex_webhook_ids(db, parsed_payload)
         elif parsed_payload.get("source") == "jellyfin":
             resolve_error = _resolve_jellyfin_webhook_ids(db, parsed_payload)
+        elif parsed_payload.get("source") == "tofa":
+            resolve_error = _resolve_tofa_webhook_ids(db, parsed_payload)
         else:
             resolve_error = None
         if parsed_payload.pop("_unconfigured_server", False):
@@ -3687,8 +3775,7 @@ def run_plex_webhook_background_job(
                 return False
             return (
                 normalized == str(PlexUploadService.ERROR_INDEX_BUILD_FAILED).strip().lower()
-                or "failed to connect to plex instance" in normalized
-                or "failed to connect to jellyfin instance" in normalized
+                or re.search(r"failed to connect to \w+ instance", normalized) is not None  # Plex, Jellyfin or Tofa
             )
 
         # The show pass takes every season poster and the artwork with it, so it runs alone

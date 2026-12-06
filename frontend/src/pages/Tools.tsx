@@ -62,6 +62,7 @@ function ProfileNameModal({ title, initial, hint, busy, onCancel, onSave }: {
 
 const PLEX_PATHS_HELP = 'Plex keeps every image ever uploaded to an item (posters, backgrounds, logos, square art, episode cards) and has no API to remove them. Give Posterflow the path to each server\'s Plex Media Server folder, or to its Metadata folder, as Posterflow sees it (a mounted volume in Docker). Clean up Plex uploads needs it, and the overlay engine uses it to tidy a bundle after each badge. Posterflow\'s user must be able to delete files there: run it with the Plex user\'s group (PGID or EXTRA_GROUPS).'
 const JELLYFIN_HELP = 'Jellyfin keeps one poster file per item and replaces it on upload, so there is nothing to prune. Replaced posters only leave resized copies in its image cache, which its own cache clean removes.'
+const TOFA_HELP = 'Tofa keeps one image per item. When Posterflow uploads a new one it has Tofa delete the old upload, so there is nothing to prune.'
 const PROFILE_HELP = 'A profile is one saved set of these settings under a name of its own. Keep as many as you like. The buttons run the profile picked here, and a schedule picks one too.'
 const INSTANCE_PROFILE_HELP = `${PROFILE_HELP} Each instance has profiles of its own.`
 // A reset's own switches, under its image kinds. A tool offers the ones its defaults carry; all are off by default.
@@ -83,7 +84,7 @@ const ARR_GROUPS = ['sonarr', 'radarr']
 type ToolsTab = 'media' | 'arr' | 'upgrade'
 const ARR_EMPTY = 'No Sonarr or Radarr instance is configured yet. Add one under Settings.'
 const TABS: { key: ToolsTab; label: string; icon: ReactNode; groups: string[]; suffix: string; empty: string }[] = [
-  { key: 'media', label: 'Media Servers', icon: <Server size={15} />, groups: ['plex', 'jellyfin'], suffix: '', empty: 'No media server is configured yet. Add one under Settings.' },
+  { key: 'media', label: 'Media Servers', icon: <Server size={15} />, groups: ['plex', 'jellyfin', 'tofa'], suffix: '', empty: 'No media server is configured yet. Add one under Settings.' },
   { key: 'arr', label: 'Arr Renamer', icon: <FilePen size={15} />, groups: ARR_GROUPS, suffix: '_rename', empty: ARR_EMPTY },
   { key: 'upgrade', label: 'Arr Upgrader', icon: <CircleArrowUp size={15} />, groups: ARR_GROUPS, suffix: '_upgrade', empty: ARR_EMPTY },
 ]
@@ -157,6 +158,7 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   plex_reset_posters: RotateCcw,
   jellyfin_clean_image_cache: Sparkles,
   jellyfin_reset_posters: RotateCcw,
+  tofa_reset_posters: RotateCcw,
   sonarr_rename: FilePen,
   radarr_rename: FilePen,
   sonarr_upgrade: CircleArrowUp,
@@ -569,7 +571,7 @@ function Tools() {
         title="Tools"
         description={
           <>
-            Media Servers holds the Plex and Jellyfin tools, Arr Renamer the Sonarr and Radarr rename tools, Arr Upgrader
+            Media Servers holds the Plex, Jellyfin and Tofa tools, Arr Renamer the Sonarr and Radarr rename tools, Arr Upgrader
             their upgrade searches. Each runs in the background with its progress shown in the sidebar. Logs land under Tools on the <strong>Logs</strong> page.
             A tool's settings live in named profiles. Use <strong>Scheduling</strong> to run a profile on a schedule and{' '}
             <strong>Discord</strong> for run notifications.
@@ -620,6 +622,7 @@ function Tools() {
               <h3>{group.label}</h3>
               <span className="tools-card-servers">{group.instances.join(', ')}</span>
               {group.id === 'jellyfin' && <InfoTip text={JELLYFIN_HELP} />}
+              {group.id === 'tofa' && <InfoTip text={TOFA_HELP} />}
             </div>
 
             {renameTool && (

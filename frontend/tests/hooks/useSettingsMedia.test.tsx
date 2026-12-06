@@ -101,6 +101,15 @@ describe('useSettingsMedia arr-less support', () => {
     expect(result.current.mediaSettings.plex_instances[0].name).toBe('Living Room')
   })
 
+  it('gives a Tofa server its own default name', () => {
+    const { result } = renderMediaHook()
+    act(() => result.current.updatePlexInstance(0, 'type', 'tofa'))
+    expect(result.current.mediaSettings.plex_instances[0].name).toBe('Tofa')
+    expect(result.current.mediaSettings.plex_instances[0].type).toBe('tofa')
+    act(() => result.current.updatePlexInstance(0, 'type', 'jellyfin'))
+    expect(result.current.mediaSettings.plex_instances[0].name).toBe('Jellyfin')
+  })
+
   it('numbers a swapped default name against siblings, not card position', () => {
     const { result } = renderMediaHook()
     act(() => {

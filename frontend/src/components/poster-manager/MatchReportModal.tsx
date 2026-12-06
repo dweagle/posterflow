@@ -334,7 +334,7 @@ function MatchReportModal({ item, onClose, pollIntervalMs = 1500 }: MatchReportM
                   })}
                   {(report.reference.plex.servers ?? [report.reference.plex]).map((entry, index) => (
                     <tr key={`server-${index}`}>
-                      <td>{entry.type === 'jellyfin' ? 'JELLYFIN' : entry.type === 'plex' ? 'PLEX' : 'SERVER'}</td>
+                      <td>{entry.type === 'jellyfin' ? 'JELLYFIN' : entry.type === 'tofa' ? 'TOFA' : entry.type === 'plex' ? 'PLEX' : 'SERVER'}</td>
                       <td className="match-report-mono">
                         {'skipped' in entry && entry.skipped ? <span className="match-report-muted">skipped: {entry.skipped}</span>
                           : entry.error ? <span className="mr-problem">{entry.instance ? `${entry.instance}: ` : ''}{entry.error}</span>

@@ -150,6 +150,10 @@ export const testJellyfin = async (url: string, token: string): Promise<TestResu
   return postData('/api/test/jellyfin', { url, token })
 }
 
+export const testTofa = async (url: string, token: string): Promise<TestResult> => {
+  return postData('/api/test/tofa', { url, token })
+}
+
 export const testSonarr = async (url: string, api_key: string): Promise<TestResult> => {
   return postData('/api/test/sonarr', { url, api_key })
 }
@@ -171,6 +175,10 @@ export const getPlexLibraries = async (url: string, token: string): Promise<{ su
 
 export const getJellyfinLibraries = async (url: string, token: string): Promise<{ success: boolean; libraries: PlexLibrary[] }> => {
   return postData('/api/test/jellyfin/libraries', { url, token })
+}
+
+export const getTofaLibraries = async (url: string, token: string): Promise<{ success: boolean; libraries: PlexLibrary[] }> => {
+  return postData('/api/test/tofa/libraries', { url, token })
 }
 
 // Plex Library Config

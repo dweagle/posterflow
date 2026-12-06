@@ -64,6 +64,7 @@ class MediaServerItem:
     parent_guid: Optional[str] = None  # seasons: the show's guid
     content_rating: Optional[str] = None  # the age rating as the server shows it (R, TV-14, gb/15); None = unrated
     loading: bool = False  # Plex: a new item whose details are still loading; fetching or changing it now damages them
+    image_tag: Optional[str] = None  # Tofa: the listing's tag for the image shown ('tofa:<image path>', '' = none); None where the listing has no tag
     native: Any = field(default=None, repr=False)
     client: Any = field(default=None, repr=False)  # owning MediaServerClient (multi-instance indexes)
 

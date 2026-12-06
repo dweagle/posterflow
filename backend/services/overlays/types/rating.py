@@ -35,8 +35,8 @@ _SAMPLE_SCORES = {"top": 9.2, "high": 8.1, "mid": 6.8, "low": 4.3}
 
 # value, label, help
 SOURCES = [
-    ("server_audience", "Audience rating (Plex / Jellyfin)", "Plex's audience rating or Jellyfin's community rating, as the server holds it now."),
-    ("server_critic", "Critic rating (Plex / Jellyfin)", "Plex's critic rating or Jellyfin's critic rating."),
+    ("server_audience", "Audience rating (Plex / Jellyfin / Tofa)", "Plex's audience rating, Jellyfin's community rating or Tofa's audience score, as the server holds it now."),
+    ("server_critic", "Critic rating (Plex / Jellyfin / Tofa)", "Plex's critic rating, Jellyfin's critic rating or Tofa's critics score."),
     ("server_user", "User rating (Plex)", "Plex's user rating, as the server holds it now."),
     ("tmdb", "TMDB score", "TMDB's vote average; needs a TMDB API key."),
 ]
@@ -103,7 +103,7 @@ class RatingOverlay(OverlayType):
         ]
         return [
             {"kind": "select", "key": "source", "label": "Source", "section": "Source", "canvas": CANVAS_POSTER, "options": [{"value": v, "label": l} for v, l, _h in SOURCES],
-             "help": "Where the score comes from. Server ratings are whatever Plex or Jellyfin hold now, however they got there."},
+             "help": "Where the score comes from. Server ratings are whatever Plex, Jellyfin or Tofa hold now, however they got there."},
             {"kind": "select", "key": "source", "label": "Source", "section": "Source", "canvas": CANVAS_CARD, "options": [{"value": v, "label": l} for v, l, _h in SOURCES if v in _SERVER_KEY],
              "help": "The episode's own score, as Plex or Jellyfin hold it now. An episode the server has no score for gets no badge."},
             {"kind": "toggle", "key": "fallback_tmdb", "label": "Fall back to TMDB", "section": "Source", "canvas": CANVAS_POSTER, "help": "Use TMDB's score when the server has none for an item (needs a TMDB API key).",

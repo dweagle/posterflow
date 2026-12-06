@@ -114,7 +114,7 @@ function Overlays() {
   const [libraryConfigs, setLibraryConfigs] = useState<PlexLibraryConfig[]>([])
   const [badgedCount, setBadgedCount] = useState(0)
   const [borderChoices, setBorderChoices] = useState<OverlayBorderChoice[]>([])  // the Border Replacer's holidays and rules
-  const [serverTypes, setServerTypes] = useState<Record<string, string>>({})  // instance name → 'plex' | 'jellyfin'
+  const [serverTypes, setServerTypes] = useState<Record<string, string>>({})  // instance name → 'plex' | 'jellyfin' | 'tofa'
   const [showLibraries, setShowLibraries] = useState(false)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -384,6 +384,10 @@ function Overlays() {
     showToast(said.join('. ') || 'Nothing was imported', said.length ? 'success' : 'info')
   }
 
+  // The kinds of server (plex, jellyfin, tofa) whose libraries the edited overlay covers.
+  const serverKinds = useMemo(() => new Set(libraryConfigs.flatMap((c) => c.libraries
+    .filter((l) => l.enabled && selectedLibraries.has(`${c.instance_name}:${l.key}`) && (currentCfg?.all_libraries || currentCfg?.libraries.includes(`${c.instance_name}:${l.key}`)))
+    .map(() => serverTypes[c.instance_name] ?? '')).filter(Boolean)), [libraryConfigs, selectedLibraries, serverTypes, currentCfg])
   const variants = useMemo(() => {
     if (!current || !currentCfg) return current?.variants ?? []
     // A custom overlay's states are its own badges, in the order of its table.
@@ -391,11 +395,13 @@ function Overlays() {
     if (rows) return rows.map((r, i) => ({ key: r.id, label: r.name.trim() || `Badge ${i + 1}` }))
     // The list follows the options being edited: a variant standing for a table row shows only
     // while that row is on and sorts by the row's priority; one tied to an option is relabeled
-    // or dropped as that option changes. Otherwise the backend's order is kept.
+    // or dropped as that option changes; one for a kind of server shows only while the overlay
+    // covers such a server (every kind while it covers none). Otherwise the backend's order is kept.
     const row = (v: { group?: string; item?: string }) =>
       v.group && v.item ? ((currentCfg.options[v.group] as Record<string, { enabled?: boolean; priority?: number }> | undefined)?.[v.item]) : undefined
     const kept = current.variants
       .filter((v) => !(v.group && v.item) || row(v)?.enabled !== false)
+      .filter((v) => !v.server || serverKinds.size === 0 || serverKinds.has(v.server))
       .flatMap((v) => {
         if (!v.option) return [v]
         const label = v.labels?.[String(currentCfg.options[v.option] ?? '')]
@@ -408,7 +414,7 @@ function Overlays() {
     return kept.some((v) => priority(v) !== Number.NEGATIVE_INFINITY)
       ? kept.map((v, i) => ({ v, i })).sort((a, b) => priority(b.v) - priority(a.v) || a.i - b.i).map((x) => x.v)
       : kept
-  }, [current, currentCfg])
+  }, [current, currentCfg, serverKinds])
   const variant = current ? (variantByType[current.key] && variants.some((v) => v.key === variantByType[current.key]) ? variantByType[current.key] : variants[0]?.key ?? '') : ''
   // A linked overlay is previewed on the border of the first holiday or rule it is linked to.
   const previewBorder = useMemo(
@@ -928,7 +934,7 @@ function Overlays() {
       <ConfirmDialog
         isOpen={showServerResetConfirm}
         title="Reset Posters to the Server Defaults?"
-        message="Every movie, show, season and collection in every enabled library, not only the ones overlays cover, goes back to the poster Plex or Jellyfin fetches for itself. Badges and the posters Posterflow uploaded are discarded, and their upload records are dropped so the next upload run pushes your posters again, badged where overlays apply. This cannot be undone."
+        message="Every movie, show, season and collection in every enabled library, not only the ones overlays cover, goes back to the poster your media server fetches for itself. Badges and the posters Posterflow uploaded are discarded, and their upload records are dropped so the next upload run pushes your posters again, badged where overlays apply. This cannot be undone."
         confirmText="Yes, reset them"
         variant="danger"
         onConfirm={handleServerReset}

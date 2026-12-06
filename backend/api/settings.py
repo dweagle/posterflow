@@ -322,6 +322,9 @@ PLEX_PREFIXED_LIBRARY_SETTINGS = (
     "border_replacer_rule_libraries",
 )
 
+# Saved library picks that a server added later is missing from.
+NEW_SERVER_LIBRARY_SETTINGS = ("asset_renamer_libraries", "unmatched_assets_libraries")
+
 
 def _normalize_instance_url(url: Any) -> str:
     return str(url or "").strip().rstrip("/").lower()
@@ -397,6 +400,27 @@ def _load_json_setting_value(db: Session, key: str) -> Any:
         return json.loads(setting.value)
     except (json.JSONDecodeError, TypeError):
         return None
+
+
+def _select_new_server_libraries(db: Session, instance_name: str, libraries: List[Any]) -> None:
+    """A server's first library config switches its enabled movie/show libraries on in the
+    Asset Renamer and Unmatched picks. A pick never saved already covers every library, and
+    one that still holds this server's libraries (removed, then added again) is kept."""
+    listed = [lib for lib in libraries if isinstance(lib, dict)]
+    known = {f"{instance_name}:{lib.get('key')}" for lib in listed}
+    keys = [
+        f"{instance_name}:{lib.get('key')}" for lib in listed
+        if lib.get("enabled") and lib.get("type") in ("movie", "show", None)
+    ]
+    changed = False
+    for setting_key in NEW_SERVER_LIBRARY_SETTINGS:
+        selection = _load_json_setting_value(db, setting_key)
+        if not keys or not isinstance(selection, list) or known & {str(item) for item in selection}:
+            continue
+        upsert_setting(db, setting_key, json.dumps([*selection, *keys]))
+        changed = True
+    if changed:
+        log_info(LogTags.API, f"New media server '{instance_name}': its libraries are switched on for the Asset Renamer and Unmatched")
 
 
 def _sync_plex_name_keyed_settings(db: Session, new_instances_json: str) -> None:
@@ -1325,6 +1349,7 @@ def save_plex_library_config(config: PlexLibraryConfig, db: Session = Depends(ge
     
     if not found:
         configs.append(config.dict())
+        _select_new_server_libraries(db, config.instance_name, config.libraries)
     
     # Save back
     config_json = json.dumps(configs)

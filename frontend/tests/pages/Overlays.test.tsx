@@ -643,6 +643,38 @@ describe('Overlays', () => {
     expect(stateLabels()).toEqual(['Top (9.2)', 'Low (4.3)', 'Audience sample'])
   })
 
+  it('lists a preview state for a kind of server only while the overlay covers such a server', async () => {
+    const user = userEvent.setup()
+    const logo = (kind: string, name: string) => ({ key: `fallback:${kind}`, label: `No service (${name})`, option: 'fallback', labels: { server: `No service (${name})` }, server: kind })
+    const streamingType = {
+      ...statusType, key: 'streaming', label: 'Streaming',
+      schema: [{ kind: 'select', key: 'fallback', label: 'On no service', section: 'Availability', options: [{ value: 'server', label: 'The media server\u2019s logo' }, { value: 'plex', label: 'The Plex logo' }] }],
+      variants: [
+        { key: 'netflix', label: 'Netflix' },
+        { key: 'fallback', label: 'No service', option: 'fallback', labels: { plex: 'No service (Plex)' } },
+        logo('plex', 'Plex'), logo('jellyfin', 'Jellyfin'), logo('tofa', 'Tofa'),
+      ],
+      default_options: { fallback: 'server' },
+    }
+    const cfg = baseConfig()
+    cfg.types.streaming = { enabled: false, overlays: [{ name: 'Streaming', enabled: true, all_libraries: true, libraries: [], borders: [], placement: { ...placement }, options: { fallback: 'server' } }] }
+    const libraryConfigs = [
+      { instance_name: 'main', libraries: [{ key: '1', title: 'Movies', type: 'movie', enabled: true }] },
+      { instance_name: 'second', libraries: [{ key: 'm1', title: 'Films', type: 'movie', enabled: true }] },
+    ]
+    mockGetOverlayTypes.mockResolvedValue({ types: [statusType, streamingType] })
+    mockGetOverlaysConfig.mockResolvedValue({ config: cfg, has_tmdb_key: true, library_configs: libraryConfigs, badged_count: 0, server_types: { main: 'plex', second: 'tofa' } })
+    renderPage()
+    await screen.findByRole('heading', { level: 2, name: 'Airing Status' })
+    await user.click(screen.getByRole('tab', { name: /Streaming/ }))
+    await screen.findByRole('heading', { level: 2, name: 'Streaming' })
+    // The server's own logo: one state per kind of server that has a library, none for Jellyfin.
+    expect(stateLabels()).toEqual(['Netflix', 'No service (Plex)', 'No service (Tofa)'])
+    pick('On no service', 'The Plex logo')
+    await waitFor(() => expect(picker('On no service').textContent).toBe('The Plex logo'))
+    expect(stateLabels()).toEqual(['Netflix', 'No service (Plex)'])
+  })
+
   it('shows a field only while the option it depends on holds the right value', async () => {
     const user = userEvent.setup()
     mockGetOverlayTypes.mockResolvedValue({ types: [statusType, ratingType] })

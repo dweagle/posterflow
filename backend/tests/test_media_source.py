@@ -832,6 +832,151 @@ def test_resolve_jellyfin_ids_skips_unconfigured_server(test_db, monkeypatch):
     assert parsed["_unconfigured_server"] is True
 
 
+# ── Tofa webhook parsing + resolution ────────────────────────────────────
+
+
+def _tofa_payload(event="movie.imported", **data):
+    return {
+        "event": event, "event_id": "e1", "occurred_at": "2026-12-06T04:23:30+00:00", "version": 2,
+        "server": {"id": "tofa-server-1", "name": "Dadflix"}, "data": data,
+    }
+
+
+def test_parse_tofa_webhook_movie_takes_the_payload_tmdb_id():
+    from modules.upload import _parse_tofa_webhook_payload
+
+    parsed = _parse_tofa_webhook_payload(_tofa_payload(
+        library_id="lib-m", library_name="Movies", media_id="m1", title="Dune: Part Two", tmdb_id=693134, type="movie", year=2024,
+    ))
+    assert parsed["source"] == "tofa" and parsed["media_type"] == "movie" and parsed["event_type"] == "movie.imported"
+    assert parsed["title"] == "Dune: Part Two" and parsed["year"] == 2024 and parsed["tmdb_id"] == 693134
+    assert parsed["plex_rating_key"] == "m1" and parsed["plex_server_uuid"] == "tofa-server-1"
+    assert parsed["instance_name"] == "Dadflix" and parsed["season_number"] is None and parsed["imported_episodes"] == []
+
+
+def test_parse_tofa_webhook_names_every_episode_of_the_message():
+    """A show's TMDB id is left out (series are keyed on tvdb); a two-episode file names both."""
+    from modules.upload import _parse_tofa_webhook_payload
+
+    episodes = [{"season": 2, "episode": 5, "episode_end": None, "title": "Chikhai Bardo"}, {"season": 2, "episode": 6, "episode_end": 7}]
+    parsed = _parse_tofa_webhook_payload(_tofa_payload("episode.imported", media_id="s1", title="Severance", tmdb_id=95396, type="show", episodes=episodes))
+    assert parsed["media_type"] == "series" and parsed["tmdb_id"] is None and parsed["tvdb_id"] is None
+    assert parsed["season_number"] == 2 and parsed["imported_episodes"] == [[2, 5], [2, 6], [2, 7]]
+    assert parsed["plex_rating_key"] == "s1"
+
+    two_seasons = [{"season": 1, "episode": 9}, {"season": 2, "episode": 1}]
+    parsed = _parse_tofa_webhook_payload(_tofa_payload("episode.imported", media_id="s1", title="Severance", episodes=two_seasons))
+    assert parsed["season_number"] is None and parsed["imported_episodes"] == [[1, 9], [2, 1]]  # the whole show
+
+
+def test_parse_tofa_webhook_skips_what_names_no_single_title():
+    from modules.upload import _parse_tofa_webhook_payload
+
+    test = _parse_tofa_webhook_payload(_tofa_payload("test", message="Test notification from your tofa server."))
+    sample = _parse_tofa_webhook_payload(_tofa_payload("movie.imported", sample=True))
+    assert test["skip"] and sample["skip"] and test["stat"] == sample["stat"] == "skipped_test"
+    library = _parse_tofa_webhook_payload(_tofa_payload("episode.imported", bulk=True, episodes=1284, titles=63, type="show"))
+    digest = _parse_tofa_webhook_payload(_tofa_payload("movie.imported", digest=True, items=[{"title": "Heat"}]))
+    other = _parse_tofa_webhook_payload(_tofa_payload("playback.started", media_id="m1", title="Heat"))
+    assert all(p["skip"] and p["stat"] == "skipped_ignored" for p in (library, digest, other))
+    assert "library import" in library["reason"] and "playback.started" in other["reason"]
+
+
+def test_parse_tofa_webhook_missing_title_raises():
+    import pytest
+    from modules.upload import _parse_tofa_webhook_payload
+
+    with pytest.raises(ValueError):
+        _parse_tofa_webhook_payload(_tofa_payload("movie.imported", media_id="m1"))
+    with pytest.raises(ValueError):
+        _parse_tofa_webhook_payload(_tofa_payload("movie.imported", title="Heat"))
+
+
+def _tofa_resolver_setup(test_db, monkeypatch, items):
+    import util.media_server as media_server_module
+
+    upsert_setting(test_db, "plex_instances", json.dumps([
+        {"name": "Jelly", "url": "http://j", "api_key": "k", "type": "jellyfin"},
+        {"name": "Tofa", "url": "http://t", "api_key": "k", "type": "tofa"},
+    ]))
+    test_db.commit()
+    asked = []
+
+    def create(instance):
+        asked.append(instance["name"])
+        client = _ResolverFakeClient(items)
+        client.server_id = "tofa-server-1"
+        return client
+
+    monkeypatch.setattr(media_server_module, "create_media_server_client", create)
+    return asked
+
+
+def test_resolve_tofa_ids_reads_the_shows_tvdb_from_the_tofa_server(test_db, monkeypatch):
+    from modules.upload import _parse_tofa_webhook_payload, _resolve_tofa_webhook_ids
+    from util.media_server.types import MediaServerItem
+
+    show = MediaServerItem(item_id="s1", item_type="show", title="Severance", year=2022,
+                           provider_ids={"tmdb": "95396", "tvdb": "371980", "imdb": "tt11280740"})
+    asked = _tofa_resolver_setup(test_db, monkeypatch, {"s1": show})
+    parsed = _parse_tofa_webhook_payload(_tofa_payload("episode.imported", media_id="s1", title="Severance", tmdb_id=95396,
+                                                       episodes=[{"season": 2, "episode": 5}]))
+    assert _resolve_tofa_webhook_ids(test_db, parsed) is None
+    assert parsed["tvdb_id"] == 371980 and parsed["imdb_id"] == "tt11280740" and parsed["tmdb_id"] is None and parsed["year"] == 2022
+    assert asked == ["Tofa"]  # the Jellyfin server is not asked about a Tofa id
+
+
+def test_resolve_tofa_ids_skips_unconfigured_server_and_reports_a_missing_title(test_db, monkeypatch):
+    from modules.upload import _resolve_tofa_webhook_ids
+
+    _tofa_resolver_setup(test_db, monkeypatch, {})
+    elsewhere = {"media_type": "series", "plex_rating_key": "s1", "plex_server_uuid": "another-tofa"}
+    assert _resolve_tofa_webhook_ids(test_db, elsewhere) is None and elsewhere["_unconfigured_server"] is True
+    gone = {"media_type": "series", "plex_rating_key": "ghost", "plex_server_uuid": "tofa-server-1"}
+    assert "not found on any configured Tofa server" in _resolve_tofa_webhook_ids(test_db, gone)
+
+
+def test_tofa_webhook_route_queues_a_job_and_counts_a_test(client, test_db, monkeypatch):
+    submitted = []
+    monkeypatch.setattr("api.plex_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
+
+    response = client.post(
+        "/api/posterflow/plex-upload/webhook/tofa",
+        content=json.dumps(_tofa_payload(media_id="m1", title="Heat", tmdb_id=949, type="movie", year=1995)),
+    )
+    assert response.status_code == 200 and response.json()["queued"] is True
+    assert submitted and submitted[0][3]["source"] == "tofa" and submitted[0][3]["tmdb_id"] == 949
+
+    response = client.post("/api/posterflow/plex-upload/webhook/tofa", content=json.dumps(_tofa_payload("test", message="hi")))
+    assert response.status_code == 200 and response.json()["queued"] is False and len(submitted) == 1
+    stats = client.get("/api/posterflow/plex-upload/webhook-stats").json()
+    assert stats["skipped_test"] == 1 and stats["queued"] == 1
+
+    assert client.post("/api/posterflow/plex-upload/webhook/tofa", content="{{title}} landed").status_code == 400
+
+
+def test_tofa_webhook_route_takes_the_token_when_a_password_is_set(client, test_db, monkeypatch):
+    """Tofa cannot send the app password: the path is let through and the address carries the token."""
+    from core.auth import get_or_create_webhook_token, invalidate_auth_cache, set_password
+
+    submitted = []
+    monkeypatch.setattr("api.plex_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
+    set_password(test_db, "hunter2")
+    token = get_or_create_webhook_token(test_db)
+    test_db.commit()
+    invalidate_auth_cache()
+    body = json.dumps(_tofa_payload(media_id="m1", title="Heat", tmdb_id=949, type="movie", year=1995))
+    try:
+        assert client.post("/api/posterflow/plex-upload/webhook/tofa", content=body).status_code == 401
+        assert not submitted
+        assert client.post(f"/api/posterflow/plex-upload/webhook/tofa?token={token}", content=body).status_code == 200
+        assert submitted
+    finally:
+        set_password(test_db, "")
+        test_db.commit()
+        invalidate_auth_cache()
+
+
 def test_resolve_plex_ids_skips_unconfigured_server(test_db, monkeypatch):
     import util.media_server as media_server_module
     from modules.upload import _resolve_plex_webhook_ids

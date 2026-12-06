@@ -66,7 +66,7 @@ PROVIDER_DEFS = [
 ]
 _PROVIDER_KEYS = [d[0] for d in PROVIDER_DEFS]
 # Logos that are not TMDB services: drawn only as the "on no service" fallback.
-EXTRA_LOGOS = [("jellyfin", "Jellyfin")]
+EXTRA_LOGOS = [("jellyfin", "Jellyfin"), ("tofa", "Tofa")]
 _LABELS = {d[0]: d[1] for d in PROVIDER_DEFS} | {k: l for k, l in EXTRA_LOGOS}
 _FALLBACK_VARIANT = "fallback"
 
@@ -78,8 +78,11 @@ OFFERS = [
     ("rent", "Rent", "Available to rent."),
     ("buy", "Buy", "Available to buy."),
 ]
-# value, label; every value but "none" is the key of the logo drawn.
-FALLBACKS = [("none", "Nothing"), ("plex", "The Plex logo"), ("jellyfin", "The Jellyfin logo")]
+# The media servers' own logos, by the server type that draws them.
+_SERVER_LOGOS = ["plex", "jellyfin", "tofa"]
+_FALLBACK_SERVER = "server"
+# value, label; "server" is the logo of the server the item is on, every other value but "none" the key of the logo drawn.
+FALLBACKS = [("none", "Nothing"), (_FALLBACK_SERVER, "The media server's logo"), ("plex", "The Plex logo"), ("jellyfin", "The Jellyfin logo"), ("tofa", "The Tofa logo")]
 _FALLBACK_KEYS = [f[0] for f in FALLBACKS]
 
 
@@ -119,7 +122,7 @@ class StreamingOverlay(OverlayType):
             "logo_width": 300,
             "watch_region": "US",
             **{offer: True for offer, _l, _h in OFFERS},
-            "fallback": "plex",
+            "fallback": _FALLBACK_SERVER,
             "apply_to_seasons": False,
             "providers": {key: {"enabled": on, "ids": ids, "priority": priority} for key, _label, ids, priority, on in PROVIDER_DEFS},
         }
@@ -137,7 +140,7 @@ class StreamingOverlay(OverlayType):
             {"kind": "text", "key": "watch_region", "label": "Region", "section": "Availability",
              "help": "Two-letter country code whose catalog is checked (US, GB, CA, AU)."},
             {"kind": "select", "key": "fallback", "label": "On no service", "section": "Availability",
-             "options": [{"value": v, "label": l} for v, l in FALLBACKS], "help": "What an item that none of the services carry gets."},
+             "options": [{"value": v, "label": l} for v, l in FALLBACKS], "help": "What an item that none of the services carry gets. The media server's logo is the logo of the server the item is on: Plex, Jellyfin or Tofa."},
             {"kind": "toggles", "key": "offers", "label": "Offers", "section": "Availability",
              "help": "Which kinds of listing count as being on a service.",
              "toggles": [{"key": offer, "label": label, "help": help} for offer, label, help in OFFERS]},
@@ -204,9 +207,12 @@ class StreamingOverlay(OverlayType):
         return sorted(keys, key=lambda k: (-int((rows.get(k) or {}).get("priority") or 0), _PROVIDER_KEYS.index(k)))
 
     @staticmethod
-    def _fallback_logo(options: Dict[str, Any]) -> Optional[str]:
-        """The logo key an item on no service gets, or None for nothing."""
+    def _fallback_logo(options: Dict[str, Any], server_type: str = "") -> Optional[str]:
+        """The logo key an item on no service gets, or None for nothing. `server_type` is the
+        kind of server the item is on."""
         key = str(options.get("fallback") or "none")
+        if key == _FALLBACK_SERVER:
+            return server_type if server_type in _SERVER_LOGOS else None
         return key if key in _FALLBACK_KEYS and key != "none" else None
 
     def variants(self, options: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -214,16 +220,21 @@ class StreamingOverlay(OverlayType):
         rows = options.get("providers") or {}
         ranked = sorted(_PROVIDER_KEYS, key=lambda k: (-int((rows.get(k) or {}).get("priority") or 0), _PROVIDER_KEYS.index(k)))
         out: List[Dict[str, Any]] = [{"key": key, "label": _LABELS[key], "group": "providers", "item": key} for key in ranked]
-        fallback = self._fallback_logo(options)
-        if fallback:
-            # The page relabels (or hides) this entry as the "On no service" option changes.
-            labels = {k: f"On no service ({_LABELS[k]} logo)" for k, _l in FALLBACKS if k != "none"}
-            out.append({"key": _FALLBACK_VARIANT, "label": labels[fallback], "option": "fallback", "labels": labels})
+        fallback = str(options.get("fallback") or "none")
+        if fallback in _FALLBACK_KEYS and fallback != "none":
+            # The page relabels (or hides) these as the "On no service" option changes: one entry
+            # for a named logo, and one per kind of server (`server`) for the server's own logo,
+            # shown only for the kinds of server the overlay covers.
+            labels = {k: f"On no service ({_LABELS[k]} logo)" for k in _SERVER_LOGOS}
+            out.append({"key": _FALLBACK_VARIANT, "label": labels.get(fallback, "On no service"), "option": "fallback", "labels": labels})
+            out.extend({"key": f"{_FALLBACK_VARIANT}:{k}", "label": labels[k], "option": "fallback", "labels": {_FALLBACK_SERVER: labels[k]}, "server": k}
+                       for k in _SERVER_LOGOS)
         return out
 
     def resolve_variant(self, variant: str, options: Dict[str, Any]) -> Optional[OverlayBadge]:
-        if variant == _FALLBACK_VARIANT:
-            return self._badge(self._fallback_logo(options) or "plex", options)
+        if variant == _FALLBACK_VARIANT or variant.startswith(f"{_FALLBACK_VARIANT}:"):
+            server = variant.partition(":")[2]  # the kind of server previewed, when the variant names one
+            return self._badge(self._fallback_logo(options, server) or (server if server in _SERVER_LOGOS else "plex"), options)
         if variant not in _PROVIDER_KEYS:
             ranked = self._ranked(options)
             variant = ranked[0] if ranked else _PROVIDER_KEYS[0]
@@ -235,7 +246,7 @@ class StreamingOverlay(OverlayType):
         tmdb = meta.get("tmdb") if isinstance(meta, dict) else None
         if not isinstance(tmdb, dict) or "providers" not in tmdb:
             return None  # no record (or one fetched before providers were wanted): nothing to say yet
-        key = self.match(tmdb.get("providers") or {}, options) or self._fallback_logo(options)
+        key = self.match(tmdb.get("providers") or {}, options) or self._fallback_logo(options, str(getattr(ctx.client, "server_type", "") or ""))
         return self._badge(key, options) if key else None
 
     def match(self, providers: Dict[str, Any], options: Dict[str, Any]) -> Optional[str]:

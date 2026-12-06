@@ -352,7 +352,7 @@ export interface MatchReportLibraryRecord {
   status: string | null
   // Movies: has_file; series: has_episodes; collections: null.
   available: boolean | null
-  // "plex"/"jellyfin" for media-server-sourced records, "manual" for manual
+  // "plex"/"jellyfin"/"tofa" for media-server-sourced records, "manual" for manual
   // entries; absent for arr records (whose monitored/status/available are real)
   source?: string | null
   alternate_titles: string[]

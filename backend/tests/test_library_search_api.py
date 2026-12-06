@@ -62,7 +62,7 @@ def test_library_search_returns_the_renamer_items(client, stub_fetch):
 def test_library_search_caches_the_fetch(client, stub_fetch):
     client.get("/api/posterflow/library-search", params={"q": "heat"})
     client.get("/api/posterflow/library-search", params={"q": "bad"})
-    assert stub_fetch == ["poster_renamer_libraries"]
+    assert stub_fetch == ["asset_renamer_libraries"]  # the selection the Asset Renamer tab saves
 
     warm = client.get("/api/posterflow/library-search", params={"q": "", "refresh": "true"}).json()
     assert warm["items"] == [] and warm["total"] == 5

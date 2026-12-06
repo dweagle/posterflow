@@ -56,6 +56,34 @@ def test_jellyfin_discovery_filters_non_media_types(client, test_db, monkeypatch
     assert titles == ["Movies", "Shows"]
 
 
+def test_tofa_discovery_filters_non_media_types(client, test_db, monkeypatch):
+    from util.media_server.types import MediaServerLibrary
+
+    class FakeTofa:
+        connect_status = True
+
+        def __init__(self, url, api_key):
+            pass
+
+        def get_libraries(self):
+            return [
+                MediaServerLibrary(key="a1", title="Movies", type="movie"),
+                MediaServerLibrary(key="b2", title="Shows", type="show"),
+                MediaServerLibrary(key="c3", title="Home videos", type="other"),
+                MediaServerLibrary(key="d4", title="Everything", type="mixed"),
+            ]
+
+    monkeypatch.setattr("util.media_server.tofa.TofaClient", FakeTofa)
+
+    response = client.post(
+        "/api/test/tofa/libraries",
+        json={"url": "http://tofa.local", "token": "k"},
+    )
+    assert response.status_code == 200
+    titles = [lib["title"] for lib in response.json()["libraries"]]
+    assert titles == ["Movies", "Shows"]
+
+
 def test_library_override_response_filters_non_media_types(client, test_db):
     """The Asset Upload page's library targeting reads a separate path
     (build_library_override_response) — it must filter like the settings feed."""

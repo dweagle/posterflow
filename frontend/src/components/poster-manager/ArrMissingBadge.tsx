@@ -4,6 +4,8 @@
  * media server library it came from. Renders nothing unless `available` is
  * explicitly false (undefined = unknown / collections).
  */
+import { isMediaServerSource } from '../../utils/mediaServer'
+
 export default function ArrMissingBadge({
   available,
   source,
@@ -14,7 +16,7 @@ export default function ArrMissingBadge({
   instance?: string | null
 }) {
   if (available !== false) return null
-  const fromMediaServer = source === 'plex' || source === 'jellyfin'
+  const fromMediaServer = isMediaServerSource(source)
   const title = fromMediaServer
     ? `Missing — ${instance || 'your media server'} reports no downloaded file/episodes for this item yet`
     : source === 'manual'

@@ -102,11 +102,40 @@ def test_full_run_ends_by_badging_what_it_had_no_file_for(test_db, monkeypatch):
     # The pass lists each library's media files, so they are read once, before the posters, for both.
     assert result["success"] is True and order == ["file details", "posters", "the rest"] and hook.preloads == 1
     assert hook.runs == [{"mode": "incremental", "dry_run": False, "rest_only": True}]
-    assert heard == [(0, 1, "Overlays: reading file details"), (3, 10, "Overlays: Film")]  # the job's progress line follows the read and the pass
+    assert heard == [(0, 1, "Overlays: reading file details"), (650, 1000, "Overlays: Film")]  # 3 of 10 through the pass, which is the second half of the run
 
     dry = _RestHook()
     _full_run(test_db, monkeypatch, dry, dry_run=True)
     assert dry.runs == [{"mode": "incremental", "dry_run": True, "rest_only": True}] and dry.preloads == 1
+
+
+def _run_parts(test_db, monkeypatch, hook):
+    """A full run of 3 posters and 1 artwork file, each part reporting its own start and end."""
+    service = PlexUploadService(test_db)
+    heard = []
+    monkeypatch.setattr(service, "_prepare_upload_context", lambda: (None, Path("/tmp"), {}, {}))
+    monkeypatch.setattr(service, "_discover_local_assets", lambda _destination: [{"asset_type": "main", "path": f"{n}.jpg"} for n in range(3)])
+    monkeypatch.setattr(service, "_local_art", lambda *args, **kwargs: [{"path": "logo.png", "artwork_type": "logo"}])
+    monkeypatch.setattr(service, "_build_arr_availability_index", lambda *args, **kwargs: {})
+    monkeypatch.setattr(service, "_process_assets_for_upload", lambda **kw: [kw["progress_callback"](n, 3, {}, f"poster {n}/3") for n in (0, 3)])
+    monkeypatch.setattr(service, "_process_artwork_for_upload", lambda **kw: [kw["progress_callback"](n, 1, {}, f"artwork {n}/1") for n in (0, 1)])
+    monkeypatch.setattr(service, "_persist_upload_cache", lambda: None)
+    service._overlay_hook = hook
+    result = service.run_full_upload(dry_run=False, reapply=False, remove_overlay_label=False,
+                                     progress_callback=lambda done, total, stats, message: heard.append((done, message)))
+    assert result["success"] is True
+    return heard
+
+
+def test_each_part_of_a_full_run_gets_its_share_of_the_bar(test_db, monkeypatch):
+    """The bar used to fill up during the posters, then sit at the end through the artwork and
+    the badging after them. Each part now moves it across its own share of the run."""
+    with_badging = _run_parts(test_db, monkeypatch, _RestHook())
+    assert with_badging == [(0, "Overlays: reading file details"), (0, "poster 0/3"), (375, "poster 3/3"), (375, "artwork 0/1"), (500, "artwork 1/1"), (650, "Overlays: Film")]
+
+    files_only = _run_parts(test_db, monkeypatch, _RestHook(badges=False))  # nothing to badge after: the files take the whole bar
+    assert files_only == [(0, "poster 0/3"), (750, "poster 3/3"), (750, "artwork 0/1"), (1000, "artwork 1/1")]
+    assert [done for done, _ in with_badging] == sorted(done for done, _ in with_badging)  # never backward
 
 
 def test_full_run_skips_the_pass_when_nothing_asks_for_it(test_db, monkeypatch):
@@ -120,6 +149,24 @@ def test_full_run_skips_the_pass_when_nothing_asks_for_it(test_db, monkeypatch):
 def test_a_failed_pass_never_fails_the_upload(test_db, monkeypatch):
     result, order = _full_run(test_db, monkeypatch, _RestHook(error=RuntimeError("TMDB did not answer")))
     assert result["success"] is True and order == ["file details", "posters", "the rest"]  # nor does a failed read up front
+
+
+def test_an_image_kind_a_server_item_cannot_take_is_skipped_not_failed(test_db):
+    """A Tofa collection has no logo: that is a skip like square art on Jellyfin, never an
+    upload that fails (every collection logo used to end as an error with a traceback)."""
+    from types import SimpleNamespace
+
+    from util.media_server.types import CAP_SQUAREART, MediaServerItem
+
+    service = PlexUploadService(test_db)
+    picky = SimpleNamespace(supports=lambda cap: False, takes_image=lambda item, kind: kind != "logo")
+    plain = SimpleNamespace(supports=lambda cap: cap == CAP_SQUAREART)  # a client that never says: every kind but by capability
+    collection = MediaServerItem(item_id="9485", item_type="collection", title="Alien Collection", client=picky)
+    assert [k for k in ("poster", "background", "logo", "squareart") if service._item_supports_image_kind(collection, k)] == ["poster", "background"]
+    collection.client = plain
+    assert all(service._item_supports_image_kind(collection, k) for k in ("poster", "background", "logo", "squareart"))
+    collection.client = None
+    assert service._item_supports_image_kind(collection, "logo")
 
 
 def test_single_uploads_do_not_run_the_pass(test_db, monkeypatch):

@@ -701,6 +701,77 @@ def test_plex_name_swap_is_not_treated_as_rename(client, test_db):
 
 
 
+def _tofa_library_config():
+    return {"instance_name": "Tofa", "libraries": [
+        {"key": "m1", "title": "Movies", "type": "movie", "enabled": True},
+        {"key": "t2", "title": "Shows", "type": "show", "enabled": True},
+        {"key": "k3", "title": "Kids", "type": "movie", "enabled": False},
+        {"key": "c4", "title": "Collections", "type": "boxsets", "enabled": True},
+    ]}
+
+
+def test_new_server_libraries_are_switched_on_in_saved_picks(client, test_db):
+    """A server's first library config adds its enabled movie/show libraries to the
+    Asset Renamer and Unmatched picks; other name-keyed lists are left alone."""
+    test_db.add_all([
+        Setting(key="plex_library_config", value=json.dumps([
+            {"instance_name": "Plex", "libraries": [{"key": "1", "title": "Movies", "type": "movie", "enabled": True}]},
+        ])),
+        Setting(key="asset_renamer_libraries", value=json.dumps(["Plex:1"])),
+        Setting(key="unmatched_assets_libraries", value=json.dumps([])),
+        Setting(key="border_replacer_rule_libraries", value=json.dumps(["Plex:1"])),
+    ])
+    test_db.commit()
+
+    response = client.post("/api/settings/plex-libraries", json=_tofa_library_config())
+    assert response.status_code == 200
+
+    assert _get_setting_json(test_db, "asset_renamer_libraries") == ["Plex:1", "Tofa:m1", "Tofa:t2"]
+    assert _get_setting_json(test_db, "unmatched_assets_libraries") == ["Tofa:m1", "Tofa:t2"]
+    assert _get_setting_json(test_db, "border_replacer_rule_libraries") == ["Plex:1"]
+
+
+def test_new_server_leaves_an_unsaved_pick_unsaved(client, test_db):
+    """A pick that was never saved already means every library, so it stays unset."""
+    response = client.post("/api/settings/plex-libraries", json=_tofa_library_config())
+    assert response.status_code == 200
+
+    assert test_db.query(Setting).filter(Setting.key.in_(
+        ["asset_renamer_libraries", "unmatched_assets_libraries"])).count() == 0
+
+
+def test_resaving_a_server_library_config_keeps_the_picks(client, test_db):
+    """Only a server's first config counts as new: a library switched off in a pick stays off."""
+    test_db.add_all([
+        Setting(key="plex_library_config", value=json.dumps([_tofa_library_config()])),
+        Setting(key="asset_renamer_libraries", value=json.dumps(["Tofa:m1"])),
+        Setting(key="unmatched_assets_libraries", value=json.dumps([])),
+    ])
+    test_db.commit()
+
+    response = client.post("/api/settings/plex-libraries", json=_tofa_library_config())
+    assert response.status_code == 200
+
+    assert _get_setting_json(test_db, "asset_renamer_libraries") == ["Tofa:m1"]
+    assert _get_setting_json(test_db, "unmatched_assets_libraries") == []
+
+
+def test_readded_server_keeps_the_pick_it_left_behind(client, test_db):
+    """A removed server's picks stay in the lists, so adding it again brings them back as they were."""
+    test_db.add_all([
+        Setting(key="asset_renamer_libraries", value=json.dumps(["Tofa:m1"])),
+        Setting(key="unmatched_assets_libraries", value=json.dumps(["Plex:1"])),
+    ])
+    test_db.commit()
+
+    response = client.post("/api/settings/plex-libraries", json=_tofa_library_config())
+    assert response.status_code == 200
+
+    assert _get_setting_json(test_db, "asset_renamer_libraries") == ["Tofa:m1"]
+    assert _get_setting_json(test_db, "unmatched_assets_libraries") == ["Plex:1", "Tofa:m1", "Tofa:t2"]
+
+
+
 
 # ---------------------------------------------------------------------------
 # Backup storage settings

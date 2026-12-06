@@ -30,13 +30,15 @@ def _stub_queue(monkeypatch):
 
 def test_tools_catalog_is_grouped_per_server_type(client, test_db):
     groups = {g["id"]: g for g in client.get("/api/tools").json()["groups"]}
-    assert list(groups) == ["plex", "jellyfin", "sonarr", "radarr"]
+    assert list(groups) == ["plex", "jellyfin", "tofa", "sonarr", "radarr"]
     assert [t["id"] for t in groups["plex"]["tools"]] == ["plex_cleanup", "plex_reset_posters"]
     assert [t["id"] for t in groups["jellyfin"]["tools"]] == ["jellyfin_clean_image_cache", "jellyfin_reset_posters"]
+    assert [t["id"] for t in groups["tofa"]["tools"]] == ["tofa_reset_posters"]
     assert [t["id"] for t in groups["sonarr"]["tools"]] == ["sonarr_rename", "sonarr_upgrade"]
     assert [t["id"] for t in groups["radarr"]["tools"]] == ["radarr_rename", "radarr_upgrade"]
     assert groups["plex"]["instances"] == [] and all(not t["available"] and "No Plex server" in t["reason"] for t in groups["plex"]["tools"])
     assert all(not t["available"] and "No Jellyfin server" in t["reason"] for t in groups["jellyfin"]["tools"])
+    assert all(not t["available"] and "No Tofa server" in t["reason"] for t in groups["tofa"]["tools"])
     assert groups["sonarr"]["instances"] == [] and "No Sonarr instance" in groups["sonarr"]["tools"][0]["reason"]
 
     _servers(test_db, "plex", "jellyfin")

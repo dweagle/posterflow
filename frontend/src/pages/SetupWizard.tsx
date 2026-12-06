@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { DEFAULT_POSTER_DESTINATION, saveSettings, testSonarr, testRadarr, getSettings, getPosterConfig, uploadBackup, uploadServiceAccountJson, getApiErrorMessage, revealSensitiveSetting, saveGdriveStoragePath, saveArtworkGdriveStoragePath, getPlexLibraryConfigs, savePlexLibraryConfig, type PlexLibrary, type PlexLibraryConfig } from '../api/client'
-import { MEDIA_SERVER_COPY, defaultNameForType, fetchMediaServerLibraries, instanceServerType, isJellyfinInstance, testMediaServerConnection } from '../utils/mediaServer'
+import { MEDIA_SERVER_COPY, MEDIA_SERVER_TYPES, TOFA_KEY_HELP, defaultNameForType, fetchMediaServerLibraries, instanceServerType, testMediaServerConnection, type MediaServerType } from '../utils/mediaServer'
 import { useToast } from '../components/Toast'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { Eye, EyeOff } from 'lucide-react'
@@ -17,7 +17,7 @@ interface ServerInstance {
   name: string
   url: string
   api_key: string
-  type?: 'plex' | 'jellyfin' // media server instances only; absent = plex
+  type?: MediaServerType // media server instances only; absent = plex
 }
 
 
@@ -716,8 +716,8 @@ function SetupWizard({ onComplete }: SetupWizardProps) {
               <div className="welcome-content">
                 <p className="welcome-description">
                   PosterFlow automates poster management for your media library by syncing beautiful 
-                  posters from community drives to an asset folder that can be uploaded to Plex or 
-                  used by other community apps like Kometa.
+                  posters from community drives to an asset folder that can be uploaded to Plex, Jellyfin 
+                  or Tofa, or used by other apps like Kometa.
                 </p>
                 
                 <div className="welcome-options">
@@ -990,7 +990,7 @@ function SetupWizard({ onComplete }: SetupWizardProps) {
             <div className="form-section">
               <h2>Media Server Configuration</h2>
               <p className="section-description">
-                Connect to Plex, Sonarr, and Radarr (all optional).
+                Connect a Plex, Jellyfin or Tofa server, and Sonarr and Radarr (all optional).
               </p>
 
               <div className="server-section">
@@ -1015,8 +1015,8 @@ function SetupWizard({ onComplete }: SetupWizardProps) {
                 {!skipPlex && formData.plex_instances.map((instance, index) => {
                   const statusKey = `plex_${index}`
                   const status = testStatus[statusKey]
-                  const isJellyfin = isJellyfinInstance(instance)
-                  const copy = MEDIA_SERVER_COPY[instanceServerType(instance)]
+                  const serverType = instanceServerType(instance)
+                  const copy = MEDIA_SERVER_COPY[serverType]
 
                   return (
                     <div key={index} className="instance-group">
@@ -1036,11 +1036,10 @@ function SetupWizard({ onComplete }: SetupWizardProps) {
                       <div className="form-group">
                         <label>Server Type</label>
                         <select
-                          value={isJellyfin ? 'jellyfin' : 'plex'}
+                          value={serverType}
                           onChange={(e) => updatePlexInstance(index, 'type', e.target.value)}
                         >
-                          <option value="plex">Plex</option>
-                          <option value="jellyfin">Jellyfin</option>
+                          {MEDIA_SERVER_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
                         </select>
                       </div>
 
@@ -1074,7 +1073,7 @@ function SetupWizard({ onComplete }: SetupWizardProps) {
                             autoComplete="new-password"
                             value={instance.api_key}
                             onChange={(e) => updatePlexInstance(index, 'api_key', e.target.value)}
-                            placeholder={isJellyfin ? 'Your Jellyfin API Key' : 'Your Plex Token'}
+                            placeholder={serverType === 'jellyfin' ? 'Your Jellyfin API Key' : serverType === 'tofa' ? 'Your Tofa API Key' : 'Your Plex Token'}
                           />
                           <button
                             type="button"
@@ -1085,8 +1084,10 @@ function SetupWizard({ onComplete }: SetupWizardProps) {
                             {showPlexTokens[index] ? <EyeOff size={18} /> : <Eye size={18} />}
                           </button>
                         </div>
-                        {isJellyfin ? (
+                        {serverType === 'jellyfin' ? (
                           <small>Create one in Jellyfin under Dashboard → API Keys</small>
+                        ) : serverType === 'tofa' ? (
+                          <small>{TOFA_KEY_HELP}</small>
                         ) : (
                           <small>Find your token: <a href="https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" target="_blank" rel="noopener noreferrer">Plex Support</a></small>
                         )}

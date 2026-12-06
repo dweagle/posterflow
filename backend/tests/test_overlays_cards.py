@@ -1774,12 +1774,15 @@ def test_only_uploads_are_ever_removed_from_an_episodes_folder(tmp_path):
 
 
 def test_the_card_kind_belongs_to_episodes_alone():
-    plex, jellyfin = type("P", (), {"server_type": "plex"})(), type("J", (), {"server_type": "jellyfin"})()
+    plex, jellyfin, tofa = type("P", (), {"server_type": "plex"})(), type("J", (), {"server_type": "jellyfin"})(), type("T", (), {"server_type": "tofa"})()
     episode, season, movie = _episode(1, 1, 1), _item(2, "season", "S1", None, index=1), _item(3, "movie", "Film", 2020)
     assert [k for k in IMAGE_KINDS if kind_applies(plex, episode, k)] == [IMAGE_KIND_CARD] == [k for k in IMAGE_KINDS if kind_applies(jellyfin, episode, k)]
     assert [k for k in IMAGE_KINDS if kind_applies(plex, season, k)] == ["poster"]
     assert [k for k in IMAGE_KINDS if kind_applies(plex, movie, k)] == ["poster", "background", "logo", "squareart"]
-    assert [k for k in IMAGE_KINDS if kind_applies(jellyfin, movie, k)] == ["poster", "background", "logo"]
+    assert [k for k in IMAGE_KINDS if kind_applies(jellyfin, movie, k)] == ["poster", "background", "logo"] == [k for k in IMAGE_KINDS if kind_applies(tofa, movie, k)]
+    # A server says which images its item takes: a Tofa collection has no logo to reset.
+    picky = type("T", (), {"server_type": "tofa", "takes_image": lambda self, item, kind: kind != "logo"})()
+    assert [k for k in IMAGE_KINDS if kind_applies(picky, _item(4, "collection", "Set", None), k)] == ["poster", "background"]
     assert server_kind(IMAGE_KIND_CARD) == IMAGE_KIND_POSTER and server_kind("logo") == "logo"
     # A reset that names no kinds leaves the cards alone and a profile can switch them on; a cleanup takes them by default.
     assert IMAGE_KIND_CARD in IMAGE_KINDS and IMAGE_KIND_CARD not in RESET_DEFAULT_KINDS

@@ -1289,6 +1289,48 @@ def test_cached_jellyfin_poster_follows_the_image_tag(test_db, tmp_path, monkeyp
     assert service()._upload_asset(asset, index, dry_run=False)[0] == 1 and jf.uploads == 3
 
 
+class _FakeTofa(_FakeJellyfin):
+    """A Tofa-flavoured client: an upload gets a new image path, which the listing shows as its tag."""
+    server_type = "tofa"
+    instance_name = "TF"
+    server_id = "tofa-1"
+
+    def get_item(self, item_id):
+        return _pathed(item_id, self.tag)
+
+
+def _pathed(item_id, name):
+    item = _SimplePlex("movie", "Fox", key=item_id)
+    item.native = {"poster_path": f"images/posters/{name}.jpg" if name else None}
+    item.image_tag = f"tofa:images/posters/{name}.jpg" if name else ""
+    return item
+
+
+def test_cached_tofa_poster_follows_the_image_path(test_db, tmp_path, monkeypatch):
+    """Tofa's listing carries the image's path, new with every upload: recorded right after
+    ours, and a listing that shows another path, or none, means the poster is no longer ours."""
+    from models.server_poster import ServerPoster
+
+    poster = tmp_path / "Fox (2021)" / "poster.jpg"
+    poster.parent.mkdir()
+    poster.write_bytes(b"fox-poster")
+    tofa = _FakeTofa()
+    item = _pathed("300", tofa.tag)
+    item.client = tofa
+    service, index = _cached_movie_service(test_db, monkeypatch, item)
+    asset = {"media_key": "fox", "path": str(poster), "asset_type": "main", "display_name": "Fox", "folder_year": 2021}
+
+    assert service()._upload_asset(asset, index, dry_run=False)[0] == 1 and tofa.uploads == 1
+    assert test_db.query(ServerPoster).filter_by(instance="TF", item_id="300").one().hint == "tofa:images/posters/t2.jpg"
+    item.image_tag = "tofa:images/posters/t2.jpg"  # the next listing shows the path our upload got
+    assert service()._upload_asset(asset, index, dry_run=False)[0] == 0 and tofa.uploads == 1
+    item.image_tag = "tofa:images/posters/provider.jpg"  # replaced on the server
+    assert service()._upload_asset(asset, index, dry_run=False)[0] == 1 and tofa.uploads == 2
+    assert test_db.query(ServerPoster).one().hint == "tofa:images/posters/t3.jpg"
+    item.image_tag = ""  # and then no image at all
+    assert service()._upload_asset(asset, index, dry_run=False)[0] == 1 and tofa.uploads == 3
+
+
 def test_a_job_that_sees_only_some_libraries_does_not_call_another_librarys_edition_gone(test_db, tmp_path, monkeypatch):
     """The IMAX cut sits in Movies, the plain cut in Movies 4K, one poster file for both. A webhook
     for the 4K instance sees only the 4K library: IMAX is not gone, it is out of view, so the

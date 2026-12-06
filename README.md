@@ -15,11 +15,11 @@ Community drive recommendations — poster drives, artwork drives and the priori
 ## Features
 
 - **Drive Syncing** — Subscribe to community preset drives (MM2K, CL2K, etc.) or add your own custom Google Drive sources, for posters and for artwork (logos, backgrounds, square art)
-- **Asset Renamer** — Automatically renames downloaded posters and artwork to match your Plex/Jellyfin/Radarr/Sonarr library
+- **Asset Renamer** — Automatically renames downloaded posters and artwork to match your Plex/Jellyfin/Tofa/Radarr/Sonarr library
 - **Border Replacer** — Replaces poster borders in bulk, with holiday schedules and rules by label, genre or collection
 - **Unmatched Assets** — Detects and reports assets in your library that are missing posters. TMDB links for missing items
 - **Asset Search** — Search the synced drives to see what each one offers for a title, and pin a specific file to a library item
-- **Asset Upload** — Upload posters and artwork directly to your Plex and Jellyfin libraries, on demand or by webhook
+- **Asset Upload** — Upload posters and artwork directly to your Plex, Jellyfin and Tofa libraries, on demand or by webhook
 - **Overlays** — Badges drawn onto posters as they are uploaded: airing status, rating, content rating, streaming service, resolution, audio, languages and edition
 - **Tools** — Clean up old Plex uploads, reset server images, and keep Sonarr and Radarr tidy with the Arr Renamer and the Arr Upgrader
 - **IDarr** — Metadata enrichment pipeline for poster-maker assets (TMDB/TVDB/IMDB ID assignment and rename normalization)
@@ -157,5 +157,7 @@ Bundled third-party files keep their own licenses, and each license sits beside 
 ## Credits
 
 The Resolution, Audio and Streaming badges, the Credits Scenes icon and the Languages flags include [Kometa](https://github.com/Kometa-Team/Kometa)'s default overlay images. They were created by Yozora, Bullmoose20 and Sohjiro, with Cpt Kuesel on the flags and base images by Magic815.
+
+The Streaming badge's Tofa logo is drawn from [Tofa](https://tofa.tv)'s own logo, with its name set in Inter, and is used with Tofa's permission.
 
 The other badges were made for PosterFlow.

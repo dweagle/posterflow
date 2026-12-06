@@ -45,10 +45,10 @@ from models.plex_upload import PlexUploadRecord
 from models.setting import get_setting_value
 from services.poster_borders import border_note, match_key
 from services.plex_bundles import is_plex_metadata_root, load_plex_metadata_paths, prune_plex_uploads, upload_gone
-from services.server_posters import PLEX_NO_POSTER, poster_key, stable_poster_key, upload_sha
+from services.server_posters import PLEX_NO_POSTER, is_image_tag, poster_key, stable_poster_key, upload_sha
 from util.library_configs import media_libraries_only
 from util.media_server.client import create_media_server_client
-from util.media_server.instances import instance_type
+from util.media_server.instances import TAGGED_IMAGE_SERVERS, instance_type
 from util.posters.scanner import card_numbers, is_side_image
 from util.side_by_side import WORKERS, SideBySide
 
@@ -751,15 +751,15 @@ class ServerOverlayEngine:
         """Did someone replace the poster on the server since we uploaded ours ('replaced'), or
         does Plex show no poster at all ('blank')? '' when it is still ours or the server could
         not say. The listing's cheap hint decides whether to look at all; only when it moved does
-        Plex get asked which poster is selected (one small request). Jellyfin's hint is the image
-        itself."""
+        Plex get asked which poster is selected (one small request). Jellyfin's and Tofa's hint is
+        the image itself."""
         hint = poster_key(item)
         recorded = str(entry.get("server_key") or "")
         if hint == recorded:
             return ""
         if not hint:
             changed = "replaced" if recorded else ""  # we had confirmed ours and now there is no image at all
-        elif hint.startswith("jf:"):
+        elif is_image_tag(hint):
             changed = "replaced" if recorded else ""  # a known tag that moved is a different image; none known = first look after our upload
         else:
             with self.off_turn():
@@ -777,10 +777,10 @@ class ServerOverlayEngine:
         return ""
 
     def _server_key_after_upload(self, client: Any, item: Any) -> str:
-        """Jellyfin's image tag is new with every upload, the same bytes included: fetch it now
-        so later listings tell a replaced image at a glance. Plex is confirmed on the next listing
-        instead (its thumb timestamp alone can't be trusted)."""
-        if getattr(client, "server_type", "") != "jellyfin":
+        """Jellyfin's and Tofa's image tag is new with every upload, the same bytes included:
+        fetch it now so later listings tell a replaced image at a glance. Plex is confirmed on the
+        next listing instead (its thumb timestamp alone can't be trusted)."""
+        if getattr(client, "server_type", "") not in TAGGED_IMAGE_SERVERS:
             return ""
         try:
             with self.off_turn():
