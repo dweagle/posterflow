@@ -6,6 +6,31 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-06
+### Added
+- Tofa: Tofa is now a media server, beside Plex and Jellyfin. Add it in Settings or the setup wizard.
+  - Asset Upload sends posters, logos, backgrounds and episode cards to Tofa. The Asset Renamer and Unmatched Assets read its libraries.
+  - Tofa can send the Asset Upload webhook itself when a new movie or episode arrives.
+  - Overlays badge Tofa posters and episode cards, and Tools has Reset Tofa images.
+  - Streaming overlay's On no service has a Tofa logo, and a new choice, The media server's logo, that follows the server each title is on.
+    - A streaming overlay saved with The Plex logo now uses The media server's logo.
+- Overlays: a webhook badges a title's poster and a new episode's card on the image the media server has, when there is no PosterFlow file for it. It follows the two "no Posterflow poster / card" switches.
+- Overlays: Episode Info can add the episode's name in a second language: the show's original one or one you pick, under the name, over it, or in its place.
+  - The name and the second name can each have their own text size.
+  - Japanese, Korean and Chinese text is now drawn on badges.
+  - A new Posterflow cards too switch. Off, episodes that have a PosterFlow card are left out.
+- Overlays: a new Badge video frames too switch, for episodes that only have a frame from the video (Plex and Tofa). On, the frame is badged and the badge moves to a real card once the server has one.
+
+### Changed
+- Overlays: with Rounded Corners on in the Border Replacer, an overlay's edge band stays inside the border and follows its corners.
+  - After updating, the next Border Replacer run and upload re-badge these posters once.
+- Settings: a media server you add has its libraries switched on in the Asset Renamer and Unmatched Assets. Library Targeting is still set by hand.
+- Dependencies: updated backend and frontend packages. Apprise 2.4.0 brings a security fix.
+
+### Fixed
+- Overlays: Episode Info writes a name like "Episode 5" once the episode has aired, and TBA or TBD 7 days after.
+- Overlays: the Finale condition's help now says a show's last episode is a Series finale.
+
 ## [0.20.5] - 2026-12-02
 ### Fixed
 - Overlays: Plex shows correctly get their language, HDR and audio badges when their poster is uploaded.
