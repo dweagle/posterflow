@@ -1579,7 +1579,7 @@ def test_a_badge_can_have_a_text_color_of_its_own(custom, monkeypatch, tmp_path)
     drawn = {}
     for row_id in ("0000000b", "0000000d"):
         out = render_badge(Image.new("RGB", (1920, 1080), (0, 0, 0)), custom.preview_badge(row_id, opts, "card"), look, ref_width=1920)
-        pixels = (out[0] if isinstance(out, tuple) else out).convert("RGB").getdata()
+        pixels = (out[0] if isinstance(out, tuple) else out).convert("RGB").get_flattened_data()
         drawn[row_id] = Counter(p for p in pixels if p != (0, 0, 0)).most_common(1)[0][0]  # the color most of the text is in
     assert drawn["0000000b"] == (255, 204, 0) and 120 <= drawn["0000000d"][0] <= 135 and drawn["0000000d"][2] == 0
     # A picture has no text to color. The color stays with the badge for when the overlay goes back to text.
@@ -1594,7 +1594,7 @@ def test_a_custom_badge_draws_the_text_cards_letter_outline(custom):
     from services.overlays.render import render_badge
 
     opts = custom.normalize_options({"badge": "text", "badges": [{"id": "0000000a", "name": "A", "text": "FINALE", "color": "#FFCC00"}]})
-    red = lambda img: sum(1 for r, g, b in img.convert("RGB").getdata() if r > 200 and g < 60 and b < 60)  # noqa: E731
+    red = lambda img: sum(1 for r, g, b in img.convert("RGB").get_flattened_data() if r > 200 and g < 60 and b < 60)  # noqa: E731
     for canvas, size, ref in (("poster", (1000, 1500), 1000), ("card", (1920, 1080), 1920)):
         badge = custom.preview_badge("0000000a", opts, canvas)
         look = {"back_enabled": False, "font_size": 120, "stroke_color": "#FF0000"}

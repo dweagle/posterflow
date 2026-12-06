@@ -1343,12 +1343,12 @@ def save_plex_library_config(config: PlexLibraryConfig, db: Session = Depends(ge
     for i, cfg in enumerate(configs):
         if cfg.get("instance_name") == config.instance_name:
             log_warning(LogTags.API, f"Overwriting existing library config for instance: {config.instance_name}", instance=config.instance_name)
-            configs[i] = config.dict()
+            configs[i] = config.model_dump()
             found = True
             break
     
     if not found:
-        configs.append(config.dict())
+        configs.append(config.model_dump())
         _select_new_server_libraries(db, config.instance_name, config.libraries)
     
     # Save back

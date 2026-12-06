@@ -50,7 +50,7 @@ WORKDIR /app
 COPY backend/requirements.txt backend/requirements-dev.txt ./
 # pip runs as root in the image on purpose (the entrypoint drops privileges); no venv warning needed
 ENV PIP_ROOT_USER_ACTION=ignore
-RUN python -m pip install --no-cache-dir "pip==26.2.1" && \
+RUN python -m pip install --no-cache-dir "pip==26.3" && \
     pip install --no-cache-dir -r requirements.txt && \
     pip uninstall -y pip
 
