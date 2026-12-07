@@ -575,6 +575,23 @@ def test_parse_plex_webhook_season_resolves_to_show():
     assert parsed["season_number"] == 2
 
 
+def test_parse_plex_webhook_episode_names_its_episode():
+    """The keys are the ones a Plex server sends."""
+    from modules.upload import _parse_plex_webhook_payload
+
+    def parsed(**metadata):
+        return _parse_plex_webhook_payload(_plex_payload(**metadata))
+
+    episode = {"type": "episode", "ratingKey": "5135", "parentRatingKey": "3498", "grandparentRatingKey": "3497",
+               "grandparentTitle": "Lanterns", "parentTitle": "Season 1", "title": "The Weenie", "parentIndex": 1}
+    assert parsed(**episode, index=4)["imported_episodes"] == [[1, 4]]
+    assert parsed(**episode)["imported_episodes"] == []
+    # Several new episodes of a show come as one message about the show; its own index is no episode.
+    show = parsed(type="show", ratingKey="3497", title="Lanterns", year=2026, index=1, childCount=1, leafCount=6)
+    assert show["imported_episodes"] == [] and show["season_number"] is None
+    assert parsed(type="season", ratingKey="3498", parentRatingKey="3497", parentTitle="Lanterns", index=1)["imported_episodes"] == []
+
+
 def test_parse_plex_webhook_missing_metadata_raises():
     import pytest
     from modules.upload import _parse_plex_webhook_payload
@@ -700,6 +717,18 @@ def test_parse_jellyfin_webhook_episode_resolves_to_series_and_drops_item_ids():
     assert parsed["season_number"] == 2
     assert parsed["tvdb_id"] is None
     assert parsed["tmdb_id"] is None
+
+
+def test_parse_jellyfin_webhook_episode_names_its_episodes():
+    from modules.upload import _parse_jellyfin_webhook_payload
+
+    def parsed(**fields):
+        return _parse_jellyfin_webhook_payload(_jellyfin_payload(SeriesId="s1", SeriesName="The Wire", SeasonNumber=2, **fields))
+
+    assert parsed(ItemType="Episode", ItemId="e3", EpisodeNumber=3)["imported_episodes"] == [[2, 3]]
+    assert parsed(ItemType="Episode", ItemId="e3", EpisodeNumber="3", EpisodeNumberEnd="4")["imported_episodes"] == [[2, 3], [2, 4]]
+    assert parsed(ItemType="Episode", ItemId="e3")["imported_episodes"] == []   # a template without the number
+    assert parsed(ItemType="Season", ItemId="sea2")["imported_episodes"] == []
 
 
 def test_parse_jellyfin_webhook_season_without_seriesid_keeps_item_id():

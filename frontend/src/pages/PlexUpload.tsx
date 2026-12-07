@@ -2232,6 +2232,7 @@ function PlexUpload() {
                 <div className="webhook-stat-chip chip-received"><span>Received</span><strong>{webhookStats.received}</strong></div>
                 <div className="webhook-stat-chip chip-queued"><span>Queued</span><strong>{webhookStats.queued}</strong></div>
                 <div className="webhook-stat-chip chip-duplicates"><span>Duplicates</span><strong>{webhookStats.duplicates}</strong></div>
+                <div className="webhook-stat-chip chip-queued"><span>Added to a job</span><strong>{webhookStats.joined ?? 0}</strong></div>
                 <div className="webhook-stat-chip chip-test"><span>Test events</span><strong>{webhookStats.skipped_test}</strong></div>
                 <div className="webhook-stat-chip chip-test"><span>Ignored events</span><strong>{webhookStats.skipped_ignored ?? 0}</strong></div>
                 <div className="webhook-stat-chip chip-duplicates"><span>Skipped (cached)</span><strong>{webhookStats.skipped_cached}</strong></div>

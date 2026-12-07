@@ -268,6 +268,8 @@ class PlexUploadService:
         self._said_unmatched: Set[str] = set()  # single target: no-match lines already logged in this job
         self._said_artwork_summary: List[str] = []  # single target: the last artwork outcome block logged
         self._said_reupload: Set[str] = set()  # "reason|item|file" re-upload reasons already logged in this job
+        self._said_other_folders: Set[str] = set()  # placed folders a job left to another Arr instance, already logged
+        self._shrunk: Dict[str, Optional[str]] = {}  # files being handled → the shrunk copy their uploads share
         self._single_target = False  # one title (webhook, single upload): its lookups stay per item, never per library
         # Targeted (webhook) index: scoped servers that had no item yet, so the webhook keeps
         # retrying while the slower server (Jellyfin behind Plex, or the reverse) scans it in
@@ -472,7 +474,8 @@ class PlexUploadService:
             "main_assets": sum(1 for asset in local_assets if asset.get("asset_type") == "main"),
             "season_assets": sum(1 for asset in local_assets if asset.get("asset_type") == "season"),
             "library_totals": library_totals,
-            "media_upload_counts": self._empty_media_upload_counts(),
+            "media_upload_counts": self._empty_media_upload_counts(),  # uploads: a file sent to two servers counts twice
+            "media_file_counts": self._empty_media_upload_counts(),  # files, like uploaded_files
             "artwork": {
                 "scanned": 0,
                 "matched": 0,
@@ -524,20 +527,23 @@ class PlexUploadService:
             nonlocal done
             progress_message = ""
             try:
-                outcome = self._upload_asset(
-                    asset,
-                    index,
-                    dry_run,
-                    media_type_filter=media_type_filter,
-                    arr_availability=arr_availability,
-                    remove_overlay_label=remove_overlay_label,
-                )
+                with self._one_shrunk_copy(str(asset.get("path") or "")):
+                    outcome = self._upload_asset(
+                        asset,
+                        index,
+                        dry_run,
+                        media_type_filter=media_type_filter,
+                        arr_availability=arr_availability,
+                        remove_overlay_label=remove_overlay_label,
+                    )
                 uploaded_count = outcome.uploaded
                 stats["plex_targets"] += outcome.plex_targets
                 if outcome.plex_targets > 1:
                     stats["multi_library_assets"] += 1
                 for key, value in outcome.media_counts.items():
                     stats["media_upload_counts"][key] += int(value)
+                    if int(value):
+                        stats["media_file_counts"][key] += 1
                 if outcome.matched:
                     stats["matched"] += 1
                     if uploaded_count > 0:
@@ -842,11 +848,14 @@ class PlexUploadService:
         remove_overlay_label: bool = False,
         include_artwork: bool = False,
         include_cards: bool = False,
+        only_episodes: Optional[Iterable[Tuple[int, int]]] = None,
         progress_callback: Optional[PlexUploadProgressCallback] = None,
     ) -> Dict[str, Any]:
+        """only_episodes: send the cards of these (season, episode) pairs and nothing else of the title."""
         self._single_target = True
         self._season_list_cache.clear()
         self._episode_list_cache.clear()
+        cards_only = None if only_episodes is None else {(int(season), int(number)) for season, number in only_episodes}
         if reapply and not dry_run:
             removed_entries = self.clear_upload_cache_for_target(
                 media_type=media_type,
@@ -895,7 +904,7 @@ class PlexUploadService:
             tvdb_id=tvdb_id,
             imdb_id=imdb_id,
             index=index,
-        ) if all_assets else []
+        ) if all_assets and cards_only is None else []
 
         # Artwork is per-title (no seasons), so match the item regardless of the
         # triggering season — a season webhook still refreshes the show's artwork.
@@ -910,6 +919,9 @@ class PlexUploadService:
             imdb_id=imdb_id,
             index=index,
         ), season_number) if artwork_all else []
+        if cards_only is not None:
+            target_artwork = [asset for asset in target_artwork if asset.get("asset_type") == "episode"
+                              and (int(asset["season_number"]), int(asset["episode_number"])) in cards_only]
 
         if not local_assets and not target_artwork:
             return self._no_assets_result(f"No local assets found for '{title}'.")
@@ -1325,6 +1337,8 @@ class PlexUploadService:
                 if with_year:
                     local_assets = with_year
 
+        local_assets = self._own_instance_folder_assets(local_assets, media_type)
+
         if media_type in {"movie", "collection"}:
             local_assets = [asset for asset in local_assets if asset.get("asset_type") == "main"]
         elif media_type == "series" and season_number is not None:
@@ -1335,6 +1349,29 @@ class PlexUploadService:
             ]
 
         return local_assets
+
+    def _own_instance_folder_assets(self, assets: List[Dict[str, Any]], media_type: str) -> List[Dict[str, Any]]:
+        """A job for one Arr instance keeps to that instance's own placed folder when the title has several."""
+        scope = str(self._arr_instance_scope or "").strip().lower()
+        if not scope or media_type not in {"movie", "series"}:
+            return assets
+        if len({Path(str(asset.get("path") or "")).parent for asset in assets}) < 2:
+            return assets
+        self._get_arr_availability_index(media_type_filter=media_type)  # names the instance's folders; kept for the job
+        own = [asset for asset in assets if scope in {name.strip().lower() for name in self._asset_arr_instances(asset)}]
+        if not own or len(own) == len(assets):
+            return assets
+        own_folders = {Path(str(asset["path"])).parent.name for asset in own}
+        left = sorted({Path(str(asset.get("path") or "")).parent.name for asset in assets} - own_folders)
+        said = "|".join(left)
+        if said not in self._said_other_folders:
+            self._said_other_folders.add(said)
+            log_debug(
+                LogTags.UPLOADER,
+                f"'{self._arr_instance_scope}' sent this, so its own folder '{', '.join(sorted(own_folders))}' is used "
+                f"and '{', '.join(left)}' is left to the instance it belongs to",
+            )
+        return own
 
     @staticmethod
     def _cards_of_season(assets: List[Dict[str, Any]], season_number: Optional[int]) -> List[Dict[str, Any]]:
@@ -2670,10 +2707,29 @@ class PlexUploadService:
         return self._title_year_key(show)
 
     @contextmanager
+    def _one_shrunk_copy(self, file_path: str):
+        """While open, an oversized file is shrunk once and that copy serves every server it goes to."""
+        self._shrunk[file_path] = None
+        try:
+            yield
+        finally:
+            copy = self._shrunk.pop(file_path, None)
+            if copy and os.path.exists(copy):
+                try:
+                    os.remove(copy)
+                except OSError:
+                    pass
+
+    @contextmanager
     def _upload_ready(self, file_path: str):
         """Yield a path safe to upload: the original, or a downscaled temp copy when the image
         is too large for Plex (which 500s on very large images). Gated on longest side AND file
-        size (~10MB, the threshold Kometa flags). Temp copy is cleaned up on exit."""
+        size (~10MB, the threshold Kometa flags). The temp copy is removed on exit, or with the
+        file's _one_shrunk_copy when one is open."""
+        shared = file_path in self._shrunk
+        if shared and self._shrunk[file_path]:
+            yield self._shrunk[file_path]
+            return
         try:
             from PIL import Image
             with Image.open(file_path) as im:
@@ -2711,9 +2767,11 @@ class PlexUploadService:
                 f"{new_size[0]}x{new_size[1]} ({os.path.getsize(tmp_path) // 1024} KB) before upload",
                 file=file_path,
             )
+            if shared:
+                self._shrunk[file_path] = tmp_path
             yield tmp_path
         finally:
-            if tmp_path and os.path.exists(tmp_path):
+            if tmp_path and os.path.exists(tmp_path) and self._shrunk.get(file_path) != tmp_path:
                 try:
                     os.remove(tmp_path)
                 except OSError:
@@ -3667,7 +3725,8 @@ class PlexUploadService:
         def handle(asset: Dict[str, Any]) -> None:
             nonlocal done
             try:
-                outcome = self._upload_artwork_asset(asset, index, dry_run, arr_availability=arr_availability)
+                with self._one_shrunk_copy(str(asset.get("path") or "")):
+                    outcome = self._upload_artwork_asset(asset, index, dry_run, arr_availability=arr_availability)
                 uploaded_count = outcome.uploaded
                 if outcome.matched:
                     art["matched"] += 1
@@ -3685,7 +3744,7 @@ class PlexUploadService:
                 else:
                     atype = str(asset.get("artwork_type") or "")
                     if atype in art["by_type"]:
-                        art["by_type"][atype] += uploaded_count
+                        art["by_type"][atype] += 1  # files, like the uploaded line it sits under
             except Exception as e:
                 if isinstance(e, SQLAlchemyError):
                     self.db.rollback()
@@ -3904,11 +3963,12 @@ class PlexUploadService:
 
     def badge_target_server_images(self, *, media_type: str, title: str, year: Optional[int] = None, season_number: Optional[int] = None,
                                    tmdb_id: Optional[int] = None, tvdb_id: Optional[int] = None, imdb_id: Optional[str] = None,
-                                   imported_episodes: Iterable[Tuple[int, int]] = ()) -> Dict[str, Any]:
+                                   imported_episodes: Iterable[Tuple[int, int]] = (), episodes_only: bool = False) -> Dict[str, Any]:
         """A webhook's title, once its files are sent: what it has no file for gets its badge on
         the image the server has (as _badge_the_rest gives a full run), wherever the last
         targeted search found the title. That is the movie's or the show's poster, the season's
         poster, and the season's episodes that carry no badge yet or were just imported.
+        episodes_only: the imported episodes alone, no poster and no other episode.
         Returns the posters and cards badged, the items that failed and, under `waiting`, the
         imported episodes a server has not scanned in: {'S02E05': ["Jellyfin 'main'"]}."""
         outcome: Dict[str, Any] = {"posters": 0, "cards": 0, "failed": 0, "waiting": {}}
@@ -3922,7 +3982,7 @@ class PlexUploadService:
         bucket = index["movies" if movie else "shows"]
         found = self._dedupe_plex_items([item for key in sorted(self._candidate_media_keys(title, year))
                                          for item in self._resolve_index_candidates(bucket, key, id_keys, year)])
-        items: List[Tuple[MediaServerItem, Optional[MediaServerItem]]] = [(item, None) for item in found]
+        items: List[Tuple[MediaServerItem, Optional[MediaServerItem]]] = [] if episodes_only else [(item, None) for item in found]
         if not movie:
             self._single_target = True
             self._season_list_cache.clear()
@@ -3930,7 +3990,7 @@ class PlexUploadService:
             wanted = {(int(season), int(number)) for season, number in imported_episodes}
             listed: Dict[str, Set[Tuple[int, int]]] = {}  # per server: the episodes any of its copies of the show lists
             for show in found:
-                if hook.badges_seasons():
+                if hook.badges_seasons() and not episodes_only:
                     items += [(season, show) for season in self._seasons_for_show(show) if season_number is None or season.index == season_number]
                 if not hook.wants_server_cards(show):
                     continue
@@ -3939,7 +3999,7 @@ class PlexUploadService:
                 instance_name = getattr(show.client, "instance_name", None)
                 items += [(episode, show) for number, episode in sorted(episodes.items())
                           if (season_number is None or number[0] == season_number)
-                          and (number in wanted or not hook.tracks(instance_name, episode.item_id))]
+                          and (number in wanted or not (episodes_only or hook.tracks(instance_name, episode.item_id)))]
             for number in sorted(wanted):
                 missing = sorted(server for server, has in listed.items() if number not in has)
                 if missing:

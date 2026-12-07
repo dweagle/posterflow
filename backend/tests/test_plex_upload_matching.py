@@ -952,8 +952,8 @@ def test_process_assets_accumulates_reasons_and_plex_targets(test_db, monkeypatc
     """Run stats must carry the per-reason breakdown and the multi-library target count."""
     service = PlexUploadService(test_db)
     outcomes = [
-        AssetOutcome(2, True, 2, service._empty_media_upload_counts()),
-        AssetOutcome(1, True, 1, service._empty_media_upload_counts()),
+        AssetOutcome(2, True, 2, {**service._empty_media_upload_counts(), "seasons": 2}),   # one file, two servers
+        AssetOutcome(1, True, 1, {**service._empty_media_upload_counts(), "movies": 1}),
         AssetOutcome(0, False, 0, service._empty_media_upload_counts(), skip_reason="no_plex_match"),
         AssetOutcome(0, False, 0, service._empty_media_upload_counts(), skip_reason="year_mismatch"),
         AssetOutcome(0, False, 0, service._empty_media_upload_counts(), skip_reason="not_downloaded"),
@@ -985,6 +985,9 @@ def test_process_assets_accumulates_reasons_and_plex_targets(test_db, monkeypatc
         "season_numbering_unverified": 0,
         "other_items_folder": 0,
     }
+    # Per type: uploads count each server, files count each file once.
+    assert (stats["media_upload_counts"]["seasons"], stats["media_upload_counts"]["movies"]) == (2, 1)
+    assert (stats["media_file_counts"]["seasons"], stats["media_file_counts"]["movies"]) == (1, 1)
     # Buckets partition the scan: nothing is double-counted, nothing vanishes.
     assert stats["uploaded_files"] == 2
     assert stats["already_current"] == 0

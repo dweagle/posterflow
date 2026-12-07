@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from models.setting import Setting
-from services.plex_upload import PlexUploadService
+from services.plex_upload import PlexUploadService, artwork_summary_lines
 from plex_upload_fakes import reset_wrap_calls, uploads, wrap_item
 from util.media_server.types import MediaServerItem
 
@@ -313,6 +313,79 @@ def test_upload_ready_downscales_over_byte_cap_under_dimension_cap(test_db, tmp_
     with svc._upload_ready(str(dense)) as up:
         assert up != str(dense)
         assert os.path.getsize(up) <= svc.MAX_UPLOAD_BYTES   # brought under the byte cap
+
+
+def _two_libraries(svc, monkeypatch):
+    """One movie held by two libraries, as a title on two servers is."""
+    from plex_upload_fakes import _FakePlexItem
+    items = [_FakePlexItem("movie", "Inception", 2010, "Movies", section_id=1, server_id="srv1", rating_key="two-a"),
+             _FakePlexItem("movie", "Inception", 2010, "4k Movies", section_id=2, server_id="srv1", rating_key="two-b")]
+    idx = {"movies": {}, "shows": {}, "collections": {}}
+    monkeypatch.setattr(svc, "_resolve_index_candidates",
+                        lambda index_map, media_key, id_keys, folder_year, folder_name=None: list(items) if index_map is idx["movies"] else [])
+    return idx
+
+
+def _logo_asset(path):
+    return {"path": str(path), "media_key": "inception", "display_name": "Inception", "asset_type": "main",
+            "season_number": None, "folder_year": 2010, "artwork_type": "logo"}
+
+
+def test_one_shrunk_copy_serves_every_upload_of_a_file(test_db, tmp_path, monkeypatch):
+    big = tmp_path / "logo.png"
+    Image.new("RGBA", (4190, 1076), (10, 20, 30, 128)).save(big)
+    said = []
+    monkeypatch.setattr("services.plex_upload.log_info", lambda tag, message, **kw: said.append(message))
+
+    svc = _svc(test_db)
+    with svc._one_shrunk_copy(str(big)):
+        with svc._upload_ready(str(big)) as first:
+            assert first != str(big)
+        assert os.path.exists(first)                 # kept for the next server
+        with svc._upload_ready(str(big)) as second:
+            assert second == first
+    assert not os.path.exists(first)                 # gone once the file is done
+    assert len([line for line in said if line.startswith("Downscaled oversized image")]) == 1
+    assert svc._shrunk == {}
+
+
+def test_an_oversized_logo_for_two_libraries_is_shrunk_and_logged_once(test_db, tmp_path, monkeypatch):
+    svc = _svc(test_db)
+    reset_wrap_calls()
+    idx = _two_libraries(svc, monkeypatch)
+    big = tmp_path / "logo.png"
+    Image.new("RGBA", (4190, 1076), (10, 20, 30, 128)).save(big)
+    said = []
+    monkeypatch.setattr("services.plex_upload.log_info", lambda tag, message, **kw: said.append(message))
+
+    stats = svc._build_run_stats([], [])
+    stats["artwork"]["scanned"] = 1
+    svc._process_artwork_for_upload(artwork_assets=[_logo_asset(big)], index=idx, stats=stats, dry_run=False)
+
+    sent = uploads("two-a") + uploads("two-b")
+    assert [(key, kind) for key, kind, _data in sent] == [("two-a", "clearLogos"), ("two-b", "clearLogos")]
+    assert sent[0][2] == sent[1][2] and sent[0][2] != big.read_bytes()   # both got the one shrunk copy
+    assert len([line for line in said if line.startswith("Downscaled oversized image")]) == 1
+    assert svc._shrunk == {}
+
+
+def test_the_artwork_split_counts_files_like_the_line_above_it(test_db, tmp_path, monkeypatch):
+    """A logo sent to two libraries is one uploaded file and one logo, not two."""
+    svc = _svc(test_db)
+    reset_wrap_calls()
+    idx = _two_libraries(svc, monkeypatch)
+    folder = _item_folder(tmp_path, logo=True)
+
+    stats = svc._build_run_stats([], [])
+    stats["artwork"]["scanned"] = 1
+    svc._process_artwork_for_upload(artwork_assets=[_logo_asset(folder / "logo.png")], index=idx, stats=stats, dry_run=False)
+
+    art = stats["artwork"]
+    assert (art["uploaded"], art["uploaded_files"], art["by_type"]["logo"]) == (2, 1, 1)
+    assert artwork_summary_lines(art, dry_run=False)[1:3] == [
+        "- 1 uploaded — pushed to your media servers this run",
+        "  - 1 logos, 0 backgrounds, 0 squareart",
+    ]
 
 
 # ---------------------------------------------------------------------------

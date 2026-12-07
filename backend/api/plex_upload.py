@@ -73,6 +73,12 @@ from modules.upload import (
     _coerce_webhook_retry_int as coerce_webhook_retry_int,
     _increment_webhook_stat as increment_webhook_stat,
     _is_duplicate_webhook_event as is_duplicate_webhook_event,
+    LATE_HANDED,
+    _claim_webhook_season as claim_webhook_season,
+    _close_webhook_season as close_webhook_season,
+    _episode_names as episode_names,
+    _late_webhook_episodes as late_webhook_episodes,
+    _webhook_season_job as webhook_season_job,
     _is_webhook_enabled as is_webhook_enabled,
     _is_webhook_remove_overlay_label_enabled as is_webhook_remove_overlay_label_enabled,
     _is_webhook_artwork_enabled as is_webhook_artwork_enabled,
@@ -893,6 +899,80 @@ def resolve_arr_instance(db: Session, request: Request, parsed: Dict[str, Any]) 
     return None
 
 
+def _queue_webhook_job(db: Session, parsed: Dict[str, Any]) -> Dict[str, Any]:
+    """Queue a parsed webhook's upload job. A repeat inside the dedupe window queues nothing;
+    a later episode of a season a job is on goes to that job, or gets a job of its own."""
+    title = parsed.get("title")
+    if is_duplicate_webhook_event(db, parsed, commit=False):
+        late = late_webhook_episodes(db, parsed)
+        if late is None:
+            log_info(
+                LogTags.UPLOADER,
+                f"Skipping duplicate webhook event for {parsed.get('media_type')}: {title}",
+                event_type=parsed.get("event_type"),
+                source=parsed.get("source"),
+            )
+            increment_webhook_stat(db, "received", "duplicates")
+            return {
+                "success": True,
+                "queued": False,
+                "duplicate": True,
+                "message": "Duplicate webhook event ignored.",
+            }
+        if late == LATE_HANDED:
+            names = episode_names(parsed.get("imported_episodes") or [])
+            log_info(
+                LogTags.UPLOADER,
+                f"{title} {names}: a webhook job is on that season already and takes this too",
+                event_type=parsed.get("event_type"),
+                source=parsed.get("source"),
+            )
+            increment_webhook_stat(db, "received", "joined")
+            return {
+                "success": True,
+                "queued": False,
+                "joined": True,
+                "message": f"{names} added to the webhook job on that season.",
+            }
+    else:
+        claim_webhook_season(parsed)
+
+    media_label = f"{parsed.get('media_type')}: {title}"
+    try:
+        # Stats and the dedupe record land in create_job's commit, before the job
+        # thread starts writing with its own session.
+        increment_webhook_stat(db, "received", "queued", queued=True, commit=False)
+        job = create_job(
+            db,
+            job_type=JOB_TYPE_PLEX_UPLOAD_WEBHOOK,
+            message=f"Queued webhook upload for {media_label}",
+        )
+    except Exception:
+        close_webhook_season(parsed, chain=False)
+        raise
+    job_id = job.id
+    webhook_season_job(parsed, job_id)
+
+    log_job_queued(LogTags.UPLOADER, "Webhook upload", job_id)
+    job_queue.submit(
+        run_plex_webhook_background_job_module,
+        job_id,
+        job_id,
+        parsed,
+        is_webhook_remove_overlay_label_enabled(db),
+        is_webhook_rename_then_upload_enabled(db),
+        get_webhook_retry_attempts(db),
+        get_webhook_retry_delay_seconds(db),
+    )
+
+    return {
+        "success": True,
+        "queued": True,
+        "job_id": job_id,
+        "message": f"Webhook upload queued for {media_label}.",
+    }
+
+
 @router.post("/plex-upload/webhook")
 def handle_plex_upload_webhook(
     payload: Dict[str, Any],
@@ -949,50 +1029,7 @@ def handle_plex_upload_webhook(
 
         parsed["arr_instance"] = resolve_arr_instance(db, request, parsed)
 
-        if is_duplicate_webhook_event(db, parsed, commit=False):
-            log_info(
-                LogTags.UPLOADER,
-                f"Skipping duplicate webhook event for {parsed.get('media_type')}: {parsed.get('title')}",
-                event_type=parsed.get("event_type"),
-                source=parsed.get("source"),
-            )
-            increment_webhook_stat(db, "received", "duplicates")
-            return {
-                "success": True,
-                "queued": False,
-                "duplicate": True,
-                "message": "Duplicate webhook event ignored.",
-            }
-
-        media_label = f"{parsed.get('media_type')}: {parsed.get('title')}"
-        # Stats and the dedupe record land in create_job's commit, before the job
-        # thread starts writing with its own session.
-        increment_webhook_stat(db, "received", "queued", queued=True, commit=False)
-        job = create_job(
-            db,
-            job_type=JOB_TYPE_PLEX_UPLOAD_WEBHOOK,
-            message=f"Queued webhook upload for {media_label}",
-        )
-        job_id = job.id
-
-        log_job_queued(LogTags.UPLOADER, "Webhook upload", job_id)
-        job_queue.submit(
-            run_plex_webhook_background_job_module,
-            job_id,
-            job_id,
-            parsed,
-            is_webhook_remove_overlay_label_enabled(db),
-            is_webhook_rename_then_upload_enabled(db),
-            get_webhook_retry_attempts(db),
-            get_webhook_retry_delay_seconds(db),
-        )
-
-        return {
-            "success": True,
-            "queued": True,
-            "job_id": job_id,
-            "message": f"Webhook upload queued for {media_label}.",
-        }
+        return _queue_webhook_job(db, parsed)
 
     except ValueError as e:
         increment_webhook_stat(db, "received", "parse_errors", last_error=str(e))
@@ -1063,50 +1100,7 @@ def handle_plex_media_server_webhook(
                 "message": parsed.get("reason", "Webhook ignored"),
             }
 
-        if is_duplicate_webhook_event(db, parsed, commit=False):
-            log_info(
-                LogTags.UPLOADER,
-                f"Skipping duplicate webhook event for {parsed.get('media_type')}: {parsed.get('title')}",
-                event_type=parsed.get("event_type"),
-                source=parsed.get("source"),
-            )
-            increment_webhook_stat(db, "received", "duplicates")
-            return {
-                "success": True,
-                "queued": False,
-                "duplicate": True,
-                "message": "Duplicate webhook event ignored.",
-            }
-
-        media_label = f"{parsed.get('media_type')}: {parsed.get('title')}"
-        # Stats and the dedupe record land in create_job's commit, before the job
-        # thread starts writing with its own session.
-        increment_webhook_stat(db, "received", "queued", queued=True, commit=False)
-        job = create_job(
-            db,
-            job_type=JOB_TYPE_PLEX_UPLOAD_WEBHOOK,
-            message=f"Queued webhook upload for {media_label}",
-        )
-        job_id = job.id
-
-        log_job_queued(LogTags.UPLOADER, "Webhook upload", job_id)
-        job_queue.submit(
-            run_plex_webhook_background_job_module,
-            job_id,
-            job_id,
-            parsed,
-            is_webhook_remove_overlay_label_enabled(db),
-            is_webhook_rename_then_upload_enabled(db),
-            get_webhook_retry_attempts(db),
-            get_webhook_retry_delay_seconds(db),
-        )
-
-        return {
-            "success": True,
-            "queued": True,
-            "job_id": job_id,
-            "message": f"Webhook upload queued for {media_label}.",
-        }
+        return _queue_webhook_job(db, parsed)
 
     except ValueError as e:
         increment_webhook_stat(db, "received", "parse_errors", last_error=str(e))
@@ -1212,50 +1206,7 @@ def _handle_server_webhook(
                 "message": parsed.get("reason", "Webhook ignored"),
             }
 
-        if is_duplicate_webhook_event(db, parsed, commit=False):
-            log_info(
-                LogTags.UPLOADER,
-                f"Skipping duplicate webhook event for {parsed.get('media_type')}: {parsed.get('title')}",
-                event_type=parsed.get("event_type"),
-                source=parsed.get("source"),
-            )
-            increment_webhook_stat(db, "received", "duplicates")
-            return {
-                "success": True,
-                "queued": False,
-                "duplicate": True,
-                "message": "Duplicate webhook event ignored.",
-            }
-
-        media_label = f"{parsed.get('media_type')}: {parsed.get('title')}"
-        # Stats and the dedupe record land in create_job's commit, before the job
-        # thread starts writing with its own session.
-        increment_webhook_stat(db, "received", "queued", queued=True, commit=False)
-        job = create_job(
-            db,
-            job_type=JOB_TYPE_PLEX_UPLOAD_WEBHOOK,
-            message=f"Queued webhook upload for {media_label}",
-        )
-        job_id = job.id
-
-        log_job_queued(LogTags.UPLOADER, "Webhook upload", job_id)
-        job_queue.submit(
-            run_plex_webhook_background_job_module,
-            job_id,
-            job_id,
-            parsed,
-            is_webhook_remove_overlay_label_enabled(db),
-            is_webhook_rename_then_upload_enabled(db),
-            get_webhook_retry_attempts(db),
-            get_webhook_retry_delay_seconds(db),
-        )
-
-        return {
-            "success": True,
-            "queued": True,
-            "job_id": job_id,
-            "message": f"Webhook upload queued for {media_label}.",
-        }
+        return _queue_webhook_job(db, parsed)
 
     except ValueError as e:
         increment_webhook_stat(db, "received", "parse_errors", last_error=str(e))

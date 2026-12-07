@@ -563,9 +563,10 @@ def _upload_stats():
         "scanned": 5715, "uploaded_files": 4, "already_current": 5648, "awaiting_plex": 0, "errors": 0,
         "uploaded": 5, "would_upload": 0,
         "unmatched_reasons": {"not_downloaded": 63},
-        "media_upload_counts": {"movies": 3, "shows": 1, "seasons": 1, "collections": 0},
+        "media_upload_counts": {"movies": 3, "shows": 1, "seasons": 1, "collections": 0},   # one show poster went to two servers
+        "media_file_counts": {"movies": 3, "shows": 1, "seasons": 0, "collections": 0},
         "artwork": {
-            "scanned": 9249, "uploaded": 65, "would_upload": 0, "uploaded_files": 65,
+            "scanned": 9249, "uploaded": 70, "would_upload": 0, "uploaded_files": 65,
             "already_current": 9020, "errors": 0,
             "unmatched_reasons": {"not_downloaded": 164},
             "by_type": {"logo": 40, "background": 20, "squareart": 5},
@@ -590,7 +591,18 @@ def test_plex_upload_embed_reports_both_halves_without_unmatched():
     assert "5,648" in blob and "9,020" in blob   # already current, both halves
     assert "5,715" not in blob and "9,249" not in blob, "raw scan totals include unmatched"
     assert "unmatched" not in blob.lower()
-    assert embed["description"] == "5 poster(s) and 65 artwork file(s) uploaded (live)"
+    assert embed["description"] == "4 poster(s) and 65 artwork file(s) uploaded (live)"
+
+
+def test_plex_upload_embed_counts_files_in_every_line():
+    """A file sent to two servers is one upload in the summary and in its per-type field alike."""
+    from modules.upload import build_plex_upload_embed
+
+    values = {f["name"]: f["value"] for f in build_plex_upload_embed(_upload_stats(), dry_run=False)["fields"]}
+    assert values["Posters uploaded"] == "4 of 5,652"
+    assert (values["Movies"], values["Shows"]) == ("3", "1") and "Seasons" not in values
+    assert values["Artwork uploaded"] == "65 of 9,085"
+    assert int(values["Logos"]) + int(values["Backgrounds"]) + int(values["Squareart"]) == 65
 
 
 def test_plex_upload_embed_counts_what_waits_without_listing_it():
@@ -712,7 +724,7 @@ def test_description_says_what_held_when_nothing_uploaded():
     stats["uploaded"] = 0
     stats["uploaded_files"] = 0
     stats["already_current"] = 5651
-    stats["media_upload_counts"] = {"movies": 0, "shows": 0, "seasons": 0, "collections": 0}
+    stats["media_file_counts"] = {"movies": 0, "shows": 0, "seasons": 0, "collections": 0}
     stats["artwork"].update({"uploaded": 0, "uploaded_files": 0, "already_current": 9082})
 
     embed = build_plex_upload_embed(stats, dry_run=False)
@@ -728,15 +740,14 @@ def test_description_omits_a_half_that_uploaded_nothing():
     stats["artwork"].update({"uploaded": 0, "uploaded_files": 0})
 
     embed = build_plex_upload_embed(stats, dry_run=False)
-    assert embed["description"] == "5 poster(s) uploaded (live)"
+    assert embed["description"] == "4 poster(s) uploaded (live)"
 
 
 def test_description_uses_would_upload_on_a_dry_run():
     from modules.upload import build_plex_upload_embed
 
     stats = _upload_stats()
-    stats["would_upload"] = 4
-    stats["artwork"]["would_upload"] = 0
+    stats["artwork"]["uploaded_files"] = 0
 
     embed = build_plex_upload_embed(stats, dry_run=True)
     assert embed["description"] == "4 poster(s) would upload (dry run)"
@@ -793,7 +804,7 @@ def test_zero_per_type_counts_are_dropped():
     from modules.upload import build_plex_upload_embed
 
     stats = _upload_stats()
-    stats["media_upload_counts"] = {"movies": 3, "shows": 0, "seasons": 0, "collections": 0}
+    stats["media_file_counts"] = {"movies": 3, "shows": 0, "seasons": 0, "collections": 0}
     names = [f["name"] for f in build_plex_upload_embed(stats, dry_run=False)["fields"]]
 
     assert "Movies" in names

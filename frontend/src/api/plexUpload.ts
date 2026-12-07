@@ -110,6 +110,8 @@ export interface PlexWebhookStats {
   received: number
   queued: number
   duplicates: number
+  // Later episodes of a season handed to the webhook job already on it
+  joined?: number
   skipped_test: number
   // Non-actionable media-server events (play/pause/scrobble/…) — separate from arr test pings
   skipped_ignored?: number

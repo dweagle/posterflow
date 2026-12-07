@@ -1878,6 +1878,26 @@ def test_webhook_notifies_when_only_episode_cards_went_up(test_db, monkeypatch):
     assert fields["Uploaded"] == "1 episode card" and fields["Episode cards"] == "1"
 
 
+def test_webhook_notification_counts_a_poster_sent_to_two_servers_once(test_db, monkeypatch):
+    import modules.upload as upload_module
+
+    job_id = _queue_webhook_job(test_db, monkeypatch)
+    sent = _capture_notifications(monkeypatch)
+
+    class _Fake(_PendingServerFakeService):
+        def run_single_upload(self, **_kwargs):
+            result = _single_upload_result(uploaded=1)
+            result["stats"]["uploaded"] = 2   # the one file went to two servers
+            return result
+
+    monkeypatch.setattr("modules.upload.PlexUploadService", _Fake)
+
+    upload_module.run_plex_webhook_background_job(job_id, dict(_PENDING_PAYLOAD), False, False, 3, 1)
+
+    assert [n["event_type"] for n in sent] == ["success"]
+    assert {f["name"]: f["value"] for f in sent[0]["fields"]}["Uploaded"] == "1"
+
+
 def test_webhook_stays_quiet_when_only_other_artwork_went_up(test_db, monkeypatch):
     import modules.upload as upload_module
 

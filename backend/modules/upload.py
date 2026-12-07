@@ -1,10 +1,12 @@
 import filecmp
 from datetime import datetime, timezone
+import itertools
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import threading
 import time
 import traceback
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -12,6 +14,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from core.job_queue import job_queue
 from core.logging import (
     LogTags,
     add_job_log_handler,
@@ -28,12 +31,15 @@ from database import SessionLocal
 from models.drive import Drive
 from models.setting import get_setting, upsert_setting, get_setting_value
 from util.poster_settings import get_asset_include, get_poster_destination, placed_by_border_pass
-from util.posters.scanner import is_artwork_file
+from util.posters.scanner import card_key, is_artwork_file
 from models.job import (
     Job,
     JOB_STATUS_RUNNING,
     JOB_STATUS_COMPLETED,
     JOB_STATUS_FAILED,
+    JOB_STATUSES_ACTIVE,
+    JOB_TYPE_PLEX_UPLOAD_WEBHOOK,
+    create_job,
     format_start_message,
     format_complete_message,
     update_job_state,
@@ -898,6 +904,7 @@ def _default_webhook_stats() -> Dict[str, Any]:
         "received": 0,
         "queued": 0,
         "duplicates": 0,
+        "joined": 0,
         "skipped_test": 0,
         "skipped_ignored": 0,
         "skipped_cached": 0,
@@ -1415,6 +1422,15 @@ def _arr_episode_numbers(episodes: Any) -> list[list[int]]:
     return pairs
 
 
+def _file_episode_numbers(season: Any, first: Any, last: Any = None) -> list[list[int]]:
+    """The [season, episode] pairs of one file; a file of two episodes names both."""
+    season, first = _to_int(season), _to_int(first)
+    if season is None or first is None:
+        return []
+    last = min(_to_int(last) or first, first + 20)  # a file holds a few episodes at most
+    return [[season, number] for number in range(first, max(first, last) + 1)]
+
+
 def _quoted_file_names(paths: list) -> str:
     """'a.mkv', 'b.mkv' and 3 more: the names of a few files, without their folders."""
     names = [re.split(r"[\\/]", str(path))[-1] for path in paths if path]
@@ -1538,6 +1554,7 @@ def _parse_plex_webhook_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     server = payload.get("Server") if isinstance(payload.get("Server"), dict) else {}
     item_type = str(metadata.get("type") or "").strip().lower()
+    imported: list[list[int]] = []
 
     if item_type == "movie":
         media_type = "movie"
@@ -1563,6 +1580,7 @@ def _parse_plex_webhook_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         title = str(metadata.get("grandparentTitle") or "").strip()
         year = None
         season_number = _to_int(metadata.get("parentIndex"))
+        imported = _file_episode_numbers(season_number, metadata.get("index"))
     else:
         return {
             "skip": True,
@@ -1586,6 +1604,7 @@ def _parse_plex_webhook_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         "tmdb_id": None,
         "imdb_id": None,
         "tvdb_id": None,
+        "imported_episodes": imported,
         "plex_rating_key": rating_key,
         "plex_server_uuid": str(server.get("uuid") or "").strip() or None,
         "instance_name": str(server.get("title") or "").strip() or None,
@@ -1691,6 +1710,7 @@ def _parse_jellyfin_webhook_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     item_type = str(payload.get("ItemType") or "").strip().lower()
     item_id = str(payload.get("ItemId") or "").strip()
     series_id = str(payload.get("SeriesId") or "").strip()
+    imported: list[list[int]] = []
 
     if item_type == "movie":
         media_type = "movie"
@@ -1712,6 +1732,8 @@ def _parse_jellyfin_webhook_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         title = str(payload.get("SeriesName") or "").strip()
         year = None
         season_number = _to_int(payload.get("SeasonNumber"))
+        if item_type == "episode":
+            imported = _file_episode_numbers(season_number, payload.get("EpisodeNumber"), payload.get("EpisodeNumberEnd"))
     else:
         return {
             "skip": True,
@@ -1750,6 +1772,7 @@ def _parse_jellyfin_webhook_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         "tmdb_id": tmdb_id,
         "imdb_id": imdb_id,
         "tvdb_id": tvdb_id,
+        "imported_episodes": imported,
         "plex_rating_key": rating_key,
         "plex_server_uuid": str(payload.get("ServerId") or "").strip() or None,
         "jellyfin_item_id": item_id or None,
@@ -1764,13 +1787,9 @@ def _tofa_episode_numbers(episodes: Any) -> list[list[int]]:
     for episode in episodes if isinstance(episodes, list) else []:
         if not isinstance(episode, dict):
             continue
-        season, first = _to_int(episode.get("season")), _to_int(episode.get("episode"))
-        if season is None or first is None:
-            continue
-        last = min(_to_int(episode.get("episode_end")) or first, first + 20)  # a file holds a few episodes at most
-        for number in range(first, max(first, last) + 1):
-            if [season, number] not in pairs:
-                pairs.append([season, number])
+        for pair in _file_episode_numbers(episode.get("season"), episode.get("episode"), episode.get("episode_end")):
+            if pair not in pairs:
+                pairs.append(pair)
     return pairs
 
 
@@ -2076,6 +2095,144 @@ def _is_duplicate_webhook_event(db: Session, parsed_payload: Dict[str, Any], *, 
     return is_duplicate
 
 
+# Webhook jobs by season (the dedupe identity): the episodes later webhooks named while a job had it
+_SEASON_JOBS: Dict[str, Dict[str, Any]] = {}
+_SEASON_JOBS_LOCK = threading.Lock()
+_SEASON_CLAIMS = itertools.count(1)
+LATE_HANDED = "handed"      # the job on the season takes the episodes
+LATE_EPISODES = "episodes"  # a job for the episodes alone: the season's posters are done
+LATE_FULL = "full"          # a whole job: none has done the season's posters
+
+
+def _webhook_season_key(parsed_payload: Dict[str, Any]) -> str:
+    return _webhook_dedupe_identity(_webhook_dedupe_record(parsed_payload))
+
+
+def _payload_episodes(parsed_payload: Dict[str, Any]) -> Dict[Tuple[int, int], str]:
+    """The episodes a webhook names, each with the names of the files it came in."""
+    files = "|".join(sorted(re.split(r"[\\/]", str(path))[-1].strip() for path in parsed_payload.get("episode_files") or []))
+    return {(int(pair[0]), int(pair[1])): files for pair in parsed_payload.get("imported_episodes") or []}
+
+
+def _episode_names(numbers: Any) -> str:
+    return ", ".join(card_key(int(season), int(number)) for season, number in sorted(tuple(pair) for pair in numbers))
+
+
+def _late_episodes_matter(db: Session) -> bool:
+    """Is there anything to do for one more episode of a season: a card to send or its own image to badge?"""
+    if _is_webhook_cards_enabled(db):
+        return True
+    from services.overlays.base import CANVAS_CARD
+    from services.overlays.config import load_config
+
+    config = load_config(db)
+    return bool(config.get("enabled") and config.get("badge_server_cards")) and any(
+        kind.get("enabled") and any(overlay.get("enabled", True) and overlay.get("canvas") == CANVAS_CARD for overlay in kind.get("overlays") or [])
+        for kind in config.get("types", {}).values()
+    )
+
+
+def _claim_webhook_season(parsed_payload: Dict[str, Any]) -> None:
+    """A show's webhook the dedupe cache calls new: its job has the season from here on."""
+    if parsed_payload.get("media_type") != "series":
+        return
+    key, episodes, now = _webhook_season_key(parsed_payload), _payload_episodes(parsed_payload), time.time()
+    with _SEASON_JOBS_LOCK:
+        for idle in [k for k, entry in _SEASON_JOBS.items() if not entry["busy"] and now - entry["at"] > PLEX_WEBHOOK_DEDUPE_WINDOW_SECONDS]:
+            del _SEASON_JOBS[idle]
+        old = _SEASON_JOBS.get(key)
+        # Episodes still waiting for a job that is queued behind this one's window go with this job
+        late = {number: files for number, files in (old["late"] if old and old["busy"] else {}).items() if number not in episodes}
+        claim = next(_SEASON_CLAIMS)
+        _SEASON_JOBS[key] = {"claim": claim, "job": None, "busy": True, "settled": False, "seen": {**late, **episodes}, "late": late, "at": now}
+    parsed_payload["season_claim"] = [key, claim]
+
+
+def _late_webhook_episodes(db: Session, parsed_payload: Dict[str, Any]) -> Optional[str]:
+    """What a webhook inside the dedupe window still brings: None when a job has been given all
+    its episodes, else LATE_HANDED, or LATE_EPISODES / LATE_FULL for a job of its own."""
+    episodes = _payload_episodes(parsed_payload)
+    if not episodes or parsed_payload.get("media_type") != "series" or not _late_episodes_matter(db):
+        return None
+    key = _webhook_season_key(parsed_payload)
+    with _SEASON_JOBS_LOCK:
+        entry = _SEASON_JOBS.get(key)
+        owner = entry["job"] if entry and entry["busy"] else None
+    # A job stopped while it was queued never gives its season back
+    gone = owner is not None and db.query(Job.id).filter(Job.id == owner, Job.status.in_(JOB_STATUSES_ACTIVE)).first() is None
+    with _SEASON_JOBS_LOCK:
+        entry = _SEASON_JOBS.get(key)
+        if entry is not None and gone and entry["busy"] and entry["job"] == owner:
+            entry["busy"] = False
+        new = {number: files for number, files in episodes.items() if entry is None or entry["seen"].get(number) != files}
+        if not new:
+            return None
+        if entry is None:
+            entry = _SEASON_JOBS[key] = {"claim": 0, "job": None, "busy": False, "settled": False, "seen": {}, "late": {}, "at": 0.0}
+        entry["seen"].update(new)
+        entry["at"] = time.time()
+        if entry["busy"]:
+            entry["late"].update(new)
+            return LATE_HANDED
+        entry["busy"], entry["job"], entry["claim"] = True, None, next(_SEASON_CLAIMS)
+        parsed_payload["season_claim"] = [key, entry["claim"]]
+        parsed_payload["episodes_only"] = bool(entry["settled"])
+        return LATE_EPISODES if entry["settled"] else LATE_FULL
+
+
+def _own_season_entry(parsed_payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The season record of the job this payload belongs to. Call with the lock held."""
+    claim = parsed_payload.get("season_claim")
+    entry = _SEASON_JOBS.get(claim[0]) if claim else None
+    return entry if entry is not None and entry["claim"] == claim[1] else None
+
+
+def _webhook_season_job(parsed_payload: Dict[str, Any], job_id: int) -> None:
+    with _SEASON_JOBS_LOCK:
+        entry = _own_season_entry(parsed_payload)
+        if entry is not None:
+            entry["job"] = job_id
+
+
+def _merge_late_episodes(parsed_payload: Dict[str, Any]) -> List[List[int]]:
+    """Add the episodes later webhooks handed to this job to its payload. Returns the ones added."""
+    with _SEASON_JOBS_LOCK:
+        entry = _own_season_entry(parsed_payload)
+        if entry is None or not entry["late"]:
+            return []
+        late, entry["late"] = entry["late"], {}
+    imported = [list(pair) for pair in parsed_payload.get("imported_episodes") or []]
+    added = [list(number) for number in sorted(late) if list(number) not in imported]
+    parsed_payload["imported_episodes"] = imported + added
+    parsed_payload["episode_files"] = [*(parsed_payload.get("episode_files") or []), *sorted({name for files in late.values() for name in files.split("|") if name})]
+    return added
+
+
+def _close_webhook_season(parsed_payload: Dict[str, Any], *, settled: bool = False, chain: bool = True) -> Optional[Dict[str, Any]]:
+    """A job gives its season back. Episodes handed to it after its last look come back as the
+    payload of a job for them, which has the season from then on; chain=False lets them go."""
+    with _SEASON_JOBS_LOCK:
+        entry = _own_season_entry(parsed_payload)
+        if entry is None:
+            return None
+        entry["settled"] = bool(entry["settled"] or settled)
+        entry["at"] = time.time()
+        late, entry["late"] = entry["late"], {}
+        if not late or not chain:
+            entry["busy"], entry["job"] = False, None
+            return None
+        entry["job"], entry["claim"] = None, next(_SEASON_CLAIMS)
+        return {
+            **parsed_payload,
+            "imported_episodes": [list(number) for number in sorted(late)],
+            "episode_files": sorted({name for files in late.values() for name in files.split("|") if name}),
+            "replaced_episode_files": [],
+            "is_upgrade": False,
+            "season_claim": [parsed_payload["season_claim"][0], entry["claim"]],
+            "episodes_only": entry["settled"],
+        }
+
+
 def _clear_webhook_dedupe_cache(
     db: Session,
     *,
@@ -2328,10 +2485,10 @@ def build_plex_upload_embed(stats: Dict[str, Any], *, dry_run: bool) -> Dict[str
     artwork = stats.get("artwork") if isinstance(stats.get("artwork"), dict) else {}
     artwork_scanned = int(artwork.get("scanned", 0))
     by_type = artwork.get("by_type") if isinstance(artwork.get("by_type"), dict) else {}
-    counts = stats.get("media_upload_counts") if isinstance(stats.get("media_upload_counts"), dict) else {}
-    uploaded_label = "would_upload" if dry_run else "uploaded"
-    uploaded_count = int(stats.get(uploaded_label, 0))
-    artwork_uploaded = int(artwork.get(uploaded_label, 0))
+    # Every count here is files: a file sent to two servers is one upload, and the per-server fields split it.
+    counts = stats.get("media_file_counts") if isinstance(stats.get("media_file_counts"), dict) else {}
+    uploaded_count = int(stats.get("uploaded_files", 0))
+    artwork_uploaded = int(artwork.get("uploaded_files", 0))
     mode_label = "Dry Run" if dry_run else "Live"
 
     fields = _discord_outcome_fields(
@@ -2782,12 +2939,13 @@ def _server_badge_note(badged: Dict[str, int]) -> str:
 
 def _badge_server_images(
     db: Session, job: Any, job_id: int, service: Any, parsed_payload: Dict[str, Any], media_type: Any, item: str,
-    attempts: int, delay_seconds: int, wait_for_servers: bool = True,
+    attempts: int, delay_seconds: int, wait_for_servers: bool = True, episodes_only: bool = False,
 ) -> Dict[str, int]:
     """A webhook's last step. What its title has no Posterflow file for gets its badge on the image
     the server has, when Overlays is set to badge those (PlexUploadService.badge_target_server_images).
     An imported episode a server has not scanned in yet is waited for, as its card would be, and so
     is a server that does not have the title ready, unless the uploads waited for it already.
+    episodes_only: the imported episodes alone, for a job that leaves the posters be.
     Returns the posters and cards badged. Never fails the job."""
     badged = {"posters": 0, "cards": 0}
     badge = getattr(service, "badge_target_server_images", None)
@@ -2821,6 +2979,7 @@ def _badge_server_images(
                 tvdb_id=parsed_payload.get("tvdb_id"),
                 imdb_id=parsed_payload.get("imdb_id"),
                 imported_episodes=parsed_payload.get("imported_episodes") or [],
+                episodes_only=episodes_only,
             )
         except JobCancelled:
             raise
@@ -3347,6 +3506,116 @@ def _handle_radarr_upgrade_edition_check(
     service.set_expected_edition(edition_hint)
 
 
+def _run_late_episodes(
+    db: Session, job: Any, job_id: int, service: Any, parsed_payload: Dict[str, Any], *, item: str,
+    attempts: int, delay_seconds: int, remove_overlay_label: bool, rename_then_upload: bool, include_cards: bool,
+) -> None:
+    """A job for more episodes of a season a webhook job has just handled: their cards go up and
+    each one's own image gets its badge. The season's and the show's posters are not looked at."""
+    title = parsed_payload.get("title")
+    season_number = parsed_payload.get("season_number") if isinstance(parsed_payload.get("season_number"), int) else None
+    episodes = [(int(pair[0]), int(pair[1])) for pair in parsed_payload.get("imported_episodes") or []]
+    names = _episode_names(episodes)
+    ids = dict(tmdb_id=parsed_payload.get("tmdb_id"), tvdb_id=parsed_payload.get("tvdb_id"), imdb_id=parsed_payload.get("imdb_id"))
+
+    cards_sent, attempt = 0, 1
+    waiting: Dict[str, list[str]] = {}
+    if include_cards and rename_then_upload and _place_webhook_cards(db, service, parsed_payload):
+        service.invalidate_local_assets_cache()
+    if include_cards and _has_destination_cards_for_target(service, title, parsed_payload, season_number):
+        for attempt in range(1, attempts + 1):
+            if attempt > 1:
+                service.prepare_webhook_context(
+                    title=title, year=parsed_payload.get("year"), media_type="series", allow_full_fallback=False,
+                    arr_instance=parsed_payload.get("arr_instance"), **ids,
+                )
+            result = service.run_single_upload(
+                media_type="series", title=title, year=parsed_payload.get("year"), season_number=season_number, dry_run=False,
+                remove_overlay_label=remove_overlay_label, include_cards=True, only_episodes=episodes, **ids,
+            )
+            if result.get("success", False):
+                artwork = result.get("stats", {}).get("artwork")
+                cards_sent += int(artwork.get("uploaded_files", 0)) if isinstance(artwork, dict) else 0
+                waiting = _imported_cards_waiting(service, title, parsed_payload)
+                if not waiting:
+                    break
+                waiting_on = _cards_waiting_text(waiting)
+            elif attempt >= attempts:
+                raise Exception(str(result.get("error") or "Webhook upload failed"))
+            else:
+                waiting_on = f"The episode cards could not be sent ({result.get('error') or 'no reason given'})"
+            if attempt >= attempts:
+                log_warning(LogTags.UPLOADER, f"{waiting_on}; the next full upload run sends the card", media_type="series", title=title)
+                break
+            log_info(
+                LogTags.UPLOADER,
+                f"{waiting_on}, so the episode card waits; checking again in {delay_seconds}s (attempt {attempt} of {attempts})",
+                media_type="series",
+                title=title,
+            )
+            update_job_state(db, job, message=f"Waiting to send an episode card: {waiting_on}")
+            for _ in range(int(delay_seconds)):
+                check_cancelled(job_id)
+                time.sleep(1)
+
+    badged = _badge_server_images(
+        db, job, job_id, service, parsed_payload, "series", f"{item} {names}", max(1, attempts - attempt + 1), delay_seconds,
+        wait_for_servers=False, episodes_only=True,
+    )
+
+    cards_text = f"{cards_sent:,} episode card{'' if cards_sent == 1 else 's'}"
+    done = [text for text in (f"uploaded {cards_text}" if cards_sent else "", _server_badge_note(badged)) if text]
+    update_job_state(
+        db,
+        job,
+        status=JOB_STATUS_COMPLETED,
+        progress=100,
+        message=format_complete_message("Webhook episodes", f"{title} {names}: {'; '.join(done) if done else 'nothing new to send or badge'}"),
+        completed_at=datetime.now(timezone.utc),
+    )
+    _finish_overlays(service)  # the overlay summary reads inside the section, before its end line
+    log_success(LogTags.UPLOADER, f"Webhook finished for {item} {names}", media_type="series", title=title, season_number=season_number)
+    if cards_sent:
+        season_text = f" Season {season_number:02d}" if season_number is not None else ""
+        send_notification(
+            db,
+            feature_key="plex_upload",
+            event_type="success",
+            title="Asset Upload",
+            description=f"Uploaded episode cards: {title}{season_text}",
+            fields=[
+                {"name": "Media", "value": "Series", "inline": True},
+                {"name": "Title", "value": str(title), "inline": True},
+                {"name": "Uploaded", "value": cards_text, "inline": True},
+            ],
+            color=0x4CAF50,
+        )
+    log_section_end(LogTags.UPLOADER, "Webhook Upload Complete")
+
+
+def _queue_late_episodes(db: Session, parsed_payload: Dict[str, Any], *, settled: bool, stopped: bool, job_args: Tuple[Any, ...]) -> None:
+    """The end of a webhook job: its season is free again, and the episodes handed to it too late
+    for its own passes get a job of their own. A stopped job lets them go. Never fails the job."""
+    follow: Optional[Dict[str, Any]] = None
+    try:
+        follow = _close_webhook_season(parsed_payload, settled=settled, chain=not stopped)
+        if follow is None:
+            return
+        names = _episode_names(follow["imported_episodes"])
+        next_job = create_job(db, job_type=JOB_TYPE_PLEX_UPLOAD_WEBHOOK, message=f"Queued webhook upload for {parsed_payload.get('title')} {names}")
+        _webhook_season_job(follow, next_job.id)
+        log_info(
+            LogTags.UPLOADER,
+            f"{names} came in while this job ran; job {next_job.id} takes {'it' if len(follow['imported_episodes']) == 1 else 'them'}",
+            title=parsed_payload.get("title"),
+        )
+        job_queue.submit(run_plex_webhook_background_job, next_job.id, next_job.id, follow, *job_args)
+    except Exception as e:
+        log_error(LogTags.UPLOADER, f"Could not queue a job for the episodes that came in while this one ran: {e}")
+        if follow is not None:
+            _close_webhook_season(follow, chain=False)
+
+
 def run_plex_webhook_background_job(
     job_id: int,
     parsed_payload: Dict[str, Any],
@@ -3358,6 +3627,7 @@ def run_plex_webhook_background_job(
     db = SessionLocal()
     handler_id = add_job_log_handler("plex_upload", job_id, "Asset Upload Webhook")
     success = False
+    stopped = False
     title: str | None = None
     media_type: str | None = None
     season_number: int | None = None
@@ -3403,6 +3673,14 @@ def run_plex_webhook_background_job(
             event_type=parsed_payload.get("event_type"),
             source=parsed_payload.get("source"),
         )
+        if media_type == "series" and parsed_payload.get("episodes_only"):
+            log_info(
+                LogTags.UPLOADER,
+                f"A webhook job has just handled this season's posters, so this one looks only at "
+                f"{_episode_names(parsed_payload.get('imported_episodes') or [])}",
+                media_type=media_type,
+                title=title,
+            )
 
         imported = [path for path in [str(parsed_payload.get("movie_file_path") or "").strip(), *(parsed_payload.get("episode_files") or [])] if path]
         replaced = [*(parsed_payload.get("replaced_movie_files") or []), *(parsed_payload.get("replaced_episode_files") or [])]
@@ -3486,6 +3764,16 @@ def run_plex_webhook_background_job(
         )
         _wait_until_a_server_is_ready(db, job, job_id, service, parsed_payload, media_type, f"{title}{year_label}")
 
+        more_episodes = _merge_late_episodes(parsed_payload)
+        if more_episodes:
+            log_info(
+                LogTags.UPLOADER,
+                f"{sender} sent {_episode_names(more_episodes)} of {title}{year_label} since; this job takes "
+                f"{'it' if len(more_episodes) == 1 else 'them'} too",
+                media_type=media_type,
+                title=title,
+            )
+
         webhook_context_error = service.prepare_webhook_context(
             tmdb_id=parsed_payload.get("tmdb_id"),
             tvdb_id=parsed_payload.get("tvdb_id"),
@@ -3498,6 +3786,28 @@ def run_plex_webhook_background_job(
         )
         if webhook_context_error:
             raise Exception(webhook_context_error)
+
+        attempts = _coerce_webhook_retry_int(
+            retry_attempts,
+            default=PLEX_WEBHOOK_RETRY_ATTEMPTS,
+            minimum=1,
+            maximum=PLEX_WEBHOOK_RETRY_ATTEMPTS_MAX,
+        )
+        delay_seconds = _coerce_webhook_retry_int(
+            retry_delay_seconds,
+            default=PLEX_WEBHOOK_RETRY_DELAY_SECONDS,
+            minimum=1,
+            maximum=PLEX_WEBHOOK_RETRY_DELAY_SECONDS_MAX,
+        )
+
+        if media_type == "series" and parsed_payload.get("episodes_only"):
+            _run_late_episodes(
+                db, job, job_id, service, parsed_payload,
+                item=f"{title}{year_label}", attempts=attempts, delay_seconds=delay_seconds,
+                remove_overlay_label=remove_overlay_label, rename_then_upload=rename_then_upload, include_cards=webhook_include_cards,
+            )
+            success = True
+            return
 
         # Before the cache check: a card placed now makes this import's episode a pending upload.
         if media_type == "series" and rename_then_upload and _place_webhook_cards(db, service, parsed_payload):
@@ -3598,19 +3908,6 @@ def run_plex_webhook_background_job(
                 media_type=media_type,
                 title=title,
             )
-
-        attempts = _coerce_webhook_retry_int(
-            retry_attempts,
-            default=PLEX_WEBHOOK_RETRY_ATTEMPTS,
-            minimum=1,
-            maximum=PLEX_WEBHOOK_RETRY_ATTEMPTS_MAX,
-        )
-        delay_seconds = _coerce_webhook_retry_int(
-            retry_delay_seconds,
-            default=PLEX_WEBHOOK_RETRY_DELAY_SECONDS,
-            minimum=1,
-            maximum=PLEX_WEBHOOK_RETRY_DELAY_SECONDS_MAX,
-        )
 
         def badge_the_rest(attempts_left: int, wait_for_servers: bool = True) -> str:
             # What the title has no Posterflow file for; the note goes in the job's closing message.
@@ -4327,7 +4624,7 @@ def run_plex_webhook_background_job(
             discord_fields = [
                 {"name": "Media", "value": pretty_media, "inline": True},
                 {"name": "Title", "value": str(title), "inline": True},
-                {"name": "Uploaded", "value": str(uploaded_count) if uploaded_count > 0 else cards_text, "inline": True},
+                {"name": "Uploaded", "value": str(int(stats.get("uploaded_files", 0))) if uploaded_count > 0 else cards_text, "inline": True},
             ]
             if wh_artwork_scanned:
                 # Same builder the full run uses, so a webhook embed reads like a full one.
@@ -4362,6 +4659,7 @@ def run_plex_webhook_background_job(
         success = True
 
     except JobCancelled:
+        stopped = True
         db.rollback()
         finalize_job_cancelled(db, job_id)
         log_section_end(LogTags.UPLOADER, "Webhook Upload Stopped")
@@ -4406,6 +4704,10 @@ def run_plex_webhook_background_job(
             service.invalidate_record_cache()
         except Exception:  # nosec B110
             pass
+        _queue_late_episodes(
+            db, parsed_payload, settled=success, stopped=stopped,
+            job_args=(remove_overlay_label, rename_then_upload, retry_attempts, retry_delay_seconds),
+        )
         remove_job_log_handler(handler_id, "plex_upload", success=success)
         db.close()
 

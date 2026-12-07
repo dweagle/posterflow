@@ -1,6 +1,7 @@
 """Full-run instance scoping: a placed folder that mirrors an Arr instance's media folder only
 targets the Plex libraries mapped to that instance."""
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 from models.setting import upsert_setting
@@ -191,3 +192,105 @@ def test_upload_asset_targets_only_the_mirrored_instances_library(test_db):
 
     outcome = service._upload_asset(_asset("Ahsoka (2023)"), index, dry_run=True)
     assert outcome.plex_targets == 2 and outcome.uploaded == 2
+
+
+# ── a webhook job, which asks only the instance that sent it ─────────────────
+
+AHSOKA = dict(media_type="series", title="Ahsoka", year=2023, tvdb_id=393187, imdb_id="tt13622776")
+
+
+def _sent_by(test_db, monkeypatch, sender, uhd_folder=UHD_FOLDER):
+    """A service in a job that `sender` started, and the Sonarr urls it went on to ask."""
+    upsert_setting(test_db, PlexUploadService.SETTING_SONARR_INSTANCES, json.dumps([
+        {"name": "Sonarr", "url": "http://hd", "api_key": "k1"},
+        {"name": "Sonarr 4k", "url": "http://uhd", "api_key": "k2"},
+    ]))
+    test_db.commit()
+    folders = {"http://hd": f"/data/tv/{HD_FOLDER}", "http://uhd": f"/data/tv4k/{uhd_folder}"}
+    asked = []
+
+    class _FakeClient:
+        connect_status = True
+
+        def __init__(self, url):
+            asked.append(url)
+            self.url = url
+
+        def get_parsed_media(self, include_unmonitored=True):
+            return [{"title": "Ahsoka", "year": 2023, "folder": folders[self.url], "tvdb_id": 393187,
+                     "imdb_id": "tt13622776", "has_episodes": True, "seasons": [{"season_number": 1, "season_has_episodes": True}]}]
+
+    monkeypatch.setattr(plex_upload_module, "create_arr_client", lambda url, key, kind, logger=None: _FakeClient(url))
+    service = PlexUploadService(test_db)
+    service.set_arr_instance_scope(sender)
+    return service, asked
+
+
+def _placed(folder, *names):
+    kinds = {"poster.jpg": {"asset_type": "main", "season_number": None}, "Season01.jpg": {"asset_type": "season", "season_number": 1},
+             "logo.png": {"artwork_type": "logo"}, "background.jpg": {"artwork_type": "background"}}
+    return [{"path": f"/assets/{folder}/{name}", "media_key": "ahsoka", "folder_year": 2023, "folder_name": folder, **kinds[name]}
+            for name in names]
+
+
+def _names(assets):
+    return [str(Path(asset["path"]).relative_to("/assets")) for asset in assets]
+
+
+def test_a_webhook_job_keeps_to_the_sending_instances_own_folder(test_db, monkeypatch):
+    posters = [*_placed(HD_FOLDER, "poster.jpg", "Season01.jpg"), *_placed(UHD_FOLDER, "poster.jpg", "Season01.jpg")]
+
+    service, asked = _sent_by(test_db, monkeypatch, "Sonarr 4k")
+    assert _names(service._select_local_assets_for_target(posters, season_number=1, **AHSOKA)) == [f"{UHD_FOLDER}/Season01.jpg"]
+    assert _names(service._select_local_assets_for_target(posters, season_number=None, **AHSOKA)) == [
+        f"{UHD_FOLDER}/poster.jpg", f"{UHD_FOLDER}/Season01.jpg"]
+    assert asked == ["http://uhd"]   # the sender alone, once for the job
+
+    service, asked = _sent_by(test_db, monkeypatch, "sonarr")
+    assert _names(service._select_local_assets_for_target(posters, season_number=1, **AHSOKA)) == [f"{HD_FOLDER}/Season01.jpg"]
+    assert asked == ["http://hd"]
+
+
+def test_a_job_no_arr_instance_sent_takes_every_folder_of_the_title(test_db, monkeypatch):
+    posters = [*_placed(HD_FOLDER, "Season01.jpg"), *_placed(UHD_FOLDER, "Season01.jpg")]
+    service, asked = _sent_by(test_db, monkeypatch, None)
+    assert _names(service._select_local_assets_for_target(posters, season_number=1, **AHSOKA)) == [
+        f"{HD_FOLDER}/Season01.jpg", f"{UHD_FOLDER}/Season01.jpg"]
+    assert asked == []
+
+
+def test_a_title_with_one_placed_folder_is_taken_whoever_sent_it(test_db, monkeypatch):
+    posters = _placed(HD_FOLDER, "poster.jpg", "Season01.jpg")
+    service, asked = _sent_by(test_db, monkeypatch, "Sonarr 4k")
+    assert _names(service._select_local_assets_for_target(posters, season_number=1, **AHSOKA)) == [f"{HD_FOLDER}/Season01.jpg"]
+    assert asked == []   # nothing to choose between, so nobody is asked
+
+
+def test_folders_stay_together_when_none_is_the_senders_own(test_db, monkeypatch):
+    posters = [*_placed(HD_FOLDER, "Season01.jpg"), *_placed(UHD_FOLDER, "Season01.jpg")]
+    service, _asked = _sent_by(test_db, monkeypatch, "Sonarr 4k", uhd_folder="Ahsoka 2023")
+    assert _names(service._select_local_assets_for_target(posters, season_number=1, **AHSOKA)) == [
+        f"{HD_FOLDER}/Season01.jpg", f"{UHD_FOLDER}/Season01.jpg"]
+
+
+def test_a_webhook_upload_sends_only_the_senders_folder(test_db, monkeypatch):
+    """Sonarr 4k's job leaves Sonarr's folder of the same show alone: its posters and its artwork."""
+    service, _asked = _sent_by(test_db, monkeypatch, "Sonarr 4k")
+    posters = [*_placed(HD_FOLDER, "poster.jpg", "Season01.jpg"), *_placed(UHD_FOLDER, "poster.jpg", "Season01.jpg")]
+    artwork = [*_placed(HD_FOLDER, "logo.png", "background.jpg"), *_placed(UHD_FOLDER, "logo.png", "background.jpg")]
+    handled: dict = {}
+    lines = []
+    monkeypatch.setattr(plex_upload_module, "log_debug", lambda tag, msg, **kw: lines.append(msg))
+    monkeypatch.setattr(service, "_prepare_upload_context", lambda: (None, Path("/assets"), {"movies": {}, "shows": {}, "collections": {}}, {}))
+    monkeypatch.setattr(service, "_get_local_assets", lambda _destination: posters)
+    monkeypatch.setattr(service, "_local_art", lambda *_args, **_kwargs: artwork)
+    monkeypatch.setattr(service, "_process_assets_for_upload", lambda **kwargs: handled.setdefault("posters", kwargs["local_assets"]))
+    monkeypatch.setattr(service, "_process_artwork_for_upload", lambda **kwargs: handled.setdefault("artwork", kwargs["artwork_assets"]))
+    monkeypatch.setattr(service, "_persist_upload_cache", lambda: None)
+
+    result = service.run_single_upload(season_number=1, include_artwork=True, **AHSOKA)
+    assert result["success"] is True
+    assert _names(handled["posters"]) == [f"{UHD_FOLDER}/Season01.jpg"]
+    assert _names(handled["artwork"]) == [f"{UHD_FOLDER}/logo.png", f"{UHD_FOLDER}/background.jpg"]
+    assert [line for line in lines if "left to the instance" in line] == [
+        f"'Sonarr 4k' sent this, so its own folder '{UHD_FOLDER}' is used and '{HD_FOLDER}' is left to the instance it belongs to"]
