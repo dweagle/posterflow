@@ -1682,6 +1682,20 @@ def test_saving_overlays_off_does_not_touch_the_servers(client, test_db, isolate
     assert client.post("/api/overlays/run", json={}).status_code == 200 and len(submitted) == 1
 
 
+def test_the_page_counts_badges_without_building_an_engine(client, test_db, isolated_overlay_files, monkeypatch):
+    """Opening the page, saving and starting a run count the badge records in the table."""
+    monkeypatch.setattr("api.overlays.job_queue", type("Q", (), {"submit": staticmethod(lambda *a: None)})())
+    _seed_items(test_db, 1, 2, 3)
+
+    def no_engine(*_args, **_kwargs):
+        raise AssertionError("an engine was built")
+
+    monkeypatch.setattr("api.overlays.ServerOverlayEngine.__init__", no_engine)
+    assert client.get("/api/overlays/config").json()["badged_count"] == 3
+    assert client.post("/api/overlays/config", json={"enabled": False}).json()["badged_count"] == 3
+    assert client.post("/api/overlays/run", json={"mode": "restore"}).status_code == 200
+
+
 def test_overlays_api_preview_and_run(client, test_db, isolated_overlay_files, monkeypatch):
     resp = client.post("/api/overlays/preview", json={"type": "status", "variant": "airing:date",
                                                      "placement": {"vertical_align": "bottom"}, "options": {}})

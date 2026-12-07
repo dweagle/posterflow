@@ -24,7 +24,7 @@ from services.overlays.base import CANVAS_CARD, CANVAS_POSTER, CANVAS_SIZES, nor
 from services.overlays.config import SETTING_TMDB_API_KEY, load_config, save_config
 from services.overlays.lookups import rule_values
 from services.overlays.registry import describe_types, get_type
-from services.overlays.server import ServerOverlayEngine
+from services.overlays.server import ServerOverlayEngine, badged_count, configured_instances, configured_libraries
 from services.overlays.render import join_lines, render_badges
 from services.overlays.types.custom import KEY as CUSTOM_KEY, badge_file, prune_badges, store_badge
 from services.poster_borders import HOLIDAY, NO_SHAPE, RULE, border_choices, match_key
@@ -68,7 +68,8 @@ def list_overlay_types() -> Dict[str, Any]:
 @router.get("/config")
 def get_overlays_config(db: Session = Depends(get_db)) -> Dict[str, Any]:
     config = load_config(db)
-    engine = ServerOverlayEngine(db, config)
+    instances = configured_instances(db)
+    names = {inst["name"] for inst in instances}
     return {
         "config": config,
         "has_tmdb_key": bool((get_setting_value(db, SETTING_TMDB_API_KEY, "") or "").strip()),
@@ -76,14 +77,14 @@ def get_overlays_config(db: Session = Depends(get_db)) -> Dict[str, Any]:
         "library_configs": [
             {"instance_name": cfg.get("instance_name"),
              "libraries": [lib for lib in (cfg.get("libraries") or []) if isinstance(lib, dict) and lib.get("enabled") and str(lib.get("type")) in ("movie", "show")]}
-            for cfg in engine.library_configs()
-            if cfg.get("instance_name") in {i["name"] for i in engine.instances()}
+            for cfg in configured_libraries(db)
+            if cfg.get("instance_name") in names
         ],
-        "badged_count": engine.badged_count(),
+        "badged_count": badged_count(db),
         # The holidays and border rules of the Border Replacer an overlay can be linked to.
         "borders": border_choices(db),
         # What kind of server each instance is: a card overlay that reaches Jellyfin shows where its episode list cuts a card.
-        "server_types": {inst["name"]: inst["type"] for inst in engine.instances()},
+        "server_types": {inst["name"]: inst["type"] for inst in instances},
     }
 
 
@@ -101,7 +102,7 @@ def save_overlays_config(payload: Dict[str, Any], db: Session = Depends(get_db))
     prune_badges(config["types"].get(CUSTOM_KEY, {}).get("overlays") or [])
     enabled = [k for k, v in config["types"].items() if v.get("enabled")]
     log_user_action(f"Saved overlay settings (enabled: {'on' if config['enabled'] else 'off'}; types: {', '.join(enabled) or 'none'})")
-    return {"success": True, "config": config, "badged_count": ServerOverlayEngine(db, config).badged_count()}
+    return {"success": True, "config": config, "badged_count": badged_count(db)}
 
 
 @router.get("/rule-values/{field}")
@@ -478,7 +479,7 @@ def run_overlays(payload: Optional[OverlayRunRequest] = None, db: Session = Depe
     mode = (payload.mode if payload and payload.mode in ("full", "incremental", "rebuild", "restore") else None) or "incremental"
     config = load_config(db)
     active = config.get("enabled") and any(t.get("enabled") for t in config["types"].values())
-    badged = ServerOverlayEngine(db, config).badged_count()
+    badged = badged_count(db)
     if mode == "restore" and badged == 0:
         raise HTTPException(status_code=400, detail="No item carries a badge. Nothing to remove.")
     if mode != "restore" and not active and badged == 0:

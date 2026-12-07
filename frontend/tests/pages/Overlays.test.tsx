@@ -1052,6 +1052,7 @@ describe('Overlays', () => {
       const both = [...libraryConfigs, { instance_name: 'jelly', libraries: [{ key: 'tv', title: 'Jelly TV', type: 'show', enabled: true }] }]
       mockGetOverlayTypes.mockResolvedValue({ types: [statusType, cardRating, episodeInfo] })
       mockGetOverlaysConfig.mockResolvedValue({ config: cardConfig(), has_tmdb_key: true, library_configs: both, badged_count: 0, server_types: { srv: 'plex', jelly: 'jellyfin' } })
+      mockFetchOverlayPreview.mockResolvedValue({ blob: new Blob(['x']), rect: { x: 35, y: 35, w: 300, h: 100 }, text: '8.4' })
       renderPage()
       await screen.findByRole('heading', { level: 2, name: 'Airing Status' })
       await user.click(screen.getByRole('tab', { name: /Rating/ }))
@@ -1059,7 +1060,6 @@ describe('Overlays', () => {
       // A poster overlay: a poster is not cropped.
       expect(screen.queryByText(/Jellyfin\u2019s episode list shows only the middle of a card/)).toBeNull()
       await user.click(screen.getByRole('button', { name: /Add Card Overlay/ }))
-      mockFetchOverlayPreview.mockResolvedValue({ blob: new Blob(['x']), rect: { x: 35, y: 35, w: 300, h: 100 }, text: '8.4' })
       expect(await screen.findByText(/Jellyfin\u2019s episode list shows only the middle of a card/)).toBeTruthy()
       await screen.findByRole('slider', { name: /Badge position/ })
       fireEvent.load(screen.getByAltText(/Overlay preview/))

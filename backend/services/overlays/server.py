@@ -93,6 +93,26 @@ def configured_instances(db: Session) -> List[Dict[str, Any]]:
     return out
 
 
+def configured_libraries(db: Session) -> List[Dict[str, Any]]:
+    """Each media server's movie and show libraries, as the settings hold them."""
+    raw = get_setting_value(db, "plex_library_config")
+    try:
+        parsed = json.loads(raw) if raw else []
+    except (json.JSONDecodeError, TypeError):
+        return []
+    return media_libraries_only(parsed) if isinstance(parsed, list) else []
+
+
+def badged_count(db: Session) -> int:
+    """How many items carry a badge, counted in the table without building an engine."""
+    try:
+        return db.query(OverlayItem).count()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        log_warning(LogTags.OVERLAYS, f"Could not read the overlay state: {exc}")
+        return 0
+
+
 class ServerOverlayEngine:
     """One engine per run or per upload job. `run()` covers the selected libraries;
     `compose_for_upload()` / `record_upload()` wrap one upload. Call `flush()` when done."""
@@ -181,12 +201,7 @@ class ServerOverlayEngine:
     def library_configs(self) -> List[Dict[str, Any]]:
         if self._library_configs is not None:
             return self._library_configs
-        raw = get_setting_value(self.db, "plex_library_config")
-        try:
-            parsed = json.loads(raw) if raw else []
-        except (json.JSONDecodeError, TypeError):
-            return []
-        return media_libraries_only(parsed) if isinstance(parsed, list) else []
+        return configured_libraries(self.db)
 
     def selected_libraries(self) -> Dict[str, List[Dict[str, Any]]]:
         """{instance name: [library dicts]} — every enabled movie/show library when

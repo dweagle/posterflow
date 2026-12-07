@@ -117,6 +117,7 @@ function OverlayPreview({ type, variant, placement, options, onPlacementChange, 
   })
   const imgRef = useRef<HTMLImageElement | null>(null)
   const cache = useRef(new Map<string, CachedRender>())
+  const asked = useRef(false)
 
   const chooseBase = (next: OverlayPreviewBase) => {
     setBase(next)
@@ -149,6 +150,7 @@ function OverlayPreview({ type, variant, placement, options, onPlacementChange, 
     }
     setLoading(true)
     const timer = setTimeout(() => {
+      asked.current = true
       fetchOverlayPreview({ type, variant, placement, options, base: shownBase, border: borderKey, others, enabled, canvas })
         .then((result) => {
           const render = { blob: result.blob, rect: result.rect, text: result.text, layers: (result.layers ?? []).map((l) => ({ ...l, id: l.id || l.type })) }
@@ -167,7 +169,7 @@ function OverlayPreview({ type, variant, placement, options, onPlacementChange, 
             setLoading(false)
           }
         })
-    }, 300)
+    }, asked.current ? 300 : 0)  // the first render is asked for at once; edits after it are debounced
     return () => {
       cancelled = true
       clearTimeout(timer)
