@@ -58,7 +58,7 @@ export const matchedByIdTooltip = (source: string | null | undefined): string =>
 
 export const MATCHED_BY_ID_GENERIC = 'Matched by id from your Radarr/Sonarr or media-server metadata'
 
-export const TOFA_KEY_HELP = 'Create one in Tofa under Settings → API keys. Choose Full admin or Metadata and artwork edits.'
+export const TOFA_KEY_HELP = 'Create one in Tofa under Settings → API keys. Choose Metadata and artwork edits.'
 
 // Card copy shared by SettingsMediaSection and SetupWizard so the two never drift
 export const MEDIA_SERVER_COPY: Record<
