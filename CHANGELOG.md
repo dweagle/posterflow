@@ -6,6 +6,11 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-06
+### Changed
+- Overlays: the Overlays page opens faster. Save, Apply Changes, Rebuild All, and Remove All respond right away instead of after about 2 seconds. The first preview is drawn as soon as the page opens.
+- Tofa: the API key hint in Settings now asks for a 'Metadata and Artwork' edits api key only.
+
 ## [0.21.0] - 2026-12-06
 ### Added
 - Tofa: Tofa is now a media server, beside Plex and Jellyfin. Add it in Settings or the setup wizard.
