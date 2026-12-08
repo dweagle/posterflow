@@ -6,6 +6,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-07
+### Fixed
+- Webhooks: later episodes of a season are no longer dropped when they arrive right after the first one.
+
 ## [0.21.1] - 2026-12-06
 ### Changed
 - Overlays: the Overlays page opens faster. Save, Apply Changes, Rebuild All, and Remove All respond right away instead of after about 2 seconds. The first preview is drawn as soon as the page opens.
