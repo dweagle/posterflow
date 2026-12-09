@@ -9,6 +9,7 @@ import {
   type TmdbSearchResult,
 } from '../../api/client'
 import type { EpisodeStillSource, TmdbSeasonInfo } from '../../api/makerTools'
+import { SOURCE_LABEL } from '../../utils/imageSources'
 import { useToast } from '../Toast'
 import Modal from '../../components/Modal'
 
@@ -25,8 +26,6 @@ type Props = {
 
 // The still size TMDB serves for a tile; the full image is fetched only for a preview or an add.
 const TMDB_STILL_THUMB = 'https://image.tmdb.org/t/p/w300'
-
-const SOURCE_NAME: Record<EpisodeStillSource, string> = { tmdb: 'TMDB', tvdb: 'TheTVDB' }
 
 // A TVDB ref is already the image's address.
 const thumbUrl = (e: EpisodeStill) => (e.source === 'tvdb' ? e.ref : `${TMDB_STILL_THUMB}${e.ref}`)
@@ -49,7 +48,7 @@ function EpisodeCardsSection({ item, syncTargetIndex, scopeLabel, source = 'tmdb
   const [addingAll, setAddingAll] = useState(false)
   const [overwrite, setOverwrite] = useState<EpisodeStill | null>(null)
   const noScope = syncTargetIndex == null
-  const sourceName = SOURCE_NAME[source]
+  const sourceName = SOURCE_LABEL[source]
 
   const toggle = async () => {
     const next = !open

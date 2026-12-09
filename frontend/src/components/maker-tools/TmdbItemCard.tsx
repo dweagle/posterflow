@@ -69,10 +69,7 @@ import ReminderToggle from './ReminderToggle'
 import IdarrDropZone from './IdarrDropZone'
 import { useIdarrDrop } from '../../hooks/useIdarrDrop'
 import { useCardOverview } from '../../hooks/useCardOverview'
-import tmdbIcon from '../../assets/service-icons/tmdb.png'
-import tvdbIcon from '../../assets/service-icons/tvdb.png'
-import fanartIcon from '../../assets/service-icons/fanart.png'
-import appleTvIcon from '../../assets/service-icons/appletv.png'
+import { IMAGE_SOURCES, SOURCE_ICON, SOURCE_LABEL, unhandledSource } from '../../utils/imageSources'
 import { MATCHED_BY_ID_GENERIC } from '../../utils/mediaServer'
 import Modal from '../../components/Modal'
 
@@ -143,7 +140,6 @@ const tileStyle = (img: TmdbImage, role: keyof typeof TILE_BOX): CSSProperties |
 // Apple TV keeps its own shapes; a background export folder expects 16:9, so its 4:3 hero can't go there.
 const isWidescreen = (img: TmdbImage): boolean => img.height > 0 && Math.abs(img.width / img.height - 16 / 9) < 0.01
 
-const SOURCE_LABEL: Record<ImageSource, string> = { tmdb: 'TMDB', tvdb: 'TheTVDB', fanart: 'fanart.tv', apple: 'Apple TV' }
 const EMPTY_IMAGES: TmdbImagesResponse = { posters: [], backdrops: [], logos: [] }
 
 // ---------------------------------------------------------------------------
@@ -498,7 +494,9 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
           ? await getTvdbSeasonImages(item.tvdb_id ?? 0, seasonNumber, language)
           : source === 'fanart'
             ? await getFanartSeasonImages(item.tvdb_id ?? 0, seasonNumber, language)
-            : await getAppleSeasonImages(sourceItem, seasonNumber, language)
+            : source === 'apple'
+              ? await getAppleSeasonImages(sourceItem, seasonNumber, language)
+              : unhandledSource(source)
       setSeasonImages((prev) => ({ ...prev, [sk]: data }))
       return data
     } catch (error) {
@@ -584,7 +582,9 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
           ? await getTvdbImages(sourceItem, language)
           : source === 'fanart'
             ? await getFanartImages(sourceItem, language)
-            : await getAppleImages(sourceItem, language)
+            : source === 'apple'
+              ? await getAppleImages(sourceItem, language)
+              : unhandledSource(source)
       setImagesBySource((prev) => ({ ...prev, [source]: data }))
       setGalleryEmptyFallback(false)
       return data
@@ -1213,9 +1213,9 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
           <div className="tmdb-gallery-tabs">
             {gallerySources.length > 1 && (
               <div className="tmdb-gallery-sources" role="group" aria-label="Image source">
-                {([['tmdb', tmdbIcon], ['tvdb', tvdbIcon], ['fanart', fanartIcon], ['apple', appleTvIcon]] as const)
-                  .filter(([id]) => gallerySources.includes(id))
-                  .map(([id, icon]) => (
+                {IMAGE_SOURCES
+                  .filter((id) => gallerySources.includes(id))
+                  .map((id) => (
                   <button
                     key={id}
                     type="button"
@@ -1225,7 +1225,7 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
                     title={`Browse ${SOURCE_LABEL[id]} images`}
                     aria-label={`Browse ${SOURCE_LABEL[id]} images`}
                   >
-                    <img className="tmdb-gallery-source-icon" src={icon} alt="" />
+                    <img className="tmdb-gallery-source-icon" src={SOURCE_ICON[id]} alt="" />
                   </button>
                 ))}
               </div>

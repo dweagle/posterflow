@@ -29,6 +29,7 @@ from services import artwork_finder as af
 from services import fanart
 from services import text_logo
 from services import tvdb
+from util.image_sources import BROWSE_SOURCES, CANDIDATE_SOURCES, CARD_SOURCES
 
 router = APIRouter(prefix="/api/artwork-finder", tags=["artwork-finder"])
 
@@ -48,11 +49,6 @@ class Candidate(BaseModel):
 
 # Listable types include "poster" (a crop-to-square source), which is NOT a savable subtype.
 LISTABLE_TYPES = {*ITEM_ARTWORK_TYPES, "poster"}
-
-# Sources the browser can list, and the wider set a chosen candidate may come from.
-BROWSE_SOURCES = ("tmdb", "tvdb", "fanart", "apple")
-CANDIDATE_SOURCES = ("tmdb", "gracenote", "tvdb", "fanart", "apple")
-CARD_SOURCES = ("tmdb", "tvdb")   # the sources that carry a still per episode
 
 
 def _year_or_none(v):

@@ -1,4 +1,4 @@
-"""Server types, artwork types and image file types are named in many files. These fail when one copy drifts from the master lists."""
+"""Server types, artwork types, image file types and image sources are named in many files. These fail when one copy drifts from the master lists."""
 
 import ast
 import functools
@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from models.artwork_drive import ARTWORK_TYPES, ITEM_ARTWORK_TYPES
+from util.image_sources import BROWSE_SOURCES, CANDIDATE_SOURCES, CARD_SOURCES, SQUAREART_SOURCES
 from util.image_types import IMAGE_CONTENT_TYPES, IMAGE_EXTENSIONS, SOURCE_EXTENSIONS
 from util.media_server import types as server_types
 from util.media_server.client import MediaServerClient, create_media_server_client
@@ -66,6 +67,15 @@ KNOWN_IMAGE_TYPE_LISTS = {
     "services/gemini_image.py": [("jpeg", "png", "webp")],
 }
 
+# Lists in backend code that name image sources by hand. A new one should read the lists in IMAGE_SOURCES_MASTER.
+IMAGE_SOURCES_MASTER = "util/image_sources.py"
+# TMDB and TheTVDB are id providers too, so a list counts once it names one of these
+SOURCE_ONLY_NAMES = set(CANDIDATE_SOURCES) - set(CARD_SOURCES)
+KNOWN_IMAGE_SOURCE_LISTS = {
+    # the services that hold an API key, not the sources a gallery lists
+    "services/rejected_keys.py": [("fanart", "tmdb", "tvdb"), ("fanart", "tmdb", "tvdb")],
+}
+
 
 def _named(node: ast.AST | None) -> str | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -107,6 +117,16 @@ def _image_type_lists() -> dict[str, list[tuple[str, ...]]]:
     for path, members in _backend_lists():
         named = {str(_named(member) or "").lower().lstrip(".") for member in members} & IMAGE_TYPE_NAMES
         if len(named) >= 2 and path != IMAGE_TYPES_MASTER:
+            found.setdefault(path, []).append(tuple(sorted(named)))
+    return {path: sorted(lists) for path, lists in found.items()}
+
+
+def _image_source_lists() -> dict[str, list[tuple[str, ...]]]:
+    """Every list, set or map in backend code that names two or more image sources."""
+    found: dict[str, list[tuple[str, ...]]] = {}
+    for path, members in _backend_lists():
+        named = {_named(member) for member in members} & set(CANDIDATE_SOURCES)
+        if len(named) >= 2 and named & SOURCE_ONLY_NAMES and path != IMAGE_SOURCES_MASTER:
             found.setdefault(path, []).append(tuple(sorted(named)))
     return {path: sorted(lists) for path, lists in found.items()}
 
@@ -245,4 +265,32 @@ def test_a_list_of_image_file_types_is_a_known_one():
     assert not changed, (
         f"Lists spelling out image file types changed. A new one should read the lists in {IMAGE_TYPES_MASTER}, "
         f"or be added to KNOWN_IMAGE_TYPE_LISTS if it is meant to stand alone; drop an entry whose list is gone: {changed}"
+    )
+
+
+def test_what_a_source_carries_is_said_of_a_source_a_gallery_lists():
+    assert set(CARD_SOURCES) <= set(BROWSE_SOURCES)
+    assert set(SQUAREART_SOURCES) <= set(BROWSE_SOURCES)
+    assert set(BROWSE_SOURCES) <= set(CANDIDATE_SOURCES)
+
+
+def test_frontend_image_sources_are_the_backend_image_sources():
+    assert _frontend_union("api/makerTools.ts", "ImageSource") == sorted(BROWSE_SOURCES)
+    assert _frontend_union("api/makerTools.ts", "ArtworkCandidateSource") == sorted(CANDIDATE_SOURCES)
+    assert _frontend_union("api/makerTools.ts", "EpisodeStillSource") == sorted(CARD_SOURCES)
+    assert _frontend_list("utils/imageSources.ts", "EPISODE_STILL_SOURCES") == sorted(CARD_SOURCES)
+
+
+def test_a_list_of_image_sources_is_a_known_one():
+    found = _image_source_lists()
+    known = {path: sorted(lists) for path, lists in KNOWN_IMAGE_SOURCE_LISTS.items()}
+    changed = {
+        path: {"found": found.get(path, []), "known": known.get(path, [])}
+        for path in sorted(set(found) | set(known))
+        if found.get(path, []) != known.get(path, [])
+    }
+
+    assert not changed, (
+        f"Lists naming image sources changed. A new one should read the lists in {IMAGE_SOURCES_MASTER}, "
+        f"or be added to KNOWN_IMAGE_SOURCE_LISTS if it is meant to stand alone; drop an entry whose list is gone: {changed}"
     )

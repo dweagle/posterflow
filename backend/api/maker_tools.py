@@ -50,6 +50,7 @@ from services import gemini_kept
 from util.constants import year_regex
 from util.data.extract import extract_ids
 from util.data.normalization import normalize_titles
+from util.image_sources import BROWSE_SOURCES
 from util.image_types import IMAGE_EXTENSIONS
 from services.notifications import send_notification, send_major_error_notification
 
@@ -3830,7 +3831,7 @@ def gemini_image_edit(request: GeminiImageRequest, db: Session = Depends(get_db)
             result["image"], ext="png" if operation == "extract_logo" else "jpg",
             key=gemini_kept.item_key(request.tmdb_id, request.tvdb_id, title),
             meta={"role": "logo" if operation == "extract_logo" else role,
-                  "source": source if source in ("tmdb", "tvdb", "fanart", "apple") else "tmdb",
+                  "source": source if source in BROWSE_SOURCES else "tmdb",
                   "season": None if operation == "extract_logo" else request.season,
                   "operation": operation, "width": result["width"], "height": result["height"],
                   "download_name": filename})

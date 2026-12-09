@@ -29,6 +29,7 @@ from services import apple_tv as apple_service
 from services import fanart as fanart_service
 from services import tvdb as tvdb_service
 from services.rejected_keys import note_tmdb_response
+from util.image_sources import SQUAREART_SOURCES
 from util.image_types import IMAGE_EXTENSIONS
 
 Image.MAX_IMAGE_PIXELS = None  # some TMDB logos are 12000px wide
@@ -582,7 +583,7 @@ def list_candidates(item: FinderItem, types: list[str], *, tmdb_api_key: str,
     # ---- square art: Gracenote under the TMDB tab (TMDB and TVDB have none), fanart.tv's own
     #      textless squares and Apple TV's show cover art under their tabs. Gracenote carries no
     #      dims, so probe them.
-    if "squareart" in types and source in ("fanart", "apple"):
+    if "squareart" in types and source in SQUAREART_SOURCES:
         out["squareart"] = groups.get("squareart", [])
     if want_square and gn.get("backgroundSquare"):
         c = {"source": "gracenote", "ref": gn["backgroundSquare"], "width": None, "height": None}

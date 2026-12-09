@@ -33,10 +33,7 @@ import IdarrDropZone from './IdarrDropZone'
 import { useIdarrDrop } from '../../hooks/useIdarrDrop'
 import { useCardOverview } from '../../hooks/useCardOverview'
 import { useAppleTvStorefront } from '../../hooks/useAppleTvStorefront'
-import tmdbIcon from '../../assets/service-icons/tmdb.png'
-import tvdbIcon from '../../assets/service-icons/tvdb.png'
-import fanartIcon from '../../assets/service-icons/fanart.png'
-import appleTvIcon from '../../assets/service-icons/appletv.png'
+import { IMAGE_SOURCES, SOURCE_ICON, SOURCE_LABEL, carriesEpisodeStills, unhandledSource } from '../../utils/imageSources'
 import Modal from '../../components/Modal'
 
 type Props = {
@@ -56,8 +53,6 @@ const MISSING_LABEL: Record<ArtworkSubtype, string> = {
   background: 'Backdrop',
   squareart: 'Square Art',
 }
-
-const SOURCE_LABEL: Record<ImageSource, string> = { tmdb: 'TMDB', tvdb: 'TheTVDB', fanart: 'fanart.tv', apple: 'Apple TV' }
 
 const SECTIONS: { key: ArtworkListType; label: string }[] = [
   { key: 'logo', label: 'Logos' },
@@ -82,6 +77,7 @@ function previewUrl(key: ArtworkListType, c: ArtworkCandidate): string {
   if (c.source === 'tvdb') return c.ref   // already an absolute artwork URL
   if (c.source === 'fanart') return fanartPreviewUrl(c.ref)
   if (c.source === 'apple') return applePreviewUrl(c.ref)
+  if (c.source !== 'tmdb') return unhandledSource(c.source)
   const size = key === 'background' ? 'w780' : 'w300'
   return `https://image.tmdb.org/t/p/${size}${c.ref}`
 }
@@ -91,6 +87,7 @@ function previewUrl(key: ArtworkListType, c: ArtworkCandidate): string {
 function fullUrl(c: ArtworkCandidate): string {
   if (c.source === 'gracenote') return getGracenoteImageProxyUrl(c.ref)
   if (c.source === 'tvdb' || c.source === 'fanart' || c.source === 'apple') return c.ref
+  if (c.source !== 'tmdb') return unhandledSource(c.source)
   return `https://image.tmdb.org/t/p/original${c.ref}`
 }
 
@@ -100,6 +97,7 @@ function downloadUrl(c: ArtworkCandidate): string {
   if (c.source === 'tvdb') return getTvdbImageProxyUrl(c.ref)
   if (c.source === 'fanart') return getFanartImageProxyUrl(c.ref)
   if (c.source === 'apple') return getAppleImageProxyUrl(c.ref)
+  if (c.source !== 'tmdb') return unhandledSource(c.source)
   return getTmdbImageProxyUrl(c.ref)
 }
 
@@ -457,9 +455,9 @@ export default function ArtworkFinderCard({ item, syncTargetIndex, scopeLabel, m
           <div className="tmdb-gallery-tabs mb-sm">
             {(sources.tvdb || sources.fanart || sources.apple) && (
               <div className="tmdb-gallery-sources" role="group" aria-label="Artwork source">
-                {([['tmdb', tmdbIcon], ['tvdb', tvdbIcon], ['fanart', fanartIcon], ['apple', appleTvIcon]] as const)
-                  .filter(([id]) => id === 'tmdb' || sources[id])
-                  .map(([id, icon]) => (
+                {IMAGE_SOURCES
+                  .filter((id) => id === 'tmdb' || sources[id])
+                  .map((id) => (
                   <button
                     key={id}
                     type="button"
@@ -469,7 +467,7 @@ export default function ArtworkFinderCard({ item, syncTargetIndex, scopeLabel, m
                     title={`Browse ${SOURCE_LABEL[id]} artwork`}
                     aria-label={`Browse ${SOURCE_LABEL[id]} artwork`}
                   >
-                    <img className="tmdb-gallery-source-icon" src={icon} alt="" />
+                    <img className="tmdb-gallery-source-icon" src={SOURCE_ICON[id]} alt="" />
                   </button>
                 ))}
               </div>
@@ -603,7 +601,7 @@ export default function ArtworkFinderCard({ item, syncTargetIndex, scopeLabel, m
               </div>
             )
           })}
-          {data && item.media_type === 'tv' && (source === 'tmdb' || source === 'tvdb') && (
+          {data && item.media_type === 'tv' && carriesEpisodeStills(source) && (
             <EpisodeCardsSection
               key={source}
               item={item}
