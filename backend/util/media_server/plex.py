@@ -5,15 +5,11 @@ from urllib.parse import quote, urlencode
 
 from util.media_server.client import MediaServerClient
 from util.media_server.types import (
-    CAP_EDITIONS,
-    CAP_LABELS,
-    CAP_PER_LIBRARY_COLLECTIONS,
-    CAP_SMART_COLLECTIONS,
-    CAP_SQUAREART,
     IMAGE_KIND_BACKGROUND,
     IMAGE_KIND_LOGO,
     IMAGE_KIND_POSTER,
     IMAGE_KIND_SQUAREART,
+    SERVER_CAPABILITIES,
     MediaServerInfo,
     MediaServerItem,
     MediaServerLibrary,
@@ -163,9 +159,7 @@ class PlexClient(MediaServerClient):
     """Plex client implementing MediaServerClient over plexapi."""
 
     server_type = "plex"
-    capabilities = frozenset(
-        {CAP_SQUAREART, CAP_EDITIONS, CAP_LABELS, CAP_SMART_COLLECTIONS, CAP_PER_LIBRARY_COLLECTIONS}
-    )
+    capabilities = SERVER_CAPABILITIES[server_type]
 
     def __init__(
         self, url: str, api_key: str, logger: Any = None, server: Any = None, timeout: Optional[int] = None

@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from core.logging import LogTags, log_debug, log_error, log_info, log_warning
+from models.artwork_drive import ITEM_ARTWORK_TYPES
 from models.plex_upload import PlexUploadRecord
 from models.server_poster import clear_server_posters, load_server_posters, server_poster_key, upsert_server_poster
 from models.setting import get_setting, upsert_setting
@@ -29,9 +30,7 @@ from util.media_server.types import (
     CAP_EDITIONS,
     CAP_PER_LIBRARY_COLLECTIONS,
     CAP_SQUAREART,
-    IMAGE_KIND_BACKGROUND,
     IMAGE_KIND_CARD,
-    IMAGE_KIND_LOGO,
     IMAGE_KIND_POSTER,
     IMAGE_KIND_SQUAREART,
     IDLESS_DETAIL_LIMIT,
@@ -193,7 +192,7 @@ class PlexUploadService:
     SETTING_INSTANCE_LIBRARY_MAP = "plex_upload_instance_library_map"
     DEFAULT_EDITION_MOVIE = "default_edition"
     # Artwork subtypes the upload path handles (uploads route through MediaServerClient.upload_image).
-    ARTWORK_KINDS = (IMAGE_KIND_LOGO, IMAGE_KIND_BACKGROUND, IMAGE_KIND_SQUAREART)
+    ARTWORK_KINDS = ITEM_ARTWORK_TYPES
     SETTING_UPLOAD_ARTWORK = "plex_upload_artwork"
     SETTING_UPLOAD_CARDS = "plex_upload_cards"
     ERROR_NO_PLEX_INSTANCES = "No media server instances configured. Configure in Settings → Media tab."

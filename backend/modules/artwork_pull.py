@@ -16,6 +16,7 @@ from core.logging import (
     log_warning, remove_job_log_handler,
 )
 from database import SessionLocal
+from models.artwork_drive import ITEM_ARTWORK_TYPES
 from models.drive import Drive
 from models.job import (
     JOB_STATUS_COMPLETED, JOB_STATUS_RUNNING, JOB_TYPE_IDARR, Job, create_job,
@@ -28,7 +29,7 @@ from util.data.normalization import normalize_titles
 from util.posters.scanner import process_files
 
 TAG = LogTags.ARTWORK_PULL
-_ALL_TYPES = ["logo", "background", "squareart"]
+_ALL_TYPES = list(ITEM_ARTWORK_TYPES)
 _SCANNER_TYPE = {"movies": "movie", "series": "tv", "collections": "collection"}
 _IDARR_TYPE = {"movie": "movie", "tv_series": "tv", "collection": "collection"}
 

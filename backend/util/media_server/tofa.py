@@ -14,6 +14,7 @@ from util.media_server.types import (
     IMAGE_KIND_CARD,
     IMAGE_KIND_LOGO,
     IMAGE_KIND_POSTER,
+    SERVER_CAPABILITIES,
     MediaServerInfo,
     MediaServerItem,
     MediaServerLibrary,
@@ -118,7 +119,7 @@ class TofaClient(MediaServerClient):
     """Tofa REST client (0.14+, API 201; written from its published OpenAPI document)."""
 
     server_type = "tofa"
-    capabilities = frozenset()  # no squareart/labels/smart or per-library collections; an edition is a file of its title
+    capabilities = SERVER_CAPABILITIES[server_type]
 
     def __init__(self, url: str, api_key: str, logger: Any = None, app_version: str = "") -> None:
         super().__init__()

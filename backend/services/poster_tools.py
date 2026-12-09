@@ -22,15 +22,12 @@ from services.overlays.config import load_config
 from services.overlays.server import ServerOverlayEngine
 from services.plex_bundles import UPLOAD_FOLDERS, _UPLOAD_NAME, is_plex_metadata_root, plex_item_bundle, plex_uploads_dir, prune_plex_uploads
 from services.server_posters import stable_poster_key, upload_sha
-from util.media_server.types import IMAGE_KIND_BACKGROUND, IMAGE_KIND_CARD, IMAGE_KIND_LOGO, IMAGE_KIND_POSTER, IMAGE_KIND_SQUAREART
+from util.media_server.types import CAP_SQUAREART, IMAGE_KIND_BACKGROUND, IMAGE_KIND_CARD, IMAGE_KIND_LOGO, IMAGE_KIND_POSTER, IMAGE_KIND_SQUAREART, servers_without
 
 IMAGE_KINDS = (IMAGE_KIND_POSTER, IMAGE_KIND_BACKGROUND, IMAGE_KIND_LOGO, IMAGE_KIND_SQUAREART, IMAGE_KIND_CARD)  # every kind the tools handle, in UI order
-JELLYFIN_IMAGE_KINDS = (IMAGE_KIND_POSTER, IMAGE_KIND_BACKGROUND, IMAGE_KIND_LOGO, IMAGE_KIND_CARD)  # Jellyfin has no square art
 # What a reset covers when it names no kinds: everything but the episode cards. A cleanup covers every kind.
 RESET_DEFAULT_KINDS = tuple(k for k in IMAGE_KINDS if k != IMAGE_KIND_CARD)
-JELLYFIN_RESET_DEFAULT_KINDS = tuple(k for k in JELLYFIN_IMAGE_KINDS if k != IMAGE_KIND_CARD)
-TOFA_IMAGE_KINDS, TOFA_RESET_DEFAULT_KINDS = JELLYFIN_IMAGE_KINDS, JELLYFIN_RESET_DEFAULT_KINDS  # Tofa has no square art either
-NO_SQUAREART_SERVERS = ("jellyfin", "tofa")
+NO_SQUAREART_SERVERS = servers_without(CAP_SQUAREART)
 KIND_LABELS = {IMAGE_KIND_POSTER: "posters", IMAGE_KIND_BACKGROUND: "backgrounds", IMAGE_KIND_LOGO: "logos", IMAGE_KIND_SQUAREART: "square art",
                IMAGE_KIND_CARD: "episode cards"}
 RESET_WORKERS = 4  # titles reset at the same time
@@ -49,6 +46,16 @@ def _uploads_in(folder: Any, *, uploads_only: bool = False) -> int:
             return sum(1 for entry in entries if entry.is_file() and (not uploads_only or _UPLOAD_NAME.fullmatch(entry.name)))
     except OSError:
         return 0
+
+
+def image_kinds(server_type: str) -> Tuple[str, ...]:
+    """The kinds the tools handle on a server type, in UI order."""
+    return tuple(k for k in IMAGE_KINDS if k != IMAGE_KIND_SQUAREART or server_type not in NO_SQUAREART_SERVERS)
+
+
+def reset_default_kinds(server_type: str) -> Tuple[str, ...]:
+    """What a reset on a server type covers when it names no kinds."""
+    return tuple(k for k in image_kinds(server_type) if k != IMAGE_KIND_CARD)
 
 
 def kind_applies(client: Any, item: Any, kind: str) -> bool:

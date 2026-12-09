@@ -36,17 +36,14 @@ from services.arr_renamer import ArrRenamer, arr_instance_names, load_arr_instan
 from services.arr_upgrader import ArrUpgrader, normalize_one as normalize_upgrade, settings_problem as upgrade_problem
 from services.plex_bundles import load_plex_metadata_paths
 from services.poster_tools import (
-    RESET_DEFAULT_KINDS,
     IMAGE_KINDS,
-    JELLYFIN_RESET_DEFAULT_KINDS,
-    JELLYFIN_IMAGE_KINDS,
-    TOFA_RESET_DEFAULT_KINDS,
-    TOFA_IMAGE_KINDS,
     KIND_LABELS,
     WRITE_ACCESS_HINT,
     PosterTools,
     ProgressCallback,
+    image_kinds,
     instance_names,
+    reset_default_kinds,
 )
 from services.tool_profiles import describe_profile, every_profile
 from util.media_server.instances import server_type_label
@@ -356,9 +353,9 @@ TOOLS: Dict[str, Tool] = {tool.id: tool for tool in (
         ready=_has_servers("plex"),
         confirm="Yes, reset them",
         dry_run=True,
-        kinds=IMAGE_KINDS,
+        kinds=image_kinds("plex"),
         run_label="Reset",
-        **_with_settings(_reset_settings(IMAGE_KINDS, RESET_DEFAULT_KINDS, ("posterflow_only", "check_all"))),
+        **_with_settings(_reset_settings(image_kinds("plex"), reset_default_kinds("plex"), ("posterflow_only", "check_all"))),
     ),
     Tool(
         id="jellyfin_clean_image_cache",
@@ -379,9 +376,9 @@ TOOLS: Dict[str, Tool] = {tool.id: tool for tool in (
         ready=_has_servers("jellyfin"),
         confirm="Yes, reset them",
         dry_run=True,
-        kinds=JELLYFIN_IMAGE_KINDS,
+        kinds=image_kinds("jellyfin"),
         run_label="Reset",
-        **_with_settings(_reset_settings(JELLYFIN_IMAGE_KINDS, JELLYFIN_RESET_DEFAULT_KINDS)),
+        **_with_settings(_reset_settings(image_kinds("jellyfin"), reset_default_kinds("jellyfin"))),
     ),
     Tool(
         id="tofa_reset_posters",
@@ -393,9 +390,9 @@ TOOLS: Dict[str, Tool] = {tool.id: tool for tool in (
         ready=_has_servers("tofa"),
         confirm="Yes, reset them",
         dry_run=True,
-        kinds=TOFA_IMAGE_KINDS,
+        kinds=image_kinds("tofa"),
         run_label="Reset",
-        **_with_settings(_reset_settings(TOFA_IMAGE_KINDS, TOFA_RESET_DEFAULT_KINDS)),
+        **_with_settings(_reset_settings(image_kinds("tofa"), reset_default_kinds("tofa"))),
     ),
     Tool(
         id="sonarr_rename",

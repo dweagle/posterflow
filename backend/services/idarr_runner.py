@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from core.config import settings as app_settings
 from core.logging import LogTags, log_debug, log_error, log_info, log_warning
 from core.rate_limiter import tmdb_bucket
+from models.artwork_drive import ITEM_ARTWORK_TYPES
 from models.idarr import (
     IdarrAssetCache,
     IdarrPendingMatch,
@@ -4467,7 +4468,7 @@ class IdarrRunner:
         if subtype == "card":
             episode = CARD_SUFFIX_REGEX.search(Path(str(asset.get("file_path") or "")).stem)
             return f" [card S{int(episode.group(1)):02d}E{int(episode.group(2)):02d}]" if episode else " [card]"
-        return f" [{subtype}]" if subtype in ("logo", "background", "squareart") else ""
+        return f" [{subtype}]" if subtype in ITEM_ARTWORK_TYPES else ""
 
     @staticmethod
     def _generate_new_filename(asset: dict[str, Any], old_filename: str) -> str:

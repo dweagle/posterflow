@@ -21,6 +21,7 @@ from core.config import settings as app_settings
 from core.job_queue import job_queue
 from core.logging import log_user_action
 from database import get_db
+from models.artwork_drive import ITEM_ARTWORK_TYPES
 from models.job import JOB_STATUSES_ACTIVE, JOB_TYPE_ARTWORK_PULL, Job, create_job
 from models.setting import get_setting, upsert_setting
 from services import apple_tv
@@ -46,7 +47,7 @@ class Candidate(BaseModel):
 
 
 # Listable types include "poster" (a crop-to-square source), which is NOT a savable subtype.
-LISTABLE_TYPES = {"logo", "background", "squareart", "poster"}
+LISTABLE_TYPES = {*ITEM_ARTWORK_TYPES, "poster"}
 
 # Sources the browser can list, and the wider set a chosen candidate may come from.
 BROWSE_SOURCES = ("tmdb", "tvdb", "fanart", "apple")
@@ -442,7 +443,7 @@ def scope_items(sync_target_index: int, source: str = "scope",
         # collection logos or square art, so the batch pull still clamps collections to
         # backgrounds — but this is the browse view, and hiding the gap hid the drive's
         # hand-made collection logos too, making the tab look like it had found nothing.
-        missing = [t for t in ("logo", "background", "squareart")
+        missing = [t for t in ITEM_ARTWORK_TYPES
                    if not af.scope_has_artwork(index, it, t)]
         items.append({
             "title": it.title,
@@ -824,7 +825,7 @@ class BatchPullRequest(BaseModel):
     source: str = "poster_drives"          # poster_drives | libraries | scope | list
     drive_ids: Optional[list[int]] = None  # poster_drives
     paste: Optional[str] = None            # list
-    types: list[str] = ["logo", "background", "squareart"]
+    types: list[str] = list(ITEM_ARTWORK_TYPES)
     min_backdrop_width: int = 1920
     make_white_logos: bool = False         # recolor the least-colored logo to white when none pass
     skip_unreleased: bool = True           # skip arr items whose status is announced/upcoming/tba

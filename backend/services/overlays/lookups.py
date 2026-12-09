@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from core.logging import LogTags, log_debug, log_warning
 from models.setting import get_setting_value
+from util.media_server.types import CAP_PER_LIBRARY_COLLECTIONS, servers_without
 
 from . import images
 from .base import ItemContext, MEDIA_MOVIE
@@ -39,6 +40,7 @@ SERVER_VALUES_TTL_SECONDS = 60
 TMDB_VALUES_TTL_SECONDS = 24 * 3600
 TMDB_SEARCH_TTL_SECONDS = 5 * 60
 SERVER_VALUE_FIELDS = ("label", "episode_label", "genre", "collection", "studio", "network", "content_rating", "edition")
+_SERVER_WIDE_COLLECTIONS = servers_without(CAP_PER_LIBRARY_COLLECTIONS)
 TMDB = "TMDB"
 CHART_TTL_SECONDS = 6 * 3600
 CHART_DEPTH = 500  # how far down a TMDB chart is read at most
@@ -229,7 +231,7 @@ def server_values(db: Session, field: str, libraries: List[str], connect: Option
             client = connect(instances[name])
             if client is None:
                 raise ConnectionError("no connection")
-            if field == "collection" and getattr(client, "server_type", "") in ("jellyfin", "tofa"):
+            if field == "collection" and getattr(client, "server_type", "") in _SERVER_WIDE_COLLECTIONS:
                 keys = keys[:1]  # their collections are the server's, not a library's
             for key in keys:
                 if field == "episode_label":

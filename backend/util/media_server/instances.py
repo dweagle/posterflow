@@ -1,6 +1,8 @@
 from typing import Any, Dict, Optional
 from urllib.parse import quote
 
+from util.media_server.types import CAP_TAGGED_IMAGES, SERVER_TYPE_LABELS, servers_with
+
 
 def instance_type(instance: Dict[str, Any]) -> str:
     """Media server type of an instance config entry; absent field = plex (legacy configs)."""
@@ -23,13 +25,13 @@ def is_tofa_instance(instance: Dict[str, Any]) -> bool:
 
 
 # Servers that hold one image per item and tag it in their listings, a new tag with every upload
-TAGGED_IMAGE_SERVERS = ("jellyfin", "tofa")
+TAGGED_IMAGE_SERVERS = servers_with(CAP_TAGGED_IMAGES)
 
 
 def server_type_label(server_type: str) -> str:
     """Display name for a server type: "Plex" / "Jellyfin" / "Tofa" (unknown types capitalized)."""
     normalized = str(server_type or "").strip().lower()
-    return {"plex": "Plex", "jellyfin": "Jellyfin", "tofa": "Tofa"}.get(normalized, normalized.capitalize() or "Server")
+    return SERVER_TYPE_LABELS.get(normalized, normalized.capitalize() or "Server")
 
 
 def server_label(server_type: str, name: Optional[str]) -> str:

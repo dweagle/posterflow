@@ -11,6 +11,7 @@ from util.media_server.types import (
     IMAGE_KIND_BACKGROUND,
     IMAGE_KIND_LOGO,
     IMAGE_KIND_POSTER,
+    SERVER_CAPABILITIES,
     MediaServerInfo,
     MediaServerItem,
     MediaServerLibrary,
@@ -89,7 +90,7 @@ class JellyfinClient(MediaServerClient):
     """Jellyfin REST client (10.9+; verified against the v12 OpenAPI spec)."""
 
     server_type = "jellyfin"
-    capabilities = frozenset()  # no squareart/editions/labels/smart or per-library collections
+    capabilities = SERVER_CAPABILITIES[server_type]
     card_crop = 218  # the season page shows the middle of a card: 150 px cut off each side, 218 on a phone (the overlay page's dotted lines)
 
     def __init__(self, url: str, api_key: str, logger: Any = None, app_version: str = "") -> None:

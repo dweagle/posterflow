@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 # Image kinds (provider-agnostic); map to native upload methods per server
 IMAGE_KIND_POSTER = "poster"
@@ -15,6 +15,27 @@ CAP_EDITIONS = "editions"
 CAP_LABELS = "labels"
 CAP_SMART_COLLECTIONS = "smart_collections"
 CAP_PER_LIBRARY_COLLECTIONS = "per_library_collections"
+# One image per item, tagged in the server's listings with a new tag for every upload
+CAP_TAGGED_IMAGES = "tagged_images"
+
+# Every media server type and its display name
+SERVER_TYPE_LABELS = {"plex": "Plex", "jellyfin": "Jellyfin", "tofa": "Tofa"}
+SERVER_TYPES = tuple(SERVER_TYPE_LABELS)
+
+# What each server type can do. A client reads its own row.
+SERVER_CAPABILITIES = {
+    "plex": frozenset({CAP_SQUAREART, CAP_EDITIONS, CAP_LABELS, CAP_SMART_COLLECTIONS, CAP_PER_LIBRARY_COLLECTIONS}),
+    "jellyfin": frozenset({CAP_TAGGED_IMAGES}),
+    "tofa": frozenset({CAP_TAGGED_IMAGES}),  # an edition is a file of its title
+}
+
+
+def servers_with(capability: str) -> Tuple[str, ...]:
+    return tuple(server_type for server_type in SERVER_TYPES if capability in SERVER_CAPABILITIES[server_type])
+
+
+def servers_without(capability: str) -> Tuple[str, ...]:
+    return tuple(server_type for server_type in SERVER_TYPES if capability not in SERVER_CAPABILITIES[server_type])
 
 
 @dataclass
