@@ -177,6 +177,22 @@ def test_a_show_path_is_its_own_folder(monkeypatch):
     assert show.provider_ids == {"tvdb": "383203", "tmdb": "97546"}
 
 
+def test_a_file_that_left_the_disk_is_not_one_of_the_titles_paths(monkeypatch):
+    gone_movie = {"id": "f0", "file_path": "/media/movies/2 Fast 2 Furious/old.mkv", "available": False}
+    client, _ = make_client(monkeypatch, library_routes([{**MOVIE, "files": [gone_movie, *MOVIE["files"]]}]))
+    [movie] = client.get_library_items("lib-m")
+    assert movie.paths == ["/media/movies/2 Fast 2 Furious (2003)/2 Fast 2 Furious (2003).mkv"]
+
+    gone_episode = {"file_path": "/media/tv/Ted Lasso/Season 01/old.mkv", "available": False}
+    client, _ = make_client(monkeypatch, library_routes([{**SHOW, "files": [gone_episode, *SHOW["files"]]}]))
+    [show] = client.get_library_items("lib-t")
+    assert show.paths == ["/media/tv/Ted Lasso (2020) {tvdb-383203}"]
+
+    client, _ = make_client(monkeypatch, library_routes([{**MOVIE, "files": [gone_movie]}]))
+    [movie] = client.get_library_items("lib-m")
+    assert movie.paths == []
+
+
 def test_a_long_library_is_read_in_pages_and_batches(monkeypatch):
     details = [{**MOVIE, "id": f"m{n}", "title": f"Movie {n}"} for n in range(230)]
     client, session = make_client(monkeypatch, library_routes(details))

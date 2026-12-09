@@ -292,7 +292,8 @@ class TofaClient(MediaServerClient):
         item_id = str(detail.get("id") or "")
         library = library or self._library(str(detail.get("library_id") or "") or None)
         item_type = KIND_MAP.get(str(detail.get("media_type") or ""), str(detail.get("media_type") or ""))
-        files = [str(f["file_path"]) for f in detail.get("files") or [] if isinstance(f, dict) and f.get("file_path")]
+        # Tofa keeps listing a file for days after it has left the disk
+        files = [str(f["file_path"]) for f in detail.get("files") or [] if isinstance(f, dict) and f.get("file_path") and f.get("available", True)]
         if item_type == "show":
             folder = self._show_folder(files[0], library) if files else None
             paths = [folder] if folder else []
