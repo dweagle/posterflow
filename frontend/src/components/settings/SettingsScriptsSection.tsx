@@ -10,15 +10,6 @@ interface SettingsScriptsSectionProps {
   showToast: (message: string, type?: ToastType) => void
 }
 
-const HOOK_ORDER = [
-  'sync_one',
-  'sync_all',
-  'poster_workflow',
-  'poster_renamer',
-  'border_replacer',
-  'unmatched',
-]
-
 type HooksState = Record<string, HookConfig>
 
 function SettingsScriptsSection({ showToast }: SettingsScriptsSectionProps) {
@@ -90,11 +81,9 @@ function SettingsScriptsSection({ showToast }: SettingsScriptsSectionProps) {
     setSaving(true)
     try {
       const payload: Record<string, Omit<HookConfig, 'label'>> = {}
-      for (const key of HOOK_ORDER) {
-        if (hooks[key]) {
-          const { label: _label, ...rest } = hooks[key]
-          payload[key] = rest
-        }
+      for (const [key, hook] of Object.entries(hooks)) {
+        const { label: _label, ...rest } = hook
+        payload[key] = rest
       }
       await saveHooks(payload)
       setSavedHooks(hooks)
@@ -177,9 +166,8 @@ function SettingsScriptsSection({ showToast }: SettingsScriptsSectionProps) {
           <span>Trigger On</span>
         </div>
 
-        {HOOK_ORDER.map((key) => {
-          const hook = hooks[key]
-          if (!hook) return null
+        {/* One row per hook the backend sends, in its order */}
+        {Object.entries(hooks).map(([key, hook]) => {
           return (
             <div key={key} className={`scripts-table-row ${hook.enabled ? 'scripts-table-row--active' : ''}`}>
               <span className="scripts-job-label">{hook.label ?? key}</span>

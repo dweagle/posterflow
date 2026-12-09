@@ -42,10 +42,10 @@ HOOK_KEY_LABELS: dict[str, str] = {
     HOOK_KEY_SYNC_ONE: "Sync (Single Drive)",
     HOOK_KEY_SYNC_ALL: "Sync All",
     HOOK_KEY_WORKFLOW: "Poster Workflow",
-    HOOK_KEY_RENAMER: "Poster Renamer",
+    HOOK_KEY_RENAMER: "Asset Renamer",
     HOOK_KEY_BORDER: "Border Replacer",
     HOOK_KEY_OVERLAYS: "Overlays",
-    HOOK_KEY_UNMATCHED: "Unmatched Detection",
+    HOOK_KEY_UNMATCHED: "Unmatched Assets",
 }
 
 
