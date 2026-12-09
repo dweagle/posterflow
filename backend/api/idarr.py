@@ -28,12 +28,13 @@ from models.setting import Setting, get_setting, upsert_setting
 from services.artwork_sync import card_episode
 from services.rejected_keys import note_tmdb_response
 from util.data.normalization import normalize_titles
+from util.image_types import SOURCE_EXTENSIONS
 
 router = APIRouter(prefix="/api/idarr", tags=["idarr"])
 
 SETTING_MAKER_IDARR_CONFIG = "maker_tools_idarr_config"
 SETTING_MAKER_IDARR_IGNORED_TITLES = "maker_tools_idarr_ignored_titles"
-IDARR_UPLOAD_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".psd"}
+IDARR_UPLOAD_IMAGE_EXTENSIONS = SOURCE_EXTENSIONS
 
 
 class MakerIdarrConfig(BaseModel):

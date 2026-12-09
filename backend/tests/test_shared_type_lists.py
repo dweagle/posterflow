@@ -1,6 +1,7 @@
-"""Server types and artwork types are named in many files. These fail when one copy drifts from the master lists."""
+"""Server types, artwork types and image file types are named in many files. These fail when one copy drifts from the master lists."""
 
 import ast
+import functools
 import importlib
 import re
 from pathlib import Path
@@ -8,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from models.artwork_drive import ARTWORK_TYPES, ITEM_ARTWORK_TYPES
+from util.image_types import IMAGE_CONTENT_TYPES, IMAGE_EXTENSIONS, SOURCE_EXTENSIONS
 from util.media_server import types as server_types
 from util.media_server.client import MediaServerClient, create_media_server_client
 from util.media_server.types import CAP_SQUAREART, SERVER_CAPABILITIES, SERVER_TYPES
@@ -24,6 +26,7 @@ MASTERS = {"server": "util/media_server/types.py", "artwork": "models/artwork_dr
 UPLOAD_MAPS = {"plex": "UPLOAD_ENDPOINTS", "jellyfin": "IMAGE_TYPE_MAP", "tofa": "IMAGE_TYPE_MAP"}
 
 ITEM = tuple(sorted(ITEM_ARTWORK_TYPES))
+IMAGE_TYPE_NAMES = {extension.lstrip(".") for extension in IMAGE_EXTENSIONS}
 
 # Lists and maps in backend code that name only some of the types. A new one should read the master list.
 KNOWN_PARTIAL_LISTS = {
@@ -51,6 +54,18 @@ KNOWN_PARTIAL_LISTS = {
     },
 }
 
+# Lists in backend code that spell image file types out by hand. A new one should read the lists in IMAGE_TYPES_MASTER.
+IMAGE_TYPES_MASTER = "util/image_types.py"
+KNOWN_IMAGE_TYPE_LISTS = {
+    # files the app writes itself
+    "api/stats.py": [("jpg", "png")],
+    "services/gemini_kept.py": [("jpg", "png")],
+    # the order the bundled preview poster is looked for
+    "api/poster_manager.py": [("jpeg", "jpg", "png", "webp")],
+    # Pillow's names for the formats
+    "services/gemini_image.py": [("jpeg", "png", "webp")],
+}
+
 
 def _named(node: ast.AST | None) -> str | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -60,23 +75,39 @@ def _named(node: ast.AST | None) -> str | None:
     return None
 
 
-def _partial_lists(family: tuple[str, ...]) -> dict[str, list[tuple[str, ...]]]:
-    """Every list, set or map in backend code that names two or more of the family but not all of it."""
-    found: dict[str, list[tuple[str, ...]]] = {}
+@functools.cache
+def _backend_lists() -> tuple[tuple[str, tuple[ast.AST | None, ...]], ...]:
+    """Every list, set or map written out in backend code, as (file, members)."""
+    found = []
     for path in sorted(BACKEND.rglob("*.py")):
         relative = path.relative_to(BACKEND)
         if relative.parts[0] in ("tests", "alembic"):
             continue
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Dict):
-                members = node.keys
+                found.append((relative.as_posix(), tuple(node.keys)))
             elif isinstance(node, (ast.Tuple, ast.List, ast.Set)):
-                members = node.elts
-            else:
-                continue
-            named = {_named(member) for member in members} & set(family)
-            if 2 <= len(named) < len(family):
-                found.setdefault(relative.as_posix(), []).append(tuple(sorted(named)))
+                found.append((relative.as_posix(), tuple(node.elts)))
+    return tuple(found)
+
+
+def _partial_lists(family: tuple[str, ...]) -> dict[str, list[tuple[str, ...]]]:
+    """Every list, set or map in backend code that names two or more of the family but not all of it."""
+    found: dict[str, list[tuple[str, ...]]] = {}
+    for path, members in _backend_lists():
+        named = {_named(member) for member in members} & set(family)
+        if 2 <= len(named) < len(family):
+            found.setdefault(path, []).append(tuple(sorted(named)))
+    return {path: sorted(lists) for path, lists in found.items()}
+
+
+def _image_type_lists() -> dict[str, list[tuple[str, ...]]]:
+    """Every list, set or map in backend code that spells out two or more image file types."""
+    found: dict[str, list[tuple[str, ...]]] = {}
+    for path, members in _backend_lists():
+        named = {str(_named(member) or "").lower().lstrip(".") for member in members} & IMAGE_TYPE_NAMES
+        if len(named) >= 2 and path != IMAGE_TYPES_MASTER:
+            found.setdefault(path, []).append(tuple(sorted(named)))
     return {path: sorted(lists) for path, lists in found.items()}
 
 
@@ -92,6 +123,13 @@ def _frontend_union(path: str, name: str) -> list[str]:
 
 def _frontend_list(path: str, name: str) -> list[str]:
     return _frontend(path, rf"export const {name}\b[^=]*= \[([^\]]*)\]")
+
+
+def _frontend_accept(path: str, marker: str) -> list[str]:
+    """The file types of the one file picker in a page that takes `marker`."""
+    pickers = [found for found in re.findall(r'accept="([^"]*)"', (FRONTEND / path).read_text()) if marker in found.split(",")]
+    assert len(pickers) == 1, f"expected one file picker taking {marker} in frontend/src/{path}, found {len(pickers)}"
+    return sorted(pickers[0].split(","))
 
 
 def _client_class(server_type: str) -> type:
@@ -183,4 +221,28 @@ def test_a_partial_list_of_types_is_a_known_one(family):
     assert not changed, (
         f"Lists naming only some {family} types changed. A new one should read the list in {MASTERS[family]}, "
         f"or be added to KNOWN_PARTIAL_LISTS if it is meant to be partial; drop an entry whose list is gone: {changed}"
+    )
+
+
+def test_every_image_type_has_a_content_type():
+    assert tuple(IMAGE_CONTENT_TYPES) == IMAGE_EXTENSIONS
+
+
+def test_frontend_file_pickers_take_the_backend_image_types():
+    assert _frontend_accept("pages/IDarr.tsx", ".jpg") == sorted(SOURCE_EXTENSIONS)
+    assert _frontend_accept("pages/CommunityRequests.tsx", "image/jpeg") == sorted(set(IMAGE_CONTENT_TYPES.values()))
+
+
+def test_a_list_of_image_file_types_is_a_known_one():
+    found = _image_type_lists()
+    known = {path: sorted(lists) for path, lists in KNOWN_IMAGE_TYPE_LISTS.items()}
+    changed = {
+        path: {"found": found.get(path, []), "known": known.get(path, [])}
+        for path in sorted(set(found) | set(known))
+        if found.get(path, []) != known.get(path, [])
+    }
+
+    assert not changed, (
+        f"Lists spelling out image file types changed. A new one should read the lists in {IMAGE_TYPES_MASTER}, "
+        f"or be added to KNOWN_IMAGE_TYPE_LISTS if it is meant to stand alone; drop an entry whose list is gone: {changed}"
     )

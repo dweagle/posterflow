@@ -50,6 +50,7 @@ from services import gemini_kept
 from util.constants import year_regex
 from util.data.extract import extract_ids
 from util.data.normalization import normalize_titles
+from util.image_types import IMAGE_EXTENSIONS
 from services.notifications import send_notification, send_major_error_notification
 
 router = APIRouter(prefix="/api/maker-tools", tags=["maker-tools"])
@@ -2484,7 +2485,7 @@ def _psd_storage_dir(db: Session, style: str = "CL2K") -> Path:
     return Path(export_folder) if export_folder else app_settings.config_dir / "psd_cache"
 
 
-_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg")
+_IMAGE_EXTS = (*IMAGE_EXTENSIONS, ".gif", ".svg")
 
 
 def _validate_image_filename(filename: str) -> None:
@@ -3417,7 +3418,7 @@ _EXPORT_PICKER_SOURCES = (
     ("cl2k", SETTING_PSD_IMAGE_EXPORT_FOLDER),
     ("mm2k", SETTING_PSD_IMAGE_EXPORT_FOLDER_MM2K),
 )
-_EXPORT_PICKER_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+_EXPORT_PICKER_EXTS = IMAGE_EXTENSIONS
 _EXPORT_PICKER_CAP = 400
 _EXPORT_THUMB_SIZE = (320, 480)
 # " - Season N" / " - Specials" from the panels' Poster button, then Photopea's " (k)" duplicate suffix.

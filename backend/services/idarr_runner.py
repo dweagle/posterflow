@@ -41,8 +41,9 @@ from models.setting import get_setting
 from services.rejected_keys import note_tmdb_response
 from util.data.normalization import normalize_titles
 from util.fs_scan import iter_file_entries
+from util.image_types import SOURCE_EXTENSIONS
 
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".psd"}
+IMAGE_EXTENSIONS = SOURCE_EXTENSIONS
 UNSUPPORTED_IMAGE_EXTENSIONS = {".svg", ".gif", ".bmp", ".tiff", ".tif", ".ico", ".heic", ".heif", ".avif", ".eps"}
 TMDB_ID_REGEX = re.compile(r"tmdb[-_\s]?(\d+)", re.IGNORECASE)
 TVDB_ID_REGEX = re.compile(r"tvdb[-_\s]?(\d+)", re.IGNORECASE)

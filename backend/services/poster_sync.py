@@ -4,11 +4,10 @@ from typing import Any
 
 from services.sync_base import BaseSyncService
 from util.data.extract import extract_tmdb_id
+from util.image_types import IMAGE_EXTENSIONS
 from models.drive import Drive
 from models.poster import Poster
 from core.logging import LogTags, log_warning
-
-IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp'}
 
 
 class PosterSyncService(BaseSyncService):

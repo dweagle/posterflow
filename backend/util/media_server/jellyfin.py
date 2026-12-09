@@ -6,6 +6,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import requests
 
+from util.image_types import IMAGE_CONTENT_TYPES
 from util.media_server.client import MediaServerClient
 from util.media_server.types import (
     IMAGE_KIND_BACKGROUND,
@@ -46,7 +47,7 @@ MEDIA_TYPE_TO_ITEM_KINDS = {
     "collections": ["BoxSet"],
 }
 
-CONTENT_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+CONTENT_TYPES = IMAGE_CONTENT_TYPES
 
 ITEM_FIELDS = "ProviderIds,Path,Tags,DateCreated,OriginalTitle,OfficialRating"
 EPISODE_FIELDS = "Path,DateCreated,OfficialRating"

@@ -37,6 +37,7 @@ from services.rclone import RcloneService
 from services.sync_base import STEP_INDENT
 from services.idarr_runner import IdarrRunner
 from services.notifications import send_notification, send_major_error_notification
+from util.image_types import SOURCE_EXTENSIONS
 
 IDARR_RUN_HISTORY_KEEP_LATEST = 10
 # Auto-prune idarr_asset_cache after each run: remove entries with no activity in this many days.
@@ -45,7 +46,7 @@ IDARR_CACHE_AUTO_PRUNE_DAYS = 90
 IDARR_CACHE_AUTO_PRUNE_MIN_ROWS = 500
 # Max number of pruned entry names to list in the log (with an "…and N more" overflow line).
 IDARR_CACHE_AUTO_PRUNE_LOG_CAP = 100
-IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".psd"}
+IMAGE_EXTENSIONS = SOURCE_EXTENSIONS
 
 
 def _sync_state_key(source_dir: str) -> str:

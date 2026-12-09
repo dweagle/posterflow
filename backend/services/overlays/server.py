@@ -46,6 +46,7 @@ from models.setting import get_setting_value
 from services.poster_borders import border_note, match_key
 from services.plex_bundles import is_plex_metadata_root, load_plex_metadata_paths, prune_plex_uploads, upload_gone
 from services.server_posters import PLEX_NO_POSTER, is_image_tag, poster_key, stable_poster_key, upload_sha
+from util.image_types import IMAGE_EXTENSIONS
 from util.library_configs import media_libraries_only
 from util.media_server.client import create_media_server_client
 from util.media_server.instances import TAGGED_IMAGE_SERVERS, instance_type
@@ -70,7 +71,7 @@ _SEASON_FILE = re.compile(r"^season\s*0*(\d+)$", re.I)  # SeasonNN.jpg beside th
 # A badge composed on the media server's own poster (no Posterflow file) records its source as
 # this prefix plus the server's reference to that poster. The image itself is never kept.
 _SERVER_SOURCE = "server:"
-_IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+_IMAGE_EXTS = IMAGE_EXTENSIONS
 # A badged episode card is cropped to 16:9 and kept between these widths.
 CARD_MIN_WIDTH, CARD_MAX_WIDTH = 1280, 1920
 _JPEG_QUALITY = {CANVAS_POSTER: 92, CANVAS_CARD: 88}  # a card is shown small: 88 saves a fifth of its bytes

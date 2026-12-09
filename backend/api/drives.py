@@ -23,12 +23,12 @@ from models.setting import get_setting, upsert_setting
 from core.logging import LogTags, log_info, log_debug, log_warning, log_error, log_user_action
 from core.job_queue import job_queue
 from services.drive_loader import get_drive_descriptions
-from services.poster_sync import IMAGE_EXTENSIONS
 from services.sync_base import clear_drive_sync_counters, drive_has_sync_counters
 from services.new_drives import (
     clear_new_drives, forget_new_drives, load_new_drives, mark_new_drives_seen, record_new_drives,
 )
 from util.drive_priority import restore_drive_position, stash_drive_position
+from util.image_types import IMAGE_EXTENSIONS
 
 router = APIRouter(prefix="/api/drives", tags=["drives"])
 

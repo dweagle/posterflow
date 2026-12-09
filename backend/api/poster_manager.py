@@ -39,6 +39,7 @@ from models.manual_media import ManualMediaEntry
 from models.poster import Poster
 from models.setting import get_setting, upsert_setting
 from services.rejected_keys import note_tmdb_response
+from util.image_types import POSTER_EXTENSIONS
 from util.poster_settings import (
     DEFAULT_POSTER_DESTINATION,
     SETTING_POSTER_DESTINATION,
@@ -654,7 +655,7 @@ def get_poster_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
                 if dest_dir.exists():
                     for item in dest_dir.rglob("*"):
-                        if item.is_file() and item.suffix.lower() in ['.jpg', '.jpeg', '.png']:
+                        if item.is_file() and item.suffix.lower() in POSTER_EXTENSIONS:
                             matched_posters += 1
 
                             path_str = str(item.relative_to(dest_dir)).lower()

@@ -19,6 +19,7 @@ from models.plex_upload import PlexUploadRecord
 from models.server_poster import clear_server_posters, load_server_posters, server_poster_key, upsert_server_poster
 from models.setting import get_setting, upsert_setting
 from services.server_posters import poster_key, stable_poster_key, upload_sha
+from util.image_types import IMAGE_EXTENSIONS
 from util.poster_settings import get_poster_destination
 from util.arr.client import create_arr_client
 from util.constants import POSTER_ID_PATTERN
@@ -182,7 +183,6 @@ _UNSET = object()
 class PlexUploadService:
     """Upload organized poster assets to Plex libraries."""
 
-    IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
     # Plex 500s decoding very large images server-side. Downscale outliers past this longest
     # side, or over the byte cap (Kometa skips uploads at ~10MB — we downscale instead).
     MAX_UPLOAD_DIMENSION = 4000
@@ -1753,7 +1753,7 @@ class PlexUploadService:
 
     def _iter_destination_images(self, destination: Path, sides: Optional[List[Path]] = None):
         # Types come from the listing (no per-file stat on a network share); tmp pruned at any depth
-        for entry in iter_file_entries(destination, self.IMAGE_EXTENSIONS, skip_dirs={"tmp"}):
+        for entry in iter_file_entries(destination, IMAGE_EXTENSIONS, skip_dirs={"tmp"}):
             # An episode's card, a season's background or art under another name is neither a poster nor an item's artwork.
             path = Path(entry.path)
             if not is_side_image(entry.name, None if path.parent == destination else path.parent.name):

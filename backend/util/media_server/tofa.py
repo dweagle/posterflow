@@ -8,6 +8,7 @@ from urllib.parse import quote
 
 import requests
 
+from util.image_types import IMAGE_CONTENT_TYPES
 from util.media_server.client import MediaServerClient
 from util.media_server.types import (
     IMAGE_KIND_BACKGROUND,
@@ -48,7 +49,7 @@ MEDIA_TYPE_PARAMS = {
 }
 COLLECTION_TYPES = ("collection", "collections")
 
-CONTENT_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+CONTENT_TYPES = IMAGE_CONTENT_TYPES
 PROVIDERS = ("tmdb", "tvdb", "imdb")
 FIELD_KEYS = {"genre": "genres", "studio": "studios"}
 

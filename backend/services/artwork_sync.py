@@ -7,10 +7,11 @@ from models.artwork_drive import ArtworkDrive, ARTWORK_TYPES, ARTWORK_TYPE_SUBFO
 from models.artwork import Artwork
 from util.data.extract import extract_ids, extract_year
 from util.fs_scan import iter_file_entries
+from util.image_types import IMAGE_EXTENSIONS
 from core.logging import LogTags, log_debug, log_warning
 
 # Artwork image extensions (logos are PNG, backgrounds/squareart are JPG/WEBP).
-ARTWORK_IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp'}
+ARTWORK_IMAGE_EXTENSIONS = IMAGE_EXTENSIONS
 
 # Artwork drive layout: each subtype lives in its own subfolder.
 ARTWORK_SUBFOLDER_SUBTYPES = [(t, ARTWORK_TYPE_SUBFOLDERS[t]) for t in ARTWORK_TYPES]

@@ -11,6 +11,7 @@ from core.logging import LogTags, log_success, log_error, log_warning, log_info,
 from core.config import settings
 from core.job_cancel import JobCancelled, check_cancelled
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from util.image_types import SOURCE_EXTENSIONS
 
 
 def _terminate_process(process: Any) -> None:
@@ -29,7 +30,7 @@ SyncProgressCallback = Callable[[str, int, int, str, int], None]
 BatchProgressCallback = Callable[[int, str, str, int, int, str, int], None]
 UploadProgressCallback = Callable[[int, int, str, str], None]
 
-SYNC_ALLOWED_EXTENSIONS = ("jpg", "jpeg", "png", "webp", "psd")
+SYNC_ALLOWED_EXTENSIONS = tuple(ext.lstrip(".") for ext in SOURCE_EXTENSIONS)
 
 SYNC_INCLUDE_REGEX = "{{(?i).*\\.(" + "|".join(SYNC_ALLOWED_EXTENSIONS) + ")$}}"
 

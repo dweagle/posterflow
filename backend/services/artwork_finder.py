@@ -29,6 +29,7 @@ from services import apple_tv as apple_service
 from services import fanart as fanart_service
 from services import tvdb as tvdb_service
 from services.rejected_keys import note_tmdb_response
+from util.image_types import IMAGE_EXTENSIONS
 
 Image.MAX_IMAGE_PIXELS = None  # some TMDB logos are 12000px wide
 
@@ -773,7 +774,7 @@ def save_episode_card(*, source_dir: Path, is_asset_drive: bool, item: FinderIte
 
 # ------------------------------------------------------------------ local picker folder
 
-PICKER_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+PICKER_IMAGE_EXTENSIONS = IMAGE_EXTENSIONS
 PICKER_SCAN_CAP = 500
 
 

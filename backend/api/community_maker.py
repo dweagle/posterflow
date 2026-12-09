@@ -40,6 +40,7 @@ from models.setting import get_setting_value
 from services.community_reconcile import _load_json_setting, _token_exp
 from util.constants import year_regex
 from util.data.extract import extract_ids
+from util.image_types import IMAGE_CONTENT_TYPES
 
 router = APIRouter(prefix="/api/maker-tools/community", tags=["community"])
 
@@ -64,7 +65,7 @@ _ACTIONS = ("discord", "discord_idarr", "idarr")
 _BATCH_ID = re.compile(r"^[0-9a-f]{16,64}$")
 
 _UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
-_IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+_IMAGE_TYPES = IMAGE_CONTENT_TYPES
 # What a finish of each kind can fulfil. A person poster is finished like a movie; the PSD name tells them apart.
 _KIND_TYPES = {"movie": ["movie"], "show": ["show", "season"], "collection": ["collection"]}
 _ALL_TYPES = ["movie", "show", "season", "collection", "person"]

@@ -23,6 +23,7 @@ from services.tvdb import TvdbError, get_tvdb_credentials, _get as tvdb_get
 from services.rejected_keys import note_tmdb_response
 from util.constants import season_pattern
 from util.data.extract import extract_ids
+from util.image_types import POSTER_EXTENSIONS
 from util.poster_settings import get_poster_destination
 from util.data.normalization import normalize_titles
 from util.posters.assets import get_assets_files
@@ -60,7 +61,7 @@ MAX_CANDIDATES = 5
 ALT_TITLE_CAP = 8
 
 # Image extensions the NESTED scanner accepts; other types inside item folders are invisible.
-_IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
+_IMAGE_EXTS = POSTER_EXTENSIONS
 
 # Tag-looking chunks; those the strict id parser rejects are reported as malformed.
 _TAG_LIKE_RE = re.compile(r"\{(?:tmdb|tvdb|imdb)[^}]*\}", re.IGNORECASE)

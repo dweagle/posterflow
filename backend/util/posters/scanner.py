@@ -19,9 +19,10 @@ from util.constants import (
 from util.data.construct import SLOT_POSTER, create_collection, create_movie, create_series
 from util.data.extract import extract_ids, extract_year
 from util.data.normalization import normalize_titles
+from util.image_types import POSTER_EXTENSIONS
 
 # Poster image types the scanners read; anything else at a root is not a loose poster.
-IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
+IMAGE_EXTS = POSTER_EXTENSIONS
 
 # Artwork files placed alongside posters; poster consumers (e.g. Unmatched) exclude these.
 # Square art is written as 'square' — the only squareart spelling Kometa detects case-sensitively.
@@ -247,7 +248,7 @@ def scan_files_in_nested_folders(folder_path: str, exclude_artwork: bool = False
                     if not f.is_file():
                         continue
                     if is_side_image(f.name, base_name):
-                        if placed and card_numbers(f.name) and os.path.splitext(f.name)[1].lower() in ['.jpg', '.jpeg', '.png']:
+                        if placed and card_numbers(f.name) and os.path.splitext(f.name)[1].lower() in IMAGE_EXTS:
                             cards.append(f.name)
                         continue
                     if artwork_out is not None:
@@ -256,7 +257,7 @@ def scan_files_in_nested_folders(folder_path: str, exclude_artwork: bool = False
                             present_artwork.add(atype)
                     if (
                         not f.name.startswith('.')
-                        and os.path.splitext(f.name)[1].lower() in ['.jpg', '.jpeg', '.png']
+                        and os.path.splitext(f.name)[1].lower() in IMAGE_EXTS
                         and not (exclude_artwork and is_artwork_file(f.name))
                     ):
                         files.append(f.name)

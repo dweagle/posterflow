@@ -38,6 +38,7 @@ from services.poster_borders import HOLIDAY, NO_SHAPE, RULE, BorderNotes, Shape,
 from util.poster_settings import note_placement
 from util.posters.scanner import artwork_type_of, is_side_image
 from util.fs_scan import iter_file_entries
+from util.image_types import POSTER_EXTENSIONS
 
 try:
     from PIL import Image, ImageDraw, UnidentifiedImageError
@@ -51,7 +52,7 @@ except ImportError as e:
 def _is_poster_image(filename: str) -> bool:
     """A borderable poster image. Excludes artwork (logo/background/square), which now shares
     the item folders and tmp/ staging with posters — borders must never touch artwork."""
-    if not filename.lower().endswith((".jpg", ".jpeg", ".png")):
+    if not filename.lower().endswith(POSTER_EXTENSIONS):
         return False
     return artwork_type_of(filename) is None
 
@@ -1534,7 +1535,7 @@ class BorderReplacerService:
                 
                 # One stat per file, right after the listing, so a network share answers from cache
                 source_files_with_mtime = {}
-                for entry in iter_file_entries(source_dir, (".jpg", ".jpeg", ".png")):
+                for entry in iter_file_entries(source_dir, POSTER_EXTENSIONS):
                     file = entry.name
                     if not _is_poster_image(file):
                         continue
