@@ -2,6 +2,7 @@ import traceback
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
+from core.version import get_app_version
 from util.media_server.types import (
     MediaServerInfo,
     MediaServerItem,
@@ -262,16 +263,10 @@ _app_version_cache: Optional[str] = None
 
 
 def _default_app_version() -> str:
-    """App version for client identification headers; lazy to avoid a main import cycle,
-    cached because get_app_version shells out to git."""
+    """App version for client identification headers; cached because get_app_version shells out to git."""
     global _app_version_cache
     if _app_version_cache is None:
-        try:
-            from main import get_app_version
-
-            _app_version_cache = get_app_version()
-        except Exception:
-            _app_version_cache = ""
+        _app_version_cache = get_app_version()
     return _app_version_cache
 
 

@@ -10,6 +10,7 @@ import traceback
 from core.logging import setup_logging, LogTags, log_section_start, log_section_end, log_success, log_error, log_warning, log_info, log_debug
 from core.config import settings
 from core.scheduler import start_scheduler, stop_scheduler
+from core.version import APP_BASE_VERSION, get_app_version
 from database import get_db, SessionLocal
 from api.drives import router as drives_router, load_drives_from_json
 from api.artwork_drives import router as artwork_drives_router, load_artwork_drives_from_json
@@ -50,7 +51,7 @@ import ctypes
 import os
 import re
 import setproctitle
-import subprocess  # nosec B404 - used only for hardcoded git commands in version detection
+import subprocess  # nosec B404 - used only for a hardcoded git command
 from urllib.request import urlopen
 
 # Set up logging
@@ -68,39 +69,6 @@ plexapi.BASE_HEADERS.update({
     "X-Plex-Product": "Posterflow",
     "X-Plex-Device-Name": "Posterflow",
 })
-
-def _load_app_base_version() -> str:
-    version_file = Path(__file__).resolve().parent.parent / "VERSION"
-    try:
-        value = version_file.read_text(encoding="utf-8").strip()
-        return value or "0.1.0"
-    except Exception:
-        return "0.1.0"
-
-
-APP_BASE_VERSION = _load_app_base_version()
-
-
-def get_app_version() -> str:
-    """Get app version with optional branch suffix."""
-    ci_branch = os.getenv("BRANCH")
-    if ci_branch:
-        return f"{APP_BASE_VERSION}.{ci_branch}"
-
-    try:
-        branch = (
-            subprocess.check_output(  # nosec B603 B607 - hardcoded git args, no user input
-                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-                stderr=subprocess.DEVNULL,
-                cwd=Path(__file__).parent,
-            )
-            .decode()
-            .strip()
-        )
-        return f"{APP_BASE_VERSION}.{branch}"
-    except Exception:
-        return APP_BASE_VERSION
-
 
 GITHUB_OWNER = "dweagle"
 GITHUB_REPO_NAME = "posterflow"

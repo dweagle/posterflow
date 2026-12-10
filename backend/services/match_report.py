@@ -17,6 +17,7 @@ import requests as http_requests
 from sqlalchemy.orm import Session
 
 from core.logging import LogTags, log_error, log_info
+from core.version import get_app_version
 from models.manual_media import ManualMediaEntry
 from models.setting import get_setting
 from services.tvdb import TvdbError, get_tvdb_credentials, _get as tvdb_get
@@ -815,15 +816,6 @@ def _reference_conflicts(record_ids: Dict[str, Any], reference: Dict[str, Any]) 
     return conflicts
 
 
-def _app_version() -> str:
-    # main is already imported in the running app; guarded so service tests don't need it.
-    try:
-        from main import get_app_version
-        return get_app_version()
-    except Exception:
-        return "unknown"
-
-
 def _placed_folder_report(
     db: Session,
     item: Dict[str, Any],
@@ -986,7 +978,7 @@ def build_match_report(
 
     report: Dict[str, Any] = {
         "generated_at": _utc_now_iso(),
-        "app_version": _app_version(),
+        "app_version": get_app_version(),
         "item": {
             "media_type": media_type,
             "title": item.get("title"),

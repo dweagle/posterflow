@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from database import get_db
 from core.job_queue import job_queue
 from core.logging import LogTags, log_error, log_user_action
+from core.version import get_app_version
 from models.job import JOB_TYPE_OVERLAYS, create_job, format_start_message
 from models.setting import get_setting_value
 from modules.overlays import run_overlays_background_job
@@ -183,15 +184,6 @@ def get_custom_badge(image_id: str) -> Response:
     return FileResponse(str(path), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
-def _app_version() -> str:
-    try:
-        from main import get_app_version
-
-        return str(get_app_version() or "")
-    except Exception:
-        return ""
-
-
 def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40]
 
@@ -212,7 +204,7 @@ def export_overlays(overlays: str = "", images: str = "", db: Session = Depends(
         if key and index.isdigit():
             picks.append((key, int(index)))
     try:
-        data, names = sharing.build_export(load_config(db), picks, [t.strip() for t in images.split(",") if t.strip()], app=_app_version())
+        data, names = sharing.build_export(load_config(db), picks, [t.strip() for t in images.split(",") if t.strip()], app=get_app_version())
     except sharing.ExportError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     filename = f"posterflow-overlay-{_slug(names[0]) or 'export'}.zip" if len(names) == 1 else f"posterflow-overlays-{len(names)}.zip"

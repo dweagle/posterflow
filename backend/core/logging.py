@@ -141,6 +141,10 @@ def log_user_action(action: str, **context: Any) -> None:
     else:
         logger.info(f"[{LogTags.USER_ACTION:^9}] {LogIcons.USER} {action}")
 
+# The writers setup_logging put up: console, main log file, live stream
+_main_sinks: list[int] = []
+
+
 def setup_logging(debug_enabled: Optional[bool] = None) -> None:
     """
     Configure Loguru with colored console and rotating file logs.
@@ -162,11 +166,16 @@ def setup_logging(debug_enabled: Optional[bool] = None) -> None:
         allowed_levels = {"TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"}
         file_level = configured_level if configured_level in allowed_levels else "INFO"
     
-    # Remove default handler
-    logger.remove()
-    
+    # Take down the default writer and the ones an earlier call put up; a running job's log stays
+    for sink_id in (0, *_main_sinks):
+        try:
+            logger.remove(sink_id)
+        except ValueError:
+            pass
+    _main_sinks.clear()
+
     # Console handler - Colorized with aligned format
-    logger.add(
+    console_sink = logger.add(
         sys.stdout,
         level="DEBUG",
         format=f"<green>{{time:{LOGURU_TIMESTAMP_FORMAT}}}</green> │ <level>{{level: <7}}</level> │ <level>{{message}}</level>",
@@ -174,7 +183,7 @@ def setup_logging(debug_enabled: Optional[bool] = None) -> None:
     )
     
     # File handler - Same format without color codes
-    logger.add(
+    file_sink = logger.add(
         settings.log_file,
         level=file_level,
         format=f"{{time:{LOGURU_TIMESTAMP_FORMAT}}} | {{level: <7}} | {{message}}",
@@ -184,10 +193,11 @@ def setup_logging(debug_enabled: Optional[bool] = None) -> None:
     )
 
     # Live-stream sink - pushes records to connected Logs pages (see core/log_stream.py).
-    # Registered here (not at startup) so debug toggles, which re-run setup_logging and
-    # logger.remove() everything, re-install it at the right level alongside the file sink.
+    # Registered here (not at startup) so a debug toggle, which re-runs setup_logging,
+    # puts it back at the right level alongside the file sink.
     from core.log_stream import broadcast_sink
-    logger.add(broadcast_sink, level=file_level, format="{message}")
+    stream_sink = logger.add(broadcast_sink, level=file_level, format="{message}")
+    _main_sinks.extend([console_sink, file_sink, stream_sink])
     
     log_info(LogTags.LOGGING, f"Logging system initialized (file level: {file_level})")
     log_info(LogTags.LOGGING, f"Log file: {settings.log_file}")
