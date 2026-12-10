@@ -45,6 +45,7 @@ from util.posters.scanner import (
     parse_file_group,
     parse_folder_group,
 )
+from util.id_providers import ID_FIELDS, ID_PROVIDERS, ID_PROVIDER_PATTERN, NUMERIC_ID_PROVIDERS
 
 # Human labels for artwork types in verdict text.
 ARTWORK_LABELS = {"logo": "logo", "background": "background", "squareart": "square art"}
@@ -65,7 +66,11 @@ ALT_TITLE_CAP = 8
 _IMAGE_EXTS = POSTER_EXTENSIONS
 
 # Tag-looking chunks; those the strict id parser rejects are reported as malformed.
-_TAG_LIKE_RE = re.compile(r"\{(?:tmdb|tvdb|imdb)[^}]*\}", re.IGNORECASE)
+_TAG_LIKE_RE = re.compile(r"\{(?:" + ID_PROVIDER_PATTERN + r")[^}]*\}", re.IGNORECASE)
+
+# The catalogs a report looks the title up in. It lists TheTVDB first, in its rows and its id fields
+REFERENCE_SOURCES = ("tvdb", "tmdb")
+_TVDB_FIRST_ID_FIELDS = ("tvdb_id", *(field for field in ID_FIELDS if field != "tvdb_id"))
 
 # Similarity floor for the "a very close title exists" hint (Rocky II vs Rocky 2 ≈ 0.77).
 _CLOSE_TITLE_RATIO = 0.75
@@ -220,7 +225,7 @@ def _utc_now_iso() -> str:
 
 def _id_tags(d: Dict[str, Any]) -> str:
     """Render tmdb/tvdb/imdb ids as filename-style tags, or '(none)'."""
-    tags = [f"{{{k}-{d[f'{k}_id']}}}" for k in ("tmdb", "tvdb", "imdb") if d.get(f"{k}_id")]
+    tags = [f"{{{k}-{d[f'{k}_id']}}}" for k in ID_PROVIDERS if d.get(f"{k}_id")]
     return " ".join(tags) if tags else "(none)"
 
 
@@ -231,7 +236,7 @@ def _norm_title(title: Any) -> str:
 def _record_matches_item(record: Dict[str, Any], item: Dict[str, Any]) -> bool:
     """Same semantics as the ignore list: any shared id decides; title+year otherwise."""
     ids_compared = False
-    for key in ("tmdb_id", "tvdb_id", "imdb_id"):
+    for key in ID_FIELDS:
         rec_id = record.get(key) or (record.get("tmdb_id_ref") if key == "tmdb_id" else None)
         item_id = item.get(key)
         if rec_id and item_id:
@@ -678,7 +683,7 @@ def _plex_guid_ids(item: Any) -> Dict[str, Any]:
     """tmdb/tvdb/imdb ids a Plex item's metadata agent mapped it to (from the parsed wrapper)."""
     ids: Dict[str, Any] = {"tmdb_id": None, "tvdb_id": None, "imdb_id": None}
     provider_ids = item.provider_ids or {}
-    for source in ("tmdb", "tvdb"):
+    for source in NUMERIC_ID_PROVIDERS:
         raw = str(provider_ids.get(source) or "")
         if raw.isdigit():
             ids[f"{source}_id"] = int(raw)
@@ -809,7 +814,7 @@ def _is_on_ignore_list(db: Session, item: Dict[str, Any]) -> bool:
 def _reference_conflicts(record_ids: Dict[str, Any], reference: Dict[str, Any]) -> List[str]:
     """Id types where the library record disagrees with a resolved TMDB/TVDB reference."""
     conflicts = []
-    for key in ("tmdb_id", "tvdb_id", "imdb_id"):
+    for key in ID_FIELDS:
         rec, ref = record_ids.get(key), reference.get(key)
         if rec and ref and str(rec) != str(ref):
             conflicts.append(key)
@@ -858,7 +863,7 @@ def _placed_folder_report(
 
     def id_conflicts(parsed: Dict[str, Any]) -> List[str]:
         return [
-            key for key in ("tmdb_id", "tvdb_id", "imdb_id")
+            key for key in ID_FIELDS
             if parsed.get(key) and effective_ids.get(key) and str(parsed[key]) != str(effective_ids[key])
         ]
 
@@ -939,7 +944,7 @@ def _placed_folder_report(
                 retrieved_by = f"title '{title}'"
                 break
     basenames = [os.path.basename(f) for f in parsed.get("files") or []]
-    placed_ids = {key: parsed.get(key) for key in ("tmdb_id", "tvdb_id", "imdb_id")}
+    placed_ids = {key: parsed.get(key) for key in ID_FIELDS}
     return {
         "layout": layout,
         "name": name,
@@ -1054,7 +1059,7 @@ def build_match_report(
     # reference cross-check and the verdicts both compare against these.
     effective_ids = {
         key: (library_records[0].get(key) if library_records else None) or item.get(key)
-        for key in ("tmdb_id", "tvdb_id", "imdb_id")
+        for key in ID_FIELDS
     }
     report["library"]["effective_ids"] = effective_ids
     # Where those ids came from: the instance name (Sonarr/Radarr/Plex as configured), or
@@ -1216,8 +1221,8 @@ def _build_verdicts(report: Dict[str, Any]) -> List[Dict[str, str]]:
             "the unmatched entry may be stale; re-run unmatched detection.")
 
     # Library ids vs the neutral TMDB/TVDB references.
-    record_ids = library.get("effective_ids") or {k: item.get(k) for k in ("tmdb_id", "tvdb_id", "imdb_id")}
-    for source in ("tvdb", "tmdb", "plex"):
+    record_ids = library.get("effective_ids") or {k: item.get(k) for k in ID_FIELDS}
+    for source in (*REFERENCE_SOURCES, "plex"):
         reference = report["reference"].get(source) or {}
         if source == "plex" and reference.get("servers"):
             # One check per configured media server
@@ -1248,7 +1253,7 @@ def _build_verdicts(report: Dict[str, Any]) -> List[Dict[str, str]]:
     # Id types the library record does NOT carry can still disagree between the references
     # themselves (TVDB vs TMDB vs each media server)
     rows: List[Tuple[str, Dict[str, Any]]] = []
-    for source in ("tvdb", "tmdb"):
+    for source in REFERENCE_SOURCES:
         reference = report["reference"].get(source) or {}
         if not (reference.get("error") or reference.get("skipped") or reference.get("missing")):
             rows.append((source.upper(), reference))
@@ -1256,7 +1261,7 @@ def _build_verdicts(report: Dict[str, Any]) -> List[Dict[str, str]]:
     for entry in plex.get("servers") or [plex]:
         if not (entry.get("error") or entry.get("skipped") or entry.get("missing")):
             rows.append((entry.get("instance") or "media server", entry))
-    for key in ("tvdb_id", "tmdb_id", "imdb_id"):
+    for key in _TVDB_FIRST_ID_FIELDS:
         if record_ids.get(key):
             continue
         values = {(label, str(row[key])) for label, row in rows if row.get(key)}
@@ -1333,7 +1338,7 @@ def _build_verdicts(report: Dict[str, Any]) -> List[Dict[str, str]]:
 
     # Multiple instances holding different ids for the same item (e.g. HD vs 4K remap).
     if len(library.get("records") or []) > 1:
-        for key in ("tvdb_id", "tmdb_id", "imdb_id"):
+        for key in _TVDB_FIRST_ID_FIELDS:
             values = {(r.get("instance"), r.get(key)) for r in library["records"] if r.get(key)}
             distinct = {v for _, v in values}
             if len(distinct) > 1:
@@ -1531,7 +1536,7 @@ def _build_verdicts(report: Dict[str, Any]) -> List[Dict[str, str]]:
     # The sources themselves disagreeing on the year explains stubborn year mismatches.
     if not matched:
         years = {("your library", (library.get("records") or [{}])[0].get("year") if library.get("records") else item.get("year"))}
-        for source in ("tvdb", "tmdb"):
+        for source in REFERENCE_SOURCES:
             reference = report.get("reference", {}).get(source) or {}
             if reference.get("year"):
                 years.add((source.upper(), reference["year"]))
@@ -1655,7 +1660,7 @@ def render_match_report_text(report: Dict[str, Any]) -> str:
     ids_label = report.get("library", {}).get("ids_source") or "library"
     label_width = max(10, len(ids_label))
     lines.append(f"  {ids_label:<{label_width}}  {_id_tags(_first_record_ids(report))}")
-    for source in ("tvdb", "tmdb", "plex"):
+    for source in (*REFERENCE_SOURCES, "plex"):
         # The reference key stays "plex" for structure compat; the rows cover every
         # configured media server (Plex and Jellyfin), one line per instance
         row_label = "server" if source == "plex" else source
@@ -1691,7 +1696,7 @@ def render_match_report_text(report: Dict[str, Any]) -> str:
     records = report.get("library", {}).get("records") or []
     if records and records[0].get("alternate_titles"):
         alias_rows.append((ids_label, records[0]["alternate_titles"], None))
-    for source in ("tvdb", "tmdb"):
+    for source in REFERENCE_SOURCES:
         reference = report.get("reference", {}).get(source) or {}
         if reference.get("alternate_titles"):
             alias_rows.append((source, reference["alternate_titles"], reference.get("alternate_titles_total")))

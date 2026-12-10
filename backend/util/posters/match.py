@@ -6,6 +6,7 @@ from core.logging import log_debug, log_warning, log_phase, LogTags
 from util.constants import folder_year_regex
 from util.posters.index import search_matches
 from util.data.normalization import normalize_titles
+from util.id_providers import ID_FIELDS, ID_PROVIDERS
 
 # is_match rejection reason: titles agree but the two sides share no id, so the id lock
 # skipped the title fallback. Reported rather than dropped — it's usually a tagging gap.
@@ -26,7 +27,7 @@ _NEAR_MISS_DETAIL_LIMIT = 15
 
 def _id_tags(d: Dict[str, Any]) -> str:
     """Render an asset/media dict's ids as filename-style tags, or '(none)'."""
-    tags = [f"{{{k}-{d[f'{k}_id']}}}" for k in ("tmdb", "tvdb", "imdb") if d.get(f"{k}_id")]
+    tags = [f"{{{k}-{d[f'{k}_id']}}}" for k in ID_PROVIDERS if d.get(f"{k}_id")]
     return " ".join(tags) if tags else "(none)"
 
 
@@ -188,7 +189,7 @@ def is_match(
         return False, YEAR_MISMATCH if title_hit else ""
 
     def has_any_valid_id(d: Dict[str, Any]) -> bool:
-        for k in ["tmdb_id", "tvdb_id", "imdb_id"]:
+        for k in ID_FIELDS:
             v = d.get(k)
             if k == "imdb_id":
                 if v and isinstance(v, str) and v.startswith("tt"):

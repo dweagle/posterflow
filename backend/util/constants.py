@@ -1,5 +1,6 @@
 import re
 from typing import List, Pattern, Set
+from util.id_providers import ID_PROVIDER_PATTERN
 
 # Matches suffixes like " - Season X" or "_SeasonX" (where X is 1–4 digits), as well as "- Specials" or "_Specials" (case-insensitive)
 season_pattern: Pattern = re.compile(
@@ -76,4 +77,4 @@ suffixes: List[str] = [
 ]
 
 # Matches poster filename ID tags like "{tmdb-12345}", "{tvdb-67890}", "{imdb-tt1234567}"
-POSTER_ID_PATTERN = re.compile(r"\{\s*(imdb|tmdb|tvdb)\s*-\s*([a-zA-Z0-9]+)\s*\}", re.IGNORECASE)
+POSTER_ID_PATTERN = re.compile(r"\{\s*(" + ID_PROVIDER_PATTERN + r")\s*-\s*([a-zA-Z0-9]+)\s*\}", re.IGNORECASE)

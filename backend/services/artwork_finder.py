@@ -31,6 +31,7 @@ from services import tvdb as tvdb_service
 from services.rejected_keys import note_tmdb_response
 from util.image_sources import SQUAREART_SOURCES
 from util.image_types import IMAGE_EXTENSIONS
+from util.id_providers import ID_FIELDS
 
 Image.MAX_IMAGE_PIXELS = None  # some TMDB logos are 12000px wide
 
@@ -925,7 +926,7 @@ def _parse_with_identity(file_path: Path, identity: Optional[dict]) -> dict:
     # through to movie — so their artwork stopped matching the collection items it was made for.
     if cached.get("asset_type") in ("movie", "tv_series", "collection"):
         parsed["type"] = cached["asset_type"]
-    for key in ("tmdb_id", "tvdb_id", "imdb_id"):
+    for key in ID_FIELDS:
         if parsed.get(key) is None and cached.get(key) is not None:
             parsed[key] = cached[key]
     return parsed

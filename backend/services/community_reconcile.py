@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from models.setting import get_setting_value
 from core.logging import LogTags, log_info, log_user_action, log_error
+from util.id_providers import NUMERIC_ID_PROVIDERS
 
 # Same public Supabase project as api/community.py (read-only publishable key).
 SUPABASE_URL = "https://qwudwkxfqowjtisdlplv.supabase.co"
@@ -135,9 +136,9 @@ def _unmatched_keys(db: Session) -> Optional[tuple[set, set]]:
     for bucket in ("movies", "series", "collections"):
         for it in unmatched.get(bucket) or []:
             # Both ids go in: a list item compares by whichever it carries.
-            for key_source in ("tmdb_id", "tvdb_id"):
-                if it.get(key_source):
-                    keys.add((_norm_group(bucket), key_source[:4], int(it[key_source])))
+            for provider in NUMERIC_ID_PROVIDERS:
+                if it.get(f"{provider}_id"):
+                    keys.add((_norm_group(bucket), provider, int(it[f"{provider}_id"])))
     summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
     scanned: set = set()
     for bucket in ("movies", "series", "collections"):

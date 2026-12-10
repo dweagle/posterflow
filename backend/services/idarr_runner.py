@@ -42,6 +42,7 @@ from services.rejected_keys import note_tmdb_response
 from util.data.normalization import normalize_titles
 from util.fs_scan import iter_file_entries
 from util.image_types import SOURCE_EXTENSIONS
+from util.id_providers import ID_FIELDS, ID_PROVIDER_PATTERN
 
 IMAGE_EXTENSIONS = SOURCE_EXTENSIONS
 UNSUPPORTED_IMAGE_EXTENSIONS = {".svg", ".gif", ".bmp", ".tiff", ".tif", ".ico", ".heic", ".heif", ".avif", ".eps"}
@@ -76,7 +77,7 @@ SEASON_SUFFIX_REGEX = re.compile(r"(?:\s*-\s*Season\s*\d+|_Season\d{1,2}|\s*-\s*
 ASSET_SUBTYPE_SUFFIX_REGEX = re.compile(r"\s*-\s*(?:logo|background|squareart)s?\s*$", re.IGNORECASE)
 # An episode card ends with its episode: "Show (2020) - S01E01" (also "_S01E01", "S1E1").
 CARD_SUFFIX_REGEX = re.compile(r"(?:\s*-\s*|_)S(\d+)E(\d+)\s*$", re.IGNORECASE)
-ID_TAG_BLOCK_REGEX = re.compile(r"\{(?:tmdb|tvdb|imdb)-[^}]+\}", re.IGNORECASE)
+ID_TAG_BLOCK_REGEX = re.compile(r"\{(?:" + ID_PROVIDER_PATTERN + r")-[^}]+\}", re.IGNORECASE)
 SETTING_MAKER_IDARR_IGNORED_TITLES = "maker_tools_idarr_ignored_titles"
 
 
@@ -497,7 +498,7 @@ class IdarrRunner:
         base_group_stem = SEASON_REGEX.split(base_stem)[0].strip() or base_stem
         base_group_stem_lower = base_group_stem.lower()
 
-        title = re.sub(r"{(tmdb|tvdb|imdb)-[^}]+}", "", base_group_stem)
+        title = re.sub(r"{(" + ID_PROVIDER_PATTERN + r")-[^}]+}", "", base_group_stem)
         if COLLECTION_REGEX.search(base_group_stem_lower):
             if not YEAR_IN_COLLECTION_TITLE_REGEX.search(title):
                 title = YEAR_REGEX.sub("", title)
@@ -1095,7 +1096,7 @@ class IdarrRunner:
                 "tvdb_id": row.tvdb_id if isinstance(row.tvdb_id, int) else None,
                 "imdb_id": str(row.imdb_id) if isinstance(row.imdb_id, str) else None,
             }
-            candidate_rank = sum(1 for key in ("tmdb_id", "tvdb_id", "imdb_id") if candidate.get(key))
+            candidate_rank = sum(1 for key in ID_FIELDS if candidate.get(key))
 
             for file_name in file_names:
                 file_key = Path(file_name).name.strip().lower()
@@ -1107,7 +1108,7 @@ class IdarrRunner:
                     index[file_key] = candidate
                     continue
 
-                existing_rank = sum(1 for key in ("tmdb_id", "tvdb_id", "imdb_id") if existing.get(key))
+                existing_rank = sum(1 for key in ID_FIELDS if existing.get(key))
                 if candidate_rank > existing_rank:
                     index[file_key] = candidate
 
@@ -1150,7 +1151,7 @@ class IdarrRunner:
                 "normalized_title": self._normalize_with_aliases(str(row.title or "").strip()),
                 "year": row.year if isinstance(row.year, int) else None,
             }
-            rank = sum(1 for key in ("tmdb_id", "tvdb_id", "imdb_id") if candidate.get(key))
+            rank = sum(1 for key in ID_FIELDS if candidate.get(key))
             candidate["_rank"] = rank
 
             if isinstance(candidate.get("tmdb_id"), int):
@@ -1162,7 +1163,7 @@ class IdarrRunner:
                 title_year_key = f"{normalized_title}::{row.year if isinstance(row.year, int) else ''}"
                 existing_title_year = by_title_year.get(title_year_key)
                 existing_rank = sum(
-                    1 for key in ("tmdb_id", "tvdb_id", "imdb_id") if existing_title_year and existing_title_year.get(key)
+                    1 for key in ID_FIELDS if existing_title_year and existing_title_year.get(key)
                 )
                 if not existing_title_year or rank > existing_rank:
                     by_title_year[title_year_key] = candidate

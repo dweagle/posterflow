@@ -13,6 +13,7 @@ import { cancelJob } from '../../api/jobs'
 import { useToast } from '../Toast'
 import { formatDateShortTime } from '../../utils/datetime'
 import Modal from '../../components/Modal'
+import { ID_PROVIDERS } from '../../utils/idProviders'
 
 export interface MatchReportItem {
   media_type: 'movies' | 'series' | 'collections'
@@ -42,10 +43,13 @@ type MatchReportModalProps = {
 
 type IdBag = { tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null }
 
+// The catalogs a report looks the title up in, TheTVDB first as the backend lists them
+const REFERENCE_SOURCES = ['tvdb', 'tmdb'] as const
+
 // Filename-style id tags, matching the report text ("{tvdb-475672}" …), color-coded
 // per id kind so agreeing/disagreeing ids line up visually across rows.
 function IdTags({ ids }: { ids: IdBag }) {
-  const kinds = (['tmdb', 'tvdb', 'imdb'] as const).filter((k) => ids[`${k}_id`])
+  const kinds = ID_PROVIDERS.filter((k) => ids[`${k}_id`])
   if (kinds.length === 0) return <span className="match-report-muted">(none)</span>
   return (
   <>
@@ -318,7 +322,7 @@ function MatchReportModal({ item, onClose, pollIntervalMs = 1500 }: MatchReportM
               <table className="match-report-table">
                 <tbody>
                   <tr><td><span className="mr-source-label">{report.library.ids_source || 'library'}</span></td><td className="match-report-mono"><IdTags ids={report.library.effective_ids} /></td></tr>
-                  {(['tvdb', 'tmdb'] as const).map((source) => {
+                  {REFERENCE_SOURCES.map((source) => {
                     const reference = report.reference[source]
                     return (
                       <tr key={source}>
@@ -353,7 +357,7 @@ function MatchReportModal({ item, onClose, pollIntervalMs = 1500 }: MatchReportM
               if (record && record.alternate_titles.length > 0) {
                 aliasRows.push({ label: report.library.ids_source || 'library', names: record.alternate_titles })
               }
-              for (const source of ['tvdb', 'tmdb'] as const) {
+              for (const source of REFERENCE_SOURCES) {
                 const reference = report.reference[source]
                 if (reference.alternate_titles && reference.alternate_titles.length > 0) {
                   aliasRows.push({ label: source.toUpperCase(), names: reference.alternate_titles, total: reference.alternate_titles_total })

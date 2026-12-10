@@ -24,6 +24,7 @@ from core.logging import LogTags, log_info, log_warning, log_error
 from models.setting import get_setting_value
 from util.constants import POSTER_ID_PATTERN  # canonical {tmdb-..}/{imdb-..}/{tvdb-..} token parser
 from util.data.normalization import normalize_titles  # canonical title normalization (shared with asset_renamer)
+from util.id_providers import ID_PROVIDERS
 
 _MATCH_TYPES = ("label", "genre", "collection")
 _MODES = ("include", "except", "skip")
@@ -86,7 +87,7 @@ def _item_match_keys(item: Any, is_movie: bool) -> Set[str]:
     title_key = _title_key(item.title or "", str(year) if year else "", media)
     if title_key:
         keys.add(title_key)
-    for kind in ("tmdb", "imdb", "tvdb"):
+    for kind in ID_PROVIDERS:
         value = (item.provider_ids or {}).get(kind)
         if not value:
             continue

@@ -30,6 +30,7 @@ from util.media_server.types import CAP_PER_LIBRARY_COLLECTIONS, servers_without
 from . import images
 from .base import ItemContext, MEDIA_MOVIE
 from .rules import ARR_TAG_FIELDS, CHARTS, MDBLIST, TMDB_LIST, Unavailable, forget_bad_patterns, item_keys
+from util.id_providers import NUMERIC_ID_PROVIDERS
 
 ARR_TTL_SECONDS = 5 * 60
 LIST_TTL_SECONDS = 6 * 3600
@@ -167,7 +168,7 @@ def read_arr(db: Session, kind: str, name: str) -> Dict[str, Any]:
     media = []
     for row in arr.media():
         ids = row.get("ids") or {}
-        keys = {f"{media_kind}:{k}:{ids[k]}" for k in ("tmdb", "tvdb") if ids.get(k)}
+        keys = {f"{media_kind}:{k}:{ids[k]}" for k in NUMERIC_ID_PROVIDERS if ids.get(k)}
         if ids.get("imdb"):
             keys.add(f"imdb:{ids['imdb']}")
         media.append((set(row.get("tags") or []), keys))

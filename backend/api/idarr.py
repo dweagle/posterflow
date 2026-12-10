@@ -29,6 +29,7 @@ from services.artwork_sync import card_episode
 from services.rejected_keys import note_tmdb_response
 from util.data.normalization import normalize_titles
 from util.image_types import SOURCE_EXTENSIONS
+from util.id_providers import ID_PROVIDER_PATTERN
 
 router = APIRouter(prefix="/api/idarr", tags=["idarr"])
 
@@ -1697,7 +1698,7 @@ def _build_idarr_pending_preview_url_with_fallback(
                 # Skip files that already have ID tags — they're already enriched/renamed
                 # and cannot be the plain pending file we want to preview.
                 stem_raw = str(entry.stem or "")
-                if re.search(r'\{(?:tmdb|tvdb|imdb)[-_]', stem_raw, re.IGNORECASE):
+                if re.search(r'\{(?:' + ID_PROVIDER_PATTERN + r')[-_]', stem_raw, re.IGNORECASE):
                     continue
 
                 candidate_stem = normalize_titles(entry.stem)

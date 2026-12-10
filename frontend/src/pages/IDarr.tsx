@@ -49,6 +49,7 @@ import {
 } from '../hooks/useIdarrSyncTarget'
 import Modal from '../components/Modal'
 import SaveActions from '../components/SaveActions'
+import { ID_PROVIDER_PATTERN } from '../utils/idProviders'
 
 const IDARR_TAB_STORAGE_KEY = 'posterflow.idarr.activeTab'
 // Pending matches are paginated
@@ -417,7 +418,7 @@ function IDarr() {
   // Pull the {tmdb-…}/{tvdb-…}/{imdb-…} tags from a filename so a conflict file whose tags differ
   // from the corrected target name can be flagged as the wrong-id copy.
   const extractIdTags = (name: string | null | undefined): string =>
-    (String(name || '').match(/\{(?:tmdb|tvdb|imdb)-[^}]+\}/gi) || []).join(' ').toLowerCase()
+    (String(name || '').match(new RegExp(`\\{(?:${ID_PROVIDER_PATTERN})-[^}]+\\}`, 'gi')) || []).join(' ').toLowerCase()
 
   const getPreviewImageUrl = (rawUrl: string | null | undefined): string | null => {
     const value = String(rawUrl || '').trim()

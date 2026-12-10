@@ -38,6 +38,7 @@ from util.posters.index import search_matches
 from util.posters.match import collection_title_variants, is_match
 from util.poster_settings import get_asset_include
 from util.posters.scanner import artwork_type_of, artwork_flat_base, card_flat_base, card_key, card_numbers, poster_slot_of
+from util.id_providers import ID_FIELDS
 
 MEDIA_TYPES = ("movies", "series", "collections")
 
@@ -137,7 +138,7 @@ class AssetCleanupService:
     @staticmethod
     def _has_id_tag(asset: Dict[str, Any]) -> bool:
         """True if the asset carries an explicit tmdb/tvdb/imdb id."""
-        for key in ("tmdb_id", "tvdb_id", "imdb_id"):
+        for key in ID_FIELDS:
             value = asset.get(key)
             if key == "imdb_id":
                 if value and isinstance(value, str) and value.startswith("tt"):

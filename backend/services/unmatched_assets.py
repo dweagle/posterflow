@@ -21,6 +21,7 @@ from util.posters.match import (
 )
 from models.artwork_drive import ITEM_ARTWORK_TYPES
 from services.artwork_scan import scan_destination_artwork, build_artwork_index, assets_from_names
+from util.id_providers import ID_FIELDS
 
 
 # Episode cards are checked per episode, apart from the per-title artwork types.
@@ -162,7 +163,7 @@ class UnmatchedAssetsService:
         shared by both sides decides the match; title+year only when no id is comparable.
         Callers scope entries per media-type bucket, so tmdb movie/TV namespaces never mix."""
         ids_compared = False
-        for key in ("tmdb_id", "tvdb_id", "imdb_id"):
+        for key in ID_FIELDS:
             ev = entry.get(key)
             iv = item.get(key) or (item.get("tmdb_id_ref") if key == "tmdb_id" else None)
             if ev and iv:
@@ -455,7 +456,7 @@ class UnmatchedAssetsService:
         by_id: Dict[Any, List[Dict[str, Any]]] = {}
         by_title: Dict[str, List[Dict[str, Any]]] = {}
         for asset in assets or []:
-            for key in ("tmdb_id", "tvdb_id", "imdb_id"):
+            for key in ID_FIELDS:
                 if asset.get(key):
                     by_id.setdefault((key, str(asset[key])), []).append(asset)
             title = asset.get("normalized_title") or normalize_titles(asset.get("title") or "")
@@ -471,7 +472,7 @@ class UnmatchedAssetsService:
         name is what needs fixing, so the row says that instead of looking like a missing poster."""
         seen: set = set()
         candidates: List[Dict[str, Any]] = []
-        for key in ("tmdb_id", "tvdb_id", "imdb_id"):
+        for key in ID_FIELDS:
             if media.get(key):
                 for asset in index["by_id"].get((key, str(media[key])), []):
                     if id(asset) not in seen:
@@ -902,7 +903,7 @@ class UnmatchedAssetsService:
                 _combined: Dict[str, Dict[str, Any]] = {}
                 for t in enabled_art:
                     for it in artwork_by_type.get(t, []):
-                        key = "|".join(str(it.get(k)) for k in ("normalized_title", "year", "tmdb_id", "tvdb_id", "imdb_id"))
+                        key = "|".join(str(it.get(k)) for k in ("normalized_title", "year", *ID_FIELDS))
                         box = _combined.setdefault(key, {**it, "_placed_types": set()})
                         box["_placed_types"].add(t)
                 _idx = build_artwork_index(list(_combined.values()))

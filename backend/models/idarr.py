@@ -16,6 +16,7 @@ from util.data.normalization import normalize_titles
 
 from database import Base
 from util.utc_datetime import UTCDateTime
+from util.id_providers import ID_PROVIDERS
 
 
 class IdarrRun(Base):
@@ -423,7 +424,7 @@ def is_id_keyed_idarr_key(asset_key: Any) -> bool:
     """True for the resolved ``<type>::tmdb=<id>`` (or tvdb=/imdb=) key shape."""
     base, _ = split_idarr_scope_suffix(strip_idarr_conflict_token(asset_key))
     _type, sep, rest = base.partition("::")
-    return bool(sep) and rest.startswith(("tmdb=", "tvdb=", "imdb="))
+    return bool(sep) and rest.startswith(tuple(f"{provider}=" for provider in ID_PROVIDERS))
 
 
 def idarr_ignore_identity(asset_key: Any) -> str:

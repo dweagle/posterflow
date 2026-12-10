@@ -20,6 +20,7 @@ from util.data.construct import SLOT_POSTER, create_collection, create_movie, cr
 from util.data.extract import extract_ids, extract_year
 from util.data.normalization import normalize_titles
 from util.image_types import POSTER_EXTENSIONS
+from util.id_providers import ID_PROVIDER_PATTERN
 
 # Poster image types the scanners read; anything else at a root is not a loose poster.
 IMAGE_EXTS = POSTER_EXTENSIONS
@@ -357,7 +358,7 @@ def parse_file_group(folder_path: str, base_name: str, files: List[str]) -> Dict
       Dict: Structured media dictionary.
     """
     try:
-        id_cleaned_name = re.sub(r"\{(?:tmdb|tvdb|imdb)-\w+\}", "", base_name).strip()
+        id_cleaned_name = re.sub(r"\{(?:" + ID_PROVIDER_PATTERN + r")-\w+\}", "", base_name).strip()
         title = re.sub(year_regex, "", id_cleaned_name).strip()
         title = unknown_year_regex.sub("", title).strip()
         title = unidecode(html.unescape(title))

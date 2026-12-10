@@ -21,6 +21,7 @@ import { type ItemType, sortItems, useSortPrefs } from './itemSort'
 import { matchedByIdTooltip } from '../../utils/mediaServer'
 import { formatDate } from '../../utils/datetime'
 import Modal from '../../components/Modal'
+import { ID_FIELDS } from '../../utils/idProviders'
 
 // How many of a show's missing episodes a row spells out before it counts the rest.
 const MISSING_EPISODES_SHOWN = 24
@@ -249,7 +250,7 @@ function toIgnoreInput(item: NormalizedItem): UnmatchedIgnoreItem {
 function ignoreMatches(entry: UnmatchedIgnoreItem, item: NormalizedItem): boolean {
   if (entry.media_type !== (item.type === 'show' ? 'series' : item.type)) return false
   let idsCompared = false
-  for (const key of ['tmdb_id', 'tvdb_id', 'imdb_id'] as const) {
+  for (const key of ID_FIELDS) {
     const entryId = entry[key]
     const itemId = item[key]
     if (entryId && itemId) {

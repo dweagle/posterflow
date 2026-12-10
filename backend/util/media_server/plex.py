@@ -14,6 +14,7 @@ from util.media_server.types import (
     MediaServerItem,
     MediaServerLibrary,
 )
+from util.id_providers import ID_PROVIDERS, NUMERIC_ID_PROVIDERS
 
 # Image kind → the /library/metadata/<ratingKey>/<endpoint> plexapi's upload methods POST to
 UPLOAD_ENDPOINTS = {
@@ -94,7 +95,7 @@ def legacy_guid_ids(guid: Any) -> Dict[str, str]:
         source = {"thetvdb": "tvdb", "themoviedb": "tmdb", "imdb": "imdb"}.get(agent, "")
     if source == "imdb":
         return {"imdb": value} if value.startswith("tt") else {}
-    if source in ("tmdb", "tvdb") and value.isdigit():
+    if source in NUMERIC_ID_PROVIDERS and value.isdigit():
         return {source: value}
     return {}
 
@@ -134,9 +135,9 @@ def extract_provider_ids(item: Any) -> Dict[str, str]:
             continue
         source = source.strip().lower()
         value = value.strip().lower()
-        if source in {"imdb", "tmdb", "tvdb"} and value:
+        if source in ID_PROVIDERS and value:
             ids[source] = value
-    for source in ("imdb", "tmdb", "tvdb"):
+    for source in ID_PROVIDERS:
         try:
             value = getattr(item, f"{source}id", None)
         except Exception:
@@ -657,7 +658,7 @@ class PlexClient(MediaServerClient):
         # mirroring _build_plex_index_targeted's per-section break-on-hit
         results: List[MediaServerItem] = []
         for section in sections:
-            for source in ("tmdb", "tvdb", "imdb"):
+            for source in ID_PROVIDERS:
                 value = wanted.get(source)
                 if not value:
                     continue

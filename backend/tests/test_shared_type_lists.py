@@ -1,4 +1,4 @@
-"""Server types, artwork types, image file types and image sources are named in many files. These fail when one copy drifts from the master lists."""
+"""Server types, artwork types, image file types, image sources and id providers are named in many files. These fail when one copy drifts from the master lists."""
 
 import ast
 import functools
@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from models.artwork_drive import ARTWORK_TYPES, ITEM_ARTWORK_TYPES
+from services.match_report import REFERENCE_SOURCES
+from util.id_providers import ID_PROVIDER_PATTERN, ID_PROVIDERS, NUMERIC_ID_PROVIDERS
 from util.image_sources import BROWSE_SOURCES, CANDIDATE_SOURCES, CARD_SOURCES, SQUAREART_SOURCES
 from util.image_types import IMAGE_CONTENT_TYPES, IMAGE_EXTENSIONS, SOURCE_EXTENSIONS
 from util.media_server import types as server_types
@@ -76,6 +78,30 @@ KNOWN_IMAGE_SOURCE_LISTS = {
     "services/rejected_keys.py": [("fanart", "tmdb", "tvdb"), ("fanart", "tmdb", "tvdb")],
 }
 
+# Lists in backend code that name id providers by hand, by name or by id field. A new one should read the lists in ID_PROVIDERS_MASTER.
+ID_PROVIDERS_MASTER = "util/id_providers.py"
+KNOWN_ID_PROVIDER_LISTS = {
+    # image sources, which TMDB and TheTVDB are too
+    "util/image_sources.py": [("tmdb", "tvdb"), ("tmdb", "tvdb")],
+    # the catalogs a match report looks a title up in, in the order it lists them
+    "services/match_report.py": [("tmdb", "tvdb")],
+    # the columns of an exported file, and the fields read back from a saved answer
+    "api/idarr.py": [("imdb", "tmdb", "tvdb")],
+    "services/idarr_runner.py": [("imdb", "tvdb")],
+}
+
+# Lines of backend code that spell id providers out as a choice in a pattern (a|b). A new one should read ID_PROVIDER_PATTERN.
+KNOWN_ID_PROVIDER_PATTERNS = {
+    # Radarr and Sonarr's own tags, which also name TVmaze
+    "services/arr_renamer.py": 1,
+    # the names kept images are filed under
+    "services/gemini_kept.py": 1,
+    # an id typed into an overlay's list
+    "services/overlays/lookups.py": 1,
+    # the ids Plex's HAMA agent writes
+    "util/media_server/plex.py": 1,
+}
+
 
 def _named(node: ast.AST | None) -> str | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -86,8 +112,8 @@ def _named(node: ast.AST | None) -> str | None:
 
 
 @functools.cache
-def _backend_lists() -> tuple[tuple[str, tuple[ast.AST | None, ...]], ...]:
-    """Every list, set or map written out in backend code, as (file, members)."""
+def _backend_lists(maps: bool = True) -> tuple[tuple[str, tuple[ast.AST | None, ...]], ...]:
+    """Every list, set or map written out in backend code, as (file, members). `maps=False` leaves the maps out."""
     found = []
     for path in sorted(BACKEND.rglob("*.py")):
         relative = path.relative_to(BACKEND)
@@ -95,7 +121,8 @@ def _backend_lists() -> tuple[tuple[str, tuple[ast.AST | None, ...]], ...]:
             continue
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Dict):
-                found.append((relative.as_posix(), tuple(node.keys)))
+                if maps:
+                    found.append((relative.as_posix(), tuple(node.keys)))
             elif isinstance(node, (ast.Tuple, ast.List, ast.Set)):
                 found.append((relative.as_posix(), tuple(node.elts)))
     return tuple(found)
@@ -129,6 +156,30 @@ def _image_source_lists() -> dict[str, list[tuple[str, ...]]]:
         if len(named) >= 2 and named & SOURCE_ONLY_NAMES and path != IMAGE_SOURCES_MASTER:
             found.setdefault(path, []).append(tuple(sorted(named)))
     return {path: sorted(lists) for path, lists in found.items()}
+
+
+def _id_provider_lists() -> dict[str, list[tuple[str, ...]]]:
+    """Every list or set in backend code that names two or more id providers. A map keyed by them is one record's fields, so maps are left out."""
+    found: dict[str, list[tuple[str, ...]]] = {}
+    for path, members in _backend_lists(maps=False):
+        named = {str(_named(member) or "").removesuffix("_id") for member in members} & set(ID_PROVIDERS)
+        if len(named) >= 2 and path != ID_PROVIDERS_MASTER:
+            found.setdefault(path, []).append(tuple(sorted(named)))
+    return {path: sorted(lists) for path, lists in found.items()}
+
+
+def _id_provider_patterns() -> dict[str, int]:
+    """How many lines of each backend file spell two id providers out as a choice (a|b)."""
+    choice = re.compile(rf"(?:{ID_PROVIDER_PATTERN})\|(?:{ID_PROVIDER_PATTERN})", re.IGNORECASE)
+    found: dict[str, int] = {}
+    for path in sorted(BACKEND.rglob("*.py")):
+        relative = path.relative_to(BACKEND)
+        if relative.parts[0] in ("tests", "alembic"):
+            continue
+        lines = sum(1 for line in path.read_text().splitlines() if choice.search(line))
+        if lines:
+            found[relative.as_posix()] = lines
+    return found
 
 
 def _frontend(path: str, pattern: str) -> list[str]:
@@ -293,4 +344,42 @@ def test_a_list_of_image_sources_is_a_known_one():
     assert not changed, (
         f"Lists naming image sources changed. A new one should read the lists in {IMAGE_SOURCES_MASTER}, "
         f"or be added to KNOWN_IMAGE_SOURCE_LISTS if it is meant to stand alone; drop an entry whose list is gone: {changed}"
+    )
+
+
+def test_numeric_id_providers_are_the_id_providers_without_imdb():
+    assert NUMERIC_ID_PROVIDERS == tuple(provider for provider in ID_PROVIDERS if provider != "imdb")
+
+
+def test_frontend_id_providers_are_the_backend_id_providers():
+    assert _frontend_list("utils/idProviders.ts", "ID_PROVIDERS") == sorted(ID_PROVIDERS)
+    assert _frontend("components/asset-manager/MatchReportModal.tsx", r"const REFERENCE_SOURCES = \[([^\]]*)\]") == sorted(REFERENCE_SOURCES)
+
+
+def test_a_list_of_id_providers_is_a_known_one():
+    found = _id_provider_lists()
+    known = {path: sorted(lists) for path, lists in KNOWN_ID_PROVIDER_LISTS.items()}
+    changed = {
+        path: {"found": found.get(path, []), "known": known.get(path, [])}
+        for path in sorted(set(found) | set(known))
+        if found.get(path, []) != known.get(path, [])
+    }
+
+    assert not changed, (
+        f"Lists naming id providers changed. A new one should read the lists in {ID_PROVIDERS_MASTER}, "
+        f"or be added to KNOWN_ID_PROVIDER_LISTS if it is meant to stand alone; drop an entry whose list is gone: {changed}"
+    )
+
+
+def test_a_pattern_naming_id_providers_is_a_known_one():
+    found = _id_provider_patterns()
+    changed = {
+        path: {"found": found.get(path, 0), "known": KNOWN_ID_PROVIDER_PATTERNS.get(path, 0)}
+        for path in sorted(set(found) | set(KNOWN_ID_PROVIDER_PATTERNS))
+        if found.get(path, 0) != KNOWN_ID_PROVIDER_PATTERNS.get(path, 0)
+    }
+
+    assert not changed, (
+        f"Patterns spelling id providers out changed. A new one should read ID_PROVIDER_PATTERN in {ID_PROVIDERS_MASTER}, "
+        f"or be counted in KNOWN_ID_PROVIDER_PATTERNS if it is meant to stand alone; lower a count whose pattern is gone: {changed}"
     )

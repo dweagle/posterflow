@@ -9,6 +9,7 @@ from util.posters.match import is_match
 from util.data.construct import ITEM_SLOTS, SLOT_POSTER
 from util.data.normalization import normalize_file_names
 from util.posters.scanner import process_files
+from util.id_providers import ID_FIELDS
 
 
 def get_assets_files(
@@ -346,7 +347,7 @@ def merge_assets(
                 post_file_count = len(post_files)
                 
                 # Merge IDs
-                for key in ["tmdb_id", "tvdb_id", "imdb_id"]:
+                for key in ID_FIELDS:
                     if not final.get(key) and new.get(key):
                         final[key] = new[key]
                 

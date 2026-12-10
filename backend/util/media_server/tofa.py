@@ -21,6 +21,7 @@ from util.media_server.types import (
     MediaServerLibrary,
     provider_ids_match,
 )
+from util.id_providers import ID_PROVIDERS
 
 logging.getLogger("requests").setLevel(logging.WARNING)
 
@@ -50,7 +51,6 @@ MEDIA_TYPE_PARAMS = {
 COLLECTION_TYPES = ("collection", "collections")
 
 CONTENT_TYPES = IMAGE_CONTENT_TYPES
-PROVIDERS = ("tmdb", "tvdb", "imdb")
 FIELD_KEYS = {"genre": "genres", "studio": "studios"}
 
 PAGE_SIZE = 200  # the most a title listing gives per page
@@ -85,9 +85,9 @@ def _provider_ids(detail: Dict[str, Any]) -> Dict[str, str]:
     for row in detail.get("provider_ids") or []:
         name = str(row.get("provider") or "").strip().lower() if isinstance(row, dict) else ""
         value = str(row.get("provider_id") or "").strip() if isinstance(row, dict) else ""
-        if name in PROVIDERS and value:
+        if name in ID_PROVIDERS and value:
             out[name] = value
-    for name in PROVIDERS:
+    for name in ID_PROVIDERS:
         value = detail.get(f"{name}_id")
         if name not in out and value not in (None, ""):
             out[name] = str(value).strip()
@@ -596,7 +596,7 @@ class TofaClient(MediaServerClient):
                     break
                 for row in data.get("items") or []:
                     media_id = str(row.get("media_id") or "") if isinstance(row, dict) else ""
-                    row_ids = {name: str(row.get(f"{name}_id") or "") for name in PROVIDERS} if media_id else {}
+                    row_ids = {name: str(row.get(f"{name}_id") or "") for name in ID_PROVIDERS} if media_id else {}
                     if media_id and media_id not in ids and provider_ids_match(wanted, row_ids):
                         ids.append(media_id)
                 after = data.get("next_after")

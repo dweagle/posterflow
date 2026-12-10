@@ -29,6 +29,7 @@ from models.poster import Poster
 from models.artwork import Artwork
 from models.artwork_drive import ArtworkDrive, ARTWORK_TYPES, ITEM_ARTWORK_TYPES
 from models.job import Job
+from util.id_providers import ID_PROVIDER_PATTERN
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
 
@@ -53,7 +54,7 @@ def _normalize_for_search(text: str) -> str:
 
 
 _ID_TAG_RE = re.compile(r"\{[^}]*\}")
-_ID_QUERY_RE = re.compile(r"tmdb|tvdb|imdb|\btt\d", re.IGNORECASE)
+_ID_QUERY_RE = re.compile(ID_PROVIDER_PATTERN + r"|\btt\d", re.IGNORECASE)
 
 
 def _stem_matches(normalized_query: str, raw_query: str, stem: str) -> bool:

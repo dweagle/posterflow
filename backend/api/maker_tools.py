@@ -53,6 +53,7 @@ from util.data.normalization import normalize_titles
 from util.image_sources import BROWSE_SOURCES
 from util.image_types import IMAGE_EXTENSIONS
 from services.notifications import send_notification, send_major_error_notification
+from util.id_providers import ID_PROVIDER_PATTERN
 
 router = APIRouter(prefix="/api/maker-tools", tags=["maker-tools"])
 
@@ -66,7 +67,7 @@ MAKER_MONITOR_WORKERS = 8  # matches the TVDB client's in-flight cap
 MAKER_MONITOR_ENDED_RECHECK_DAYS = 30  # how long an ended show stays skipped before it's looked at again
 TMDB_REGEX = re.compile(r"\{tmdb-(\d+)\}", re.IGNORECASE)
 TVDB_REGEX = re.compile(r"\{tvdb-(\d+)\}", re.IGNORECASE)
-PSD_ID_TAG_REGEX = re.compile(r"\s*\{(?:tmdb|tvdb|imdb)-[^}]+\}", re.IGNORECASE)
+PSD_ID_TAG_REGEX = re.compile(r"\s*\{(?:" + ID_PROVIDER_PATTERN + r")-[^}]+\}", re.IGNORECASE)
 SEASON_NUMBER_REGEX = re.compile(r"(?i)\s-\sseason\s*(\d+)")
 SPECIALS_REGEX = re.compile(r"(?i)\s-\sspecials")
 _LIKE_UNSAFE_RE = re.compile(r'[<>:"/\\|?*%\x00-\x1f]')

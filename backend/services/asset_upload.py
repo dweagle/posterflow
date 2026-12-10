@@ -42,6 +42,7 @@ from util.posters.match import collection_title_variants
 from util.posters.scanner import artwork_type_of, artwork_flat_base, card_flat_base, card_key, card_numbers, is_side_image
 from util.fs_scan import iter_file_entries
 from util.side_by_side import WORKERS, SideBySide
+from util.id_providers import ID_PROVIDERS
 
 
 AssetUploadProgressCallback = Callable[[int, int, Dict[str, int], str], None]
@@ -4426,7 +4427,7 @@ class AssetUploadService:
     def _extract_plex_id_keys(self, item: MediaServerItem) -> List[str]:
         id_keys: set[str] = set()
         for source, value in (item.provider_ids or {}).items():
-            if source in {"imdb", "tmdb", "tvdb"} and value:
+            if source in ID_PROVIDERS and value:
                 id_keys.add(f"id:{source}:{value}")
         return sorted(id_keys)
 

@@ -1,4 +1,5 @@
 import type { ArtworkSearchType, CardSlot, LibraryItem, OverrideArtSlot, PosterOverride } from '../api/assetManager'
+import { ID_PROVIDER_PATTERN } from './idProviders'
 
 export type ArtSlot = OverrideArtSlot
 
@@ -90,7 +91,7 @@ export function pinnedFileBadges(overrides: PosterOverride[], exclude: Set<numbe
 }
 
 const EXT_RE = /\.[a-z0-9]{2,5}$/i
-const TAG_RE = /\s*\{(?:tmdb|tvdb|imdb)-[^}]*\}/gi
+const TAG_RE = new RegExp(`\\s*\\{(?:${ID_PROVIDER_PATTERN})-[^}]*\\}`, 'gi')
 const ARTWORK_SUFFIX_RE = /\s*-\s*(?:logo|background|squareart)s?\s*$/i
 const SEASON_RE = /(?:[-\s_]+)?Season\s*(\d{1,4})/i
 const SPECIALS_RE = /(?:\s*-\s*|_)Specials\b/i

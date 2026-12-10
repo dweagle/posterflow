@@ -37,6 +37,7 @@ from util.posters.assets import get_assets_files, merge_assets
 from util.posters.index import build_search_index, create_new_empty_index
 from util.posters.match import match_assets_to_media, match_tmdb_collection
 from util.posters.scanner import card_numbers
+from util.id_providers import ID_FIELDS
 
 MediaItem = Dict[str, Any]
 MediaDict = Dict[str, List[MediaItem]]
@@ -1069,7 +1070,7 @@ class AssetRenamerService:
                 entry["has_episodes"] = bool(seasons)
             media_dict[media_type].append(entry)
             count += 1
-            if not any(entry.get(k) for k in ("tmdb_id", "tvdb_id", "imdb_id", "tmdb_id_ref")):
+            if not any(entry.get(k) for k in (*ID_FIELDS, "tmdb_id_ref")):
                 idless.append(item)
         if idless:
             log_warning(
@@ -1113,7 +1114,7 @@ class AssetRenamerService:
             return
 
         def has_ids(item: MediaItem) -> bool:
-            return any(item.get(k) for k in ("tmdb_id", "tvdb_id", "imdb_id", "tmdb_id_ref"))
+            return any(item.get(k) for k in (*ID_FIELDS, "tmdb_id_ref"))
 
         if has_ids(twin) != has_ids(entry):
             idless, keyed = (entry, twin) if not has_ids(entry) else (twin, entry)
