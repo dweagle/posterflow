@@ -427,16 +427,8 @@ function ArtworkDrivesPanel() {
   const renderDriveCard = (drive: ArtworkDrive) => (
     <div key={drive.id} id={`drive-card-artwork-${drive.drive_id}`} className={`drive-card ${drive.subscribed ? 'subscribed' : ''} ${drive.is_deprecated ? 'deprecated' : ''} ${newArtworkIds.has(drive.drive_id) ? 'is-new' : ''} drive-type-artwork`} style={idTooltip === drive.id ? { zIndex: 50 } : undefined}>
       {newArtworkIds.has(drive.drive_id) && <span className="drive-new-tag" title="Recently added to the community list">New</span>}
-      {drive.is_deprecated && (
-        <div className="deprecated-overlay">
-          <div className="deprecated-badge">⚠️ DEPRECATED</div>
-          <p className="deprecated-message">This drive has been removed from the community list</p>
-          <button className="btn-icon btn-icon-sm btn-icon-danger btn-delete-icon" onClick={() => confirmDeleteDrive(drive.id, drive.name, drive.is_deprecated)} title="Delete drive">
-            <Trash2 size={18} />
-          </button>
-        </div>
-      )}
-      {drive.is_custom && !drive.is_deprecated && (
+      {drive.is_deprecated && <span className="drive-deprecated-tag" title="Removed from the community list">Deprecated</span>}
+      {(drive.is_custom || drive.is_deprecated) && (
         <button className="btn-icon btn-icon-sm btn-icon-danger btn-delete-icon" onClick={() => confirmDeleteDrive(drive.id, drive.name, drive.is_deprecated)} title="Delete drive">
           <Trash2 size={18} />
         </button>

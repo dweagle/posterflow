@@ -207,34 +207,6 @@
   border-color: var(--color-danger-soft);
 }
 
-.deprecated-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  background: linear-gradient(180deg, rgba(var(--rgb-danger), 0.95) 0%, rgba(var(--rgb-danger), 0.7) 100%);
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
-  padding: var(--sp-12) var(--sp-8);
-  text-align: center;
-  z-index: 1;
-}
-
-.deprecated-badge {
-  font-weight: 700;
-  font-size: var(--text-md);
-  color: var(--color-text);
-  margin-bottom: var(--sp-4);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
-.deprecated-message {
-  font-size: var(--text-xs);
-  color: var(--color-text);
-  margin: 0;
-  line-height: 1.3;
-}
-
 .drive-header {
   display: flex;
   align-items: center;
@@ -420,17 +392,9 @@
   z-index: 10;
 }
 
-/* Delete button inside deprecated overlay */
-.deprecated-overlay .btn-delete-icon {
-  top: 0.5rem;
-  right: 0.5rem;
-  color: var(--color-text);
-  background-color: var(--scrim-soft);
-}
-
-.deprecated-overlay .btn-delete-icon:hover {
-  color: var(--color-text);
-  background-color: var(--scrim);
+/* The card's top row keeps clear of the corner delete. */
+.drive-card:has(> .btn-delete-icon) .drive-header {
+  padding-right: 1.6rem;
 }
 
 .loading {
@@ -543,12 +507,13 @@
   margin-left: auto;
 }
 
-/* Tag riding the top border of a card whose drive recently joined the list. */
+/* Tag riding the top border of a card whose drive recently joined the list, or left it. */
 .drive-card.is-new {
   border-color: rgba(var(--rgb-success), 0.6);
 }
 
-.drive-new-tag {
+.drive-new-tag,
+.drive-deprecated-tag {
   position: absolute;
   top: -0.6rem;
   left: 0.6rem;
@@ -562,4 +527,12 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   z-index: 2;
+}
+
+.drive-deprecated-tag {
+  left: 50%;
+  transform: translateX(-50%);
+  border-color: var(--color-danger);
+  color: var(--color-danger-text);
+  white-space: nowrap;
 }

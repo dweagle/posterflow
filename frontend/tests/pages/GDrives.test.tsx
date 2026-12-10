@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
 import { MemoryRouter } from 'react-router-dom'
@@ -205,6 +205,23 @@ describe('GDrives', () => {
     const tags = screen.getAllByTitle(/Google Drive sync is off/)
     expect(tags).toHaveLength(1)
     expect(tags[0].closest('.drive-card')?.id).toBe('drive-card-poster-drive-off')
+  })
+
+  it('tags a deprecated drive and offers its delete, on that card only', async () => {
+    mockGetDrives.mockResolvedValue([
+      buildDrive({ id: 1, name: 'Listed Drive', drive_id: 'drive-listed' }),
+      buildDrive({ id: 2, name: 'Gone Drive', drive_id: 'drive-gone', is_deprecated: true }),
+    ])
+
+    renderWithRouter(<GDrives />)
+
+    const gone = (await screen.findByText('Gone Drive')).closest('.drive-card') as HTMLElement
+    expect(within(gone).getByText('Deprecated').title).toBe('Removed from the community list')
+    expect(within(gone).getByTitle('Delete drive')).toBeTruthy()
+
+    const listed = screen.getByText('Listed Drive').closest('.drive-card') as HTMLElement
+    expect(within(listed).queryByText('Deprecated')).toBeNull()
+    expect(within(listed).queryByTitle('Delete drive')).toBeNull()
   })
 
   // Drive the two outcomes via the remembered preference (which skips the popup) — this
