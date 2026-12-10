@@ -36,6 +36,13 @@
       "description": "Artwork drive containing logos only."
     },
     {
+      "name": "LionCityGaming",
+      "display_name": "LionCityGaming",
+      "drive_id": "1KS5G2juk_u60AAw4FgOt-QT7daZDH9JV",
+      "artwork_types": ["logo", "background", "squareart"],
+      "description": "Artwork drive containing logos, backgrounds, and squareart."
+    },
+    {
       "name": "MiniMyself",
       "display_name": "MiniMyself",
       "drive_id": "13Fzw1PgZj_MuJGpY7TRChc-3ywM1ENzX",
