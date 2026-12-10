@@ -11,6 +11,7 @@ import subprocess  # nosec B404
 import traceback
 
 from core.config import settings
+from core.job_table import HOOK_LABELS
 from core.logging import LogTags, log_info, log_warning, log_error, log_debug
 
 _TAG = LogTags.SCHEDULER
@@ -22,31 +23,14 @@ SCRIPT_EXECUTION_TIMEOUT = 60  # seconds
 # Keys used to identify hook slots in the `post_job_hooks` setting.
 HOOK_KEY_SYNC_ONE = "sync_one"
 HOOK_KEY_SYNC_ALL = "sync_all"
-HOOK_KEY_WORKFLOW = "poster_workflow"
-HOOK_KEY_RENAMER = "poster_renamer"
+HOOK_KEY_WORKFLOW = "workflow"
+HOOK_KEY_RENAMER = "asset_renamer"
 HOOK_KEY_BORDER = "border_replacer"
 HOOK_KEY_OVERLAYS = "overlays"
-HOOK_KEY_UNMATCHED = "unmatched"
+HOOK_KEY_UNMATCHED = "unmatched_assets"
 
-HOOK_KEYS: list[str] = [
-    HOOK_KEY_SYNC_ONE,
-    HOOK_KEY_SYNC_ALL,
-    HOOK_KEY_WORKFLOW,
-    HOOK_KEY_RENAMER,
-    HOOK_KEY_BORDER,
-    HOOK_KEY_OVERLAYS,
-    HOOK_KEY_UNMATCHED,
-]
-
-HOOK_KEY_LABELS: dict[str, str] = {
-    HOOK_KEY_SYNC_ONE: "Sync (Single Drive)",
-    HOOK_KEY_SYNC_ALL: "Sync All",
-    HOOK_KEY_WORKFLOW: "Poster Workflow",
-    HOOK_KEY_RENAMER: "Asset Renamer",
-    HOOK_KEY_BORDER: "Border Replacer",
-    HOOK_KEY_OVERLAYS: "Overlays",
-    HOOK_KEY_UNMATCHED: "Unmatched Assets",
-}
+HOOK_KEYS: list[str] = list(HOOK_LABELS)
+HOOK_KEY_LABELS: dict[str, str] = dict(HOOK_LABELS)
 
 
 def list_available_scripts() -> list[str]:
@@ -118,7 +102,7 @@ def run_post_job_hook(
     This function is non-fatal — any error is logged but never propagates.
 
     Args:
-        hook_key: One of HOOK_KEYS (e.g. "sync_one", "poster_workflow").
+        hook_key: One of HOOK_KEYS (e.g. "sync_one", "workflow").
         success: Whether the job completed successfully.
         triggered_by: "manual", "scheduled", or "workflow" (sub-steps of a workflow run).
         db: Optional open DB session. If None, a new session is opened and closed.

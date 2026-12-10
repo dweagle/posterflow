@@ -4,6 +4,9 @@ Tests for the authentication system:
   - api/auth.py   (verify, set, clear, status endpoints)
 """
 import time
+
+import pytest
+
 from core.auth import (
     hash_password,
     verify_password,
@@ -133,11 +136,12 @@ class TestAuthMiddleware:
             _cache.salt_val = ""
             _cache.loaded_at = 0.0
 
-    def test_plex_webhook_reachable_without_token_when_no_password(self, client):
+    @pytest.mark.parametrize("address", ["/api/posterflow/asset-upload/webhook", "/api/posterflow/plex-upload/webhook"])
+    def test_plex_webhook_reachable_without_token_when_no_password(self, client, address):
         """The webhook path is exempt from the password middleware: with no app
         password configured it must be reachable without any token. (Token-based
-        enforcement when a password IS set is covered in test_plex_upload_api.py.)"""
-        resp = client.post("/api/posterflow/plex-upload/webhook", json={})
+        enforcement when a password IS set is covered in test_asset_upload_api.py.)"""
+        resp = client.post(address, json={})
         # The handler answers (400/403/200 depending on payload/enabled state),
         # but the middleware must never 401 this path.
         assert resp.status_code != 401

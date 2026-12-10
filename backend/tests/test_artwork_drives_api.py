@@ -39,7 +39,7 @@ def test_subscribe_artwork_drive_autoscans_local_only(client, test_db, monkeypat
 
     job = test_db.query(Job).filter(Job.id == data["scan_job_id"]).first()
     assert job is not None
-    assert job.job_type == "Artwork Sync: Art Local"
+    assert (job.job_type, job.target) == ("artwork_sync", "Art Local")
     assert len(submitted) == 1
 
 

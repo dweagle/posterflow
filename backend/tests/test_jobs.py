@@ -96,7 +96,7 @@ def test_start_sync_creates_pending_job(client, test_db, monkeypatch):
     response = client.post("/api/jobs/sync", json={"drive_id": drive.id})
     assert response.status_code == 200
     data = response.json()
-    assert data["job_type"] == f"Sync: {drive.name}"
+    assert (data["job_type"], data["target"]) == ("sync_one", drive.name)
     assert data["status"] == "pending"
     assert isinstance(data["id"], int)
     assert queued_calls == [data["id"]]
@@ -130,7 +130,7 @@ def test_start_sync_all_creates_pending_job(client, test_db, monkeypatch):
     response = client.post("/api/jobs/sync-all")
     assert response.status_code == 200
     data = response.json()
-    assert data["job_type"] == "Sync All (2 drives)"
+    assert (data["job_type"], data["target"]) == ("sync_all", "all 2 drives")
     assert data["status"] == "pending"
     assert isinstance(data["id"], int)
     assert queued_calls == [data["id"]]
@@ -138,7 +138,7 @@ def test_start_sync_all_creates_pending_job(client, test_db, monkeypatch):
 
 def test_cancel_pending_job_marks_cancelled(client, test_db):
     """Cancelling a queued job should finalize it as 'cancelled' immediately."""
-    job = Job(job_type="Sync All", status="pending", progress=0, message="Queued")
+    job = Job(job_type="sync_all", status="pending", progress=0, message="Queued")
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)
@@ -158,7 +158,7 @@ def test_cancel_running_job_flags_for_stop(client, test_db):
     """Cancelling a running job should flag it for cooperative stop, not finalize it here."""
     from core.job_cancel import is_cancel_requested, clear_cancel
 
-    job = Job(job_type="Poster Workflow", status="running", progress=42, message="working")
+    job = Job(job_type="workflow", status="running", progress=42, message="working")
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)
@@ -176,7 +176,7 @@ def test_cancel_running_job_flags_for_stop(client, test_db):
 
 def test_cancel_terminal_job_rejected(client, test_db):
     """Cancelling an already-finished job should return 400."""
-    job = Job(job_type="Sync All", status="completed", progress=100, message="done")
+    job = Job(job_type="sync_all", status="completed", progress=100, message="done")
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)
@@ -209,6 +209,29 @@ def test_delete_job_404_for_missing_job(client):
     response = client.delete("/api/jobs/999999")
     assert response.status_code == 404
     assert response.json()["detail"] == "Job not found"
+
+
+def test_prune_job_history_removes_old_finished_runs_saved_without_a_finish_time(test_db):
+    now = datetime.now(timezone.utc)
+    old, recent = now - timedelta(days=40), now - timedelta(days=2)
+    runs = {
+        "old completed": Job(job_type="sync_one", status="completed", started_at=old),
+        "old cancelled": Job(job_type="sync_one", status="cancelled", started_at=old),
+        "old failed": Job(job_type="sync_one", status="failed", started_at=old),
+        "recent completed": Job(job_type="sync_one", status="completed", started_at=recent),
+        # a run still going has no finish time either, and stays
+        "old running": Job(job_type="sync_one", status="running", started_at=old),
+        "old pending": Job(job_type="sync_one", status="pending", started_at=old),
+    }
+    test_db.add_all(runs.values())
+    test_db.commit()
+    ids = {name: run.id for name, run in runs.items()}
+
+    deleted = prune_job_history(test_db)
+
+    left = {name for name, run_id in ids.items() if test_db.query(Job).filter(Job.id == run_id).first()}
+    assert deleted == 3
+    assert left == {"recent completed", "old running", "old pending"}
 
 
 def test_prune_job_history_applies_age_and_per_type_cap(test_db):
@@ -352,7 +375,7 @@ def test_recent_jobs_snapshot_rows(test_db, monkeypatch):
     from api import jobs as jobs_module
     now = datetime.now(timezone.utc)
     test_db.add_all([
-        Job(job_type="Sync All", status="running", progress=40, message="Working", started_at=now),
+        Job(job_type="sync_all", status="running", progress=40, message="Working", started_at=now),
         Job(job_type="Rename", status="completed", progress=100, message="Done",
             started_at=now - timedelta(minutes=1), completed_at=now - timedelta(seconds=30)),
         Job(job_type="Cleanup", status="completed", progress=100, message="Old",
@@ -362,7 +385,7 @@ def test_recent_jobs_snapshot_rows(test_db, monkeypatch):
     monkeypatch.setattr(jobs_module, "SessionLocal", lambda: test_db)
 
     rows = jobs_module._recent_jobs_snapshot()
-    assert [(r["job_type"], r["status"]) for r in rows] == [("Sync All", "running"), ("Rename", "completed")]
+    assert [(r["job_type"], r["status"]) for r in rows] == [("sync_all", "running"), ("Rename", "completed")]
     assert rows[0]["progress"] == 40
     assert rows[0]["error"] is None
 

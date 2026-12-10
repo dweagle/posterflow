@@ -7,7 +7,7 @@ import os
 
 from models.job import Job
 from models.overlay import OverlayItem
-from models.plex_upload import PlexUploadRecord
+from models.asset_upload import AssetUploadRecord
 from services.plex_bundles import load_plex_metadata_paths, plex_bundle_dir, save_plex_metadata_paths
 from services.poster_tools import PosterTools
 import pytest
@@ -259,14 +259,14 @@ def test_reset_covers_every_library_and_forgets_badges(test_db, isolated_overlay
     assert _state_items(test_db)
     # Upload records: the reset forgets only the reset libraries, and only for the reset kinds.
     def record(path, keys):
-        test_db.add(PlexUploadRecord(file_path=path, uploaded_to_libraries=json.dumps(["Movies"]), uploaded_to_library_keys=json.dumps(keys),
+        test_db.add(AssetUploadRecord(file_path=path, uploaded_to_libraries=json.dumps(["Movies"]), uploaded_to_library_keys=json.dumps(keys),
                                      uploaded_to_rating_keys="[]", uploaded_editions="[]", uploaded_media_types=json.dumps(["shows"])))
     record("/assets/Done (2010)/poster.jpg", ["jf:9", "srv:2"])
     record("/assets/Done (2010)/logo.png", ["jf:9", "srv:2"])
     record("/assets/Film (2026)/poster.jpg", ["srv:1"])
     test_db.commit()
     def keys(path):
-        rec = test_db.query(PlexUploadRecord).filter_by(file_path=path).first()
+        rec = test_db.query(AssetUploadRecord).filter_by(file_path=path).first()
         return json.loads(rec.uploaded_to_library_keys) if rec else None
 
     rehearsal = _tools(test_db, client).reset_posters(dry_run=True, kinds=["poster"])
@@ -299,7 +299,7 @@ def test_a_reset_can_keep_to_posterflows_own_images(test_db, isolated_overlay_fi
     client.reset_images = lambda item, kinds, unlocked=False, already=None: calls.append((item.item_id, sorted(kinds))) or {kind: True for kind in kinds}
 
     def record(path, ids, keys):
-        test_db.add(PlexUploadRecord(file_path=path, uploaded_to_libraries="[]", uploaded_to_library_keys=json.dumps(keys),
+        test_db.add(AssetUploadRecord(file_path=path, uploaded_to_libraries="[]", uploaded_to_library_keys=json.dumps(keys),
                                      uploaded_to_rating_keys=json.dumps(ids), uploaded_editions="[]", uploaded_media_types="[]"))
     record("/assets/Film (2026)/poster.jpg", ["10"], ["srv:1"])          # our poster on the movie
     record("/assets/Done (2010)/logo.png", ["30"], ["srv:2"])            # our logo on the show
@@ -323,7 +323,7 @@ def test_only_posterflows_knows_a_season_poster_by_its_season_tag(test_db, isola
     client = FakeClient()
     calls = []
     client.reset_images = lambda item, kinds, unlocked=False, already=None: calls.append((item.item_id, sorted(kinds))) or {kind: True for kind in kinds}
-    test_db.add(PlexUploadRecord(file_path="/assets/Live (2020)/Season01.jpg", uploaded_to_libraries="[]", uploaded_to_library_keys=json.dumps(["srv:2"]),
+    test_db.add(AssetUploadRecord(file_path="/assets/Live (2020)/Season01.jpg", uploaded_to_libraries="[]", uploaded_to_library_keys=json.dumps(["srv:2"]),
                                  uploaded_to_rating_keys=json.dumps(["20", "season:20:21"]), uploaded_editions="[]", uploaded_media_types="[]"))
     test_db.commit()
     assert _tools(test_db, client).reset_posters(kinds=["poster"], posterflow_only=True)["reset"] == 1
@@ -503,7 +503,7 @@ def test_a_stopped_reset_still_forgets_what_it_had_reset(test_db, isolated_overl
     engine.flush()
     assert set(_state_items(test_db)) == {"srv|20", "srv|30"}
     for path, keys in (("/assets/Live (2020)/poster.jpg", ["srv:2"]), ("/assets/Film (2026)/poster.jpg", ["srv:1"])):
-        test_db.add(PlexUploadRecord(file_path=path, uploaded_to_libraries=json.dumps(["x"]), uploaded_to_library_keys=json.dumps(keys),
+        test_db.add(AssetUploadRecord(file_path=path, uploaded_to_libraries=json.dumps(["x"]), uploaded_to_library_keys=json.dumps(keys),
                                      uploaded_to_rating_keys="[]", uploaded_editions="[]", uploaded_media_types=json.dumps(["shows"])))
     test_db.commit()
     asked = []
@@ -520,7 +520,7 @@ def test_a_stopped_reset_still_forgets_what_it_had_reset(test_db, isolated_overl
         tools.reset_posters(kinds=["poster"], job_id=7)
     assert client.reset_calls == ["20"] and tools.stats["reset"] == 1
     assert set(_state_items(test_db)) == {"srv|30"}  # the reset show's badge record is gone, the other one stays
-    left = {r.file_path for r in test_db.query(PlexUploadRecord)}
+    left = {r.file_path for r in test_db.query(AssetUploadRecord)}
     assert left == {"/assets/Film (2026)/poster.jpg"}  # the TV library's poster record is forgotten, the untouched library's is kept
 
 

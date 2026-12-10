@@ -100,7 +100,7 @@ def test_get_settings_masks_sensitive_values(client, test_db):
 def test_get_settings_omits_internal_job_output(client, test_db):
     """Stats, caches and the overlay settings have their own routes; the settings fetch must not ship them."""
     test_db.add_all([
-        Setting(key="poster_renamer_stats", value='{"total_matched": 1}'),
+        Setting(key="asset_renamer_stats", value='{"total_matched": 1}'),
         Setting(key="maker_tools_monitor_status_cache", value="{}"),
         Setting(key="overlays_config", value='{"enabled": true, "badge_server_posters": true}'),
         Setting(key="plex_url", value="http://localhost:32400"),
@@ -108,7 +108,7 @@ def test_get_settings_omits_internal_job_output(client, test_db):
     test_db.commit()
 
     data = client.get("/api/settings/").json()
-    assert "poster_renamer_stats" not in data
+    assert "asset_renamer_stats" not in data
     assert "maker_tools_monitor_status_cache" not in data
     assert "overlays_config" not in data
     assert data["plex_url"] == "http://localhost:32400"
@@ -367,16 +367,16 @@ def test_plex_rename_migrates_name_keyed_settings(client, test_db):
                 {"key": "2", "title": "TV", "type": "show", "enabled": False},
             ]},
         ])),
-        Setting(key="plex_upload_library_override", value=json.dumps({
+        Setting(key="asset_upload_library_override", value=json.dumps({
             "enabled": True,
             "configs": [{"instance_name": "Old Plex", "libraries": [
                 {"key": "1", "title": "Movies", "type": "movie", "enabled": True},
             ]}],
         })),
-        Setting(key="plex_upload_instance_library_map", value=json.dumps({
+        Setting(key="asset_upload_instance_library_map", value=json.dumps({
             "Radarr": [{"plex_instance": "Old Plex", "library_key": "1"}],
         })),
-        Setting(key="poster_renamer_libraries", value=json.dumps(["Old Plex:1", "Old Plex:2"])),
+        Setting(key="asset_renamer_libraries", value=json.dumps(["Old Plex:1", "Old Plex:2"])),
         Setting(key="border_replacer_rule_libraries", value=json.dumps(["Old Plex:1"])),
         Setting(key="plex_metadata_paths", value=json.dumps({"Old Plex": "/plex/Metadata", "Gone Plex": "/old/Metadata"})),
         Setting(key="overlays_config", value=json.dumps({
@@ -409,14 +409,14 @@ def test_plex_rename_migrates_name_keyed_settings(client, test_db):
     # Selection preserved, not reset
     assert {lib["key"]: lib["enabled"] for lib in configs[0]["libraries"]} == {"1": True, "2": False}
 
-    override = _get_setting_json(test_db, "plex_upload_library_override")
+    override = _get_setting_json(test_db, "asset_upload_library_override")
     assert override["enabled"] is True
     assert [c["instance_name"] for c in override["configs"]] == ["New Plex"]
 
-    routing = _get_setting_json(test_db, "plex_upload_instance_library_map")
+    routing = _get_setting_json(test_db, "asset_upload_instance_library_map")
     assert routing == {"Radarr": [{"plex_instance": "New Plex", "library_key": "1"}]}
 
-    assert _get_setting_json(test_db, "poster_renamer_libraries") == ["New Plex:1", "New Plex:2"]
+    assert _get_setting_json(test_db, "asset_renamer_libraries") == ["New Plex:1", "New Plex:2"]
     assert _get_setting_json(test_db, "border_replacer_rule_libraries") == ["New Plex:1"]
 
 
@@ -465,7 +465,7 @@ def test_plex_instances_save_prunes_orphaned_library_configs(client, test_db):
                 {"key": "9", "title": "Old", "type": "movie", "enabled": True},
             ]},
         ])),
-        Setting(key="poster_renamer_libraries", value=json.dumps(["Ghost:9", "Plex:1"])),
+        Setting(key="asset_renamer_libraries", value=json.dumps(["Ghost:9", "Plex:1"])),
     ])
     test_db.commit()
 
@@ -478,11 +478,11 @@ def test_plex_instances_save_prunes_orphaned_library_configs(client, test_db):
 
     configs = _get_setting_json(test_db, "plex_library_config")
     assert [c["instance_name"] for c in configs] == ["Plex"]
-    assert _get_setting_json(test_db, "poster_renamer_libraries") == ["Ghost:9", "Plex:1"]
+    assert _get_setting_json(test_db, "asset_renamer_libraries") == ["Ghost:9", "Plex:1"]
 
 
 def test_arr_rename_migrates_routing_map_key(client, test_db, monkeypatch):
-    """Renaming a Radarr/Sonarr instance re-keys its Plex Upload routing row; rows for
+    """Renaming a Radarr/Sonarr instance re-keys its Asset Upload routing row; rows for
     other instances (including the other arr type) are untouched."""
     test_db.add_all([
         Setting(key="radarr_instances", value=json.dumps([
@@ -491,7 +491,7 @@ def test_arr_rename_migrates_routing_map_key(client, test_db, monkeypatch):
         Setting(key="sonarr_instances", value=json.dumps([
             {"name": "Sonarr", "url": "http://sonarr:8989", "api_key": "sonarr-key"},
         ])),
-        Setting(key="plex_upload_instance_library_map", value=json.dumps({
+        Setting(key="asset_upload_instance_library_map", value=json.dumps({
             "Radarr HD": [{"plex_instance": "Plex", "library_key": "1"}],
             "Sonarr": [{"plex_instance": "Plex", "library_key": "2"}],
         })),
@@ -545,7 +545,7 @@ def test_arr_rename_migrates_routing_map_key(client, test_db, monkeypatch):
     instances = _get_setting_json(test_db, "radarr_instances")
     assert instances[0] == {"name": "Radarr 1080p", "url": "http://radarr:7878", "api_key": "radarr-key"}
 
-    routing = _get_setting_json(test_db, "plex_upload_instance_library_map")
+    routing = _get_setting_json(test_db, "asset_upload_instance_library_map")
     assert routing == {
         "Radarr 1080p": [{"plex_instance": "Plex", "library_key": "1"}],
         "Sonarr": [{"plex_instance": "Plex", "library_key": "2"}],
@@ -558,7 +558,7 @@ def test_arr_rename_keeps_row_already_saved_under_new_name(client, test_db):
         Setting(key="sonarr_instances", value=json.dumps([
             {"name": "Old Sonarr", "url": "http://sonarr:8989", "api_key": "sonarr-key"},
         ])),
-        Setting(key="plex_upload_instance_library_map", value=json.dumps({
+        Setting(key="asset_upload_instance_library_map", value=json.dumps({
             "Old Sonarr": [{"plex_instance": "Plex", "library_key": "1"}],
             "New Sonarr": [{"plex_instance": "Plex", "library_key": "2"}],
         })),
@@ -572,7 +572,7 @@ def test_arr_rename_keeps_row_already_saved_under_new_name(client, test_db):
     })
     assert response.status_code == 200
 
-    routing = _get_setting_json(test_db, "plex_upload_instance_library_map")
+    routing = _get_setting_json(test_db, "asset_upload_instance_library_map")
     assert routing == {"New Sonarr": [{"plex_instance": "Plex", "library_key": "2"}]}
 
 
@@ -585,8 +585,8 @@ def test_plex_rename_round_trip_restores_original_state(client, test_db):
             {"key": "1", "title": "Movies", "type": "movie", "enabled": True},
             {"key": "2", "title": "TV", "type": "show", "enabled": False},
         ]}],
-        "plex_upload_instance_library_map": {"Radarr": [{"plex_instance": "MyPlex", "library_key": "1"}]},
-        "poster_renamer_libraries": ["MyPlex:1"],
+        "asset_upload_instance_library_map": {"Radarr": [{"plex_instance": "MyPlex", "library_key": "1"}]},
+        "asset_renamer_libraries": ["MyPlex:1"],
     }
     test_db.add_all([Setting(key=k, value=json.dumps(v)) for k, v in original_settings.items()])
     test_db.commit()
@@ -611,14 +611,14 @@ def test_removed_media_server_keeps_its_routing_for_a_re_add(client, test_db):
     routing = {"Radarr": [{"plex_instance": "Plex", "library_key": "1"}, {"plex_instance": "Jelly", "library_key": "abc"}]}
     test_db.add_all([
         Setting(key="plex_instances", value=json.dumps([plex, jelly])),
-        Setting(key="plex_upload_instance_library_map", value=json.dumps(routing)),
+        Setting(key="asset_upload_instance_library_map", value=json.dumps(routing)),
     ])
     test_db.commit()
 
     for instances in ([plex], [plex, jelly]):
         response = client.post("/api/settings/bulk", json={"plex_instances": json.dumps(instances)})
         assert response.status_code == 200
-        assert _get_setting_json(test_db, "plex_upload_instance_library_map") == routing
+        assert _get_setting_json(test_db, "asset_upload_instance_library_map") == routing
 
 
 def test_startup_cleanup_prunes_orphans_without_a_save(test_db):
@@ -638,7 +638,7 @@ def test_startup_cleanup_prunes_orphans_without_a_save(test_db):
                 {"key": "1", "title": "Movies", "type": "movie", "enabled": True},
             ]},
         ])),
-        Setting(key="plex_upload_instance_library_map", value=json.dumps({
+        Setting(key="asset_upload_instance_library_map", value=json.dumps({
             "Radarr": [{"plex_instance": "Old Plex", "library_key": "1"}],
         })),
     ])
@@ -650,7 +650,7 @@ def test_startup_cleanup_prunes_orphans_without_a_save(test_db):
     configs = _get_setting_json(test_db, "plex_library_config")
     assert [c["instance_name"] for c in configs] == ["New Plex"]
     # Routing entries stay: Asset Upload ignores the ones naming a server that is not configured
-    saved_map = _get_setting_json(test_db, "plex_upload_instance_library_map")
+    saved_map = _get_setting_json(test_db, "asset_upload_instance_library_map")
     assert saved_map == {"Radarr": [{"plex_instance": "Old Plex", "library_key": "1"}]}
 
 
@@ -683,7 +683,7 @@ def test_plex_name_swap_is_not_treated_as_rename(client, test_db):
             {"instance_name": "A", "libraries": [{"key": "1", "title": "M", "type": "movie", "enabled": True}]},
             {"instance_name": "B", "libraries": [{"key": "2", "title": "T", "type": "show", "enabled": True}]},
         ])),
-        Setting(key="poster_renamer_libraries", value=json.dumps(["A:1", "B:2"])),
+        Setting(key="asset_renamer_libraries", value=json.dumps(["A:1", "B:2"])),
     ])
     test_db.commit()
 
@@ -697,7 +697,7 @@ def test_plex_name_swap_is_not_treated_as_rename(client, test_db):
 
     configs = _get_setting_json(test_db, "plex_library_config")
     assert sorted(c["instance_name"] for c in configs) == ["A", "B"]
-    assert _get_setting_json(test_db, "poster_renamer_libraries") == ["A:1", "B:2"]
+    assert _get_setting_json(test_db, "asset_renamer_libraries") == ["A:1", "B:2"]
 
 
 

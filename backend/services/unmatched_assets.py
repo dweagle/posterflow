@@ -1500,9 +1500,9 @@ class UnmatchedAssetsService:
     def _detect_missing_cards(self, media_dict: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
         """Per show, the episodes its media servers list that have no card file (S01E01 in the
         show's folder). The servers decide what an episode is: a card is uploaded there."""
-        from services.plex_upload import PlexUploadService
+        from services.asset_upload import AssetUploadService
 
-        coverage = PlexUploadService(self.db).card_coverage()
+        coverage = AssetUploadService(self.db).card_coverage()
         by_id: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
         by_title: Dict[Tuple[str, Any], List[Dict[str, Any]]] = {}
         for row in coverage:

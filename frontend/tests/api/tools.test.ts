@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { describeToolSchedule, type ToolInfo } from '../../src/api/tools'
 
 const tool = (id: string, label: string, profiles: ToolInfo['profiles']): ToolInfo => ({
-  id, label, description: '', job_type: 'Tools', group: 'plex', confirm: null, dry_run: true, kinds: [], run_label: 'Run', per_instance: false, instances: ['plex-1'], available: true, reason: '',
+  id, label, description: '', job_type: 'tools', group: 'plex', confirm: null, dry_run: true, kinds: [], run_label: 'Run', per_instance: false, instances: ['plex-1'], available: true, reason: '',
   active_job: null, profiles, defaults: null,
 })
 const tools = [

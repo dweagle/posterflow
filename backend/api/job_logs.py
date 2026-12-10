@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from core.config import settings
 from core.logging import log_warning, log_error, LogTags
+from core.job_table import LOG_TYPES
 from core.auth import authorize_websocket
 from core.websocket import shutdown_event, watch_disconnect
 from fastapi.responses import FileResponse
@@ -15,7 +16,7 @@ router = APIRouter(prefix="/api/job-logs", tags=["job-logs"])
 JobLogFile = Dict[str, Any]
 JobLogsByType = Dict[str, List[JobLogFile]]
 
-PRIMARY_JOB_TYPES = ["sync_one", "sync_all", "plex_upload", "workflow", "poster_renamer", "border_replacer", "overlays", "tools", "unmatched_assets", "idarr", "artwork_pull"]
+PRIMARY_JOB_TYPES = list(LOG_TYPES)
 
 
 def _extract_log_metadata(log_file: Path) -> tuple[Optional[int], Optional[str]]:

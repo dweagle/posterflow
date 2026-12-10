@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { Info, RotateCcw } from 'lucide-react'
-import NumberField from '../poster-manager/NumberField'
+import NumberField from '../asset-manager/NumberField'
 import BadgeRows from './BadgeRows'
 import ImageUploads from './ImageUploads'
 import ListPicker from './ListPicker'

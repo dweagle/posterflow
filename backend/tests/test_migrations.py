@@ -8,6 +8,7 @@ from alembic.config import Config
 
 import main
 from core.config import settings
+from core.job_table import HOOK_LABELS, JOBS, LOG_TYPES, NOTIFICATION_FEATURES, SCHEDULE_TYPES
 from database import Base
 from services.overlays.config import normalize_config
 
@@ -83,3 +84,252 @@ def test_streaming_settings_saved_before_overlays_were_named_follow_the_server(t
     after = _overlays_config_after_upgrade(tmp_path, monkeypatch, saved)
 
     assert [o["options"]["fallback"] for o in normalize_config(after)["types"]["streaming"]["overlays"]] == ["server"]
+
+
+def _database_before_one_name_per_job(tmp_path, monkeypatch):
+    """An engine on a database from before each job had one name, with its logs folder beside it."""
+    db_path = tmp_path / "posterflow.db"
+    monkeypatch.setattr(settings, "database_url", f"sqlite:///{db_path}")
+    monkeypatch.setattr(settings, "log_file", str(tmp_path / "logs" / "posterflow.log"))
+    config = Config(str(BACKEND / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND / "alembic"))
+    command.upgrade(config, "0027_streaming_server_logo")
+    return sa.create_engine(f"sqlite:///{db_path}")
+
+
+def _save_settings(engine, saved):
+    with engine.begin() as conn:
+        for key, value in saved.items():
+            conn.execute(sa.text("insert into settings (key, value) values (:key, :value)"), {"key": key, "value": value if isinstance(value, str) else json.dumps(value)})
+
+
+def _settings_after_upgrade(engine):
+    main.run_database_migrations()
+    with engine.connect() as conn:
+        after = dict(conn.execute(sa.text("select key, value from settings")).fetchall())
+    engine.dispose()
+    return after
+
+
+def test_runs_saved_under_a_title_move_to_the_jobs_name(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_job(tmp_path, monkeypatch)
+    titles = ["Poster Workflow", "Poster Renamer", "Border Replacer", "Overlays", "Tools", "Unmatched Detection", "Match Report",
+              "Plex Upload", "Plex Upload Single", "Plex Upload Webhook", "idarr"]
+    with engine.begin() as conn:
+        for title in titles:
+            conn.execute(sa.text("insert into jobs (job_type, status) values (:job_type, 'completed')"), {"job_type": title})
+
+    main.run_database_migrations()
+
+    with engine.connect() as conn:
+        runs = conn.execute(sa.text("select job_type, target from jobs order by id")).fetchall()
+    engine.dispose()
+    assert [run[0] for run in runs] == ["workflow", "asset_renamer", "border_replacer", "overlays", "tools", "unmatched_assets", "match_report",
+                                       "asset_upload", "asset_upload_single", "asset_upload_webhook", "idarr"]
+    assert {run[0] for run in runs} <= {name for job in JOBS for name in job.saved_as}
+    assert {run[1] for run in runs} == {None}
+
+
+def test_a_sync_run_saved_under_a_title_keeps_what_it_ran_on(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_job(tmp_path, monkeypatch)
+    titles = {
+        "Sync: My Drive": ("sync_one", "My Drive"),
+        "gdrive_sync:My Drive": ("sync_one", "My Drive"),
+        "gdrive_sync": ("sync_one", None),
+        "Sync All (3 drives)": ("sync_all", "all 3 drives"),
+        "Sync All (1 drives)": ("sync_all", "all drives"),
+        "Sync All": ("sync_all", None),
+        "Sync Group (Community)": ("sync_all", "all Community drives"),
+        "Artwork Sync: My Art": ("artwork_sync", "My Art"),
+        "Artwork Sync All (2 drives)": ("artwork_sync", "all 2 drives"),
+        "Artwork Sync All": ("artwork_sync", None),
+        # a drive can be named like a title
+        "Sync: Sync All": ("sync_one", "Sync All"),
+    }
+    with engine.begin() as conn:
+        for title in titles:
+            conn.execute(sa.text("insert into jobs (job_type, status) values (:job_type, 'completed')"), {"job_type": title})
+
+    main.run_database_migrations()
+
+    with engine.connect() as conn:
+        runs = [tuple(row) for row in conn.execute(sa.text("select job_type, target from jobs order by id"))]
+    engine.dispose()
+    assert runs == list(titles.values())
+    assert {run[0] for run in runs} <= {name for job in JOBS for name in job.saved_as}
+
+
+def test_schedules_script_hooks_and_notification_choices_move_to_the_jobs_name(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_job(tmp_path, monkeypatch)
+    workflow_hook = {"enabled": True, "script": "after.sh"}
+    unmatched_hook = {"enabled": False, "script": "report.sh"}
+    renamer_hook = {"enabled": True, "script": "renamed.sh"}
+    sync_hook = {"enabled": False, "script": ""}
+    upload_choice = {"enabled": True, "events": ["error"]}
+    renamer_choice = {"enabled": False}
+    sync_choice = {"enabled": True}
+    with engine.begin() as conn:
+        for name in ("sync", "poster_workflow", "poster_renamer", "idarr"):
+            conn.execute(sa.text("insert into schedules (job_type, name, schedule_type) values (:job_type, :job_type, 'daily')"), {"job_type": name})
+    _save_settings(engine, {
+        "post_job_hooks": {"sync_all": sync_hook, "poster_workflow": workflow_hook, "unmatched": unmatched_hook, "poster_renamer": renamer_hook},
+        "discord_notifications_features": {"plex_upload": upload_choice, "sync": sync_choice, "poster_renamer": renamer_choice},
+        "apprise_notifications_features": {"poster_renamer": renamer_choice, "plex_upload": upload_choice},
+    })
+
+    after = _settings_after_upgrade(engine)
+
+    with engine.connect() as conn:
+        schedules = [row[0] for row in conn.execute(sa.text("select job_type from schedules order by id"))]
+    engine.dispose()
+    assert schedules == ["gdrive_sync", "workflow", "asset_renamer", "idarr"]
+    assert set(schedules) <= set(SCHEDULE_TYPES)
+    hooks = json.loads(after["post_job_hooks"])
+    assert hooks == {"sync_all": sync_hook, "workflow": workflow_hook, "unmatched_assets": unmatched_hook, "asset_renamer": renamer_hook}
+    assert set(hooks) <= set(HOOK_LABELS)
+    discord = json.loads(after["discord_notifications_features"])
+    assert discord == {"asset_upload": upload_choice, "sync": sync_choice, "asset_renamer": renamer_choice}
+    assert json.loads(after["apprise_notifications_features"]) == {"asset_renamer": renamer_choice, "asset_upload": upload_choice}
+    assert set(discord) <= set(NOTIFICATION_FEATURES)
+
+
+def test_the_schedulers_saved_timers_are_cleared(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_job(tmp_path, monkeypatch)
+    with engine.begin() as conn:
+        conn.execute(sa.text("create table apscheduler_jobs (id varchar(191) primary key, next_run_time float, job_state blob not null)"))
+        conn.execute(sa.text("insert into apscheduler_jobs (id, next_run_time, job_state) values ('schedule_1', 1.0, x'00')"))
+
+    main.run_database_migrations()
+
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("select count(*) from apscheduler_jobs")).scalar() == 0
+    engine.dispose()
+
+
+def test_a_script_hook_already_saved_under_the_new_name_is_kept(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_job(tmp_path, monkeypatch)
+    _save_settings(engine, {"post_job_hooks": {"unmatched": {"enabled": False, "script": "old.sh"}, "unmatched_assets": {"enabled": True, "script": "new.sh"}}})
+
+    after = _settings_after_upgrade(engine)
+
+    assert json.loads(after["post_job_hooks"]) == {"unmatched_assets": {"enabled": True, "script": "new.sh"}}
+
+
+def test_upload_and_renamer_settings_move_to_the_new_names(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_job(tmp_path, monkeypatch)
+    overlays = {"enabled": True, "prune_plex_uploads": True}
+    _save_settings(engine, {
+        "plex_upload_stats": {"uploaded": 4},
+        "plex_upload_artwork": "true",
+        "plex_upload_instance_library_map": {"Radarr": ["Movies"]},
+        "poster_renamer_stats": {"renamed": 2},
+        "poster_renamer_last_output": "done",
+        # the renamer's older library pick gives way to the one the Asset Manager saves
+        "poster_renamer_libraries": ["Movies"],
+        "asset_renamer_libraries": ["Movies", "TV"],
+        "overlays_config": overlays,
+        "plex_url": "http://plex",
+    })
+
+    after = _settings_after_upgrade(engine)
+
+    assert {key for key in after if key.startswith(("plex_upload", "poster_renamer"))} == set()
+    assert json.loads(after["asset_upload_stats"]) == {"uploaded": 4}
+    assert after["asset_upload_artwork"] == "true"
+    assert json.loads(after["asset_upload_instance_library_map"]) == {"Radarr": ["Movies"]}
+    assert json.loads(after["asset_renamer_stats"]) == {"renamed": 2}
+    assert after["asset_renamer_last_output"] == "done"
+    assert json.loads(after["asset_renamer_libraries"]) == ["Movies", "TV"]
+    assert json.loads(after["overlays_config"]) == overlays
+    assert after["plex_url"] == "http://plex"
+
+
+def test_a_setting_already_saved_under_the_new_name_is_kept(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_job(tmp_path, monkeypatch)
+    _save_settings(engine, {"plex_upload_artwork": "false", "asset_upload_artwork": "true"})
+
+    after = _settings_after_upgrade(engine)
+
+    assert {key: value for key, value in after.items() if key.endswith("_artwork")} == {"asset_upload_artwork": "true"}
+
+
+def test_a_renamer_library_pick_saved_only_under_the_old_name_is_kept(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_job(tmp_path, monkeypatch)
+    _save_settings(engine, {"poster_renamer_libraries": ["Plex:1", "Plex:2"]})
+
+    after = _settings_after_upgrade(engine)
+
+    assert {key: json.loads(value) for key, value in after.items() if key.endswith("_renamer_libraries")} == {"asset_renamer_libraries": ["Plex:1", "Plex:2"]}
+
+
+def test_workflows_and_the_sidebar_keep_their_upload_entry(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_job(tmp_path, monkeypatch)
+    steps = {"sync": {"enabled": True, "stop_on_error": False}, "plex_upload": {"enabled": True, "stop_on_error": True}, "rename": {"enabled": False}}
+    moved = {"sync": steps["sync"], "asset_upload": steps["plex_upload"], "rename": steps["rename"]}
+    sidebar = [{"id": "dashboard", "visible": True, "order": 0}, {"id": "plex-upload", "visible": False, "order": 1}, {"id": "logs", "visible": True, "order": 2},
+               {"id": "poster-search", "visible": True, "order": 3}, {"id": "poster-manager", "visible": False, "order": 4}]
+    with engine.begin() as conn:
+        for name in ("Nightly", "Weekend"):
+            conn.execute(sa.text("insert into workflows (name, config, is_default) values (:name, :config, 0)"), {"name": name, "config": json.dumps(steps)})
+    _save_settings(engine, {"poster_flow_config": steps, "sidebar_config": sidebar})
+
+    after = _settings_after_upgrade(engine)
+
+    with engine.connect() as conn:
+        workflows = [json.loads(row[0]) for row in conn.execute(sa.text("select config from workflows where name in ('Nightly', 'Weekend')"))]
+    engine.dispose()
+    assert workflows == [moved, moved]
+    assert list(workflows[0]) == ["sync", "asset_upload", "rename"]
+    assert json.loads(after["poster_flow_config"]) == moved
+    assert json.loads(after["sidebar_config"]) == [sidebar[0], {"id": "asset-upload", "visible": False, "order": 1}, sidebar[2],
+                                                   {"id": "asset-search", "visible": True, "order": 3}, {"id": "asset-manager", "visible": False, "order": 4}]
+
+
+def test_upload_records_move_to_the_new_table(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_job(tmp_path, monkeypatch)
+    with engine.begin() as conn:
+        for path in ("/posters/a.jpg", "/posters/b.jpg"):
+            conn.execute(sa.text("insert into plex_upload_records (file_path, file_hash) values (:path, 'abc')"), {"path": path})
+
+    main.run_database_migrations()
+
+    with engine.connect() as conn:
+        tables = set(sa.inspect(conn).get_table_names())
+        indexes = {index["name"]: (index["column_names"], bool(index["unique"])) for index in sa.inspect(conn).get_indexes("asset_upload_records")}
+        records = [tuple(row) for row in conn.execute(sa.text("select file_path, file_hash from asset_upload_records order by id"))]
+    engine.dispose()
+    assert "plex_upload_records" not in tables
+    assert records == [("/posters/a.jpg", "abc"), ("/posters/b.jpg", "abc")]
+    assert indexes == {"ix_asset_upload_records_id": (["id"], False), "ix_asset_upload_records_file_path": (["file_path"], True)}
+
+
+def test_job_logs_move_to_the_new_folders(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_job(tmp_path, monkeypatch)
+    engine.dispose()
+    logs = tmp_path / "logs"
+    for folder, files in (("plex_upload", ("plex_upload.log", "plex_upload.1.log")), ("poster_renamer", ("poster_renamer.log",)), ("workflow", ("workflow.log",))):
+        (logs / folder).mkdir(parents=True)
+        for name in files:
+            (logs / folder / name).write_text(name)
+
+    main.run_database_migrations()
+
+    found = sorted(path.relative_to(logs).as_posix() for path in logs.rglob("*.log"))
+    assert found == ["asset_renamer/asset_renamer.log", "asset_upload/asset_upload.1.log", "asset_upload/asset_upload.log", "workflow/workflow.log"]
+    assert (logs / "asset_upload" / "asset_upload.1.log").read_text() == "plex_upload.1.log"
+    assert not (logs / "plex_upload").exists() and not (logs / "poster_renamer").exists()
+    assert {path.name for path in logs.iterdir()} <= set(LOG_TYPES)
+
+
+def test_job_logs_already_in_the_new_folder_are_left_alone(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_job(tmp_path, monkeypatch)
+    engine.dispose()
+    logs = tmp_path / "logs"
+    for folder in ("plex_upload", "asset_upload"):
+        (logs / folder).mkdir(parents=True)
+        (logs / folder / f"{folder}.log").write_text(folder)
+
+    main.run_database_migrations()
+
+    assert (logs / "plex_upload" / "plex_upload.log").read_text() == "plex_upload"
+    assert (logs / "asset_upload" / "asset_upload.log").read_text() == "asset_upload"

@@ -7,8 +7,8 @@ import {
   getPosterOverrides,
   savePosterOverride,
   searchLibraryItems,
-} from '../api/posterManager'
-import SeasonSlotChips from './poster-manager/SeasonSlotChips'
+} from '../api/assetManager'
+import SeasonSlotChips from './asset-manager/SeasonSlotChips'
 import {
   ArtSlot,
   DrivePosterPick,

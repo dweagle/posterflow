@@ -131,7 +131,7 @@ function GDrives() {
   useEffect(() => {
     let shouldRefresh = false
     for (const job of jobs) {
-      const affectsDrives = job.job_type.startsWith('Sync') || job.job_type === 'Poster Workflow'
+      const affectsDrives = job.job_type === 'sync_one' || job.job_type === 'sync_all' || job.job_type === 'workflow'
       const prev = prevJobStatusRef.current[job.id]
       if (
         jobsInitializedRef.current &&

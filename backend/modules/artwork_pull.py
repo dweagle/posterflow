@@ -171,8 +171,8 @@ def _items_from_list(paste: str) -> list[af.FinderItem]:
 
 
 def _items_from_libraries(db) -> list[af.FinderItem]:
-    from services.poster_renamer import PosterRenameService
-    media = PosterRenameService(db).get_media_from_instances(log_tag=TAG, setting_key="asset_renamer_libraries")
+    from services.asset_renamer import AssetRenamerService
+    media = AssetRenamerService(db).get_media_from_instances(log_tag=TAG, setting_key="asset_renamer_libraries")
     out: dict[str, af.FinderItem] = {}
     for group, mt in (("movies", "movie"), ("series", "tv"), ("collections", "collection")):
         for m in (media.get(group) or []):

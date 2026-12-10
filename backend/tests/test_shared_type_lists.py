@@ -42,7 +42,7 @@ KNOWN_PARTIAL_LISTS = {
         # the master list of per-title types
         "models/artwork_drive.py": [ITEM],
         # words in slots and file names, not type lists
-        "api/poster_manager.py": [("background", "logo")],
+        "api/asset_manager.py": [("background", "logo")],
         "services/overlays/server.py": [("background", "logo")],
         # one value for each per-title type
         "api/maker_tools.py": [ITEM],
@@ -62,7 +62,7 @@ KNOWN_IMAGE_TYPE_LISTS = {
     "api/stats.py": [("jpg", "png")],
     "services/gemini_kept.py": [("jpg", "png")],
     # the order the bundled preview poster is looked for
-    "api/poster_manager.py": [("jpeg", "jpg", "png", "webp")],
+    "api/asset_manager.py": [("jpeg", "jpg", "png", "webp")],
     # Pillow's names for the formats
     "services/gemini_image.py": [("jpeg", "png", "webp")],
 }
@@ -220,7 +220,7 @@ def test_frontend_server_types_are_the_backend_server_types():
 
 def test_frontend_artwork_types_are_the_backend_artwork_types():
     assert _frontend_list("api/artwork_drives.ts", "ARTWORK_TYPES") == sorted(ARTWORK_TYPES)
-    assert _frontend_union("api/posterManager.ts", "ArtworkSearchType") == sorted(ARTWORK_TYPES)
+    assert _frontend_union("api/assetManager.ts", "ArtworkSearchType") == sorted(ARTWORK_TYPES)
 
 
 def test_frontend_item_artwork_types_are_the_backend_item_artwork_types():

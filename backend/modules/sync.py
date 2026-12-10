@@ -6,11 +6,12 @@ from sqlalchemy.orm import Session
 from database import SessionLocal
 from models.job import (
     Job,
-    JOB_TYPE_GDRIVE_SYNC,
+    JOB_TYPE_SYNC_ALL,
     JOB_STATUS_RUNNING,
     JOB_STATUS_COMPLETED,
     JOB_STATUS_FAILED,
     JOB_STATUSES_RECENT_TERMINAL,
+    all_drives_target,
     mark_job_failed,
     update_job_state,
     finalize_job_cancelled,
@@ -395,7 +396,8 @@ def run_sync_group_job(drive_group: str, job_id: Optional[int] = None, triggered
                 db.commit()
             else:
                 job = Job(
-                    job_type=JOB_TYPE_GDRIVE_SYNC,
+                    job_type=JOB_TYPE_SYNC_ALL,
+                    target=all_drives_target(group=drive_group),
                     status=JOB_STATUS_RUNNING,
                 )
                 db.add(job)
@@ -403,7 +405,8 @@ def run_sync_group_job(drive_group: str, job_id: Optional[int] = None, triggered
                 db.refresh(job)
         else:
             job = Job(
-                job_type=JOB_TYPE_GDRIVE_SYNC,
+                job_type=JOB_TYPE_SYNC_ALL,
+                target=all_drives_target(group=drive_group),
                 status=JOB_STATUS_RUNNING,
             )
             db.add(job)

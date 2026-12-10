@@ -1,4 +1,4 @@
-import type { ArtworkSearchType, CardSlot, LibraryItem, OverrideArtSlot, PosterOverride } from '../api/posterManager'
+import type { ArtworkSearchType, CardSlot, LibraryItem, OverrideArtSlot, PosterOverride } from '../api/assetManager'
 
 export type ArtSlot = OverrideArtSlot
 

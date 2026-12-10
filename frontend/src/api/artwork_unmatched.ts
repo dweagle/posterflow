@@ -1,5 +1,5 @@
 import { getData } from './http'
-import { UnmatchedStats } from './posterManager'
+import { UnmatchedStats } from './assetManager'
 
 // Each artwork type carries the same shape as poster UnmatchedStats (seasons zeroed),
 // so the existing poster unmatched components can render it directly.

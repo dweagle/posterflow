@@ -14,13 +14,13 @@ from models.job import Job, JOB_STATUS_COMPLETED, update_job_state
 from models.setting import Setting
 import modules.flow as flow_module
 
-PARENT_JOB_TYPE = "Poster Workflow"
+PARENT_JOB_TYPE = "workflow"
 
 ALL_STEPS_ON = {
     "sync_drives": {"enabled": True, "stop_on_error": True, "posters": True, "artwork": True},
     "rename_assets": {"enabled": True, "stop_on_error": True},
     "border_replacer": {"enabled": True, "stop_on_error": True},
-    "plex_upload": {"enabled": True, "stop_on_error": False},
+    "asset_upload": {"enabled": True, "stop_on_error": False},
     "detect_unmatched": {"enabled": True, "stop_on_error": True},
     "cleanup_assets": {"enabled": False, "delete_unknown": False},
 }

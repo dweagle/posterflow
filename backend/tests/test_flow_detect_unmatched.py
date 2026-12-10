@@ -21,7 +21,7 @@ def _flow_config(test_db, detect_unmatched):
         "rename_assets": {"enabled": False, "stop_on_error": True},
         "detect_unmatched": detect_unmatched,
         "border_replacer": {"enabled": False, "stop_on_error": True},
-        "plex_upload": {"enabled": False, "stop_on_error": False},
+        "asset_upload": {"enabled": False, "stop_on_error": False},
         "cleanup_assets": {"enabled": False, "delete_unknown": False},
     }
     test_db.add(Setting(key="poster_flow_config", value=json.dumps(config)))
@@ -43,7 +43,7 @@ def run_flow(test_db, monkeypatch):
     monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
 
     def _go():
-        job = Job(job_type="Poster Workflow", status="pending", progress=0, message="Queued")
+        job = Job(job_type="workflow", status="pending", progress=0, message="Queued")
         test_db.add(job)
         test_db.commit()
         test_db.refresh(job)
@@ -92,7 +92,7 @@ def test_detection_failure_stops_the_workflow_when_asked(test_db, monkeypatch):
     monkeypatch.setattr(flow_module, "SessionLocal", lambda: test_db)
     monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
 
-    job = Job(job_type="Poster Workflow", status="pending", progress=0, message="Queued")
+    job = Job(job_type="workflow", status="pending", progress=0, message="Queued")
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)
@@ -119,7 +119,7 @@ def _summary_embeds(test_db, monkeypatch, *, stats=None, error=None):
     monkeypatch.setattr(flow_module, "SessionLocal", lambda: test_db)
     monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
 
-    job = Job(job_type="Poster Workflow", status="pending", progress=0, message="Queued")
+    job = Job(job_type="workflow", status="pending", progress=0, message="Queued")
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)

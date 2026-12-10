@@ -3,7 +3,7 @@ import { Eye, Play, UploadCloud, Plus, Trash2, FolderOpen, Search, RotateCw, Inf
 import { useNavigate } from 'react-router-dom'
 import IDarrTabs, { IDarrTab } from '../components/IDarr/IDarrTabs'
 import ConfirmDialog from '../components/ConfirmDialog'
-import UnsavedChangesModal from '../components/poster-manager/UnsavedChangesModal'
+import UnsavedChangesModal from '../components/asset-manager/UnsavedChangesModal'
 import { useIDarrResolverActions } from '../hooks/useIDarrResolverActions'
 import { useIDarrPendingActions } from '../hooks/useIDarrPendingActions'
 import { useIDarrOperationalActions } from '../hooks/useIDarrOperationalActions'
@@ -1467,7 +1467,7 @@ const {
           <div className="settings-grid idarr-settings-grid">
             <div className="field-group field-group-toggle">
               <label>
-                <span>Show in Poster Workflow</span>
+                <span>Show in Workflow</span>
                 <span className="toggle-switch">
                   <input
                     type="checkbox"
@@ -1477,7 +1477,7 @@ const {
                   <span className="toggle-slider" />
                 </span>
               </label>
-              <small>When enabled, an IDarr Rename step will appear as step 1 in the Poster Workflow page so you can run it as part of your standard workflow.</small>
+              <small>When enabled, an IDarr Rename step will appear as step 1 in the Workflow tab so you can run it as part of your standard workflow.</small>
             </div>
             <div className="field-group">
               <label>Cache Frequency Days</label>

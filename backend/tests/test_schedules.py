@@ -25,7 +25,7 @@ def test_create_schedule_rejects_invalid_drive_group(client):
     response = client.post(
         "/api/schedules/",
         json={
-            "job_type": "sync",
+            "job_type": "gdrive_sync",
             "name": "Invalid Group",
             "enabled": True,
             "drive_group": "INVALID",
@@ -42,7 +42,7 @@ def test_create_schedule_rejects_invalid_schedule_type(client):
     response = client.post(
         "/api/schedules/",
         json={
-            "job_type": "sync",
+            "job_type": "gdrive_sync",
             "name": "Invalid Type",
             "enabled": True,
             "schedule_type": "every_minute",
@@ -53,13 +53,13 @@ def test_create_schedule_rejects_invalid_schedule_type(client):
     assert "Invalid schedule_type" in response.json()["detail"]
 
 
-def test_create_schedule_rejects_plex_upload_job_type(client):
-    """Schedule create should reject plex_upload now that it is no longer schedulable."""
+def test_create_schedule_rejects_asset_upload_job_type(client):
+    """Schedule create should reject asset_upload now that it is no longer schedulable."""
     response = client.post(
         "/api/schedules/",
         json={
-            "job_type": "plex_upload",
-            "name": "Nightly Plex Upload",
+            "job_type": "asset_upload",
+            "name": "Nightly Asset Upload",
             "enabled": True,
             "schedule_type": "daily",
             "schedule_value": "03:30",
@@ -220,13 +220,13 @@ def test_create_schedule_rejects_drive_id_for_idarr(client):
     assert "drive_id is only valid for gdrive_sync schedules" in response.json()["detail"]
 
 
-def test_create_schedule_rejects_drive_id_for_plex_upload(client):
-    """plex_upload should be rejected as invalid job_type before drive validation."""
+def test_create_schedule_rejects_drive_id_for_asset_upload(client):
+    """asset_upload should be rejected as invalid job_type before drive validation."""
     response = client.post(
         "/api/schedules/",
         json={
-            "job_type": "plex_upload",
-            "name": "Invalid Plex Upload Target",
+            "job_type": "asset_upload",
+            "name": "Invalid Asset Upload Target",
             "enabled": True,
             "drive_id": 1,
             "schedule_type": "daily",
@@ -256,7 +256,7 @@ def test_schedule_create_update_delete_lifecycle(client, monkeypatch):
     create_response = client.post(
         "/api/schedules/",
         json={
-            "job_type": "sync",
+            "job_type": "gdrive_sync",
             "name": "Nightly Sync",
             "enabled": True,
             "schedule_type": "daily",
@@ -296,7 +296,7 @@ def test_update_schedule_rejects_invalid_schedule_type(client, monkeypatch):
     create_response = client.post(
         "/api/schedules/",
         json={
-            "job_type": "sync",
+            "job_type": "gdrive_sync",
             "name": "Update Type Validation",
             "enabled": True,
             "schedule_type": "daily",
@@ -326,7 +326,7 @@ def test_create_schedule_rejects_invalid_drive_id(client):
     response = client.post(
         "/api/schedules/",
         json={
-            "job_type": "sync",
+            "job_type": "gdrive_sync",
             "name": "Invalid Drive",
             "enabled": True,
             "drive_id": 999999,
@@ -348,7 +348,7 @@ def test_update_schedule_rejects_invalid_drive_id(client, monkeypatch):
     create_response = client.post(
         "/api/schedules/",
         json={
-            "job_type": "sync",
+            "job_type": "gdrive_sync",
             "name": "Update Drive Validation",
             "enabled": True,
             "schedule_type": "daily",
@@ -388,7 +388,7 @@ def test_create_schedule_accepts_artwork_sync_job_type(client, monkeypatch):
 
 
 def test_artwork_sync_schedules_are_not_returned_by_the_poster_sync_filter(client, monkeypatch):
-    """gdrive_sync/sync are aliases of each other; artwork_sync is its own type."""
+    """artwork_sync is its own type."""
     import api.schedules as schedules_module
 
     monkeypatch.setattr(schedules_module, "update_schedules", lambda: None)
@@ -430,4 +430,25 @@ def test_scheduled_artwork_sync_queues_the_artwork_job(test_db, monkeypatch):
 
     from models.job import Job
     job = test_db.query(Job).filter(Job.id == submitted[0][1]).first()
-    assert job.job_type == "Artwork Sync All (1 drives)"
+    assert (job.job_type, job.target) == ("artwork_sync", "all drives")
+
+
+def test_scheduled_poster_syncs_are_saved_with_what_they_run_on(test_db, monkeypatch):
+    import core.scheduler as scheduler_module
+    from models.drive import Drive
+    from models.job import Job
+
+    drives = [Drive(name=name, drive_id=name.lower(), style_type="MM2K", subscribed=True) for name in ("MakerA", "MakerB")]
+    test_db.add_all(drives)
+    test_db.commit()
+    submitted = []
+    monkeypatch.setattr(scheduler_module, "SessionLocal", lambda: test_db)
+    monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
+    monkeypatch.setattr(scheduler_module.job_queue, "submit", lambda runner, job_id, *a, **k: submitted.append(job_id))
+
+    scheduler_module.sync_one_drive_for_schedule(drives[0].id)
+    scheduler_module.sync_all_drives_for_schedule()
+    scheduler_module.sync_drive_group_for_schedule("MM2K")
+
+    saved = [(job.job_type, job.target) for job in test_db.query(Job).filter(Job.id.in_(submitted)).order_by(Job.id)]
+    assert saved == [("sync_one", "MakerA"), ("sync_all", "all 2 drives"), ("sync_all", "all MM2K drives")]

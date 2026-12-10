@@ -1,16 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import DriveUsageModal from '../../src/components/poster-manager/DriveUsageModal'
+import DriveUsageModal from '../../src/components/asset-manager/DriveUsageModal'
 import { useArtworkUsageData } from '../../src/hooks/usePosterUsageData'
-import type { FallbackItem, PosterStatsItems, PosterStyleStats } from '../../src/api/posterManager'
+import type { FallbackItem, PosterStatsItems, PosterStyleStats } from '../../src/api/assetManager'
 
 const getPosterOverrides = vi.fn()
 const savePosterOverride = vi.fn()
 const deletePosterOverride = vi.fn()
 
-vi.mock('../../src/api/posterManager', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/api/posterManager')>()),
+vi.mock('../../src/api/assetManager', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/api/assetManager')>()),
   getPosterOverrides: (...args: unknown[]) => getPosterOverrides(...args),
   savePosterOverride: (...args: unknown[]) => savePosterOverride(...args),
   deletePosterOverride: (...args: unknown[]) => deletePosterOverride(...args),

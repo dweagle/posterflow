@@ -32,7 +32,7 @@ import SettingsSchedulingSection from '../components/settings/SettingsScheduling
 import ScheduleEditModal from '../components/settings/ScheduleEditModal'
 import SettingsMediaSection from '../components/settings/SettingsMediaSection'
 import PlexLibraryModal from '../components/settings/PlexLibraryModal'
-import UnsavedChangesModal from '../components/poster-manager/UnsavedChangesModal'
+import UnsavedChangesModal from '../components/asset-manager/UnsavedChangesModal'
 import SettingsSecuritySection from '../components/settings/SettingsSecuritySection'
 import SettingsScriptsSection from '../components/settings/SettingsScriptsSection'
 import { useSettingsSchedules } from '../hooks/useSettingsSchedules'
@@ -139,9 +139,9 @@ const calculateDirtyMediaIndices = (
 const NOTIFICATION_FEATURE_ORDER = [
   'workflow',
   'sync',
-  'poster_renamer',
+  'asset_renamer',
   'unmatched_assets',
-  'plex_upload',
+  'asset_upload',
   'idarr',
   'maker_monitor',
   'tools',
@@ -158,7 +158,7 @@ const NOTIFICATION_FEATURE_EVENTS: Record<string, { type: 'success' | 'error' | 
     { type: 'success', label: 'Success - Sync completed — poster or artwork drive name, files added / replaced / deleted' },
     { type: 'error', label: 'Error - Sync failed — error message (poster and artwork drives both reported)' },
   ],
-  poster_renamer: [
+  asset_renamer: [
     { type: 'success', label: 'Success - Rename completed — posters matched (movies / series / collections list) and artwork files placed' },
     { type: 'error', label: 'Error - Rename failed — error message' },
   ],
@@ -166,7 +166,7 @@ const NOTIFICATION_FEATURE_EVENTS: Record<string, { type: 'success' | 'error' | 
     { type: 'info', label: 'Info- Scan completed — missing posters (movies / shows / seasons / collections) and missing artwork per type (logo / background / squareart)' },
     { type: 'error', label: 'Error - Detection failed — error message' },
   ],
-  plex_upload: [
+  asset_upload: [
     { type: 'success', label: 'Success - Full upload completed — movies / shows / seasons / collections uploaded, plus artwork uploaded by type' },
     { type: 'success', label: 'Success - Webhook upload — item uploaded (media type, title, count)' },
     { type: 'error', label: 'Error - Upload failed — error message' },
@@ -193,9 +193,9 @@ const NOTIFICATION_FEATURE_EVENTS: Record<string, { type: 'success' | 'error' | 
 const NOTIFICATION_FEATURE_LABELS: Record<string, string> = {
   workflow: 'Workflow Start/End',
   sync: 'Drive Sync Summary (Posters + Artwork)',
-  poster_renamer: 'Asset Renamer Results',
+  asset_renamer: 'Asset Renamer Results',
   unmatched_assets: 'Unmatched Summary',
-  plex_upload: 'Asset Upload Item',
+  asset_upload: 'Asset Upload Item',
   idarr: 'IDarr Summary',
   maker_monitor: 'Maker Monitor Summary',
   tools: 'Tools (Arr Rename and Upgrade Summaries)',

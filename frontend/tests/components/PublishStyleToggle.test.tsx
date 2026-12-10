@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
-import PublishStyleToggle from '../../src/components/poster-manager/PublishStyleToggle'
+import PublishStyleToggle from '../../src/components/asset-manager/PublishStyleToggle'
 import { getStoredPosterStyle, setStoredPosterStyle } from '../../src/components/community/posterStyles'
 import { resetHiddenPosterStylesCache, setHiddenPosterStylesCache } from '../../src/hooks/useHiddenPosterStyles'
 

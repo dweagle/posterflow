@@ -138,7 +138,7 @@ export interface TmdbSearchIds {
   imdb_id?: string | null
 }
 
-// Map a poster-manager item's media type onto a TMDB search filter, so opening
+// Map a asset-manager item's media type onto a TMDB search filter, so opening
 // Maker Tools can pre-filter to the known type instead of "all". Returns null for
 // types with no matching filter (e.g. person), leaving it on "all".
 export function mediaTypeToTmdbFilter(t: string | null | undefined): TmdbSearchFilter | null {

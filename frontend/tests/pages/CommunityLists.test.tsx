@@ -69,16 +69,16 @@ vi.mock('../../src/api/makerTools', () => ({
 }))
 
 // Avoid TMDB lookups from the style modal's per-row child.
-vi.mock('../../src/components/poster-manager/PosterStyleTmdbSearch', () => ({
+vi.mock('../../src/components/asset-manager/PosterStyleTmdbSearch', () => ({
   default: () => null,
 }))
-vi.mock('../../src/components/poster-manager/SortControls', () => ({
+vi.mock('../../src/components/asset-manager/SortControls', () => ({
   default: () => null,
 }))
 
-import PosterStyleModal from '../../src/components/poster-manager/PosterStyleModal'
+import PosterStyleModal from '../../src/components/asset-manager/PosterStyleModal'
 import ListsView from '../../src/components/community/ListsView'
-import type { FallbackItem } from '../../src/api/posterManager'
+import type { FallbackItem } from '../../src/api/assetManager'
 
 afterEach(() => {
   cleanup()

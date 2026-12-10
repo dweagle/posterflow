@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react'
 import { useHiddenPosterStyles } from '../hooks/useHiddenPosterStyles'
-import { getStats, Stats, getSchedules, Schedule, getDrives, Drive, runFlow, runBorderReplacer, startUnmatchedDetection, startPosterRename, getPosterConfig, getApiErrorMessage, getRecentSyncedPosters, getRecentSyncedArtwork, RecentSyncedPoster, getMakerIdarrConfig, MakerIdarrSyncTarget, getPosterActivityStats, PosterActivityStats, formatJobType, cancelJob, getArtworkUnmatchedStats, type ArtworkUnmatchedStats, type ArtworkUnmatchedScope, type UnmatchedStats, type Job } from '../api/client'
+import { getStats, Stats, getSchedules, Schedule, getDrives, Drive, runFlow, runBorderReplacer, startUnmatchedDetection, startAssetRename, getApiErrorMessage, getRecentSyncedPosters, getRecentSyncedArtwork, RecentSyncedPoster, getMakerIdarrConfig, MakerIdarrSyncTarget, getPosterActivityStats, PosterActivityStats, formatJobType, formatJobTitle, cancelJob, getArtworkUnmatchedStats, type ArtworkUnmatchedStats, type ArtworkUnmatchedScope, type UnmatchedStats, type Job } from '../api/client'
 import { describeToolSchedule, getTools, type ToolInfo } from '../api/tools'
 import { useNavigate } from 'react-router-dom'
 import { Play, Waves, AlertCircle, FolderSync, ChevronLeft, ChevronRight, ListOrdered, RefreshCw, X, CircleStop } from 'lucide-react'
@@ -31,15 +31,8 @@ const CAROUSEL_LAYOUT: Record<CoverageScope, { aspect: [number, number]; fit: 'c
   card: { aspect: [16, 9], fit: 'cover', lightboxMax: '720px' },
 }
 
-// Drive-sync jobs use dynamic type strings (see backend models/job.py job_type_sync_* helpers
-// and the "Artwork Sync" jobs in api/artwork_drives.py)
 const isDriveSyncJobType = (jobType: string): boolean =>
-  jobType === 'gdrive_sync' ||
-  jobType === 'sync' ||
-  jobType.startsWith('Sync: ') ||
-  jobType.startsWith('Sync All') ||
-  jobType.startsWith('Sync Group') ||
-  jobType.startsWith('Artwork Sync')
+  jobType === 'sync_one' || jobType === 'sync_all' || jobType === 'artwork_sync'
 
 function Dashboard() {
   const hiddenStyles = useHiddenPosterStyles()
@@ -107,11 +100,11 @@ function Dashboard() {
       const previousStatus = lastSyncJobStatusRef.current[key]
       const isTerminal = job.status === 'completed' || job.status === 'failed'
       if (isTerminal && previousStatus && previousStatus !== job.status) {
-        if (job.job_type === 'Poster Workflow' || isDriveSyncJobType(job.job_type)) {
+        if (job.job_type === 'workflow' || isDriveSyncJobType(job.job_type)) {
           shouldRefresh = true
         }
         // The unified detection refreshes artwork coverage too.
-        if (job.job_type === 'Poster Workflow' || job.job_type === 'Unmatched Detection') {
+        if (job.job_type === 'workflow' || job.job_type === 'unmatched_assets') {
           shouldRefreshArtwork = true
         }
       }
@@ -238,14 +231,15 @@ function Dashboard() {
     })
   }
 
-  const handleRunPosterRename = async () => {
+  const handleRunAssetRenamer = async () => {
     await runWithLoadingState(setRenameRunning, async () => {
       try {
-        const config = await getPosterConfig()
-        const result = await startPosterRename(config)
-        if (result.job_id) {
-          showToast('Asset Renamer started!', 'success')
+        const result = await startAssetRename()
+        if (!result.jobs || result.jobs.length === 0) {
+          showToast('Nothing selected to rename. Pick asset types under Include in the Asset Manager.', 'info')
+          return
         }
+        showToast('Asset Renamer started!', 'success')
       } catch (error) {
         console.error('Error starting Asset Renamer:', error)
         showToast(getApiErrorMessage(error, 'Failed to start Asset Renamer'), 'error')
@@ -345,7 +339,7 @@ function Dashboard() {
 
   const getScheduleTaskLabel = (jobType: string) => formatJobType(jobType)
 
-  const isSyncSchedule = (jobType: string) => jobType === 'gdrive_sync' || jobType === 'sync'
+  const isSyncSchedule = (jobType: string) => jobType === 'gdrive_sync'
   const isIdarrSchedule = (jobType: string) => jobType === 'idarr'
 
   const getDriveScope = (driveId: number | null, driveGroup: string | null) => {
@@ -419,7 +413,7 @@ function Dashboard() {
     setStoppingJobId(job.id)
     try {
       await cancelJob(job.id)
-      showToast(`Stopping ${formatJobType(job.job_type)}…`, 'success')
+      showToast(`Stopping ${formatJobTitle(job)}…`, 'success')
     } catch (error) {
       showToast(getApiErrorMessage(error, 'Failed to stop job'), 'error')
       setStoppingJobId(null)
@@ -590,7 +584,7 @@ function Dashboard() {
             <Waves size={18} className="icon-workflow" />
             <span className="action-title">Run Workflow</span>
           </button>
-          <button className="btn-toolbar quick-action-btn" onClick={handleRunPosterRename} disabled={renameRunning}>
+          <button className="btn-toolbar quick-action-btn" onClick={handleRunAssetRenamer} disabled={renameRunning}>
             <FolderSync size={18} className="icon-rename" />
             <span className="action-title">Asset Renamer</span>
           </button>
@@ -646,7 +640,7 @@ function Dashboard() {
               <button
                 type="button"
                 className="btn-secondary btn-sm view-details-link"
-                onClick={() => navigate('/poster-manager', { state: { activeTab: 'unmatched', unmatchedScope: coverageScope } })}
+                onClick={() => navigate('/asset-manager', { state: { activeTab: 'unmatched', unmatchedScope: coverageScope } })}
               >
                 View Details →
               </button>
@@ -833,7 +827,7 @@ function Dashboard() {
                           <li key={job.id} className="queue-item">
                             <span className="queue-index">#{index + 1}</span>
                             <div className="queue-content">
-                              <span className="queue-type">{formatJobType(job.job_type)}</span>
+                              <span className="queue-type">{formatJobTitle(job)}</span>
                               <span className="queue-message">{job.message || 'Waiting for available slot...'}</span>
                             </div>
                           </li>
@@ -861,7 +855,7 @@ function Dashboard() {
                       <CircleStop size={14} />
                       <span>{stoppingJobId === displayJob.id ? 'Stopping…' : 'Stop'}</span>
                     </button>
-                    <span className="job-type">{formatJobType(displayJob.job_type).toUpperCase()}</span>
+                    <span className="job-type">{formatJobTitle(displayJob).toUpperCase()}</span>
                   </div>
                   <span className="job-status" style={{ color: getStatusColor(displayJob.status) }}>
                     {displayJob.status === 'pending' ? 'queued' : displayJob.status}
@@ -892,7 +886,7 @@ function Dashboard() {
         <ConfirmDialog
           isOpen={jobToStop !== null}
           title="Stop Job"
-          message={jobToStop ? `Stop "${formatJobType(jobToStop.job_type)}"? Any work in progress will be halted.` : ''}
+          message={jobToStop ? `Stop "${formatJobTitle(jobToStop)}"? Any work in progress will be halted.` : ''}
           confirmText="Stop Job"
           cancelText="Keep Running"
           variant="danger"

@@ -36,14 +36,14 @@ import './pages/Settings.css'
 import './components/FloatTip.css'
 import './pages/AssetSearch.css'
 import './components/PosterDriveSearchModal.css'
-import './pages/poster-manager/base.css'
-import './pages/poster-manager/flow.css'
-import './pages/poster-manager/renamer.css'
-import './pages/poster-manager/settings.css'
-import './pages/poster-manager/border.css'
-import './pages/poster-manager/priority.css'
-import './pages/poster-manager/unmatched.css'
-import './pages/poster-manager/requests.css'
+import './pages/asset-manager/base.css'
+import './pages/asset-manager/flow.css'
+import './pages/asset-manager/renamer.css'
+import './pages/asset-manager/settings.css'
+import './pages/asset-manager/border.css'
+import './pages/asset-manager/priority.css'
+import './pages/asset-manager/unmatched.css'
+import './pages/asset-manager/requests.css'
 import './pages/IDarr.css'
 import './pages/maker-tools/base.css'
 import './pages/maker-tools/search.css'
@@ -52,7 +52,7 @@ import './pages/maker-tools/psd.css'
 import './pages/maker-tools/unmatched.css'
 import './pages/maker-tools/artwork.css'
 import './pages/maker-tools/reminders.css'
-import './pages/PlexUpload.css'
+import './pages/AssetUpload.css'
 import './pages/Overlays.css'
 import './pages/Tools.css'
 import './pages/CommunityRequests.css'
@@ -64,11 +64,11 @@ const SetupWizard = lazy(() => import('./pages/SetupWizard'))
 const GDrives = lazy(() => import('./pages/GDrives'))
 const Logs = lazy(() => import('./pages/Logs'))
 const Settings = lazy(() => import('./pages/Settings'))
-const PosterManager = lazy(() => import('./pages/PosterManager'))
+const AssetManager = lazy(() => import('./pages/AssetManager'))
 const IDarr = lazy(() => import('./pages/IDarr'))
 const MakerTools = lazy(() => import('./pages/MakerTools'))
 const AssetSearch = lazy(() => import('./pages/AssetSearch'))
-const PlexUpload = lazy(() => import('./pages/PlexUpload'))
+const AssetUpload = lazy(() => import('./pages/AssetUpload'))
 const Overlays = lazy(() => import('./pages/Overlays'))
 const Tools = lazy(() => import('./pages/Tools'))
 const CommunityRequests = lazy(() => import('./pages/CommunityRequests'))
@@ -193,12 +193,15 @@ function AppContent() {
               <Route path="/" element={<MainLayout />}>
                 <Route index element={<Dashboard />} />
                 <Route path="drives" element={<GDrives />} />
-                <Route path="poster-manager" element={<PosterManager />} />
+                <Route path="asset-manager" element={<AssetManager />} />
                 <Route path="IDarr" element={<IDarr />} />
                 <Route path="maker-tools" element={<MakerTools />} />
-                <Route path="plex-upload" element={<PlexUpload />} />
+                <Route path="asset-upload" element={<AssetUpload />} />
                 <Route path="asset-search" element={<AssetSearch />} />
+                {/* Addresses the pages had before they were renamed */}
                 <Route path="poster-search" element={<Navigate to="/asset-search" replace />} />
+                <Route path="poster-manager" element={<Navigate to="/asset-manager" replace />} />
+                <Route path="plex-upload" element={<Navigate to="/asset-upload" replace />} />
                 <Route path="overlays" element={<Overlays />} />
                 <Route path="tools" element={<Tools />} />
                 <Route path="logs" element={<Logs />} />

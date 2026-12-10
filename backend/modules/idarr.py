@@ -1125,7 +1125,7 @@ def run_idarr_sync_background_job(job_id: int, config_data: dict[str, Any]) -> N
 
 def run_idarr_workflow_step(job_id: int, run_config: dict[str, Any]) -> None:
     """
-    Run IDarr rename for selected scopes as part of the poster workflow.
+    Run IDarr rename for selected scopes as part of the workflow.
     Called as a child job via _promote_child_progress_to_parent.
 
     run_config keys:

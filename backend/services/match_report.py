@@ -248,10 +248,10 @@ def _record_matches_item(record: Dict[str, Any], item: Dict[str, Any]) -> bool:
 def _fetch_library_records(db: Session, item: Dict[str, Any]) -> List[Dict[str, Any]]:
     """The live *arr/Plex records for this one item, fetched the way the unmatched job
     fetches them (full instance pull, then filtered) so the report sees identical data."""
-    from services.poster_renamer import PosterRenameService
+    from services.asset_renamer import AssetRenamerService
 
     media_type = item["media_type"]
-    service = PosterRenameService(db)
+    service = AssetRenamerService(db)
     media_dict: Dict[str, List[Dict[str, Any]]] = {"movies": [], "series": [], "collections": []}
 
     if media_type == "collections":
@@ -366,7 +366,7 @@ def _scan_source_drives(
 ) -> Tuple[List[Dict[str, Any]], Optional[Dict[str, Any]], List[Dict[str, Any]], Optional[str]]:
     """Scan the renamer's subscribed priority drives. Returns (drives_info, prefix_index,
     assets, error). ``drives_info`` rows carry name/style/last_synced/missing."""
-    from services.poster_renamer import subscribed_priority_drives
+    from services.asset_renamer import subscribed_priority_drives
 
     try:
         drives = subscribed_priority_drives(db)
@@ -691,7 +691,7 @@ def _plex_reference(db: Session, item: Dict[str, Any], ids: Dict[str, Any]) -> D
     """Plex's view of the item: presence + what ids its metadata agent mapped it to.
 
     Targeted single-item lookup (guid search, title fallback) across every section of the
-    right type, mirroring plex_upload's scoped index — never a full library walk.
+    right type, mirroring asset_upload's scoped index — never a full library walk.
     """
     instances = _plex_instances(db)
     if not instances:

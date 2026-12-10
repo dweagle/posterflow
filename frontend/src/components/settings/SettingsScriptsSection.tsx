@@ -113,7 +113,7 @@ function SettingsScriptsSection({ showToast }: SettingsScriptsSectionProps) {
             dropdowns below. Scripts receive three environment variables:
           </p>
           <ul>
-            <li><code>POSTERFLOW_JOB</code> — hook key (e.g. <code>poster_workflow</code>)</li>
+            <li><code>POSTERFLOW_JOB</code> — hook key (e.g. <code>workflow</code>)</li>
             <li><code>POSTERFLOW_STATUS</code> — <code>success</code> or <code>failure</code></li>
             <li><code>POSTERFLOW_TRIGGERED_BY</code> — <code>manual</code> or <code>scheduled</code></li>
           </ul>

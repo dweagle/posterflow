@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
-import { CompareCandidate, CompareTarget, DriveUsage, FallbackItem, PosterStatsItems, PosterStyleStats } from '../api/posterManager'
-import { isCardSlotName } from '../components/poster-manager/itemSort'
+import { CompareCandidate, CompareTarget, DriveUsage, FallbackItem, PosterStatsItems, PosterStyleStats } from '../api/assetManager'
+import { isCardSlotName } from '../components/asset-manager/itemSort'
 
 type ItemIdentity = Pick<FallbackItem, 'type' | 'tmdb_id' | 'title' | 'year'>
 

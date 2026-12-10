@@ -1,6 +1,6 @@
 """Tests for AssetCleanupService — the reverse-renamer assets-folder cleanup."""
 
-from models.plex_upload import PlexUploadRecord
+from models.asset_upload import AssetUploadRecord
 from models.poster import Poster
 from asset_helpers import _collection, _make_folder, _movie, _run, _series
 
@@ -261,7 +261,7 @@ def test_db_rows_purged_for_removed_folder(test_db, tmp_path):
     poster_path = str(orphan / "poster.jpg")
 
     test_db.add(Poster(drive_id="d1", file_name="poster.jpg", file_path=poster_path))
-    test_db.add(PlexUploadRecord(file_path=poster_path))
+    test_db.add(AssetUploadRecord(file_path=poster_path))
     test_db.commit()
 
     media = {
@@ -273,7 +273,7 @@ def test_db_rows_purged_for_removed_folder(test_db, tmp_path):
     _run(test_db, dest, media, dry_run=False, delete_unknown=False)
 
     assert test_db.query(Poster).filter(Poster.file_path == poster_path).first() is None
-    assert test_db.query(PlexUploadRecord).filter(PlexUploadRecord.file_path == poster_path).first() is None
+    assert test_db.query(AssetUploadRecord).filter(AssetUploadRecord.file_path == poster_path).first() is None
 
 
 def test_missing_destination_is_noop(test_db, tmp_path):

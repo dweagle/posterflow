@@ -193,6 +193,37 @@ def setup_logging(debug_enabled: Optional[bool] = None) -> None:
     log_info(LogTags.LOGGING, f"Log file: {settings.log_file}")
 
 
+# The tag a job log's own header and footer lines carry
+JOB_LOG_TAGS = {
+    "sync_one": LogTags.SYNC,
+    "sync_all": LogTags.SYNC_ALL,
+    "asset_upload": LogTags.UPLOADER,
+    "workflow": LogTags.WORKFLOW,
+    "asset_renamer": LogTags.RENAMER,
+    "border_replacer": LogTags.BORDER_REPLACER,
+    "overlays": LogTags.OVERLAYS,
+    "tools": LogTags.TOOLS,
+    "unmatched_assets": LogTags.UNMATCHED,
+    "idarr": LogTags.IDARR,
+    "artwork_pull": LogTags.ARTWORK_PULL,
+}
+
+# The tags whose lines go into each job log, besides the ones every job log takes
+JOB_LOG_LINE_TAGS = {
+    "sync_one": ["SYNC", "RCLONE"],
+    "sync_all": ["SYNC-ALL", "SYNC", "RCLONE"],
+    "asset_upload": ["UPLOADER", "DATABASE", "API", "RENAMER", "BORDER", "OVERLAYS", "SCANNER", "MERGE"],
+    "asset_renamer": ["RENAMER", "SCANNER", "MERGE", "ARR", "MATCH", "CLEANUP"],
+    "border_replacer": ["BORDER"],
+    "overlays": ["OVERLAYS"],
+    "tools": ["TOOLS", "OVERLAYS", "ARR"],
+    "unmatched_assets": ["UNMATCHED", "SCANNER", "MERGE", "ARR", "RENAMER"],
+    "workflow": ["WORKFLOW", "SYNC", "SYNC-ALL", "RENAMER", "BORDER", "OVERLAYS", "UNMATCHED", "RCLONE", "SCANNER", "MERGE", "ARR", "MATCH", "UPLOADER", "CLEANUP"],
+    "idarr": ["IDARR", "RCLONE"],
+    "artwork_pull": ["ARTPULL"],
+}
+
+
 def add_job_log_handler(job_type: str, job_id: int, job_name: Optional[str] = None) -> int:
     """
     Add a job-specific log handler that writes to /logs/{job_type}/{job_type}.log
@@ -206,24 +237,7 @@ def add_job_log_handler(job_type: str, job_id: int, job_name: Optional[str] = No
     Returns:
         Handler ID that can be used to remove the handler later
     """
-    # Map job types to their corresponding LogTags
-    job_type_to_tag = {
-        "sync_one": LogTags.SYNC,
-        "sync_all": LogTags.SYNC_ALL,
-        "plex_upload": LogTags.UPLOADER,
-        "workflow": LogTags.WORKFLOW,
-        "poster_renamer": LogTags.RENAMER,
-        "border_replacer": LogTags.BORDER_REPLACER,
-        "overlays": LogTags.OVERLAYS,
-        "tools": LogTags.TOOLS,
-        "unmatched_assets": LogTags.UNMATCHED,
-        "backup": LogTags.BACKUP,
-        "idarr": LogTags.IDARR,
-        "artwork_pull": LogTags.ARTWORK_PULL,
-    }
-
-    # Get the proper log tag for this job type
-    log_tag = job_type_to_tag.get(job_type, job_type.upper())
+    log_tag = JOB_LOG_TAGS.get(job_type, job_type.upper())
 
     # Create job logs directory
     job_logs_dir = Path(settings.log_file).parent / job_type
@@ -276,24 +290,8 @@ def _should_log_to_job(record: dict, job_type: str) -> bool:
     # Common tags that always go to job logs (check for tag name, not formatted version)
     common_tags = ["WORKER", "ERROR"]
     
-    # Job-specific tags (using actual tag names, not formatted versions)
-    job_specific_tags = {
-        "sync_one": ["SYNC", "RCLONE"],
-        "sync_all": ["SYNC-ALL", "SYNC", "RCLONE"],
-        "plex_upload": ["UPLOADER", "DATABASE", "API", "RENAMER", "BORDER", "OVERLAYS", "SCANNER", "MERGE"],
-        "poster_renamer": ["RENAMER", "SCANNER", "MERGE", "ARR", "MATCH", "CLEANUP"],
-        "border_replacer": ["BORDER"],
-        "overlays": ["OVERLAYS"],
-        "tools": ["TOOLS", "OVERLAYS", "ARR"],
-        "unmatched_assets": ["UNMATCHED", "SCANNER", "MERGE", "ARR", "RENAMER"],
-        "workflow": ["WORKFLOW", "SYNC", "SYNC-ALL", "RENAMER", "BORDER", "OVERLAYS", "UNMATCHED", "RCLONE", "SCANNER", "MERGE", "ARR", "MATCH", "UPLOADER", "CLEANUP"],
-        "backup": ["BACKUP"],
-        "idarr": ["IDARR", "RCLONE"],
-        "artwork_pull": ["ARTPULL"],
-    }
-    
     # Get tags for this job type
-    tags_to_check = common_tags + job_specific_tags.get(job_type, [])
+    tags_to_check = common_tags + JOB_LOG_LINE_TAGS.get(job_type, [])
     
     # Check if any tag name appears in the message (handles centered formatting)
     # Tags are formatted like [   WORKFLOW   ] so we check for the tag name itself
@@ -317,24 +315,7 @@ def remove_job_log_handler(handler_id: int, job_type: str = None, success: bool 
     try:
         # Write section footer before removing handler
         if job_type:
-            # Map job types to their corresponding LogTags
-            job_type_to_tag = {
-                "sync_one": LogTags.SYNC,
-                "sync_all": LogTags.SYNC_ALL,
-                "plex_upload": LogTags.UPLOADER,
-                "workflow": LogTags.WORKFLOW,
-                "poster_renamer": LogTags.RENAMER,
-                "border_replacer": LogTags.BORDER_REPLACER,
-                "overlays": LogTags.OVERLAYS,
-                "tools": LogTags.TOOLS,
-                "unmatched_assets": LogTags.UNMATCHED,
-                "backup": LogTags.BACKUP,
-                "idarr": LogTags.IDARR,
-                "artwork_pull": LogTags.ARTWORK_PULL,
-            }
-
-            # Get the proper log tag for this job type
-            log_tag = job_type_to_tag.get(job_type, job_type.upper())
+            log_tag = JOB_LOG_TAGS.get(job_type, job_type.upper())
             
             status_icon = LogIcons.SUCCESS if success else LogIcons.ERROR
             status_text = "COMPLETED SUCCESSFULLY" if success else "COMPLETED WITH ERRORS"

@@ -38,7 +38,7 @@
 }
 
 /* Standalone help panel that pops open under the TMDB Search toolbar (its toggle lives on the
-   toolbar, like Plex Upload's Setup Walkthrough). Styled as its own card. */
+   toolbar, like Asset Upload's Setup Walkthrough). Styled as its own card. */
 
 .tmdb-search-help-body {
   padding: var(--sp-12) var(--sp-16);

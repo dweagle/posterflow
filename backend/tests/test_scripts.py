@@ -94,7 +94,7 @@ def test_get_hooks_returns_defaults_when_no_setting(client, test_db):
     assert response.status_code == 200
     hooks = response.json()["hooks"]
 
-    for key in ["sync_one", "sync_all", "poster_workflow", "poster_renamer", "border_replacer", "unmatched"]:
+    for key in ["sync_one", "sync_all", "workflow", "asset_renamer", "border_replacer", "unmatched_assets"]:
         assert key in hooks
         assert hooks[key]["enabled"] is False
         assert hooks[key]["run_when"] == "always"
@@ -130,10 +130,10 @@ def test_save_hooks_persists_to_db(client, test_db):
         "hooks": {
             "sync_one": {"enabled": True, "script": "test.sh", "run_when": "always", "trigger_on": "success"},
             "sync_all": {"enabled": False, "script": "", "run_when": "always", "trigger_on": "always"},
-            "poster_workflow": {"enabled": False, "script": "", "run_when": "always", "trigger_on": "always"},
-            "poster_renamer": {"enabled": False, "script": "", "run_when": "always", "trigger_on": "always"},
+            "workflow": {"enabled": False, "script": "", "run_when": "always", "trigger_on": "always"},
+            "asset_renamer": {"enabled": False, "script": "", "run_when": "always", "trigger_on": "always"},
             "border_replacer": {"enabled": False, "script": "", "run_when": "always", "trigger_on": "always"},
-            "unmatched": {"enabled": False, "script": "", "run_when": "always", "trigger_on": "always"},
+            "unmatched_assets": {"enabled": False, "script": "", "run_when": "always", "trigger_on": "always"},
         }
     }
 

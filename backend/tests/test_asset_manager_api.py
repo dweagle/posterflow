@@ -1,0 +1,1018 @@
+import time
+import json
+from datetime import datetime, timezone, timedelta
+from unittest.mock import patch, MagicMock
+
+from models.setting import Setting
+from models.job import Job
+from util.poster_settings import DEFAULT_POSTER_DESTINATION
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _tmdb_movie_result(tmdb_id: int, title: str, year: int, popularity: float = 10.0) -> dict:
+    return {
+        "id": tmdb_id,
+        "title": title,
+        "release_date": f"{year}-01-01",
+        "poster_path": f"/poster{tmdb_id}.jpg",
+        "overview": f"Overview of {title}",
+        "popularity": popularity,
+    }
+
+
+# ---------------------------------------------------------------------------
+# TMDB search endpoint tests
+# ---------------------------------------------------------------------------
+
+def test_poster_stats_keeps_item_lists_off_the_summary(client, test_db):
+    test_db.add(Setting(key="asset_renamer_stats", value=json.dumps({
+        "total_matched": 2,
+        "style_counts": {"CL2K": 2},
+        "style_fallbacks": {"MM2K": [{"title": "A", "year": 2020, "type": "movie"}]},
+        "drive_usage": [{"drive_id": "d1", "name": "Drive 1", "count": 2}],
+        "drive_outranked": {"d1": []},
+        "artwork_drive_items": {"d2": [{"title": "B", "year": None, "type": "show"}]},
+        "artwork_drive_outranked": {},
+    })))
+    test_db.commit()
+
+    summary = client.get("/api/posterflow/stats").json()
+    assert summary["matched_posters"] == 2
+    assert summary["style_counts"] == {"CL2K": 2}
+    assert summary["drive_usage"][0]["drive_id"] == "d1"
+    for key in ("style_fallbacks", "drive_outranked", "artwork_drive_items", "artwork_drive_outranked"):
+        assert key not in summary
+
+    items = client.get("/api/posterflow/stats/items").json()
+    assert items["style_fallbacks"]["MM2K"][0]["title"] == "A"
+    assert items["artwork_drive_items"]["d2"][0]["title"] == "B"
+    assert items["drive_outranked"] == {"d1": []}
+    assert items["artwork_drive_outranked"] == {}
+
+
+def test_poster_stats_items_without_a_rename_yet(client):
+    items = client.get("/api/posterflow/stats/items").json()
+    assert items == {"style_fallbacks": {}, "drive_outranked": {}, "artwork_drive_items": {}, "artwork_drive_outranked": {}}
+
+
+def test_unmatched_tmdb_search_rejects_missing_api_key(client):
+    """Should return 400 when TMDB API key is not configured."""
+    response = client.post(
+        "/api/posterflow/unmatched-tmdb-search",
+        json={"title": "The Batman", "year": 2022, "type": "movie"},
+    )
+    assert response.status_code == 400
+    assert "TMDB API key is not configured" in response.json()["detail"]
+
+
+def test_unmatched_tmdb_search_rejects_empty_title(client, test_db):
+    """Should return 400 when title is empty."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+
+    response = client.post(
+        "/api/posterflow/unmatched-tmdb-search",
+        json={"title": "   ", "year": None, "type": "movie"},
+    )
+    assert response.status_code == 400
+    assert "title is required" in response.json()["detail"]
+
+
+def test_unmatched_tmdb_search_rejects_invalid_type(client, test_db):
+    """Should return 400 when type is not movie/show/collection."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+
+    response = client.post(
+        "/api/posterflow/unmatched-tmdb-search",
+        json={"title": "Avatar", "year": 2009, "type": "episode"},
+    )
+    assert response.status_code == 400
+    assert "type must be one of" in response.json()["detail"]
+
+
+def test_unmatched_tmdb_search_strips_language_region_tags(client, test_db):
+    """Should strip parenthetical 2-3 letter language/region tags (e.g. (NL), (UK)) before searching."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = {"results": [
+        {"id": 55, "name": "Foute Vrienden", "first_air_date": "2015-01-01",
+         "poster_path": "/fv.jpg", "overview": "", "popularity": 20.0}
+    ]}
+    mock_resp.raise_for_status = MagicMock()
+
+    mock_ext = MagicMock()
+    mock_ext.json.return_value = {"tvdb_id": None, "imdb_id": None}
+    mock_ext.raise_for_status = MagicMock()
+
+    with patch("api.asset_manager.http_requests.get") as mock_get:
+        mock_get.side_effect = [mock_resp, mock_ext]
+
+        response = client.post(
+            "/api/posterflow/unmatched-tmdb-search",
+            json={"title": "Foute Vrienden (NL)", "year": 2015, "type": "show"},
+        )
+
+    assert response.status_code == 200
+    # Verify the query used the cleaned title without "(NL)"
+    search_call_params = mock_get.call_args_list[0][1]["params"]
+    assert search_call_params["query"] == "Foute Vrienden"
+    candidates = response.json()["candidates"]
+    assert len(candidates) == 1
+    assert candidates[0]["title"] == "Foute Vrienden"
+
+
+def _no_tmdb_results():
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.json.return_value = {"results": []}
+    resp.raise_for_status = MagicMock()
+    return resp
+
+
+def test_unmatched_tmdb_search_falls_back_to_tvdb_for_shows(client, test_db):
+    """A show TMDB doesn't know comes back from a TVDB title search when the caller opts in."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.add(Setting(key="tvdb_api_key", value="tvdb-key"))
+    test_db.commit()
+    row = {"tvdb_id": "361753", "name": "Foute Vrienden", "year": "2015",
+           "image_url": "https://artworks.thetvdb.com/banners/posters/361753-1.jpg",
+           "overview": "Dutch prank show", "remote_ids": [{"id": "tt4567890", "sourceName": "IMDB"}]}
+
+    with patch("api.asset_manager.http_requests.get", return_value=_no_tmdb_results()), \
+         patch("services.tvdb.search_series", return_value=[row]) as mock_search:
+        response = client.post(
+            "/api/posterflow/unmatched-tmdb-search",
+            json={"title": "Foute Vrienden", "year": 2015, "type": "show", "tvdb_fallback": True},
+        )
+
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    assert len(candidates) == 1
+    assert candidates[0]["tmdb_id"] is None
+    assert candidates[0]["tvdb_id"] == 361753
+    assert candidates[0]["imdb_id"] == "tt4567890"
+    assert candidates[0]["year"] == 2015
+    assert candidates[0]["source"] == "tvdb"
+    assert candidates[0]["auto_matched"] is False
+    assert candidates[0]["poster_url"].startswith("https://artworks.thetvdb.com/")
+    assert mock_search.call_args.kwargs["title"] == "Foute Vrienden"
+
+
+def test_unmatched_tmdb_search_tvdb_fallback_pins_carried_id(client, test_db):
+    """A carried tvdb_id resolves the exact series and is pre-selected."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.add(Setting(key="tvdb_api_key", value="tvdb-key"))
+    test_db.commit()
+    record = {"id": 361753, "name": "Foute Vrienden", "year": "2015", "image": "/banners/posters/361753-1.jpg",
+              "remoteIds": [{"id": "tt4567890", "sourceName": "IMDB"}]}
+
+    # The TMDB /find on the tvdb id comes back empty too.
+    with patch("api.asset_manager.http_requests.get", return_value=_no_tmdb_results()), \
+         patch("services.tvdb.fetch_series", return_value=record), \
+         patch("services.tvdb.search_series") as mock_search:
+        response = client.post(
+            "/api/posterflow/unmatched-tmdb-search",
+            json={"title": "Foute Vrienden", "year": 2015, "type": "show", "tvdb_id": 361753, "tvdb_fallback": True},
+        )
+
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    assert len(candidates) == 1
+    assert candidates[0]["auto_matched"] is True
+    assert candidates[0]["match_reason"] == "tvdb_id_exact"
+    assert candidates[0]["poster_url"] == "https://artworks.thetvdb.com/banners/posters/361753-1.jpg"
+    mock_search.assert_not_called()
+
+
+def _tmdb_tv_get(results):
+    """TMDB stub: the /search/tv page, empty external ids, and an empty /find."""
+    def fake_get(url, params=None, timeout=None):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.raise_for_status = MagicMock()
+        if "/search/tv" in url:
+            resp.json.return_value = {"results": results}
+        elif url.endswith("/external_ids"):
+            resp.json.return_value = {"imdb_id": None, "tvdb_id": None}
+        else:
+            resp.json.return_value = {"tv_results": [], "movie_results": []}
+        return resp
+    return fake_get
+
+
+LOOSE_TMDB = [{"id": 900, "name": "Zelda's Diary", "first_air_date": "2010-01-01",
+               "poster_path": "/zd.jpg", "overview": "", "popularity": 3.0}]
+
+
+def test_unmatched_tmdb_search_tvdb_rows_join_loose_tmdb_matches(client, test_db):
+    """TMDB only has loose hits → the TVDB title search runs and its exact hit ranks first."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.add(Setting(key="tvdb_api_key", value="tvdb-key"))
+    test_db.commit()
+    row = {"tvdb_id": "77770", "name": "The Legend of Zelda", "year": "1989",
+           "image_url": "https://artworks.thetvdb.com/banners/posters/77770-1.jpg", "overview": ""}
+
+    with patch("api.asset_manager.http_requests.get", side_effect=_tmdb_tv_get(LOOSE_TMDB)), \
+         patch("services.tvdb.search_series", return_value=[row]):
+        response = client.post(
+            "/api/posterflow/unmatched-tmdb-search",
+            json={"title": "The Legend of Zelda", "year": 1989, "type": "show", "tvdb_fallback": True},
+        )
+
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    assert [(c["source"] if c.get("source") else "tmdb", c["title"]) for c in candidates] == [
+        ("tvdb", "The Legend of Zelda"), ("tmdb", "Zelda's Diary"),
+    ]
+    assert candidates[0]["match_reason"] == "exact"
+    assert candidates[0]["auto_matched"] is False
+
+
+def test_unmatched_tmdb_search_carried_tvdb_id_beats_loose_tmdb_matches(client, test_db):
+    """A Sonarr tvdb_id TMDB can't resolve is pinned from TVDB above TMDB's loose rows, no title search."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.add(Setting(key="tvdb_api_key", value="tvdb-key"))
+    test_db.commit()
+    record = {"id": 77770, "name": "The Legend of Zelda", "year": "1989", "image": "/banners/posters/77770-1.jpg"}
+
+    with patch("api.asset_manager.http_requests.get", side_effect=_tmdb_tv_get(LOOSE_TMDB)), \
+         patch("services.tvdb.fetch_series", return_value=record), \
+         patch("services.tvdb.search_series") as mock_search:
+        response = client.post(
+            "/api/posterflow/unmatched-tmdb-search",
+            json={"title": "The Legend of Zelda", "year": 1989, "type": "show", "tvdb_id": 77770, "tvdb_fallback": True},
+        )
+
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    assert [c["title"] for c in candidates] == ["The Legend of Zelda", "Zelda's Diary"]
+    assert candidates[0]["auto_matched"] is True
+    assert candidates[0]["tvdb_id"] == 77770
+    mock_search.assert_not_called()
+
+
+def test_unmatched_tmdb_search_skips_tvdb_when_tmdb_match_is_confident(client, test_db):
+    """An exact TMDB title hit is trusted — TVDB is not consulted."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.add(Setting(key="tvdb_api_key", value="tvdb-key"))
+    test_db.commit()
+    exact = [{"id": 901, "name": "The Legend of Zelda", "first_air_date": "1989-09-08",
+              "poster_path": "/lz.jpg", "overview": "", "popularity": 9.0}]
+
+    with patch("api.asset_manager.http_requests.get", side_effect=_tmdb_tv_get(exact)), \
+         patch("services.tvdb.search_series") as mock_search:
+        response = client.post(
+            "/api/posterflow/unmatched-tmdb-search",
+            json={"title": "The Legend of Zelda", "year": 1989, "type": "show", "tvdb_fallback": True},
+        )
+
+    assert response.status_code == 200
+    assert [c["tmdb_id"] for c in response.json()["candidates"]] == [901]
+    mock_search.assert_not_called()
+
+
+def test_unmatched_tmdb_search_tvdb_fallback_is_opt_in(client, test_db):
+    """Without the flag (or without a TVDB key) an unknown show is simply no results."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.add(Setting(key="tvdb_api_key", value="tvdb-key"))
+    test_db.commit()
+
+    with patch("api.asset_manager.http_requests.get", return_value=_no_tmdb_results()), \
+         patch("services.tvdb.search_series") as mock_search:
+        response = client.post(
+            "/api/posterflow/unmatched-tmdb-search",
+            json={"title": "Foute Vrienden", "year": 2015, "type": "show"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["candidates"] == []
+    mock_search.assert_not_called()
+
+
+def test_unmatched_tmdb_search_returns_scored_candidates(client, test_db):
+    """Should return candidates sorted by score with correct fields."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+
+    mock_results = [
+        _tmdb_movie_result(100, "The Batman", 2022, popularity=50.0),
+        _tmdb_movie_result(200, "Batman Begins", 2005, popularity=80.0),
+    ]
+
+    mock_search_resp = MagicMock()
+    mock_search_resp.status_code = 200
+    mock_search_resp.json.return_value = {"results": mock_results}
+    mock_search_resp.raise_for_status = MagicMock()
+
+    mock_ext_resp = MagicMock()
+    mock_ext_resp.status_code = 200
+    mock_ext_resp.json.return_value = {"imdb_id": "tt1234567", "tvdb_id": None}
+    mock_ext_resp.raise_for_status = MagicMock()
+
+    with patch("api.asset_manager.http_requests.get") as mock_get:
+        mock_get.side_effect = [mock_search_resp, mock_ext_resp, mock_ext_resp]
+
+        response = client.post(
+            "/api/posterflow/unmatched-tmdb-search",
+            json={"title": "The Batman", "year": 2022, "type": "movie"},
+        )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert "candidates" in data
+    candidates = data["candidates"]
+    assert len(candidates) == 2
+
+    # Exact title + year match should be first
+    assert candidates[0]["title"] == "The Batman"
+    assert candidates[0]["year"] == 2022
+    assert candidates[0]["tmdb_id"] == 100
+    assert candidates[0]["media_type"] == "movie"
+    assert candidates[0]["match_reason"] == "exact"
+    assert "poster_url" in candidates[0]
+    assert candidates[0]["poster_url"].startswith("https://image.tmdb.org")
+
+
+def test_unmatched_tmdb_search_show_maps_to_tv_endpoint(client, test_db):
+    """Should call /search/tv endpoint for show type."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = {"results": [
+        {"id": 1, "name": "Breaking Bad", "first_air_date": "2008-01-20",
+         "poster_path": "/bb.jpg", "overview": "", "popularity": 99.0}
+    ]}
+    mock_resp.raise_for_status = MagicMock()
+
+    mock_ext = MagicMock()
+    mock_ext.json.return_value = {"tvdb_id": 81189, "imdb_id": "tt0903747"}
+    mock_ext.raise_for_status = MagicMock()
+
+    with patch("api.asset_manager.http_requests.get") as mock_get:
+        mock_get.side_effect = [mock_resp, mock_ext]
+
+        response = client.post(
+            "/api/posterflow/unmatched-tmdb-search",
+            json={"title": "Breaking Bad", "year": 2008, "type": "show"},
+        )
+
+    assert response.status_code == 200
+    # Verify the search URL used the /search/tv path
+    search_call_url = mock_get.call_args_list[0][0][0]
+    assert "/search/tv" in search_call_url
+    candidates = response.json()["candidates"]
+    assert candidates[0]["tvdb_id"] == 81189
+
+
+def test_unmatched_tmdb_search_returns_502_on_tmdb_failure(client, test_db):
+    """Should return 502 when TMDB API call fails."""
+    import requests as real_requests
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+
+    with patch("api.asset_manager.http_requests.get") as mock_get:
+        mock_get.side_effect = real_requests.RequestException("connection refused")
+
+        response = client.post(
+            "/api/posterflow/unmatched-tmdb-search",
+            json={"title": "Inception", "year": 2010, "type": "movie"},
+        )
+
+    assert response.status_code == 502
+    assert "TMDB search failed" in response.json()["detail"]
+
+
+def test_unmatched_tmdb_search_collection_skips_external_ids(client, test_db):
+    """Collections should not call /external_ids endpoint."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = {"results": [
+        {"id": 10, "name": "Avengers Collection", "poster_path": "/av.jpg",
+         "overview": "", "popularity": 30.0}
+    ]}
+    mock_resp.raise_for_status = MagicMock()
+
+    with patch("api.asset_manager.http_requests.get") as mock_get:
+        mock_get.return_value = mock_resp
+
+        response = client.post(
+            "/api/posterflow/unmatched-tmdb-search",
+            json={"title": "Avengers Collection", "type": "collection"},
+        )
+
+    assert response.status_code == 200
+    # Only 1 call: the search. No external_ids call for collections.
+    assert mock_get.call_count == 1
+    candidates = response.json()["candidates"]
+    assert candidates[0]["tvdb_id"] is None
+    assert candidates[0]["imdb_id"] is None
+    assert candidates[0]["media_type"] == "collection"
+
+
+def test_unmatched_tmdb_search_resolves_foreign_title_by_tvdb_id(client, test_db):
+    """A show whose TVDB English name isn't on TMDB should still resolve via tvdb_id /find."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+
+    def fake_get(url, params=None, timeout=None):
+        resp = MagicMock()
+        resp.raise_for_status = MagicMock()
+        if "/search/tv" in url:
+            resp.json.return_value = {"results": []}  # English name finds nothing
+        elif "/find/" in url:
+            resp.json.return_value = {"movie_results": [], "tv_results": [
+                {"id": 117057, "name": "Wer stiehlt mir die Show?",
+                 "first_air_date": "2017-09-01", "poster_path": "/x.jpg",
+                 "overview": "", "popularity": 5.0}
+            ]}
+        elif "/external_ids" in url:
+            resp.json.return_value = {"tvdb_id": 369137, "imdb_id": "tt12345"}
+        else:
+            resp.json.return_value = {}
+        return resp
+
+    with patch("api.asset_manager.http_requests.get", side_effect=fake_get) as mock_get:
+        response = client.post(
+            "/api/posterflow/unmatched-tmdb-search",
+            json={"title": "Who Steals the Show", "year": 2017, "type": "show", "tvdb_id": 369137},
+        )
+
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    assert len(candidates) == 1
+    assert candidates[0]["tmdb_id"] == 117057
+    assert candidates[0]["auto_matched"] is True
+    assert candidates[0]["match_reason"] == "id_exact"
+    assert candidates[0]["title"] == "Wer stiehlt mir die Show?"
+    # /find was hit with the numeric tvdb_id as the external source
+    find_calls = [c for c in mock_get.call_args_list if "/find/369137" in c[0][0]]
+    assert find_calls
+    assert find_calls[0][1]["params"]["external_source"] == "tvdb_id"
+
+
+def test_unmatched_tmdb_search_pins_id_match_and_dedupes(client, test_db):
+    """A carried tmdb_id should pin the exact entity first and drop its fuzzy duplicate."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+
+    def fake_get(url, params=None, timeout=None):
+        resp = MagicMock()
+        resp.raise_for_status = MagicMock()
+        if "/search/movie" in url:
+            resp.json.return_value = {"results": [
+                _tmdb_movie_result(100, "The Batman", 2022, popularity=50.0),
+                _tmdb_movie_result(200, "Batman Begins", 2005, popularity=80.0),
+            ]}
+        elif "/external_ids" in url:
+            resp.json.return_value = {"imdb_id": "tt0", "tvdb_id": None}
+        elif url.rstrip("/").endswith("/movie/100"):
+            resp.json.return_value = _tmdb_movie_result(100, "The Batman", 2022)
+        else:
+            resp.json.return_value = {}
+        return resp
+
+    with patch("api.asset_manager.http_requests.get", side_effect=fake_get):
+        response = client.post(
+            "/api/posterflow/unmatched-tmdb-search",
+            json={"title": "The Batman", "year": 2022, "type": "movie", "tmdb_id": 100},
+        )
+
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    # id match pinned first, deduped from the fuzzy results (id 100 not repeated)
+    assert candidates[0]["tmdb_id"] == 100
+    assert candidates[0]["auto_matched"] is True
+    assert candidates[0]["match_reason"] == "id_exact"
+    assert [c["tmdb_id"] for c in candidates] == [100, 200]
+    assert candidates[1]["auto_matched"] is False
+
+
+def test_border_replacer_falls_back_to_default_destination(client):
+    """An unconfigured destination resolves to the default rather than erroring as unset.
+
+    The only remaining failure is that the path doesn't exist yet, which names the
+    default so the user can see where it looked. os.path.exists is pinned so the result
+    doesn't depend on whether /config exists wherever the suite runs.
+    """
+    with patch("api.asset_manager.os.path.exists", return_value=False):
+        response = client.post("/api/posterflow/border-replacer/run", json={})
+
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert "Destination directory does not exist" in detail
+    assert DEFAULT_POSTER_DESTINATION in detail
+
+
+def test_border_replacer_falls_back_when_destination_blank(client, test_db):
+    """A blank destination means the default too, matching what the UI documents."""
+    test_db.add(Setting(key="poster_destination", value=""))
+    test_db.commit()
+
+    with patch("api.asset_manager.os.path.exists", return_value=False):
+        response = client.post("/api/posterflow/border-replacer/run", json={})
+
+    assert response.status_code == 400
+    assert DEFAULT_POSTER_DESTINATION in response.json()["detail"]
+
+
+def test_border_replacer_rejects_when_destination_path_missing(client, test_db):
+    """Border replacer should fail when destination setting path does not exist."""
+    missing_path = "/tmp/posterflow-test-path-does-not-exist"
+    test_db.add(Setting(key="poster_destination", value=missing_path))
+    test_db.commit()
+
+    response = client.post("/api/posterflow/border-replacer/run", json={})
+    assert response.status_code == 400
+    assert "Destination directory does not exist" in response.json()["detail"]
+
+
+def test_border_replacer_starts_successfully(client, test_db, monkeypatch, tmp_path):
+    """Border replacer should start and create a job when destination exists."""
+    test_db.add(Setting(key="poster_destination", value=str(tmp_path)))
+    test_db.commit()
+
+    def _noop_border_job(job_id, dry_run, mode):
+        return None
+
+    monkeypatch.setattr("api.asset_manager.run_border_replacer_background_job", _noop_border_job)
+
+    response = client.post(
+        "/api/posterflow/border-replacer/run",
+        json={"dry_run": True},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["success"] is True
+    assert isinstance(data["job_id"], int)
+
+    job = test_db.query(Job).filter(Job.id == data["job_id"]).first()
+    assert job is not None
+    assert job.job_type == "border_replacer"
+
+
+def test_flow_config_round_trip(client):
+    """Flow config should save and then load with updated values."""
+    payload = {
+        "sync_drives": {"enabled": True, "stop_on_error": False},
+        "rename_posters": {"enabled": True, "stop_on_error": True},
+        "detect_unmatched": {"enabled": False, "stop_on_error": False},
+        "border_replacer": {"enabled": True, "stop_on_error": False},
+        "asset_upload": {"enabled": False, "stop_on_error": False},
+    }
+
+    save_response = client.post("/api/posterflow/flow/config", json=payload)
+    assert save_response.status_code == 200
+    assert save_response.json()["success"] is True
+
+    get_response = client.get("/api/posterflow/flow/config")
+    assert get_response.status_code == 200
+    data = get_response.json()
+    assert data["border_replacer"]["enabled"] is True
+    assert data["detect_unmatched"]["enabled"] is False
+
+
+def test_flow_run_rejects_when_already_running(client, test_db):
+    """Flow run should return 409 while a workflow job is already running."""
+    import api.asset_manager as asset_manager_module
+
+    existing_job = Job(
+        job_type="workflow",
+        status="running",
+        progress=10,
+        message="Running",
+    )
+    test_db.add(existing_job)
+    test_db.commit()
+
+    asset_manager_module._flow_running = True
+    asset_manager_module._flow_started_at = datetime.now(timezone.utc)
+
+    try:
+        response = client.post("/api/posterflow/flow/run", json={"dry_run": False})
+        assert response.status_code == 409
+        assert "Workflow is already running" in response.json()["detail"]
+    finally:
+        asset_manager_module._flow_running = False
+        asset_manager_module._flow_started_at = None
+
+
+def test_flow_run_recovers_stale_lock_and_starts(client, test_db, monkeypatch):
+    """Flow run should recover a stale lock when no running jobs exist and start successfully."""
+    import api.asset_manager as asset_manager_module
+
+    def _run_flow_now(job_id, dry_run, release_flow_lock, config_override=None):
+        release_flow_lock()
+
+    monkeypatch.setattr("api.asset_manager.run_flow_background_job", _run_flow_now)
+
+    asset_manager_module._flow_running = True
+    asset_manager_module._flow_started_at = datetime.now(timezone.utc)
+
+    try:
+        response = client.post("/api/posterflow/flow/run", json={"dry_run": True})
+        assert response.status_code == 200
+        data = response.json()
+        assert data["success"] is True
+        assert isinstance(data["job_id"], int)
+
+        job = test_db.query(Job).filter(Job.id == data["job_id"]).first()
+        assert job is not None
+        assert job.job_type == "workflow"
+        assert job.status in {"pending", "running"}
+
+        for _ in range(50):
+            if asset_manager_module._flow_running is False:
+                break
+            time.sleep(0.01)
+
+        assert asset_manager_module._flow_running is False
+        assert asset_manager_module._flow_started_at is None
+    finally:
+        asset_manager_module._flow_running = False
+        asset_manager_module._flow_started_at = None
+
+
+def test_flow_run_forces_release_after_long_lock_age(client, test_db, monkeypatch):
+    """Flow run should force lock release when lock age exceeds threshold and then start."""
+    import api.asset_manager as asset_manager_module
+
+    existing_job = Job(
+        job_type="workflow",
+        status="running",
+        progress=40,
+        message="Long-running",
+    )
+    test_db.add(existing_job)
+    test_db.commit()
+
+    def _run_flow_now(job_id, dry_run, release_flow_lock, config_override=None):
+        release_flow_lock()
+
+    monkeypatch.setattr("api.asset_manager.run_flow_background_job", _run_flow_now)
+
+    asset_manager_module._flow_running = True
+    asset_manager_module._flow_started_at = datetime.now(timezone.utc) - timedelta(minutes=16)
+
+    try:
+        response = client.post("/api/posterflow/flow/run", json={"dry_run": False})
+        assert response.status_code == 200
+        data = response.json()
+        assert data["success"] is True
+        assert isinstance(data["job_id"], int)
+    finally:
+        asset_manager_module._flow_running = False
+        asset_manager_module._flow_started_at = None
+
+
+def test_flow_module_delegates_to_module_runners(test_db, monkeypatch):
+    """Flow runner should orchestrate by delegating each enabled step to module runner entrypoints."""
+    import modules.flow as flow_module
+
+    call_order: list[str] = []
+    rename_config: dict = {}
+
+    monkeypatch.setattr("modules.flow.SessionLocal", lambda: test_db)
+    monkeypatch.setattr("modules.flow.add_job_log_handler", lambda *args, **kwargs: 1)
+    monkeypatch.setattr("modules.flow.remove_job_log_handler", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "modules.flow._promote_child_progress_to_parent",
+        lambda _db, _parent_job, child_job_id, _start, _end, _fallback, runner, *runner_args: runner(child_job_id, *runner_args),
+    )
+
+    def _complete_child(child_job_id: int, step_name: str) -> None:
+        child = test_db.query(Job).filter(Job.id == child_job_id).first()
+        assert child is not None
+        child.status = "completed"
+        child.progress = 100
+        child.message = f"{step_name} completed"
+        test_db.commit()
+
+    def _sync_runner(child_job_id: int, skip_discord: bool = False, **kwargs):
+        call_order.append("sync_drives")
+        _complete_child(child_job_id, "sync")
+        return {"success": True}
+
+    def _rename_runner(child_job_id: int, _config_data: dict, skip_discord: bool = False, **kwargs):
+        call_order.append("rename_posters")
+        rename_config.update(_config_data)
+        _complete_child(child_job_id, "rename")
+
+    def _border_runner(child_job_id: int, _dry_run: bool, _mode: str, **kwargs):
+        call_order.append("border_replacer")
+        _complete_child(child_job_id, "border")
+
+    def _unmatched_runner(child_job_id: int, skip_discord: bool = False, **kwargs):
+        call_order.append("detect_unmatched")
+        _complete_child(child_job_id, "unmatched")
+
+    monkeypatch.setattr("modules.flow.run_sync_all_job", _sync_runner)
+    monkeypatch.setattr("modules.flow.run_rename_background_job", _rename_runner)
+    monkeypatch.setattr("modules.flow.run_border_replacer_background_job", _border_runner)
+    monkeypatch.setattr("modules.flow.run_unmatched_detection_background_job", _unmatched_runner)
+
+    flow_config = {
+        "sync_drives": {"enabled": True, "stop_on_error": True},
+        "rename_assets": {"enabled": True, "stop_on_error": True},
+        "border_replacer": {"enabled": True, "stop_on_error": True},
+        "detect_unmatched": {"enabled": True, "stop_on_error": True},
+    }
+    test_db.add(Setting(key="poster_flow_config", value=json.dumps(flow_config)))
+
+    workflow_job = Job(
+        job_type="workflow",
+        status="pending",
+        progress=0,
+        message="Queued",
+    )
+    test_db.add(workflow_job)
+    test_db.commit()
+    test_db.refresh(workflow_job)
+    workflow_job_id = workflow_job.id
+
+    flow_module.run_flow_background_job(workflow_job_id, dry_run=False)
+
+    refreshed = test_db.query(Job).filter(Job.id == workflow_job_id).first()
+    assert refreshed is not None
+    assert refreshed.status == "completed"
+    assert call_order == [
+        "sync_drives",
+        "rename_posters",
+        "border_replacer",
+        "detect_unmatched",
+    ]
+    assert rename_config.get("auto_run_border") is False
+    assert rename_config.get("skip_border_post_processing") is True
+
+
+def test_flow_forward_maps_legacy_rename_posters_config(test_db, monkeypatch):
+    """A raw poster_flow_config with the legacy rename_posters key still runs the rename step."""
+    import modules.flow as flow_module
+
+    call_order: list[str] = []
+
+    monkeypatch.setattr("modules.flow.SessionLocal", lambda: test_db)
+    monkeypatch.setattr("modules.flow.add_job_log_handler", lambda *args, **kwargs: 1)
+    monkeypatch.setattr("modules.flow.remove_job_log_handler", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "modules.flow._promote_child_progress_to_parent",
+        lambda _db, _parent_job, child_job_id, _start, _end, _fallback, runner, *runner_args: runner(child_job_id, *runner_args),
+    )
+
+    def _complete(child_job_id: int) -> None:
+        child = test_db.query(Job).filter(Job.id == child_job_id).first()
+        child.status = "completed"
+        child.progress = 100
+        test_db.commit()
+
+    def _rename_runner(child_job_id: int, _config_data: dict, skip_discord: bool = False, **kwargs):
+        call_order.append("rename_posters")
+        _complete(child_job_id)
+
+    monkeypatch.setattr("modules.flow.run_rename_background_job", _rename_runner)
+
+    # Legacy config: rename_posters enabled, NO rename_assets key.
+    legacy = {"rename_posters": {"enabled": True, "stop_on_error": True}}
+    test_db.add(Setting(key="poster_flow_config", value=json.dumps(legacy)))
+    job = Job(job_type="workflow", status="pending", progress=0, message="Queued")
+    test_db.add(job)
+    test_db.commit()
+    test_db.refresh(job)
+
+    flow_module.run_flow_background_job(job.id, dry_run=False)
+
+    # Forward-map made rename_assets enabled → poster rename ran (default include = posters).
+    assert "rename_posters" in call_order
+
+
+def test_flow_config_save_returns_500_when_storage_fails(client, monkeypatch):
+    """Flow config save should return 500 when persistence layer raises."""
+    import api.asset_manager as asset_manager_module
+
+    def _fail_upsert(*_args, **_kwargs):
+        raise RuntimeError("simulated storage failure")
+
+    monkeypatch.setattr(asset_manager_module, "upsert_setting", _fail_upsert)
+
+    payload = {
+        "sync_drives": {"enabled": True, "stop_on_error": False},
+        "rename_posters": {"enabled": True, "stop_on_error": True},
+        "detect_unmatched": {"enabled": True, "stop_on_error": False},
+        "border_replacer": {"enabled": False, "stop_on_error": False},
+        "asset_upload": {"enabled": False, "stop_on_error": False},
+    }
+
+    response = client.post("/api/posterflow/flow/config", json=payload)
+    assert response.status_code == 500
+    assert "Error saving flow config" in response.json()["detail"]
+
+
+def test_flow_run_returns_500_and_releases_lock_when_create_job_fails(client, monkeypatch):
+    """Flow run should release lock and return 500 when job creation fails."""
+    import api.asset_manager as asset_manager_module
+
+    def _fail_create_job(*_args, **_kwargs):
+        raise RuntimeError("simulated job creation failure")
+
+    monkeypatch.setattr(asset_manager_module, "create_job", _fail_create_job)
+
+    asset_manager_module._flow_running = False
+    asset_manager_module._flow_started_at = None
+
+    response = client.post("/api/posterflow/flow/run", json={"dry_run": False})
+    assert response.status_code == 500
+    assert "Failed to start workflow" in response.json()["detail"]
+
+    assert asset_manager_module._flow_running is False
+    assert asset_manager_module._flow_started_at is None
+
+
+# ---------------------------------------------------------------------------
+# Border preview endpoint test
+# ---------------------------------------------------------------------------
+
+def test_border_preview_renders_png(client):
+    """The preview endpoint renders a PNG (placeholder base when no default/drive poster)."""
+    preview = client.get(
+        "/api/posterflow/border-replacer/preview",
+        params={"style": "solid", "color": "#112233", "border_width": 26},
+    )
+    assert preview.status_code == 200
+    assert preview.headers["content-type"] == "image/png"
+
+
+def test_border_preview_passthrough_returns_original(client):
+    """With passthrough=true the preview returns the untouched sample poster (no border)."""
+    preview = client.get(
+        "/api/posterflow/border-replacer/preview",
+        params={"style": "solid", "border_width": 26, "passthrough": "true"},
+    )
+    assert preview.status_code == 200
+    assert preview.headers["content-type"] == "image/png"
+
+
+def _overlay_png_bytes(mode: str, size=(1000, 1500), transparent: bool = True) -> bytes:
+    import io as _io
+    from PIL import Image
+
+    if mode == "RGBA":
+        img = Image.new("RGBA", size, (255, 0, 0, 0 if transparent else 255))
+    elif mode == "P":
+        img = Image.new("P", size, 0)  # opaque palette, no transparency info
+    else:
+        img = Image.new(mode, size, (255, 0, 0))
+    buf = _io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_upload_overlay_accepts_transparent_png(client):
+    resp = client.post(
+        "/api/posterflow/border-replacer/overlays/upload",
+        files={"file": ("test_frame_rgba.png", _overlay_png_bytes("RGBA"), "image/png")},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["source"] == "user"
+
+
+def test_upload_overlay_rejects_opaque_palette_png(client):
+    # An opaque palette PNG has no real transparency and must be rejected.
+    resp = client.post(
+        "/api/posterflow/border-replacer/overlays/upload",
+        files={"file": ("test_frame_opaque.png", _overlay_png_bytes("P"), "image/png")},
+    )
+    assert resp.status_code == 400
+    assert "transparency" in resp.json()["detail"].lower()
+
+
+def test_upload_overlay_rejects_wrong_size(client):
+    resp = client.post(
+        "/api/posterflow/border-replacer/overlays/upload",
+        files={"file": ("test_frame_small.png", _overlay_png_bytes("RGBA", size=(500, 500)), "image/png")},
+    )
+    assert resp.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Saving the destination
+# ---------------------------------------------------------------------------
+
+
+def _saved_destination(test_db):
+    setting = test_db.query(Setting).filter(Setting.key == "poster_destination").first()
+    return setting.value if setting else None
+
+
+def test_save_config_stores_the_destination(client, test_db):
+    response = client.post("/api/posterflow/config", json={"destination": "/kometa/config/assets"})
+
+    assert response.status_code == 200
+    assert _saved_destination(test_db) == "/kometa/config/assets"
+
+
+def test_save_config_stores_default_for_blank_destination(client, test_db):
+    """Blank means the default. Previously the write was dropped, so a cleared field
+    silently kept the old path while reporting success."""
+    test_db.add(Setting(key="poster_destination", value="/old/path"))
+    test_db.commit()
+
+    response = client.post("/api/posterflow/config", json={"destination": ""})
+
+    assert response.status_code == 200
+    assert _saved_destination(test_db) == DEFAULT_POSTER_DESTINATION
+
+
+def test_save_config_leaves_destination_alone_when_omitted(client, test_db):
+    """Saving only other fields must not touch the destination."""
+    test_db.add(Setting(key="poster_destination", value="/kometa/config/assets"))
+    test_db.commit()
+
+    response = client.post("/api/posterflow/config", json={"action_type": "move"})
+
+    assert response.status_code == 200
+    assert _saved_destination(test_db) == "/kometa/config/assets"
+
+
+def test_save_config_accepts_the_legacy_destination_dir_alias(client, test_db):
+    response = client.post("/api/posterflow/config", json={"destination_dir": "/legacy/path"})
+
+    assert response.status_code == 200
+    assert _saved_destination(test_db) == "/legacy/path"
+
+
+def test_border_preview_corner_radius_clips_outer_corners(client):
+    """corner_radius makes the preview's own corners transparent by that radius (what a client
+    that rounds poster corners shows) and fills the art corners with the band."""
+    import io as _io
+    from PIL import Image
+
+    preview = client.get(
+        "/api/posterflow/border-replacer/preview",
+        params={"style": "solid", "color": "#ffffff", "border_width": 26, "corner_radius": 80},
+    )
+    assert preview.status_code == 200
+    with Image.open(_io.BytesIO(preview.content)) as img:
+        rgba = img.convert("RGBA")
+        assert rgba.getpixel((0, 0))[3] == 0                  # clipped outer corner
+        assert rgba.getpixel((500, 0))[3] == 255              # straight edge stays opaque
+        assert rgba.getpixel((26, 26))[:3] == (255, 255, 255)  # art corner filled with the band
+
+
+# ---------------------------------------------------------------------------
+# Match report job endpoints
+# ---------------------------------------------------------------------------
+
+def test_match_report_start_queues_a_job(client, test_db, monkeypatch):
+    """POST returns at once with a job id; the build itself runs through the job queue."""
+    from models.job import JOB_TYPE_MATCH_REPORT
+
+    submitted = []
+    monkeypatch.setattr("api.asset_manager.job_queue.submit", lambda fn, jid, *a, **k: submitted.append((fn.__name__, jid, a)))
+
+    response = client.post(
+        "/api/posterflow/unmatched-match-report",
+        json={"media_type": "series", "title": "Wonder Man", "year": 2026, "tvdb_id": 428629},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    job = test_db.query(Job).filter(Job.id == body["job_id"]).first()
+    assert job is not None and job.job_type == JOB_TYPE_MATCH_REPORT
+    assert "Wonder Man (2026)" in job.message
+    assert submitted and submitted[0][0] == "run_match_report_background_job"
+    assert submitted[0][1] == job.id
+    assert submitted[0][2][1]["tvdb_id"] == 428629
+
+
+def test_match_report_status_reports_progress_result_and_expiry(client, test_db):
+    from models.job import JOB_STATUS_COMPLETED, JOB_STATUS_RUNNING, JOB_TYPE_MATCH_REPORT, create_job
+    from services import match_report_store as store
+
+    store.clear_reports()
+    running = create_job(test_db, job_type=JOB_TYPE_MATCH_REPORT, message="Scanning drive 2/44: Solen",
+                         status=JOB_STATUS_RUNNING, progress=42)
+    body = client.get(f"/api/posterflow/unmatched-match-report/{running.id}").json()
+    assert body["status"] == "running" and body["progress"] == 42 and body["result"] is None
+    assert body["message"] == "Scanning drive 2/44: Solen"
+
+    done = create_job(test_db, job_type=JOB_TYPE_MATCH_REPORT, message="ready", status=JOB_STATUS_COMPLETED, progress=100)
+    # Completed but nothing in the store: the payload aged out.
+    assert client.get(f"/api/posterflow/unmatched-match-report/{done.id}").json()["status"] == "expired"
+    store.store_report(done.id, {"report": {}, "report_text": "txt", "filename": "f.txt"})
+    body = client.get(f"/api/posterflow/unmatched-match-report/{done.id}").json()
+    assert body["status"] == "completed" and body["result"]["report_text"] == "txt"
+
+
+def test_match_report_status_404s_for_other_jobs(client, test_db):
+    from models.job import JOB_TYPE_UNMATCHED_ASSETS, create_job
+
+    other = create_job(test_db, job_type=JOB_TYPE_UNMATCHED_ASSETS, message="x")
+    assert client.get(f"/api/posterflow/unmatched-match-report/{other.id}").status_code == 404
+    assert client.get("/api/posterflow/unmatched-match-report/999999").status_code == 404

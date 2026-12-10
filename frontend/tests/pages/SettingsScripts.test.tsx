@@ -19,12 +19,12 @@ vi.mock('../../src/api/scripts', () => ({
 }))
 
 const DEFAULT_HOOKS = {
-  sync_one:       { enabled: false, script: '', run_when: 'always', trigger_on: 'always', label: 'Sync (Single Drive)' },
-  sync_all:       { enabled: false, script: '', run_when: 'always', trigger_on: 'always', label: 'Sync All' },
-  poster_workflow:{ enabled: false, script: '', run_when: 'always', trigger_on: 'always', label: 'Poster Workflow' },
-  poster_renamer: { enabled: false, script: '', run_when: 'always', trigger_on: 'always', label: 'Poster Renamer' },
+  sync_one:       { enabled: false, script: '', run_when: 'always', trigger_on: 'always', label: 'Poster Drive Sync (One Drive)' },
+  sync_all:       { enabled: false, script: '', run_when: 'always', trigger_on: 'always', label: 'Poster Drive Sync (All)' },
+  workflow:{ enabled: false, script: '', run_when: 'always', trigger_on: 'always', label: 'Workflow' },
+  asset_renamer: { enabled: false, script: '', run_when: 'always', trigger_on: 'always', label: 'Asset Renamer' },
   border_replacer:{ enabled: false, script: '', run_when: 'always', trigger_on: 'always', label: 'Border Replacer' },
-  unmatched:      { enabled: false, script: '', run_when: 'always', trigger_on: 'always', label: 'Unmatched Detection' },
+  unmatched_assets: { enabled: false, script: '', run_when: 'always', trigger_on: 'always', label: 'Unmatched Assets' },
 }
 
 describe('SettingsScriptsSection', () => {
@@ -45,12 +45,12 @@ describe('SettingsScriptsSection', () => {
     render(<SettingsScriptsSection showToast={mockShowToast} />)
 
     await waitFor(() => {
-      expect(screen.getByText('Sync (Single Drive)')).toBeTruthy()
-      expect(screen.getByText('Sync All')).toBeTruthy()
-      expect(screen.getByText('Poster Workflow')).toBeTruthy()
-      expect(screen.getByText('Poster Renamer')).toBeTruthy()
+      expect(screen.getByText('Poster Drive Sync (One Drive)')).toBeTruthy()
+      expect(screen.getByText('Poster Drive Sync (All)')).toBeTruthy()
+      expect(screen.getByText('Workflow')).toBeTruthy()
+      expect(screen.getByText('Asset Renamer')).toBeTruthy()
       expect(screen.getByText('Border Replacer')).toBeTruthy()
-      expect(screen.getByText('Unmatched Detection')).toBeTruthy()
+      expect(screen.getByText('Unmatched Assets')).toBeTruthy()
     })
   })
 
@@ -87,7 +87,7 @@ describe('SettingsScriptsSection', () => {
     render(<SettingsScriptsSection showToast={mockShowToast} />)
 
     // Wait for load
-    await waitFor(() => screen.getByText('Sync (Single Drive)'))
+    await waitFor(() => screen.getByText('Poster Drive Sync (One Drive)'))
 
     // Save is quiet until something changed: flip a hook first.
     await user.click(screen.getAllByRole('checkbox')[1])
@@ -98,7 +98,7 @@ describe('SettingsScriptsSection', () => {
       const [hooks] = mockSaveHooks.mock.calls[0]
       // All six keys present
       expect(Object.keys(hooks)).toEqual(
-        expect.arrayContaining(['sync_one', 'sync_all', 'poster_workflow', 'poster_renamer', 'border_replacer', 'unmatched'])
+        expect.arrayContaining(['sync_one', 'sync_all', 'workflow', 'asset_renamer', 'border_replacer', 'unmatched_assets'])
       )
     })
   })
@@ -107,7 +107,7 @@ describe('SettingsScriptsSection', () => {
     const user = userEvent.setup()
     render(<SettingsScriptsSection showToast={mockShowToast} />)
 
-    await waitFor(() => screen.getByText('Sync (Single Drive)'))
+    await waitFor(() => screen.getByText('Poster Drive Sync (One Drive)'))
     // Save is quiet until something changed: flip a hook first.
     await user.click(screen.getAllByRole('checkbox')[1])
     await user.click(screen.getByRole('button', { name: /save/i }))
@@ -122,7 +122,7 @@ describe('SettingsScriptsSection', () => {
     const user = userEvent.setup()
     render(<SettingsScriptsSection showToast={mockShowToast} />)
 
-    await waitFor(() => screen.getByText('Sync (Single Drive)'))
+    await waitFor(() => screen.getByText('Poster Drive Sync (One Drive)'))
     // Save is quiet until something changed: flip a hook first.
     await user.click(screen.getAllByRole('checkbox')[1])
     await user.click(screen.getByRole('button', { name: /save/i }))
@@ -136,7 +136,7 @@ describe('SettingsScriptsSection', () => {
     const user = userEvent.setup()
     render(<SettingsScriptsSection showToast={mockShowToast} />)
 
-    await waitFor(() => screen.getByText('Sync (Single Drive)'))
+    await waitFor(() => screen.getByText('Poster Drive Sync (One Drive)'))
 
     mockGetAvailableScripts.mockResolvedValue({ scripts: ['new_script.sh'], scripts_dir: '/config/scripts' })
     await user.click(screen.getByRole('button', { name: /refresh/i }))
@@ -151,7 +151,7 @@ describe('SettingsScriptsSection', () => {
     const user = userEvent.setup()
     render(<SettingsScriptsSection showToast={mockShowToast} />)
 
-    await waitFor(() => screen.getByText('Sync (Single Drive)'))
+    await waitFor(() => screen.getByText('Poster Drive Sync (One Drive)'))
     // Save is quiet until something changed: flip a hook first.
     await user.click(screen.getAllByRole('checkbox')[1])
     await user.click(screen.getByRole('button', { name: /save/i }))

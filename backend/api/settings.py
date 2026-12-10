@@ -92,7 +92,6 @@ BULK_SETTINGS_ALLOWLIST: frozenset = frozenset({
     "media_server_media_source",
     # Asset Renamer / Unmatched — one library selection + one set of ignore
     # rules shared across posters and every artwork type.
-    "poster_renamer_libraries",
     "unmatched_assets_libraries",
     "unmatched_ignore_root_folders",
     "unmatched_ignore_unmonitored",
@@ -144,9 +143,9 @@ BULK_SETTINGS_ALLOWLIST: frozenset = frozenset({
     "border_replacer_rule_run_types",
     "border_replacer_rule_libraries",
     "auto_run_border",
-    # Plex Upload
-    "plex_upload_artwork",
-    "plex_upload_cards",
+    # Asset Upload
+    "asset_upload_artwork",
+    "asset_upload_cards",
     # Asset Cleanup
     "auto_run_cleanup",
     "cleanup_delete_unknown",
@@ -184,11 +183,11 @@ BULK_SETTINGS_ALLOWLIST: frozenset = frozenset({
 # Job output, caches and the overlay settings: the UI reads them through their own routes, and they are too large for a settings fetch
 INTERNAL_SETTING_KEYS: frozenset[str] = frozenset({
     "overlays_config",
-    "poster_renamer_stats",
-    "poster_renamer_last_output",
+    "asset_renamer_stats",
+    "asset_renamer_last_output",
     "poster_unmatched_stats",
     "artwork_unmatched_stats",
-    "plex_upload_stats",
+    "asset_upload_stats",
     "maker_tools_monitor_status_cache",
     "maker_tools_monitor_last_result",
     "maker_tools_idarr_ignored_titles",
@@ -308,15 +307,14 @@ def _unmask_setting_value(key: str, incoming_value: str, db: Session) -> str:
 # ---------------------------------------------------------------------------
 # Plex instance rename/removal migration
 # Several settings key Plex library selections by the instance's display NAME:
-#   - plex_library_config / plex_upload_library_override: [{instance_name, libraries}]
-#   - plex_upload_instance_library_map: values reference {"plex_instance": <name>}
+#   - plex_library_config / asset_upload_library_override: [{instance_name, libraries}]
+#   - asset_upload_instance_library_map: values reference {"plex_instance": <name>}
 #   - "<name>:<library key>" string lists (renamer/unmatched/border rule selections)
 # Renaming a server in Media Servers would orphan all of them (stale old-name entries
 # plus silently-detached selections), so saving plex_instances migrates them here.
 # ---------------------------------------------------------------------------
 
 PLEX_PREFIXED_LIBRARY_SETTINGS = (
-    "poster_renamer_libraries",
     "asset_renamer_libraries",
     "unmatched_assets_libraries",
     "border_replacer_rule_libraries",
@@ -455,19 +453,19 @@ def _sync_plex_name_keyed_settings(db: Session, new_instances_json: str) -> None
                 log_info(LogTags.API, f"Pruned {dropped} stale media server library config entr{'y' if dropped == 1 else 'ies'}")
             upsert_setting(db, "plex_library_config", json.dumps(rekeyed))
 
-    # plex_upload_library_override: {"enabled": bool, "configs": [{instance_name, ...}]}
-    override = _load_json_setting_value(db, "plex_upload_library_override")
+    # asset_upload_library_override: {"enabled": bool, "configs": [{instance_name, ...}]}
+    override = _load_json_setting_value(db, "asset_upload_library_override")
     if isinstance(override, dict) and isinstance(override.get("configs"), list):
         rekeyed = _rekey_library_configs(override["configs"], renames, valid_names)
         if rekeyed != override["configs"]:
             upsert_setting(
                 db,
-                "plex_upload_library_override",
+                "asset_upload_library_override",
                 json.dumps({**override, "configs": rekeyed}),
             )
 
-    # plex_upload_instance_library_map: {"<arr>": [{plex_instance, library_key}]}. Rename only: a removed server's entries are ignored until it is re-added.
-    routing = _load_json_setting_value(db, "plex_upload_instance_library_map")
+    # asset_upload_instance_library_map: {"<arr>": [{plex_instance, library_key}]}. Rename only: a removed server's entries are ignored until it is re-added.
+    routing = _load_json_setting_value(db, "asset_upload_instance_library_map")
     if renames and isinstance(routing, dict):
         new_routing: Dict[str, List[Dict[str, Any]]] = {}
         for arr_name, entries in routing.items():
@@ -482,7 +480,7 @@ def _sync_plex_name_keyed_settings(db: Session, new_instances_json: str) -> None
             if kept:
                 new_routing[arr_name] = kept
         if new_routing != routing:
-            upsert_setting(db, "plex_upload_instance_library_map", json.dumps(new_routing))
+            upsert_setting(db, "asset_upload_instance_library_map", json.dumps(new_routing))
 
     # plex_metadata_paths: {instance name: Metadata folder}; a removed server's path goes with it.
     metadata_paths = _load_json_setting_value(db, "plex_metadata_paths")
@@ -562,7 +560,7 @@ def _rekey_tool_schedules(db: Session, tool_id: str, renames: Dict[str, str]) ->
 
 def _sync_arr_name_keyed_settings(db: Session, setting_key: str, new_instances_json: str) -> bool:
     """Called when radarr_instances/sonarr_instances is being saved (before the upsert).
-    The Plex Upload routing map, the arr tools' profiles and the schedules limited to one
+    The Asset Upload routing map, the arr tools' profiles and the schedules limited to one
     instance are keyed by arr instance NAME, so a renamed instance gets them re-keyed. Rows for
     removed instances are left alone — they're not shown in the UI, inert at runtime, and revive
     if the instance is re-added. Returns True when a schedule changed (the scheduler needs a rebuild)."""
@@ -590,7 +588,7 @@ def _sync_arr_name_keyed_settings(db: Session, setting_key: str, new_instances_j
             log_info(LogTags.API, f"Arr instance renamed; migrating the {tool} tool settings of {', '.join(moved)}")
         schedules_changed = bool(_rekey_tool_schedules(db, tool_id, renames)) or schedules_changed
 
-    routing = _load_json_setting_value(db, "plex_upload_instance_library_map")
+    routing = _load_json_setting_value(db, "asset_upload_instance_library_map")
     if not isinstance(routing, dict):
         return schedules_changed
     new_routing: Dict[str, Any] = {}
@@ -608,7 +606,7 @@ def _sync_arr_name_keyed_settings(db: Session, setting_key: str, new_instances_j
             )
             new_routing[target] = entries
     if new_routing != routing:
-        upsert_setting(db, "plex_upload_instance_library_map", json.dumps(new_routing))
+        upsert_setting(db, "asset_upload_instance_library_map", json.dumps(new_routing))
     return schedules_changed
 
 
@@ -1367,41 +1365,41 @@ def save_plex_library_config(config: PlexLibraryConfig, db: Session = Depends(ge
 
 
 # ---------------------------------------------------------------------------
-# Plex Upload: Radarr/Sonarr instance -> Plex library routing map
+# Asset Upload: Radarr/Sonarr instance -> Plex library routing map
 # ---------------------------------------------------------------------------
 
-PLEX_UPLOAD_INSTANCE_MAP_KEY = "plex_upload_instance_library_map"
+ASSET_UPLOAD_INSTANCE_MAP_KEY = "asset_upload_instance_library_map"
 
 
-class PlexUploadInstanceMapEntry(BaseModel):
+class AssetUploadInstanceMapEntry(BaseModel):
     plex_instance: str
     library_key: str
 
 
-class PlexUploadInstanceMapRequest(BaseModel):
+class AssetUploadInstanceMapRequest(BaseModel):
     # Full replacement of the map: { "<arr instance name>": [ {plex_instance, library_key}, ... ] }
-    map: Dict[str, List[PlexUploadInstanceMapEntry]]
+    map: Dict[str, List[AssetUploadInstanceMapEntry]]
 
 
-@router.get("/plex-upload-instance-map")
-def get_plex_upload_instance_map(db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Return the Radarr/Sonarr instance -> Plex library routing map for Plex Upload."""
-    setting = get_setting(db, PLEX_UPLOAD_INSTANCE_MAP_KEY)
+@router.get("/asset-upload-instance-map")
+def get_asset_upload_instance_map(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """Return the Radarr/Sonarr instance -> Plex library routing map for Asset Upload."""
+    setting = get_setting(db, ASSET_UPLOAD_INSTANCE_MAP_KEY)
     if not setting or not setting.value:
         return {"map": {}}
     try:
         parsed = json.loads(setting.value)
         return {"map": parsed if isinstance(parsed, dict) else {}}
     except json.JSONDecodeError as e:
-        log_error(LogTags.API, f"Invalid JSON in {PLEX_UPLOAD_INSTANCE_MAP_KEY}: {e}\n{traceback.format_exc()}")
+        log_error(LogTags.API, f"Invalid JSON in {ASSET_UPLOAD_INSTANCE_MAP_KEY}: {e}\n{traceback.format_exc()}")
         return {"map": {}}
 
 
-@router.post("/plex-upload-instance-map")
-def save_plex_upload_instance_map(
-    payload: PlexUploadInstanceMapRequest, db: Session = Depends(get_db)
+@router.post("/asset-upload-instance-map")
+def save_asset_upload_instance_map(
+    payload: AssetUploadInstanceMapRequest, db: Session = Depends(get_db)
 ) -> Dict[str, Any]:
-    """Replace the Plex Upload instance -> library routing map.
+    """Replace the Asset Upload instance -> library routing map.
 
     Instances absent from the map fall back to uploading to all enabled libraries.
     Empty library lists are dropped so an instance with no targets stays unmapped.
@@ -1419,13 +1417,13 @@ def save_plex_upload_instance_map(
         if rows:
             cleaned[name] = rows
 
-    upsert_setting(db, PLEX_UPLOAD_INSTANCE_MAP_KEY, json.dumps(cleaned))
+    upsert_setting(db, ASSET_UPLOAD_INSTANCE_MAP_KEY, json.dumps(cleaned))
     try:
         db.commit()
         log_info(LogTags.API, "Saved Asset Upload instance->library map", instances=len(cleaned))
     except Exception as e:
         db.rollback()
-        log_error(LogTags.API, f"Database error saving {PLEX_UPLOAD_INSTANCE_MAP_KEY}: {e}\n{traceback.format_exc()}")
+        log_error(LogTags.API, f"Database error saving {ASSET_UPLOAD_INSTANCE_MAP_KEY}: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail="Failed to save instance routing map")
     return {"message": "Instance routing map saved", "map": cleaned}
 

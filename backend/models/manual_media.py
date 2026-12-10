@@ -8,7 +8,7 @@ from util.utc_datetime import UTCDateTime
 class ManualMediaEntry(Base):
     """
     Stores manually added media entries (shows/movies in Plex but not managed
-    by Sonarr/Radarr) so they can be included in Poster Renamer processing.
+    by Sonarr/Radarr) so they can be included in Asset Renamer processing.
     """
 
     __tablename__ = "manual_media_entries"

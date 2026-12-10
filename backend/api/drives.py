@@ -16,7 +16,7 @@ from pathlib import Path
 from database import get_db
 from models.drive import Drive
 from models.artwork_drive import ArtworkDrive
-from models.job import Job, JOB_STATUS_PENDING
+from models.job import Job, JOB_STATUS_PENDING, JOB_TYPE_SYNC_ONE
 from models.poster import Poster
 from models.schedule import Schedule
 from models.setting import get_setting, upsert_setting
@@ -339,7 +339,8 @@ def subscribe_drive(drive_id: int, add_to_priority: bool = False, db: Session = 
         from modules.sync import run_sync_one_job
         captured_drive_id = drive.id
         scan_job = Job(
-            job_type=f"gdrive_sync:{drive.name}",
+            job_type=JOB_TYPE_SYNC_ONE,
+            target=drive.name,
             status=JOB_STATUS_PENDING,
             progress=0,
             message=f"Queued initial scan for {drive.name}",

@@ -526,7 +526,7 @@ def test_a_folder_holding_only_cards_is_still_its_shows_folder(test_db, tmp_path
     _include(test_db, "posters", "card")
     _patch_sourced(monkeypatch, lambda md: {id(md["series"][0]): {"card": {"S01E01.jpg"}}})
     # Poster reconciliation runs too: a card is never judged as a poster.
-    monkeypatch.setattr("services.poster_renamer.sourced_poster_slots_by_media", lambda db, media_dict: {id(media_dict["movies"][0]): {"poster": {".jpg"}}})
+    monkeypatch.setattr("services.asset_renamer.sourced_poster_slots_by_media", lambda db, media_dict: {id(media_dict["movies"][0]): {"poster": {".jpg"}}})
 
     result = _run(test_db, dest, _cards_media(), dry_run=False, delete_unknown=False)
 

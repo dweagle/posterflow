@@ -1,6 +1,6 @@
 """Service for cleaning up orphaned/stale poster asset folders.
 
-This is the inverse of the Poster Renamer: it scans the organized destination
+This is the inverse of the Asset Renamer: it scans the organized destination
 folder (and its ``tmp/`` staging twin) and removes asset folders that no longer
 correspond to any live Radarr movie, Sonarr series, or Plex collection, plus
 stale duplicate folders left behind after an arr/Plex rename.
@@ -29,7 +29,7 @@ from core.logging import (
     log_success,
     log_warning,
 )
-from models.plex_upload import PlexUploadRecord
+from models.asset_upload import AssetUploadRecord
 from models.poster import Poster
 from models.setting import get_setting, upsert_setting
 from util.constants import folder_year_regex, season_pattern
@@ -112,7 +112,7 @@ class AssetCleanupService:
     def _canonical_name(media: Dict[str, Any]) -> str:
         """The folder name the renamer would currently create for this media item.
 
-        Mirrors PosterRenameService.rename_files: basename of the arr path, with
+        Mirrors AssetRenamerService.rename_files: basename of the arr path, with
         collection names sanitized. This is the *current* name a stale duplicate
         is compared against.
         """
@@ -268,12 +268,12 @@ class AssetCleanupService:
             progress_callback("fetching", 0, 100, "Fetching live media library...")
 
         if media_dict is None:
-            from services.poster_renamer import PosterRenameService
+            from services.asset_renamer import AssetRenamerService
 
             # Same library selection the Asset Renamer uses, so cleanup reconciles against the
             # SAME set of items it placed — otherwise items in one selection but not the other
             # get their artwork pruned as "source removed" and re-placed next run (a loop).
-            rename_service = PosterRenameService(self.db)
+            rename_service = AssetRenamerService(self.db)
             media_dict = rename_service.get_media_from_instances(
                 log_tag=LogTags.CLEANUP, setting_key=library_setting_key
             )
@@ -336,7 +336,7 @@ class AssetCleanupService:
         # Same expected-failure handling: no subscribed/readable drives → prune nothing.
         if poster_sourced is None:
             try:
-                from services.poster_renamer import sourced_poster_slots_by_media
+                from services.asset_renamer import sourced_poster_slots_by_media
                 poster_sourced = sourced_poster_slots_by_media(self.db, media_dict)
             except (ValueError, OSError) as exc:
                 log_warning(LogTags.CLEANUP, f"No poster sources available; skipping poster reconciliation: {exc}")
@@ -774,9 +774,9 @@ class AssetCleanupService:
             return False
 
     def _purge_db_rows(self, path: str, like: bool = True) -> None:
-        """Delete Poster / PlexUploadRecord rows for a deleted destination path."""
+        """Delete Poster / AssetUploadRecord rows for a deleted destination path."""
         try:
-            for model in (Poster, PlexUploadRecord):
+            for model in (Poster, AssetUploadRecord):
                 query = self.db.query(model)
                 if like:
                     pattern = path.rstrip("/") + "/%"

@@ -8,17 +8,18 @@ from database import SessionLocal
 from models.schedule import Schedule
 from models.job import (
     Job,
-    JOB_TYPE_POSTER_WORKFLOW,
-    JOB_TYPE_POSTER_RENAMER,
-    JOB_TYPE_UNMATCHED_DETECTION,
+    JOB_TYPE_WORKFLOW,
+    JOB_TYPE_ASSET_RENAMER,
+    JOB_TYPE_UNMATCHED_ASSETS,
     JOB_TYPE_BORDER_REPLACER,
     JOB_TYPE_OVERLAYS,
-    JOB_TYPE_GDRIVE_SYNC,
+    JOB_TYPE_SYNC_ONE,
+    JOB_TYPE_SYNC_ALL,
+    JOB_TYPE_ARTWORK_SYNC,
     JOB_TYPE_IDARR,
     JOB_STATUS_PENDING,
     JOB_STATUSES_ACTIVE,
-    job_type_sync_all,
-    job_type_sync_group,
+    all_drives_target,
 )
 from models.drive import Drive
 from models.artwork_drive import ArtworkDrive
@@ -84,8 +85,8 @@ def _to_apscheduler_day_of_week(day_value: str) -> str:
     return normalized
 
 
-def _create_pending_job(db: Session, job_type: str) -> Job:
-    job = Job(job_type=job_type, status=JOB_STATUS_PENDING)
+def _create_pending_job(db: Session, job_type: str, target: Optional[str] = None) -> Job:
+    job = Job(job_type=job_type, target=target, status=JOB_STATUS_PENDING)
     db.add(job)
     db.commit()
     db.refresh(job)
@@ -98,8 +99,9 @@ def _queue_pending_job(
     runner: Callable[..., Any],
     args_builder: Optional[Callable[[Job], tuple[Any, ...]]] = None,
     runner_kwargs: Optional[dict] = None,
+    target: Optional[str] = None,
 ) -> Job:
-    job = _create_pending_job(db, job_type)
+    job = _create_pending_job(db, job_type, target)
     runner_args = args_builder(job) if args_builder else (job.id,)
     kwargs = runner_kwargs or {}
     job_queue.submit(runner, job.id, *runner_args, **kwargs)
@@ -149,16 +151,17 @@ def sync_drive_group_for_schedule(drive_group: str) -> None:
         f"Scheduled {drive_group} group sync failed",
         lambda db: _queue_pending_job(
             db,
-            job_type_sync_group(drive_group),
+            JOB_TYPE_SYNC_ALL,
             run_sync_group_job,
             args_builder=lambda job: (drive_group, job.id),
             runner_kwargs={"triggered_by": "scheduled"},
+            target=all_drives_target(group=drive_group),
         ),
     )
 
 
 def run_workflow_for_schedule(workflow_id: Optional[int] = None) -> None:
-    """Wrapper for scheduled poster workflow runs.
+    """Wrapper for scheduled workflow runs.
 
     Resolves the named workflow's step config (falling back to the default
     workflow when workflow_id is None or missing) and runs the flow with it.
@@ -167,7 +170,7 @@ def run_workflow_for_schedule(workflow_id: Optional[int] = None) -> None:
         config_override = get_workflow_config(db, workflow_id)
         _queue_pending_job(
             db,
-            JOB_TYPE_POSTER_WORKFLOW,
+            JOB_TYPE_WORKFLOW,
             run_flow_background_job,
             args_builder=lambda job: (job.id, False),
             runner_kwargs={"triggered_by": "scheduled", "config_override": config_override},
@@ -176,8 +179,8 @@ def run_workflow_for_schedule(workflow_id: Optional[int] = None) -> None:
     _run_scheduled_operation("Scheduled workflow failed", _submit)
 
 
-def run_poster_rename_for_schedule() -> None:
-    """Wrapper for scheduled Poster Renamer runs."""
+def run_asset_renamer_for_schedule() -> None:
+    """Wrapper for scheduled Asset Renamer runs."""
     def _submit(db: Session) -> None:
         destination = get_poster_destination(db)
         action_type = get_setting_value(db, "poster_action_type", "copy")
@@ -190,20 +193,18 @@ def run_poster_rename_for_schedule() -> None:
             "asset_folders": asset_folders,
             "dry_run": False,
             "match_threshold": 0.8,
-            # Same selection as UI/workflow/API runs — without this the renamer falls
-            # back to the legacy poster_renamer_libraries key and drifts from the UI.
             "library_setting_key": "asset_renamer_libraries",
         }
 
         _queue_pending_job(
             db,
-            JOB_TYPE_POSTER_RENAMER,
+            JOB_TYPE_ASSET_RENAMER,
             run_rename_background_job,
             args_builder=lambda job: (job.id, config_data),
             runner_kwargs={"triggered_by": "scheduled"},
         )
 
-    _run_scheduled_operation("Scheduled Poster Renamer failed", _submit)
+    _run_scheduled_operation("Scheduled Asset Renamer failed", _submit)
 
 
 def run_unmatched_assets_for_schedule() -> None:
@@ -212,7 +213,7 @@ def run_unmatched_assets_for_schedule() -> None:
         "Scheduled unmatched detection failed",
         lambda db: _queue_pending_job(
             db,
-            JOB_TYPE_UNMATCHED_DETECTION,
+            JOB_TYPE_UNMATCHED_ASSETS,
             run_unmatched_detection_background_job,
             # One slot-aware pass covers posters AND artwork.
             args_builder=lambda job: (job.id,),
@@ -411,15 +412,17 @@ def sync_one_drive_for_schedule(drive_id: int) -> None:
     Wrapper function for scheduled single-drive syncs.
     Creates a job record and calls sync_one_drive_job.
     """
-    _run_scheduled_operation(
-        "Scheduled single drive sync failed",
-        lambda db: _queue_pending_job(
+    def _submit(db: Session) -> None:
+        drive = db.query(Drive).filter(Drive.id == drive_id).first()
+        _queue_pending_job(
             db,
-            JOB_TYPE_GDRIVE_SYNC,
+            JOB_TYPE_SYNC_ONE,
             sync_one_drive_job,
             args_builder=lambda job: (drive_id, job.id),
-        ),
-    )
+            target=drive.name if drive else None,
+        )
+
+    _run_scheduled_operation("Scheduled single drive sync failed", _submit)
 
 def sync_all_drives_for_schedule() -> None:
     """
@@ -430,9 +433,10 @@ def sync_all_drives_for_schedule() -> None:
         drives_count = db.query(Drive).filter(Drive.subscribed == True).count()
         _queue_pending_job(
             db,
-            job_type_sync_all(drives_count),
+            JOB_TYPE_SYNC_ALL,
             sync_all_drives_job,
             args_builder=lambda job: (job.id,),
+            target=all_drives_target(drives_count),
         )
 
     _run_scheduled_operation("Scheduled all drives sync failed", _submit)
@@ -443,9 +447,10 @@ def sync_all_artwork_drives_for_schedule() -> None:
         drives_count = db.query(ArtworkDrive).filter(ArtworkDrive.subscribed == True).count()
         _queue_pending_job(
             db,
-            f"Artwork Sync All ({drives_count} drives)" if drives_count else "Artwork Sync All",
+            JOB_TYPE_ARTWORK_SYNC,
             sync_all_artwork_drives_job,
             args_builder=lambda job: (job.id,),
+            target=all_drives_target(drives_count),
         )
 
     _run_scheduled_operation("Scheduled artwork drives sync failed", _submit)
@@ -469,7 +474,7 @@ def update_schedules() -> None:
         for schedule in schedules:
             job_id = f'schedule_{schedule.id}'
 
-            if schedule.job_type in ['gdrive_sync', 'sync']:
+            if schedule.job_type == 'gdrive_sync':
                 if schedule.drive_id:
                     job_func = sync_one_drive_for_schedule
                     job_args = [schedule.drive_id]
@@ -484,7 +489,7 @@ def update_schedules() -> None:
                 # and drive_group columns are poster-drive concepts.
                 job_func = sync_all_artwork_drives_for_schedule
                 job_args = []
-            elif schedule.job_type == 'poster_workflow':
+            elif schedule.job_type == 'workflow':
                 job_func = run_workflow_for_schedule
                 workflow_id = None
                 if schedule.job_config:
@@ -496,8 +501,8 @@ def update_schedules() -> None:
                     except (ValueError, TypeError) as e:
                         log_warning(LogTags.SCHEDULER, f"Failed to parse workflow job_config; using default workflow: {e}", schedule_id=schedule.id)
                 job_args = [workflow_id]
-            elif schedule.job_type == 'poster_renamer':
-                job_func = run_poster_rename_for_schedule
+            elif schedule.job_type == 'asset_renamer':
+                job_func = run_asset_renamer_for_schedule
                 job_args = []
             elif schedule.job_type == 'unmatched_assets':
                 job_func = run_unmatched_assets_for_schedule

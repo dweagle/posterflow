@@ -286,7 +286,7 @@ def test_config_lists_the_holidays_and_rules_to_link(client, test_db):
 
 
 def test_preview_draws_the_linked_holidays_or_rules_border(client, test_db, monkeypatch):
-    import api.poster_manager as pm
+    import api.asset_manager as pm
 
     monkeypatch.setattr(pm, "_load_preview_base", lambda _db: Image.new("RGB", (1000, 1500), (90, 90, 90)))
     _holiday(test_db, name="Winter", schedule="range(01/01-01/01)" if _today_is_not_new_years_day() else "range(07/01-07/01)", colors=("#FF0000",))
@@ -343,7 +343,7 @@ def test_webhook_promotion_drops_the_note_of_a_poster_it_replaces(test_db, tmp_p
             staged.write_bytes(b"new")
             return {"success": True, "renamed_files": [str(staged)], "stats": {"total_matched": 1, "movies": 1, "series": 0, "collections": 0}}
 
-    monkeypatch.setattr("modules.upload.PosterRenameService", _Renamer)
+    monkeypatch.setattr("modules.upload.AssetRenamerService", _Renamer)
     for folder in ("Elf (2003)", "Heat (1995)"):
         (dest / "tmp" / folder).mkdir(parents=True)
         (dest / "tmp" / folder / "poster.jpg").write_bytes(b"staged")
@@ -355,7 +355,7 @@ def test_webhook_promotion_drops_the_note_of_a_poster_it_replaces(test_db, tmp_p
     test_db.add(Setting(key="poster_drive_priority", value=json.dumps({"drive_ids": [1]})))
     test_db.add(Setting(key="plex_webhook_adopt_existing_processed", value="false"))
     test_db.add(Drive(id=1, name="Drive", drive_id="drive-1", style_type="MM2K", subscribed=True))
-    job = Job(job_type="Plex Upload Webhook", status="pending", progress=0, message="Queued")
+    job = Job(job_type="asset_upload_webhook", status="pending", progress=0, message="Queued")
     test_db.add(job)
     test_db.commit()
 
@@ -558,7 +558,7 @@ def test_engine_reads_the_shape_only_for_a_poster_under_an_edge_band(test_db, tm
 
 
 def test_preview_keeps_the_band_inside_the_saved_rounded_border(client, test_db, monkeypatch):
-    import api.poster_manager as pm
+    import api.asset_manager as pm
 
     monkeypatch.setattr(pm, "_load_preview_base", lambda _db: Image.new("RGB", (1000, 1500), GREY))
     test_db.add(Setting(key="border_replacer_colors", value=json.dumps(["#FFFFFF"])))

@@ -35,9 +35,9 @@ function ScheduleEditModal({
   const [tools, setTools] = useState<ToolInfo[]>([])
   const browserZone = browserTimeZone()
 
-  const isSyncSchedule = editingSchedule?.schedule.job_type === 'gdrive_sync' || editingSchedule?.schedule.job_type === 'sync'
+  const isSyncSchedule = editingSchedule?.schedule.job_type === 'gdrive_sync'
   const isIdarrSchedule = editingSchedule?.schedule.job_type === 'idarr'
-  const isPosterWorkflowSchedule = editingSchedule?.schedule.job_type === 'poster_workflow'
+  const isWorkflowSchedule = editingSchedule?.schedule.job_type === 'workflow'
   const isToolSchedule = editingSchedule?.schedule.job_type === 'tools'
 
   useEffect(() => {
@@ -303,10 +303,10 @@ function ScheduleEditModal({
               }
             }}
           >
-            <option value="poster_workflow">Poster Workflow</option>
+            <option value="workflow">Workflow</option>
             <option value="gdrive_sync">Poster Drive Sync</option>
             <option value="artwork_sync">Artwork Drive Sync</option>
-            <option value="poster_renamer">Asset Renamer</option>
+            <option value="asset_renamer">Asset Renamer</option>
             <option value="unmatched_assets">Unmatched Assets</option>
             <option value="border_replacer">Border Replacer</option>
             <option value="overlays">Overlays</option>
@@ -371,7 +371,7 @@ function ScheduleEditModal({
           </>
         )}
 
-        {isPosterWorkflowSchedule && (
+        {isWorkflowSchedule && (
           <div className="form-group">
             <label className="field-label">Workflow</label>
             <select

@@ -57,7 +57,7 @@ export const saveSettings = async (settings: Record<string, string>) => {
   return postData('/api/settings/bulk', settings)
 }
 
-// Several readers ask for settings in the same render pass (Poster Manager mounts three at once);
+// Several readers ask for settings in the same render pass (Asset Manager mounts three at once);
 // calls landing in the same task share one request. A later task always fetches fresh, so a save
 // followed by a reload never sees the earlier response.
 let sharedSettings: Promise<Record<string, string>> | null = null

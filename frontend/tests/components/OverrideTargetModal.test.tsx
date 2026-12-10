@@ -4,14 +4,14 @@ import userEvent from '@testing-library/user-event'
 
 const searchLibraryItems = vi.fn()
 const savePosterOverride = vi.fn()
-vi.mock('../../src/api/posterManager', () => ({
+vi.mock('../../src/api/assetManager', () => ({
   searchLibraryItems: (...args: unknown[]) => searchLibraryItems(...args),
   savePosterOverride: (...args: unknown[]) => savePosterOverride(...args),
   getDriveImageUrl: (path: string) => `/img?path=${path}`,
 }))
 vi.mock('../../src/components/Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }))
 
-import OverrideTargetModal from '../../src/components/poster-manager/OverrideTargetModal'
+import OverrideTargetModal from '../../src/components/asset-manager/OverrideTargetModal'
 
 const show = {
   media_type: 'show', title: 'Breaking Bad', year: 2008, tmdb_id: 1396, tvdb_id: 81189, imdb_id: 'tt0903747',

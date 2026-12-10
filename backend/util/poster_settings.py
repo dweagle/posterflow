@@ -5,7 +5,7 @@ Posters and artwork are renamed into the same destination, and nearly every feat
 live here so callers can't disagree about where assets are.
 
 Keep DEFAULT_POSTER_DESTINATION in sync with the frontend constant of the same name
-(frontend/src/api/posterManager.ts), which is what the UI documents and saves.
+(frontend/src/api/assetManager.ts), which is what the UI documents and saves.
 """
 
 import json

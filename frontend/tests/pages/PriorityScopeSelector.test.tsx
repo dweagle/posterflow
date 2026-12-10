@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import PriorityScopeSelector from '../../src/components/poster-manager/PriorityScopeSelector'
+import PriorityScopeSelector from '../../src/components/asset-manager/PriorityScopeSelector'
 
 /**
  * The Drive Priority scope row. Poster and artwork drives are separate community drive

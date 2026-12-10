@@ -761,7 +761,7 @@ class TestEndpoint:
     def test_endpoint_queues_the_report_job(self, client, monkeypatch):
         """The build runs as a background job; the request only hands back the job id."""
         submitted = []
-        monkeypatch.setattr("api.poster_manager.job_queue.submit", lambda fn, jid, *a, **k: submitted.append((jid, a)))
+        monkeypatch.setattr("api.asset_manager.job_queue.submit", lambda fn, jid, *a, **k: submitted.append((jid, a)))
 
         resp = client.post("/api/posterflow/unmatched-match-report", json={
             "media_type": "series", "title": "RIPLEY", "year": 2024, "tvdb_id": 372727,
@@ -1040,7 +1040,7 @@ class TestBuildPlumbing:
     def test_library_fetch_asks_servers_for_the_items_type_only(self, test_db, monkeypatch):
         import json as _json
         from models.setting import Setting
-        from services.poster_renamer import PosterRenameService
+        from services.asset_renamer import AssetRenamerService
         import util.poster_settings as poster_settings
 
         test_db.add(Setting(key="plex_instances", value=_json.dumps([{"name": "Plex", "url": "http://p", "api_key": "k"}])))
@@ -1051,7 +1051,7 @@ class TestBuildPlumbing:
         def fake_fetch(self, instance, media_dict, log_tag, selected_libraries=None, client=None, media_types=None):
             captured["media_types"] = media_types
 
-        monkeypatch.setattr(PosterRenameService, "_fetch_media_server_media", fake_fetch)
+        monkeypatch.setattr(AssetRenamerService, "_fetch_media_server_media", fake_fetch)
         match_report._fetch_library_records(test_db, {"media_type": "series", "title": "X", "year": None,
                                                       "tmdb_id": None, "tvdb_id": None, "imdb_id": None})
         assert captured["media_types"] == ["series"]

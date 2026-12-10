@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import MatchReportModal from '../../src/components/poster-manager/MatchReportModal'
+import MatchReportModal from '../../src/components/asset-manager/MatchReportModal'
 import type { MatchReportJobStatus, MatchReportResponse } from '../../src/api/client'
 
 vi.mock('../../src/components/Toast', () => ({

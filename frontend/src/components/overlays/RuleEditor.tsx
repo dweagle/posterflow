@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Plus, Trash2, X } from 'lucide-react'
-import NumberField from '../poster-manager/NumberField'
+import NumberField from '../asset-manager/NumberField'
 import ListPicker from './ListPicker'
 import SearchPicker from './SearchPicker'
 import { getRuleValues } from '../../api/overlays'

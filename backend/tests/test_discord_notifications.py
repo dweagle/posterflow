@@ -328,7 +328,7 @@ def test_artwork_sync_all_success_reports_same_fields_as_posters(test_db, monkey
 
     test_db.add(ArtworkDrive(name="Art", drive_id="a1", subscribed=True))
     test_db.commit()
-    job = _job(test_db, "Artwork Sync All")
+    job = _job(test_db, "artwork_sync")
 
     monkeypatch.setattr(art_sync, "ArtworkSyncService", _fake_artwork_service(
         {"success": True, "drives_synced": 2, "added": 5, "updated": 3, "deleted": 1}))
@@ -351,7 +351,7 @@ def test_artwork_sync_all_failure_is_not_silent(test_db, monkeypatch):
 
     test_db.add(ArtworkDrive(name="Art", drive_id="a1", subscribed=True))
     test_db.commit()
-    job = _job(test_db, "Artwork Sync All")
+    job = _job(test_db, "artwork_sync")
 
     monkeypatch.setattr(art_sync, "ArtworkSyncService", _fake_artwork_service(
         {"success": False, "error": "rclone exploded"}))
@@ -374,7 +374,7 @@ def test_artwork_sync_all_respects_skip_discord(test_db, monkeypatch):
 
     test_db.add(ArtworkDrive(name="Art", drive_id="a1", subscribed=True))
     test_db.commit()
-    job = _job(test_db, "Artwork Sync All")
+    job = _job(test_db, "artwork_sync")
 
     monkeypatch.setattr(art_sync, "ArtworkSyncService", _fake_artwork_service({"success": True, "drives_synced": 1}))
     sent: list = []
@@ -421,7 +421,7 @@ def _patch_unmatched(monkeypatch, result):
 
 def test_unmatched_notification_includes_artwork_per_type(test_db, monkeypatch):
     um, sent = _patch_unmatched(monkeypatch, _unmatched_result())
-    job = _job(test_db, "Unmatched Detection")
+    job = _job(test_db, "unmatched_assets")
 
     um._run_detection(test_db, job, job.id, {}, "/tmp/dest", False,
                       check_posters=True, artwork_types=["logo", "background"], asset_folders=True)
@@ -442,7 +442,7 @@ def test_unmatched_notification_includes_artwork_per_type(test_db, monkeypatch):
 def test_unmatched_artwork_only_run_still_notifies(test_db, monkeypatch):
     """Artwork-only detection used to send nothing at all."""
     um, sent = _patch_unmatched(monkeypatch, _unmatched_result(with_posters=False))
-    job = _job(test_db, "Unmatched Detection")
+    job = _job(test_db, "unmatched_assets")
 
     um._run_detection(test_db, job, job.id, {}, "/tmp/dest", False,
                       check_posters=False, artwork_types=["logo", "background"], asset_folders=True)
@@ -578,11 +578,11 @@ def _upload_stats():
     }
 
 
-def test_plex_upload_embed_reports_both_halves_without_unmatched():
+def test_asset_upload_embed_reports_both_halves_without_unmatched():
     """Unmatched files are expected and live in the log — the embed stays to what changed."""
-    from modules.upload import build_plex_upload_embed
+    from modules.upload import build_asset_upload_embed
 
-    embed = build_plex_upload_embed(_upload_stats(), dry_run=False)
+    embed = build_asset_upload_embed(_upload_stats(), dry_run=False)
     blob = " ".join(f'{f["name"]} {f["value"]}' for f in embed["fields"])
 
     # denominator counts files with a Plex target, so uploaded + current adds up to it
@@ -594,33 +594,33 @@ def test_plex_upload_embed_reports_both_halves_without_unmatched():
     assert embed["description"] == "4 poster(s) and 65 artwork file(s) uploaded (live)"
 
 
-def test_plex_upload_embed_counts_files_in_every_line():
+def test_asset_upload_embed_counts_files_in_every_line():
     """A file sent to two servers is one upload in the summary and in its per-type field alike."""
-    from modules.upload import build_plex_upload_embed
+    from modules.upload import build_asset_upload_embed
 
-    values = {f["name"]: f["value"] for f in build_plex_upload_embed(_upload_stats(), dry_run=False)["fields"]}
+    values = {f["name"]: f["value"] for f in build_asset_upload_embed(_upload_stats(), dry_run=False)["fields"]}
     assert values["Posters uploaded"] == "4 of 5,652"
     assert (values["Movies"], values["Shows"]) == ("3", "1") and "Seasons" not in values
     assert values["Artwork uploaded"] == "65 of 9,085"
     assert int(values["Logos"]) + int(values["Backgrounds"]) + int(values["Squareart"]) == 65
 
 
-def test_plex_upload_embed_counts_what_waits_without_listing_it():
-    from modules.upload import build_plex_upload_embed
+def test_asset_upload_embed_counts_what_waits_without_listing_it():
+    from modules.upload import build_asset_upload_embed
 
     stats = _upload_stats()
     stats["awaiting_plex"] = 3
     stats["awaiting_items"] = [{"show": "Reacher (2022)", "part": "Season 01", "where": "4k TV Shows"}]
     stats["artwork"]["awaiting_plex"] = 2
 
-    values = {f["name"]: f["value"] for f in build_plex_upload_embed(stats, dry_run=False)["fields"]}
+    values = {f["name"]: f["value"] for f in build_asset_upload_embed(stats, dry_run=False)["fields"]}
 
     assert values["Posters waiting for a season"] == "3 for seasons that are not on the server"
     assert values["Artwork waiting for an episode"] == "2 for episodes that are not on the server"
 
 
 def test_waiting_lines_count_what_is_not_listed():
-    from services.plex_upload import waiting_lines
+    from services.asset_upload import waiting_lines
 
     items = [{"show": f"Show {n}", "part": "Season 01", "where": "TV"} for n in range(1, 4)]
 
@@ -632,57 +632,57 @@ def test_waiting_lines_count_what_is_not_listed():
     assert waiting_lines({"awaiting_plex": 2}) == []
 
 
-def test_plex_upload_embed_names_a_server_that_did_not_answer():
-    from modules.upload import build_plex_upload_embed
+def test_asset_upload_embed_names_a_server_that_did_not_answer():
+    from modules.upload import build_asset_upload_embed
 
-    clean = build_plex_upload_embed(_upload_stats(), dry_run=False)
+    clean = build_asset_upload_embed(_upload_stats(), dry_run=False)
     assert not any("Did Not Answer" in f["name"] for f in clean["fields"]) and clean["color"] == 0x4CAF50
 
-    embed = build_plex_upload_embed({**_upload_stats(), "servers_skipped": ["Plex 'main'"]}, dry_run=False)
+    embed = build_asset_upload_embed({**_upload_stats(), "servers_skipped": ["Plex 'main'"]}, dry_run=False)
     field = next(f for f in embed["fields"] if "Did Not Answer" in f["name"])
     assert field["value"] == "Plex 'main'"
     assert embed["color"] == 0xFFB74D
 
 
-def test_plex_upload_embed_tells_the_servers_apart():
+def test_asset_upload_embed_tells_the_servers_apart():
     """A run over Plex and Jellyfin says what each got, after the totals and before the mode."""
-    from modules.upload import build_plex_upload_embed
+    from modules.upload import build_asset_upload_embed
     from util.media_server.instances import server_label
 
-    fields = build_plex_upload_embed(_upload_stats(), dry_run=False)["fields"]
+    fields = build_asset_upload_embed(_upload_stats(), dry_run=False)["fields"]
     names = [f["name"] for f in fields]
     plex, jf = names.index(server_label("plex", "Plex")), names.index(server_label("jellyfin", "jf"))
     assert plex < jf < names.index("Mode")
     assert fields[plex]["value"] == "Posters: 4 uploaded, 5,648 already current\nArtwork: 65 uploaded, 9,020 already current"
     assert fields[jf]["value"] == "Posters: 3 uploaded, 2,100 already current" and fields[jf]["inline"] is False
-    dry = build_plex_upload_embed(_upload_stats(), dry_run=True)["fields"]
+    dry = build_asset_upload_embed(_upload_stats(), dry_run=True)["fields"]
     assert any(f["value"].startswith("Posters: 4 would upload") for f in dry)
     # Older persisted stats carry no per-server counts: nothing extra is shown.
     stats = _upload_stats()
     stats.pop("by_instance")
-    assert not any(f["name"] == server_label("jellyfin", "jf") for f in build_plex_upload_embed(stats, dry_run=False)["fields"])
+    assert not any(f["name"] == server_label("jellyfin", "jf") for f in build_asset_upload_embed(stats, dry_run=False)["fields"])
 
 
-def test_plex_upload_embed_survives_stats_without_artwork():
+def test_asset_upload_embed_survives_stats_without_artwork():
     """Workflow reads persisted stats; artwork may be absent when the toggle is off."""
-    from modules.upload import build_plex_upload_embed
+    from modules.upload import build_asset_upload_embed
 
     stats = _upload_stats()
     stats.pop("artwork")
-    embed = build_plex_upload_embed(stats, dry_run=False)
+    embed = build_asset_upload_embed(stats, dry_run=False)
 
     assert not any(f["name"].startswith("Artwork") for f in embed["fields"])
     assert "artwork" not in embed["description"]
 
 
-def test_plex_upload_stats_are_committed_not_just_staged(test_db, monkeypatch):
+def test_asset_upload_stats_are_committed_not_just_staged(test_db, monkeypatch):
     """upsert_setting only stages; without a commit the row died with the session and
     the workflow silently fell back to its bare embed."""
     import modules.upload as upload_module
     from models.job import Job
     from models.setting import get_setting_value
 
-    job = Job(job_type="Plex Upload", status="pending", progress=0, message="Queued")
+    job = Job(job_type="asset_upload", status="pending", progress=0, message="Queued")
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)
@@ -703,12 +703,12 @@ def test_plex_upload_stats_are_committed_not_just_staged(test_db, monkeypatch):
 
     monkeypatch.setattr(upload_module, "SessionLocal", lambda: test_db)
     monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
-    monkeypatch.setattr(upload_module, "PlexUploadService", _FakeService)
+    monkeypatch.setattr(upload_module, "AssetUploadService", _FakeService)
     monkeypatch.setattr(upload_module, "send_notification", lambda *a, **k: None)
 
-    upload_module.run_plex_upload_background_job(job.id, dry_run=False, skip_discord=True)
+    upload_module.run_asset_upload_background_job(job.id, dry_run=False, skip_discord=True)
 
-    raw = get_setting_value(test_db, upload_module.SETTING_PLEX_UPLOAD_STATS)
+    raw = get_setting_value(test_db, upload_module.SETTING_ASSET_UPLOAD_STATS)
     assert raw, "stats must be persisted even when the notification is suppressed"
     saved = json.loads(raw)
     assert saved["scanned"] == 3 and saved["uploaded_files"] == 1
@@ -718,7 +718,7 @@ def test_plex_upload_stats_are_committed_not_just_staged(test_db, monkeypatch):
 def test_description_says_what_held_when_nothing_uploaded():
     """'0 poster(s) and 0 artwork file(s) uploaded' reads like a failed run; on a settled
     library uploading nothing is the normal outcome."""
-    from modules.upload import build_plex_upload_embed
+    from modules.upload import build_asset_upload_embed
 
     stats = _upload_stats()
     stats["uploaded"] = 0
@@ -727,37 +727,37 @@ def test_description_says_what_held_when_nothing_uploaded():
     stats["media_file_counts"] = {"movies": 0, "shows": 0, "seasons": 0, "collections": 0}
     stats["artwork"].update({"uploaded": 0, "uploaded_files": 0, "already_current": 9082})
 
-    embed = build_plex_upload_embed(stats, dry_run=False)
+    embed = build_asset_upload_embed(stats, dry_run=False)
     assert embed["description"] == (
         "Nothing to upload — 5,651 poster(s) and 9,082 artwork file(s) already current (live)"
     )
 
 
 def test_description_omits_a_half_that_uploaded_nothing():
-    from modules.upload import build_plex_upload_embed
+    from modules.upload import build_asset_upload_embed
 
     stats = _upload_stats()
     stats["artwork"].update({"uploaded": 0, "uploaded_files": 0})
 
-    embed = build_plex_upload_embed(stats, dry_run=False)
+    embed = build_asset_upload_embed(stats, dry_run=False)
     assert embed["description"] == "4 poster(s) uploaded (live)"
 
 
 def test_description_uses_would_upload_on_a_dry_run():
-    from modules.upload import build_plex_upload_embed
+    from modules.upload import build_asset_upload_embed
 
     stats = _upload_stats()
     stats["artwork"]["uploaded_files"] = 0
 
-    embed = build_plex_upload_embed(stats, dry_run=True)
+    embed = build_asset_upload_embed(stats, dry_run=True)
     assert embed["description"] == "4 poster(s) would upload (dry run)"
 
 
 def test_description_when_there_is_nothing_current_either():
     """Everything unmatched — don't claim files are 'already current' when none are."""
-    from modules.upload import build_plex_upload_embed
+    from modules.upload import build_asset_upload_embed
 
-    embed = build_plex_upload_embed(
+    embed = build_asset_upload_embed(
         {"scanned": 5, "uploaded_files": 0, "already_current": 0, "errors": 0,
          "unmatched_reasons": {"not_downloaded": 5}},
         dry_run=False,
@@ -768,13 +768,13 @@ def test_description_when_there_is_nothing_current_either():
 def test_poster_and_artwork_groups_start_on_their_own_row():
     """Discord packs 3 inline fields per row. Unpadded, the artwork pair rode along on
     the posters' row; each group is padded out so it begins on a fresh one."""
-    from modules.upload import build_plex_upload_embed
+    from modules.upload import build_asset_upload_embed
 
     stats = _upload_stats()
     stats.update(uploaded=0, uploaded_files=0, already_current=5651)
     stats["artwork"].update(uploaded=0, uploaded_files=0, already_current=9082)
 
-    fields = build_plex_upload_embed(stats, dry_run=False)["fields"]
+    fields = build_asset_upload_embed(stats, dry_run=False)["fields"]
     names = [f["name"] for f in fields]
 
     # index // 3 is the row a field lands on
@@ -786,9 +786,9 @@ def test_poster_and_artwork_groups_start_on_their_own_row():
 
 def test_per_type_counts_get_their_own_row():
     """Movies/Logos used to fill the third slot of the summary row above them."""
-    from modules.upload import build_plex_upload_embed
+    from modules.upload import build_asset_upload_embed
 
-    fields = build_plex_upload_embed(_upload_stats(), dry_run=False)["fields"]
+    fields = build_asset_upload_embed(_upload_stats(), dry_run=False)["fields"]
     names = [f["name"] for f in fields]
 
     rows_of = lambda pred: {i // 3 for i, n in enumerate(names) if pred(n)}
@@ -801,11 +801,11 @@ def test_per_type_counts_get_their_own_row():
 
 def test_zero_per_type_counts_are_dropped():
     """'Seasons: 0, Collections: 0' fills a row and says nothing."""
-    from modules.upload import build_plex_upload_embed
+    from modules.upload import build_asset_upload_embed
 
     stats = _upload_stats()
     stats["media_file_counts"] = {"movies": 3, "shows": 0, "seasons": 0, "collections": 0}
-    names = [f["name"] for f in build_plex_upload_embed(stats, dry_run=False)["fields"]]
+    names = [f["name"] for f in build_asset_upload_embed(stats, dry_run=False)["fields"]]
 
     assert "Movies" in names
     assert "Shows" not in names and "Seasons" not in names and "Collections" not in names
@@ -813,13 +813,13 @@ def test_zero_per_type_counts_are_dropped():
 
 def test_padding_uses_a_value_the_senders_keep():
     """Both senders coerce a falsy value to '-', which would render as a visible dash."""
-    from modules.upload import build_plex_upload_embed
+    from modules.upload import build_asset_upload_embed
 
     stats = _upload_stats()
     stats.update(uploaded=0, uploaded_files=0)
     stats["artwork"].update(uploaded=0, uploaded_files=0)
 
-    spacers = [f for f in build_plex_upload_embed(stats, dry_run=False)["fields"] if f["name"] == "​"]
+    spacers = [f for f in build_asset_upload_embed(stats, dry_run=False)["fields"] if f["name"] == "​"]
     assert spacers
     assert all(f["value"] for f in spacers), "a falsy spacer value becomes a literal '-'"
 
@@ -827,9 +827,9 @@ def test_padding_uses_a_value_the_senders_keep():
 def test_sender_keeps_every_field_of_a_full_upload_embed():
     """A run that uploaded builds 13 fields; the sender capped at 10 and silently
     dropped Squareart and Mode off the end."""
-    from modules.upload import build_plex_upload_embed
+    from modules.upload import build_asset_upload_embed
 
-    fields = build_plex_upload_embed(_upload_stats(), dry_run=False)["fields"]
+    fields = build_asset_upload_embed(_upload_stats(), dry_run=False)["fields"]
     assert len(fields) > 10, "guard is meaningless if the embed is small"
 
     def mock_get_setting(session, key):
@@ -838,7 +838,7 @@ def test_sender_keeps_every_field_of_a_full_upload_embed():
             "discord_notifications_enabled": "true",
             "discord_notifications_webhook_url": "https://discord.com/api/webhooks/1/a",
             "discord_notifications_features": json.dumps(
-                {"plex_upload": {"enabled": True, "include_summary": True, "include_details": True,
+                {"asset_upload": {"enabled": True, "include_summary": True, "include_details": True,
                                  "on_success": True}}
             ),
         }.get(key, "")
@@ -848,8 +848,8 @@ def test_sender_keeps_every_field_of_a_full_upload_embed():
          patch("services.discord_notifications.requests.post") as post:
         post.return_value = MagicMock(status_code=204)
         send_discord_notification(
-            MagicMock(), feature_key="plex_upload", event_type="success",
-            title="Plex Upload Completed", fields=fields,
+            MagicMock(), feature_key="asset_upload", event_type="success",
+            title="Asset Upload Completed", fields=fields,
         )
 
     sent = post.call_args.kwargs["json"]["embeds"][0]["fields"]

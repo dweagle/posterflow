@@ -70,7 +70,7 @@ def test_sync_drive_completes_with_mocked_rclone_success(test_db, monkeypatch, t
         subscribed=True,
     )
     job = Job(
-        job_type="Sync: Subscribed",
+        job_type="sync_one", target="Subscribed",
         status="pending",
         progress=0,
         message="queued",
@@ -107,7 +107,7 @@ def test_sync_drive_completes_with_mocked_rclone_success(test_db, monkeypatch, t
 
 def _make_drive_and_job(test_db, drive_id="sync-track-1", name="TrackDrive", style="MM2K"):
     drive = Drive(name=name, drive_id=drive_id, style_type=style, subscribed=True)
-    job = Job(job_type=f"Sync: {name}", status="pending", progress=0, message="queued")
+    job = Job(job_type="sync_one", target=name, status="pending", progress=0, message="queued")
     test_db.add(drive)
     test_db.add(job)
     test_db.commit()
@@ -301,7 +301,7 @@ def test_sync_local_only_drive_finds_new_files_without_rclone(test_db, monkeypat
         sync_enabled=False,
         is_custom=True,
     )
-    job = Job(job_type="Sync: LocalDrive", status="pending", progress=0, message="queued")
+    job = Job(job_type="sync_one", target="LocalDrive", status="pending", progress=0, message="queued")
     test_db.add(drive)
     test_db.add(job)
     test_db.commit()
@@ -389,7 +389,7 @@ def test_sync_multiple_drives_adds_new_files_across_drives(test_db, monkeypatch,
 
     d1, _ = _make_drive_and_job(test_db, drive_id="batch-1", name="BatchA")
     d2, _ = _make_drive_and_job(test_db, drive_id="batch-2", name="BatchB")
-    job = Job(job_type="Sync All", status="pending", progress=0, message="queued")
+    job = Job(job_type="sync_all", status="pending", progress=0, message="queued")
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)
@@ -427,7 +427,7 @@ def test_sync_multiple_drives_self_heals_orphaned_records(test_db, monkeypatch, 
 
     drive, _ = _make_drive_and_job(test_db, drive_id="batch-heal-1", name="BatchHeal")
     drive.sync_enabled = True  # remote drive, so the rclone batch mock runs
-    job = Job(job_type="Sync All", status="pending", progress=0, message="queued")
+    job = Job(job_type="sync_all", status="pending", progress=0, message="queued")
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)
@@ -468,7 +468,7 @@ def _two_remote_drives_and_job(test_db, monkeypatch, tmp_path):
     ok, _ = _make_drive_and_job(test_db, drive_id="batch-ok", name="BatchOk")
     bad, _ = _make_drive_and_job(test_db, drive_id="batch-bad", name="BatchBad")
     ok.sync_enabled = bad.sync_enabled = True
-    job = Job(job_type="Sync All", status="pending", progress=0, message="queued")
+    job = Job(job_type="sync_all", status="pending", progress=0, message="queued")
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)
@@ -592,7 +592,7 @@ def test_sync_single_manual_drive_skips_rclone(test_db, monkeypatch, tmp_path):
 
     drive = Drive(name="ManualDrive", drive_id="manual-xyz", style_type="Custom",
                   subscribed=True, sync_enabled=True, is_custom=True, custom_path=str(folder))
-    job = Job(job_type="Sync: ManualDrive", status="pending", progress=0, message="q")
+    job = Job(job_type="sync_one", target="ManualDrive", status="pending", progress=0, message="q")
     test_db.add(drive)
     test_db.add(job)
     test_db.commit()
@@ -664,7 +664,7 @@ def test_sync_multiple_drives_names_each_drive_while_preparing(test_db, monkeypa
 
     d1, _ = _make_drive_and_job(test_db, drive_id="prep-1", name="PrepA")
     d2, _ = _make_drive_and_job(test_db, drive_id="prep-2", name="PrepB")
-    job = Job(job_type="Sync All", status="pending", progress=0, message="queued")
+    job = Job(job_type="sync_all", status="pending", progress=0, message="queued")
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)

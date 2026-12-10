@@ -63,7 +63,7 @@ def test_delete_reassigns_default_and_blocks_last(client):
 
 def test_run_flow_uses_selected_workflow_config(client, test_db, monkeypatch):
     """Running with workflow_id should pass that workflow's config as override."""
-    import api.poster_manager as poster_manager_module
+    import api.asset_manager as asset_manager_module
 
     wf = client.post("/api/posterflow/workflows", json={
         "name": "OnlySync",
@@ -71,7 +71,7 @@ def test_run_flow_uses_selected_workflow_config(client, test_db, monkeypatch):
             "sync_drives": {"enabled": True, "stop_on_error": True},
             "rename_assets": {"enabled": False, "stop_on_error": True},
             "border_replacer": {"enabled": False, "stop_on_error": True},
-            "plex_upload": {"enabled": False, "stop_on_error": False},
+            "asset_upload": {"enabled": False, "stop_on_error": False},
             "detect_unmatched": {"enabled": False, "stop_on_error": False},
         },
     }).json()
@@ -82,10 +82,10 @@ def test_run_flow_uses_selected_workflow_config(client, test_db, monkeypatch):
         captured["config_override"] = config_override
         release_flow_lock()
 
-    monkeypatch.setattr("api.poster_manager.run_flow_background_job", _capture)
+    monkeypatch.setattr("api.asset_manager.run_flow_background_job", _capture)
 
-    poster_manager_module._flow_running = False
-    poster_manager_module._flow_started_at = None
+    asset_manager_module._flow_running = False
+    asset_manager_module._flow_started_at = None
 
     try:
         resp = client.post("/api/posterflow/flow/run", json={"workflow_id": wf["id"]})
@@ -101,5 +101,5 @@ def test_run_flow_uses_selected_workflow_config(client, test_db, monkeypatch):
         assert override["sync_drives"]["enabled"] is True
         assert override["rename_assets"]["enabled"] is False
     finally:
-        poster_manager_module._flow_running = False
-        poster_manager_module._flow_started_at = None
+        asset_manager_module._flow_running = False
+        asset_manager_module._flow_started_at = None

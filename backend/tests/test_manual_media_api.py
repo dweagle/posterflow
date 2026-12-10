@@ -190,14 +190,14 @@ def test_inject_manual_media_skips_entries_covered_by_other_sources(test_db):
     title+year when id-less) must not inject — with the media-server source it
     would double-place posters under a second folder name."""
     from models.manual_media import ManualMediaEntry
-    from services.poster_renamer import PosterRenameService
+    from services.asset_renamer import AssetRenamerService
 
     test_db.add(ManualMediaEntry(title="Heat", year=1995, media_type="movie", tmdb_id=949))
     test_db.add(ManualMediaEntry(title="Solo Show", year=2020, media_type="series"))
     test_db.add(ManualMediaEntry(title="Uncovered", year=2001, media_type="movie", tmdb_id=777))
     test_db.commit()
 
-    service = PosterRenameService(test_db)
+    service = AssetRenamerService(test_db)
     media_dict = {
         "movies": [{"title": "Heat", "year": 1995, "tmdb_id": 949,
                     "normalized_title": "heat", "instance": "jf (Movies)"}],

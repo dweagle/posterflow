@@ -1,7 +1,7 @@
 import pytest
 
 from services import library_search
-from services.poster_renamer import PosterRenameService
+from services.asset_renamer import AssetRenamerService
 
 
 def _media():
@@ -29,7 +29,7 @@ def stub_fetch(monkeypatch):
         calls.append(setting_key)
         return _media()
 
-    monkeypatch.setattr(PosterRenameService, "get_media_from_instances", fake)
+    monkeypatch.setattr(AssetRenamerService, "get_media_from_instances", fake)
     yield calls
     library_search.clear_cache()
 

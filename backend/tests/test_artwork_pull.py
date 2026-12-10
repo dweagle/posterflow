@@ -261,7 +261,7 @@ def test_items_from_libraries_carry_status(monkeypatch):
             return {"movies": [{"title": "Avatar 4", "year": 2029, "tmdb_id": 5, "status": "announced"}],
                     "series": [], "collections": []}
 
-    monkeypatch.setattr("services.poster_renamer.PosterRenameService", FakeSvc)
+    monkeypatch.setattr("services.asset_renamer.AssetRenamerService", FakeSvc)
     items = ap._items_from_libraries(None)
     assert items[0].status == "announced" and items[0].is_unreleased
 

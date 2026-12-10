@@ -19,9 +19,9 @@ from database import get_db, SessionLocal
 from models.job import (
     Job,
     JOB_TYPE_IDARR,
-    job_type_sync_one,
-    job_type_sync_all,
-    JOB_TYPE_SYNC_ALL_PREFIX,
+    JOB_TYPE_SYNC_ONE,
+    JOB_TYPE_SYNC_ALL,
+    all_drives_target,
     JOB_STATUS_PENDING,
     JOB_STATUS_RUNNING,
     JOB_STATUS_FAILED,
@@ -46,9 +46,10 @@ _ws = WebSocketConnectionManager()
 JOB_WS_HEARTBEAT_INTERVAL_SECONDS = 30.0
 
 
-def _create_job(db: Session, job_type: str, message: str) -> Job:
+def _create_job(db: Session, job_type: str, message: str, target: str | None = None) -> Job:
     job = Job(
         job_type=job_type,
+        target=target,
         status=JOB_STATUS_PENDING,
         progress=0,
         message=message,
@@ -109,6 +110,7 @@ def _recent_jobs_snapshot() -> List[Dict[str, Any]]:
             {
                 'id': job.id,
                 'job_type': job.job_type,
+                'target': job.target,
                 'status': job.status,
                 'progress': job.progress,
                 'message': job.message or '',
@@ -197,6 +199,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 class JobSchema(BaseModel):
     id: int
     job_type: str
+    target: str | None = None
     status: str
     progress: int
     message: str | None
@@ -242,7 +245,7 @@ class StartIdarrSyncRequest(BaseModel):
     mode: str | None = None
 
 
-WORKFLOW_START_MARKER = "JOB STARTED: Poster Workflow"
+WORKFLOW_START_MARKER = "JOB STARTED: Workflow"
 WORKFLOW_END_MARKERS = [
     "Workflow completed",
     "JOB COMPLETED SUCCESSFULLY",
@@ -391,7 +394,8 @@ def start_sync_one_drive(request: StartSyncRequest, db: Session = Depends(get_db
     
     # Check for duplicate running/pending jobs for this drive
     existing_job = db.query(Job).filter(
-        Job.job_type == job_type_sync_one(drive.name),
+        Job.job_type == JOB_TYPE_SYNC_ONE,
+        Job.target == drive.name,
         Job.status.in_(JOB_STATUSES_ACTIVE)
     ).first()
     if existing_job:
@@ -407,7 +411,8 @@ def start_sync_one_drive(request: StartSyncRequest, db: Session = Depends(get_db
     # Create job record
     job = _create_job(
         db,
-        job_type=job_type_sync_one(drive_name),
+        job_type=JOB_TYPE_SYNC_ONE,
+        target=drive_name,
         message=f"Queued sync for {drive_name}",
     )
     job_id = job.id
@@ -440,7 +445,7 @@ def start_sync_all_drives(db: Session = Depends(get_db)) -> JobSchema:
     
     # Check for existing sync-all job
     existing_job = db.query(Job).filter(
-        Job.job_type.like(f"{JOB_TYPE_SYNC_ALL_PREFIX}%"),
+        Job.job_type == JOB_TYPE_SYNC_ALL,
         Job.status.in_(JOB_STATUSES_ACTIVE)
     ).first()
     if existing_job:
@@ -452,7 +457,8 @@ def start_sync_all_drives(db: Session = Depends(get_db)) -> JobSchema:
     # Create job record
     job = _create_job(
         db,
-        job_type=job_type_sync_all(len(drives)),
+        job_type=JOB_TYPE_SYNC_ALL,
+        target=all_drives_target(len(drives)),
         message=f"Queued sync for {len(drives)} drives",
     )
     job_id = job.id

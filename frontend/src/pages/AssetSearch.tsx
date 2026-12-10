@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import DriveSearchPanel from '../components/DriveSearchPanel'
-import OverrideTargetModal from '../components/poster-manager/OverrideTargetModal'
-import { PosterOverride, getPosterOverrides } from '../api/posterManager'
+import OverrideTargetModal from '../components/asset-manager/OverrideTargetModal'
+import { PosterOverride, getPosterOverrides } from '../api/assetManager'
 import { DrivePosterPick, pinnedFileBadges } from '../utils/posterOverrideTarget'
 import './AssetSearch.css'
 

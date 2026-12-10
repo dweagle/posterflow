@@ -347,8 +347,8 @@ export default function UnmatchedMakerTab({ unmatchedStats, psdConfig }: Unmatch
   }, [items, filter, query])
 
   const goToDetection = () => {
-    localStorage.setItem('posterflow.posterManager.activeTab', 'unmatched')
-    navigate('/poster-manager')
+    localStorage.setItem('posterflow.assetManager.activeTab', 'unmatched')
+    navigate('/asset-manager')
   }
 
   const filterTabs: FilterTab[] = ['all', 'movie', 'series', 'season', 'collection']

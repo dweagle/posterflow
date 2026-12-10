@@ -4,6 +4,7 @@ import { openSocket } from './socket'
 export interface Job {
   id: number
   job_type: string
+  target?: string | null
   status: string
   progress: number
   message: string | null
@@ -73,9 +74,9 @@ export interface JobLogFile {
 export interface JobLogs {
   sync_one: JobLogFile[]
   sync_all: JobLogFile[]
-  plex_upload: JobLogFile[]
+  asset_upload: JobLogFile[]
   workflow: JobLogFile[]
-  poster_renamer: JobLogFile[]
+  asset_renamer: JobLogFile[]
   border_replacer: JobLogFile[]
   overlays: JobLogFile[]
   tools: JobLogFile[]

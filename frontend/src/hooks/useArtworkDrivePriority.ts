@@ -17,7 +17,7 @@ interface UseArtworkDrivePriorityParams {
   showToast: (message: string, type?: ToastType) => void
 }
 
-// Parallel to usePosterManagerPriority, minus the poster style scheme (no MM2K/CL2K).
+// Parallel to useAssetManagerPriority, minus the poster style scheme (no MM2K/CL2K).
 // Reuses the exact same drag/drop + touch machinery and CSS selectors so the asset
 // priority tab behaves identically to the poster one. hasUnsavedChanges is managed
 // internally so the tab can be self-contained.

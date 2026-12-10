@@ -210,7 +210,7 @@ def test_per_slot_drive_priority_survives_matching(test_db, tmp_path):
 
 
 def test_scan_raises_without_priority(test_db, tmp_path):
-    # Like poster renamer: no drive priority configured is an error, not a silent scan.
+    # Like the poster pass: no drive priority configured is an error, not a silent scan.
     drive_root = tmp_path / "makerA"
     _seed_artwork(drive_root, logo="Inception (2010) {tmdb-27205}.png")
     _make_drive(test_db, "MakerA", "makerA", drive_root)

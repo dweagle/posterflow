@@ -4,7 +4,7 @@ instance parsing, client routing, index building, and capability gating."""
 import json
 
 from models.setting import Setting
-from services.plex_upload import PlexUploadService
+from services.asset_upload import AssetUploadService
 from util.media_server.client import MediaServerClient
 from util.media_server.types import (
     CAP_SQUAREART,
@@ -103,14 +103,14 @@ def test_get_instances_includes_jellyfin_with_type(test_db):
     ])))
     test_db.commit()
 
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     instances = service._get_plex_instances()
     assert [(i["name"], i["type"]) for i in instances] == [("P", "plex"), ("J", "jellyfin")]
 
 
 def test_connect_routes_jellyfin_instances(test_db, monkeypatch):
     _patch_jellyfin(monkeypatch)
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     client = service._connect_media_server_client(
         {"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"}
     )
@@ -119,7 +119,7 @@ def test_connect_routes_jellyfin_instances(test_db, monkeypatch):
 
 def test_build_index_over_jellyfin_instance(test_db, monkeypatch):
     _patch_jellyfin(monkeypatch)
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     index, totals = service._build_plex_index(
         [{"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"}],
         J_MOVIES,
@@ -134,12 +134,12 @@ def test_build_index_over_jellyfin_instance(test_db, monkeypatch):
 def test_build_index_warns_about_a_library_whose_items_carry_no_ids(test_db, monkeypatch):
     """A legacy-agent library arrives with no provider ids at all; say so once per library,
     because every downstream stage quietly degrades to title-only matching for it."""
-    import services.plex_upload as pu
+    import services.asset_upload as pu
 
     _patch_jellyfin(monkeypatch)
     captured = []
     monkeypatch.setattr(pu, "log_warning", lambda tag, msg, **kw: captured.append(msg))
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     client = service._connect_media_server_client({"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"})
     client.movie.provider_ids = {}
     monkeypatch.setattr(service, "_connect_media_server_client", lambda instance, **_kw: client)
@@ -152,7 +152,7 @@ def test_build_index_warns_about_a_library_whose_items_carry_no_ids(test_db, mon
 
 
 def test_idless_warning_caps_named_items_and_sends_the_rest_to_debug(monkeypatch):
-    import services.plex_upload as pu
+    import services.asset_upload as pu
     from util.media_server.types import IDLESS_DETAIL_LIMIT
 
     warned, debugged = [], []
@@ -163,7 +163,7 @@ def test_idless_warning_caps_named_items_and_sends_the_rest_to_debug(monkeypatch
         for n in range(IDLESS_DETAIL_LIMIT + 2)
     ]
 
-    PlexUploadService._warn_idless_library("Plex", "Movies", "movie", 2460, items)
+    AssetUploadService._warn_idless_library("Plex", "Movies", "movie", 2460, items)
 
     assert warned[0].startswith("Plex / Movies: 17 of 2,460 movies carry no TMDB/TVDB/IMDb id")
     assert warned[1] == "    Film 0 (2000) — not matched in Plex (local://0)"
@@ -177,7 +177,7 @@ def test_idless_warning_caps_named_items_and_sends_the_rest_to_debug(monkeypatch
 
 def test_targeted_index_over_jellyfin_instance(test_db, monkeypatch):
     _patch_jellyfin(monkeypatch)
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     index, totals = service._build_plex_index_targeted(
         [{"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"}],
         J_MOVIES,
@@ -191,7 +191,7 @@ def test_targeted_index_over_jellyfin_instance(test_db, monkeypatch):
 
 
 def test_squareart_capability_gating(test_db):
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     jf = _FakeJellyfinClient("http://j", "k")
     item = jf.movie
     assert service._item_supports_image_kind(item, IMAGE_KIND_POSTER) is True
@@ -236,9 +236,9 @@ def _patch_jellyfin_with_collections(monkeypatch):
 
 def test_renamer_collections_from_jellyfin(test_db, monkeypatch):
     _patch_jellyfin_with_collections(monkeypatch)
-    from services.poster_renamer import PosterRenameService
+    from services.asset_renamer import AssetRenamerService
 
-    service = PosterRenameService(test_db)
+    service = AssetRenamerService(test_db)
     media_dict = {"movies": [], "series": [], "collections": []}
     service._fetch_media_server_collections(
         {"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"},
@@ -254,9 +254,9 @@ def test_renamer_collections_from_jellyfin(test_db, monkeypatch):
 
 def test_renamer_collections_jellyfin_skipped_when_no_libraries_selected(test_db, monkeypatch):
     _patch_jellyfin_with_collections(monkeypatch)
-    from services.poster_renamer import PosterRenameService
+    from services.asset_renamer import AssetRenamerService
 
-    service = PosterRenameService(test_db)
+    service = AssetRenamerService(test_db)
     media_dict = {"movies": [], "series": [], "collections": []}
     service._fetch_media_server_collections(
         {"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"},
@@ -309,7 +309,7 @@ def test_jellyfin_collections_indexed_once_across_libraries(test_db, monkeypatch
     import util.media_server.jellyfin as jf_mod
     monkeypatch.setattr(jf_mod, "JellyfinClient", _TwoLibraryJellyfin)
 
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     index, totals = service._build_plex_index(
         [{"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"}],
         {"J": [{"key": "lib1", "title": "Movies", "enabled": True}, {"key": "lib2", "title": "TV Shows", "enabled": True}]},
@@ -319,7 +319,7 @@ def test_jellyfin_collections_indexed_once_across_libraries(test_db, monkeypatch
 
 
 def test_client_upload_dispatch_and_squareart_refusal(test_db):
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     jf = _FakeJellyfinClient("http://j", "k")
     item = jf.movie
     service._client_upload(item, IMAGE_KIND_POSTER, "/tmp/p.jpg")
@@ -341,7 +341,7 @@ def test_record_server_identity_two_connects_one_session(test_db):
     import json
     from models.setting import get_setting
 
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
 
     plex_like = _FakeJellyfinClient("http://p", "t")
     plex_like.server_id = "plexsrv"
@@ -383,8 +383,8 @@ def _plex_that_stalls(monkeypatch, silent_asks):
     asks, then lists Heat. Returns the list of asks made, and a clock the test can move."""
     import plexapi.server as plexapi_server
     import requests
-    import services.plex_upload as pu
-    from plex_upload_fakes import _FakePlexSection, _SimplePlex
+    import services.asset_upload as pu
+    from asset_upload_fakes import _FakePlexSection, _SimplePlex
 
     asks = []
     section = _FakePlexSection(section_type="movie", title="Movies", guid_results=[_SimplePlex("movie", "Heat", key="7")])
@@ -408,13 +408,13 @@ def _plex_that_stalls(monkeypatch, silent_asks):
 def test_a_webhook_search_goes_on_without_a_server_that_does_not_answer(test_db, monkeypatch):
     """Plex connects but times out listing its libraries: Jellyfin is still searched and indexed,
     and Plex is named as a server the job waits for instead of failing the search."""
-    import services.plex_upload as pu
+    import services.asset_upload as pu
 
     _patch_jellyfin(monkeypatch)
     asks, _clock = _plex_that_stalls(monkeypatch, silent_asks=99)
     errors = []
     monkeypatch.setattr(pu, "log_error", lambda tag, msg, **kw: errors.append(msg))
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
 
     index, totals = service._build_plex_index_targeted(
         _BOTH_SERVERS, {**P_MOVIES, **J_MOVIES}, tmdb_id=949, title="Heat", year=1995, media_type="movie"
@@ -431,13 +431,13 @@ def test_a_webhook_search_goes_on_without_a_server_that_does_not_answer(test_db,
 def test_a_silent_server_is_asked_again_only_after_the_wait_and_three_times_at_most(test_db, monkeypatch):
     """A webhook job searches every few seconds. A server that does not answer is left alone
     until the wait has passed, and after the third ask the job stops waiting for it."""
-    import services.plex_upload as pu
+    import services.asset_upload as pu
 
     _patch_jellyfin(monkeypatch)
     asks, clock = _plex_that_stalls(monkeypatch, silent_asks=99)
     errors = []
     monkeypatch.setattr(pu, "log_error", lambda tag, msg, **kw: errors.append(msg))
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
 
     def search():
         service._build_plex_index_targeted(
@@ -450,17 +450,17 @@ def test_a_silent_server_is_asked_again_only_after_the_wait_and_three_times_at_m
     assert len(asks) == 1  # too soon: not asked again
     assert service.webhook_pending_servers() == ["Plex 'P'"]
 
-    clock[0] += PlexUploadService.SERVER_ASK_WAIT_SECONDS
+    clock[0] += AssetUploadService.SERVER_ASK_WAIT_SECONDS
     search()
     assert len(asks) == 2 and service.webhook_pending_servers() == ["Plex 'P'"]
 
-    clock[0] += PlexUploadService.SERVER_ASK_WAIT_SECONDS
+    clock[0] += AssetUploadService.SERVER_ASK_WAIT_SECONDS
     search()
     assert len(asks) == 3
     assert service.webhook_pending_servers() == []  # asked three times: the job stops waiting
     assert service.unanswered_servers() == ["Plex 'P'"]  # and still names it
 
-    clock[0] += 10 * PlexUploadService.SERVER_ASK_WAIT_SECONDS
+    clock[0] += 10 * AssetUploadService.SERVER_ASK_WAIT_SECONDS
     search()
     _, full_totals = service._build_plex_index(_BOTH_SERVERS, {**P_MOVIES, **J_MOVIES})  # the job's last-resort full index
     assert len(asks) == 3
@@ -471,13 +471,13 @@ def test_a_silent_server_is_asked_again_only_after_the_wait_and_three_times_at_m
 def test_a_server_that_answers_on_a_later_ask_is_searched_then(test_db, monkeypatch):
     _patch_jellyfin(monkeypatch)
     asks, clock = _plex_that_stalls(monkeypatch, silent_asks=1)
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     selected = {**P_MOVIES, **J_MOVIES}
 
     service._build_plex_index_targeted(_BOTH_SERVERS, selected, tmdb_id=949, title="Heat", year=1995, media_type="movie")
     assert service.webhook_pending_servers() == ["Plex 'P'"]
 
-    clock[0] += PlexUploadService.SERVER_ASK_WAIT_SECONDS
+    clock[0] += AssetUploadService.SERVER_ASK_WAIT_SECONDS
     _, totals = service._build_plex_index_targeted(
         [_BOTH_SERVERS[0]], selected, tmdb_id=949, title="Heat", year=1995, media_type="movie"
     )
@@ -487,7 +487,7 @@ def test_a_server_that_answers_on_a_later_ask_is_searched_then(test_db, monkeypa
 
 
 def test_a_full_run_asks_a_silent_server_again_before_going_on_without_it(test_db, monkeypatch):
-    import services.plex_upload as pu
+    import services.asset_upload as pu
 
     _patch_jellyfin(monkeypatch)
     asks, _clock = _plex_that_stalls(monkeypatch, silent_asks=99)
@@ -495,7 +495,7 @@ def test_a_full_run_asks_a_silent_server_again_before_going_on_without_it(test_d
     monkeypatch.setattr(pu.time, "sleep", lambda seconds: waits.append(seconds))
     monkeypatch.setattr(pu, "log_warning", lambda tag, msg, **kw: warnings.append(msg))
     monkeypatch.setattr(pu, "log_error", lambda tag, msg, **kw: errors.append(msg))
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
 
     _, totals = service._build_plex_index(_BOTH_SERVERS, {**P_MOVIES, **J_MOVIES})
 
@@ -507,12 +507,12 @@ def test_a_full_run_asks_a_silent_server_again_before_going_on_without_it(test_d
 
 
 def test_a_full_run_indexes_a_server_that_answers_on_the_second_ask(test_db, monkeypatch):
-    import services.plex_upload as pu
+    import services.asset_upload as pu
 
     _patch_jellyfin(monkeypatch)
     asks, _clock = _plex_that_stalls(monkeypatch, silent_asks=1)
     monkeypatch.setattr(pu.time, "sleep", lambda seconds: None)
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
 
     _, totals = service._build_plex_index(_BOTH_SERVERS, {**P_MOVIES, **J_MOVIES})
 
@@ -530,16 +530,16 @@ class _FakeSilentJellyfinClient(_FakeJellyfinClient):
 
 def test_a_jellyfin_that_does_not_list_its_libraries_is_waited_for_like_plex(test_db, monkeypatch):
     import plexapi.server as plexapi_server
-    import services.plex_upload as pu
+    import services.asset_upload as pu
     import util.media_server.jellyfin as jf_mod
-    from plex_upload_fakes import _FakePlexSection, _FakePlexServerForTargeted, _SimplePlex
+    from asset_upload_fakes import _FakePlexSection, _FakePlexServerForTargeted, _SimplePlex
 
     section = _FakePlexSection(section_type="movie", title="Movies", guid_results=[_SimplePlex("movie", "Heat", key="7")])
     monkeypatch.setattr(plexapi_server, "PlexServer", lambda url, token: _FakePlexServerForTargeted([section]))
     monkeypatch.setattr(jf_mod, "JellyfinClient", _FakeSilentJellyfinClient)
     errors = []
     monkeypatch.setattr(pu, "log_error", lambda tag, msg, **kw: errors.append(msg))
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
 
     _, totals = service._build_plex_index_targeted(
         _BOTH_SERVERS, {**P_MOVIES, **J_MOVIES}, tmdb_id=949, title="Heat", year=1995, media_type="movie"
@@ -552,7 +552,7 @@ def test_a_jellyfin_that_does_not_list_its_libraries_is_waited_for_like_plex(tes
 
 def test_index_skips_a_server_with_no_library_selected(test_db, monkeypatch):
     _patch_jellyfin(monkeypatch)
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     connected = []
     connect = service._connect_media_server_client
     monkeypatch.setattr(service, "_connect_media_server_client", lambda instance, **kw: connected.append(instance["name"]) or connect(instance, **kw))
@@ -569,14 +569,14 @@ def test_targeted_index_reports_scoped_server_without_the_item(test_db, monkeypa
     names Jellyfin as pending so the webhook keeps retrying instead of stopping at Plex."""
     import plexapi.server as plexapi_server
     import util.media_server.jellyfin as jf_mod
-    from plex_upload_fakes import _FakePlexSection, _FakePlexServerForTargeted, _SimplePlex
+    from asset_upload_fakes import _FakePlexSection, _FakePlexServerForTargeted, _SimplePlex
 
     section = _FakePlexSection(
         section_type="movie", title="Movies", guid_results=[_SimplePlex("movie", "Heat", key="7")]
     )
     monkeypatch.setattr(plexapi_server, "PlexServer", lambda url, token: _FakePlexServerForTargeted([section]))
     monkeypatch.setattr(jf_mod, "JellyfinClient", _FakeEmptyJellyfinClient)
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     instances = [
         {"name": "P", "url": "http://p", "api_key": "t", "type": "plex"},
         {"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"},
@@ -613,14 +613,14 @@ def test_targeted_index_waits_for_jellyfin_to_rescan_an_upgraded_movie_file(test
     and will replace that item on rescan, so it counts as not scanned yet. Plex keeps its item
     across an upgrade, so its match stands whatever the file is called."""
     import plexapi.server as plexapi_server
-    from plex_upload_fakes import _FakePlexSection, _FakePlexServerForTargeted, _SimplePlex
+    from asset_upload_fakes import _FakePlexSection, _FakePlexServerForTargeted, _SimplePlex
 
     section = _FakePlexSection(
         section_type="movie", title="Movies", guid_results=[_SimplePlex("movie", "Heat", key="7")]
     )
     monkeypatch.setattr(plexapi_server, "PlexServer", lambda url, token: _FakePlexServerForTargeted([section]))
     _patch_jellyfin(monkeypatch)
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     instances = [
         {"name": "P", "url": "http://p", "api_key": "t", "type": "plex"},
         {"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"},
@@ -645,7 +645,7 @@ def test_targeted_index_waits_for_jellyfin_to_rescan_an_upgraded_movie_file(test
 
 def _loading_plex_movie(key: str):
     from xml.etree.ElementTree import Element
-    from plex_upload_fakes import _SimplePlex
+    from asset_upload_fakes import _SimplePlex
 
     movie = _SimplePlex("movie", "Heat", key=key)
     movie._data = Element("Video", type="movie")  # the row carries no updatedAt until Plex has loaded the details
@@ -656,12 +656,12 @@ def test_targeted_index_leaves_an_item_plex_is_still_loading_alone(test_db, monk
     """Fetching or changing a new Plex item before its details are loaded damages them, so it is
     no target yet and its server counts as pending."""
     import plexapi.server as plexapi_server
-    from plex_upload_fakes import _FakePlexSection, _FakePlexServerForTargeted
+    from asset_upload_fakes import _FakePlexSection, _FakePlexServerForTargeted
 
     movie = _loading_plex_movie("7")
     section = _FakePlexSection(section_type="movie", title="Movies", guid_results=[movie])
     monkeypatch.setattr(plexapi_server, "PlexServer", lambda url, token: _FakePlexServerForTargeted([section]))
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     instances = [{"name": "P", "url": "http://p", "api_key": "t", "type": "plex"}]
 
     assert _targeted_movie_index(service, instances, P_MOVIES) == ({}, [])
@@ -678,14 +678,14 @@ def test_targeted_index_waits_for_a_loading_copy_beside_a_ready_one(test_db, mon
     """The title is ready in one library and still loading in another of the same server:
     the ready copy is indexed and the server stays pending for the other."""
     import plexapi.server as plexapi_server
-    from plex_upload_fakes import _FakePlexSection, _FakePlexServerForTargeted, _SimplePlex
+    from asset_upload_fakes import _FakePlexSection, _FakePlexServerForTargeted, _SimplePlex
 
     sections = [
         _FakePlexSection(section_type="movie", title="Movies", guid_results=[_SimplePlex("movie", "Heat", key="7")]),
         _FakePlexSection(section_type="movie", title="4K Movies", guid_results=[_loading_plex_movie("8")]),
     ]
     monkeypatch.setattr(plexapi_server, "PlexServer", lambda url, token: _FakePlexServerForTargeted(sections))
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     instances = [{"name": "P", "url": "http://p", "api_key": "t", "type": "plex"}]
 
     selected = {"P": [{"title": "Movies", "enabled": True}, {"title": "4K Movies", "enabled": True}]}
@@ -701,8 +701,8 @@ def test_targeted_search_lines_are_not_repeated_while_a_job_waits(test_db, monke
     changed, and the Found line is left to the search that follows the wait."""
     import re
     import plexapi.server as plexapi_server
-    import services.plex_upload as pu
-    from plex_upload_fakes import _FakePlexSection, _FakePlexServerForTargeted
+    import services.asset_upload as pu
+    from asset_upload_fakes import _FakePlexSection, _FakePlexServerForTargeted
 
     lines = []
     monkeypatch.setattr(pu, "log_info", lambda tag, msg, **kw: lines.append(("INFO", re.sub(r" in [0-9.]+s$", "", msg))))
@@ -710,7 +710,7 @@ def test_targeted_search_lines_are_not_repeated_while_a_job_waits(test_db, monke
     movie = _loading_plex_movie("7")
     section = _FakePlexSection(section_type="movie", title="Movies", guid_results=[movie])
     monkeypatch.setattr(plexapi_server, "PlexServer", lambda url, token: _FakePlexServerForTargeted([section]))
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     instances = [{"name": "P", "url": "http://p", "api_key": "t", "type": "plex"}]
     loading = "Plex 'P' / Movies is still loading the details of Heat (1995); leaving it alone until that finishes"
 
@@ -737,13 +737,13 @@ def test_targeted_search_lines_are_not_repeated_while_a_job_waits(test_db, monke
 
 def test_targeted_search_says_a_stale_jellyfin_file_once_per_change(test_db, monkeypatch):
     """Jellyfin still on the old file: one INFO line and its file detail, not one set per look."""
-    import services.plex_upload as pu
+    import services.asset_upload as pu
 
     lines = []
     monkeypatch.setattr(pu, "log_info", lambda tag, msg, **kw: lines.append(("INFO", msg)))
     monkeypatch.setattr(pu, "log_debug", lambda tag, msg, **kw: lines.append(("DEBUG", msg)))
     _patch_jellyfin(monkeypatch)
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     instances = [{"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"}]
     selected = {"J": [{"key": "lib1", "title": "Movies", "enabled": True}]}
     service.set_expected_movie_file("/data/movies/Heat (1995)/Heat (1995) Bluray-1080p.mkv")
@@ -772,7 +772,7 @@ def test_targeted_index_keeps_a_jellyfin_movie_without_a_path(test_db, monkeypat
     import util.media_server.jellyfin as jf_mod
 
     monkeypatch.setattr(jf_mod, "JellyfinClient", _FakePathlessJellyfinClient)
-    service = PlexUploadService(test_db)
+    service = AssetUploadService(test_db)
     service.set_expected_movie_file("/data/movies/Heat (1995)/Heat (1995) Bluray-1080p.mkv")
     instances = [{"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"}]
     selected = {"J": [{"key": "lib1", "title": "Movies", "enabled": True}]}

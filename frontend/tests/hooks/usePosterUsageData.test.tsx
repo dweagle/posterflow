@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { renderHook } from '@testing-library/react'
 import { useArtworkUsageData, usePosterUsageData } from '../../src/hooks/usePosterUsageData'
-import type { FallbackItem, PosterStatsItems, PosterStyleStats } from '../../src/api/posterManager'
+import type { FallbackItem, PosterStatsItems, PosterStyleStats } from '../../src/api/assetManager'
 
 const item = (title: string, drive_id: string, file = `${title}.jpg`): FallbackItem =>
   ({ title, year: 2020, type: 'movie', drive_id, file })

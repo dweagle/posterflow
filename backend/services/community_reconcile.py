@@ -48,7 +48,7 @@ SUPABASE_HEADERS = {
 
 SETTING_DISCORD_IDENTITY = "community_discord_identity"
 SETTING_UNMATCHED_STATS = "poster_unmatched_stats"
-SETTING_RENAMER_STATS = "poster_renamer_stats"
+SETTING_RENAMER_STATS = "asset_renamer_stats"
 SETTING_DRIVE_PRIORITY = "poster_drive_priority"
 
 VALID_SOURCES = ("unmatched", "style_fallback")

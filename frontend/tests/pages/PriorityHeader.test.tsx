@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import PriorityHeader from '../../src/components/poster-manager/PriorityHeader'
+import PriorityHeader from '../../src/components/asset-manager/PriorityHeader'
 
 /**
  * The poster and artwork tabs both render this, so the toolbar reads the same whichever

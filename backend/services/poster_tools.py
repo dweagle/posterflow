@@ -357,10 +357,10 @@ class PosterTools:
                     if gone:
                         log_info(LogTags.TOOLS, f"Forgot {gone} badge record(s) of items the server no longer lists (removed, or added again under a new id)")
                 self.engine.flush()
-                from services.plex_upload import PlexUploadService
+                from services.asset_upload import AssetUploadService
 
                 if forgotten or not cards:
-                    uploader = PlexUploadService(self.db)
+                    uploader = AssetUploadService(self.db)
                     touched = sum(uploader.forget_uploads(keys, [kind]) for kind, keys in forgotten.items())
                     log_info(LogTags.TOOLS, f"Forgot {touched} upload record(s) for the reset libraries and kinds — the next Asset Upload run pushes those again, nothing else")
             s = self.stats
@@ -401,10 +401,10 @@ class PosterTools:
         image of that kind to the item, or badge it? From the upload records and the badge records."""
         badged = set(self.engine._state["items"])  # "instance|item id": a badged poster, or a badged card on an episode
         uploaded: Dict[str, Dict[str, Optional[Set[str]]]] = {}  # kind → item id → the library keys it was sent to (None: any)
-        from models.plex_upload import PlexUploadRecord
+        from models.asset_upload import AssetUploadRecord
         from util.posters.scanner import artwork_type_of, card_numbers
 
-        for record in self.db.query(PlexUploadRecord).all():
+        for record in self.db.query(AssetUploadRecord).all():
             name = os.path.basename(record.file_path)
             kind = IMAGE_KIND_CARD if card_numbers(name) else artwork_type_of(name) or IMAGE_KIND_POSTER
             try:

@@ -10,25 +10,12 @@ import re
 import traceback
 from core.scheduler import update_schedules, get_schedule_next_run, scheduler
 from core.logging import LogTags, log_info, log_warning, log_error
+from core.job_table import SCHEDULE_TYPES, SYNC_SCHEDULE
 
 router = APIRouter(prefix="/api/schedules", tags=["schedules"])
 
-SYNC_JOB_TYPES = {"gdrive_sync", "sync"}
 IDARR_SCOPE_PATTERN = re.compile(r"^idarr_target_(\d+)$")
-VALID_JOB_TYPES = {
-    "gdrive_sync",
-    "sync",  # backward compatibility
-    "artwork_sync",  # artwork drives sync separately from poster drives
-    "poster_workflow",
-    "poster_renamer",
-    "unmatched_assets",
-    "border_replacer",
-    "overlays",  # re-render posters whose overlay badge changed (air dates, status)
-    "idarr",
-    "maker_monitor",
-    "backup",  # configuration backup zip to the configured backup location
-    "tools",  # a Tools page tool (the Sonarr/Radarr renamer cycles through a library over scheduled runs)
-}
+VALID_JOB_TYPES = set(SCHEDULE_TYPES)
 
 
 def _check_tools_config(db: Session, job_config: Optional[str]) -> None:
@@ -108,10 +95,7 @@ def get_schedules(job_type: Optional[str] = None, db: Session = Depends(get_db))
     """Get all schedules or filter by job_type"""
     query = db.query(Schedule)
     if job_type:
-        if job_type in SYNC_JOB_TYPES:
-            query = query.filter(Schedule.job_type.in_(SYNC_JOB_TYPES))
-        else:
-            query = query.filter(Schedule.job_type == job_type)
+        query = query.filter(Schedule.job_type == job_type)
 
     schedules = query.all()
 
@@ -136,7 +120,7 @@ def create_schedule(schedule_data: ScheduleCreate, db: Session = Depends(get_db)
         raise HTTPException(status_code=400, detail=f"Invalid job_type. Must be one of: {', '.join(sorted(VALID_JOB_TYPES))}")
 
     schedule_job_type = schedule_data.job_type
-    is_sync_job = schedule_job_type in SYNC_JOB_TYPES
+    is_sync_job = schedule_job_type == SYNC_SCHEDULE
 
     if schedule_data.drive_id is not None:
         if not is_sync_job:
@@ -259,7 +243,7 @@ def update_schedule(
             raise HTTPException(status_code=400, detail=f"Invalid job_type. Must be one of: {', '.join(sorted(VALID_JOB_TYPES))}")
         effective_job_type = schedule_update.job_type
 
-    is_sync_job = effective_job_type in SYNC_JOB_TYPES
+    is_sync_job = effective_job_type == SYNC_SCHEDULE
 
     if "drive_id" in fields_set and schedule_update.drive_id is not None:
         if not is_sync_job:

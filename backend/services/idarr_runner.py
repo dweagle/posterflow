@@ -153,7 +153,7 @@ class IdarrRunnerResult:
 class IdarrRunner:
     """Native in-app Idarr workflow implementation.
 
-    This runner is intentionally independent from Poster Renamer and keeps
+    This runner is intentionally independent from Asset Renamer and keeps
     all Idarr processing in this dedicated service.
     """
 

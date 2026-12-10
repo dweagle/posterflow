@@ -25,7 +25,7 @@ export function useArtworkUnmatched(selectedType: ArtworkUnmatchedScope) {
   useEffect(() => {
     for (const job of jobs ?? []) {
       const prev = prevJobStatusRef.current[job.id]
-      if (jobsInitRef.current && job.job_type === 'Unmatched Detection'
+      if (jobsInitRef.current && job.job_type === 'unmatched_assets'
         && (job.status === 'completed' || job.status === 'failed') && prev !== job.status) {
         fetchStats()
       }

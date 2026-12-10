@@ -6,21 +6,12 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 from sqlalchemy.orm import Session
 
+from core.job_table import NOTIFICATION_FEATURES
 from core.logging import LogTags, log_debug, log_error, log_warning
 from models.setting import get_setting
 
 
-DISCORD_NOTIFICATION_FEATURES = [
-    "workflow",
-    "sync",
-    "poster_renamer",
-    "unmatched_assets",
-    "plex_upload",
-    "idarr",
-    "maker_monitor",
-    "tools",
-    "system_errors",
-]
+DISCORD_NOTIFICATION_FEATURES = list(NOTIFICATION_FEATURES)
 
 SPACER_IMAGE_URL = "https://cdn.jsdelivr.net/gh/dweagle/extras@main/spacer.png"
 

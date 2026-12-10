@@ -7,7 +7,7 @@ const hook = (label: string) => ({ enabled: false, script: '', run_when: 'always
 
 vi.mock('../../src/api/scripts', () => ({
   getHooks: vi.fn(async () => ({
-    hooks: { sync_all: hook('Sync All'), overlays: hook('Overlays'), a_new_job: hook('A New Job') },
+    hooks: { sync_all: hook('Poster Drive Sync (All)'), overlays: hook('Overlays'), a_new_job: hook('A New Job') },
     scripts_dir: '/config/scripts',
   })),
   getAvailableScripts: vi.fn(async () => ({ scripts: ['notify.sh'], scripts_dir: '/config/scripts' })),
@@ -26,7 +26,7 @@ describe('SettingsScriptsSection', () => {
     const { container } = render(<SettingsScriptsSection showToast={() => {}} />)
     await screen.findByText('Overlays')
     const labels = [...container.querySelectorAll('.scripts-job-label')].map((el) => el.textContent)
-    expect(labels).toEqual(['Sync All', 'Overlays', 'A New Job'])
+    expect(labels).toEqual(['Poster Drive Sync (All)', 'Overlays', 'A New Job'])
   })
 
   it('saves every hook it shows', async () => {

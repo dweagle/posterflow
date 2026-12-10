@@ -1534,7 +1534,7 @@ def test_an_episode_with_no_number_is_still_an_episode(test_db, isolated_overlay
 
 
 def test_the_engine_knows_a_card_by_its_upload_record_and_never_from_the_folder(test_db, isolated_overlay_files):
-    from models.plex_upload import PlexUploadRecord
+    from models.asset_upload import AssetUploadRecord
     client = CardClient()
     client.server_id = "srv"
     show_poster = _own_card(isolated_overlay_files, "poster.jpg")
@@ -1542,7 +1542,7 @@ def test_the_engine_knows_a_card_by_its_upload_record_and_never_from_the_folder(
     _own_card(isolated_overlay_files, "S01E02.jpg")                       # placed beside the poster, never uploaded
     mixed = _own_card(isolated_overlay_files, "S00E01.jpg")               # once recorded against the show, later sent to its episode
     for path, keys, types in ((show_poster, ["20"], ["shows"]), (recorded, ["201"], ["episodes"]), (mixed, ["20", "203"], ["shows", "episodes"])):
-        test_db.add(PlexUploadRecord(file_path=str(path), file_hash="h", uploaded_to_rating_keys=json.dumps(keys),
+        test_db.add(AssetUploadRecord(file_path=str(path), file_hash="h", uploaded_to_rating_keys=json.dumps(keys),
                                      uploaded_to_library_keys=json.dumps(["srv:2"]), uploaded_media_types=json.dumps(types)))
     test_db.commit()
     engine = ServerOverlayEngine(test_db, _config({"episode_info": [_card("episode_info")]}), metadata=FakeMetadata({}), instances=[INSTANCE],

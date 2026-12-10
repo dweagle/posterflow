@@ -8,7 +8,7 @@ import PlacementControls from '../components/overlays/PlacementControls'
 import OptionFields, { InfoIcon, Toggle } from '../components/overlays/OptionFields'
 import ListPicker from '../components/overlays/ListPicker'
 import { OverlayExportDialog, OverlayImportDialog } from '../components/overlays/OverlaySharing'
-import LibrarySelectGrid from '../components/poster-manager/LibrarySelectGrid'
+import LibrarySelectGrid from '../components/asset-manager/LibrarySelectGrid'
 import type { PlexLibraryConfig } from '../api/client'
 import { getApiErrorMessage, getJob } from '../api/client'
 import {

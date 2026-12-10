@@ -35,7 +35,7 @@ from models.job import (
     finalize_job_cancelled,
 )
 from services.poster_borders import forget_borders
-from services.poster_renamer import PosterRenameService, count_artwork_slots
+from services.asset_renamer import AssetRenamerService, count_artwork_slots
 from services.notifications import send_notification, send_major_error_notification
 from services.community_reconcile import reconcile_community_lists
 from core.hooks import run_post_job_hook, HOOK_KEY_RENAMER
@@ -176,6 +176,34 @@ def _prune_tmp_staging(tmp_dir: str) -> tuple[int, int, int]:
     return (removed_links, removed_artwork, removed_dirs)
 
 
+def poster_priority_drives(db) -> list:
+    """The subscribed drives of the poster drive priority, in order. With none to use, raises ValueError saying what to set up."""
+    priority_setting = get_setting(db, "poster_drive_priority")
+    if not priority_setting:
+        log_warning(LogTags.RENAMER, "No drive priority configured")
+        raise ValueError("No drive priority configured. Please configure drive priority in Asset Manager → Drive Priority tab.")
+
+    try:
+        drive_ids = json.loads(priority_setting.value).get("drive_ids", [])
+    except json.JSONDecodeError:
+        log_error(LogTags.RENAMER, "Failed to parse drive priority data")
+        raise ValueError("Drive priority configuration is invalid. Please reconfigure in Asset Manager → Drive Priority tab.")
+
+    if not drive_ids:
+        log_warning(LogTags.RENAMER, "Drive priority list is empty")
+        raise ValueError("Drive priority list is empty. Please add drives to the priority list in Asset Manager → Drive Priority tab.")
+
+    drives = []
+    for drive_id in drive_ids:
+        drive = db.query(Drive).filter(Drive.id == drive_id, Drive.subscribed == True).first()
+        if drive:
+            drives.append(drive)
+    if not drives:
+        log_warning(LogTags.RENAMER, "No drives in priority list are subscribed")
+        raise ValueError("No drives in priority list are subscribed. Please subscribe to drives in the GDrives page and add them to Asset Manager → Drive Priority tab.")
+    return drives
+
+
 def _run_poster_pass(db, job, config_data, media_dict, artwork_boxes=None, artwork_slot_filter=None):
     """The poster rename -> border -> tmp-copy pipeline (unchanged from the standalone
     job). Uses the injected media_dict so the Asset Renamer fetches media only once, and the
@@ -187,51 +215,24 @@ def _run_poster_pass(db, job, config_data, media_dict, artwork_boxes=None, artwo
 
     log_phase(LogTags.RENAMER, "Gathering posters from the poster drives")
 
-    priority_setting = get_setting(db, "poster_drive_priority")
+    drives_to_use = poster_priority_drives(db)
+    source_dirs = [str(drive.get_local_path()) for drive in drives_to_use]
 
-    if not priority_setting:
-        log_warning(LogTags.RENAMER, "No drive priority configured (background task)")
-        raise ValueError("No drive priority configured. Please configure drive priority in Asset Manager → Drive Priority tab.")
+    drive_names = [d.name for d in drives_to_use]
+    drives_per_line = 3
+    drive_lines = []
+    for i in range(0, len(drive_names), drives_per_line):
+        chunk = drive_names[i:i + drives_per_line]
+        drive_lines.append("    • " + ", ".join(chunk))
 
-    try:
-        priority_data = json.loads(priority_setting.value)
-        drive_ids = priority_data.get("drive_ids", [])
-
-        if not drive_ids:
-            log_warning(LogTags.RENAMER, "Drive priority list is empty (background task)")
-            raise ValueError("Drive priority list is empty. Please add drives to the priority list in Asset Manager → Drive Priority tab.")
-
-        drives_to_use = []
-        for drive_id in drive_ids:
-            drive = db.query(Drive).filter(Drive.id == drive_id, Drive.subscribed == True).first()
-            if drive:
-                drives_to_use.append(drive)
-
-        if not drives_to_use:
-            log_warning(LogTags.RENAMER, "No drives in priority list are subscribed")
-            raise ValueError("No drives in priority list are subscribed. Please subscribe to drives in the GDrives page and add them to Asset Manager → Drive Priority tab.")
-
-        source_dirs = [str(drive.get_local_path()) for drive in drives_to_use]
-
-        drive_names = [d.name for d in drives_to_use]
-        drives_per_line = 3
-        drive_lines = []
-        for i in range(0, len(drive_names), drives_per_line):
-            chunk = drive_names[i:i + drives_per_line]
-            drive_lines.append("    • " + ", ".join(chunk))
-
-        log_info(LogTags.RENAMER, f"Using {len(drives_to_use)} drives from priority list:")
-        for line in drive_lines:
-            log_info(LogTags.RENAMER, line)
-
-    except json.JSONDecodeError:
-        log_error(LogTags.RENAMER, "Failed to parse drive priority data")
-        raise ValueError("Drive priority configuration is invalid. Please reconfigure in Asset Manager → Drive Priority tab.")
+    log_info(LogTags.RENAMER, f"Using {len(drives_to_use)} drives from priority list:")
+    for line in drive_lines:
+        log_info(LogTags.RENAMER, line)
 
     use_temp_folder = True
     log_info(LogTags.RENAMER, "Using tmp/ staging for consistent workflow")
 
-    service = PosterRenameService(db)
+    service = AssetRenamerService(db)
     result = service.rename_posters(
         source_dirs=source_dirs,
         destination_dir=dest_dir,
@@ -239,7 +240,7 @@ def _run_poster_pass(db, job, config_data, media_dict, artwork_boxes=None, artwo
         asset_folders=config_data.get("asset_folders", True),
         dry_run=config_data.get("dry_run", False),
         use_temp_folder=use_temp_folder,
-        library_setting_key=config_data.get("library_setting_key") or "poster_renamer_libraries",
+        library_setting_key=config_data.get("library_setting_key") or "asset_renamer_libraries",
         progress_callback=_build_progress_callback(db, job),
         media_dict=media_dict,
         artwork_boxes=artwork_boxes,
@@ -265,7 +266,7 @@ def _run_poster_pass(db, job, config_data, media_dict, artwork_boxes=None, artwo
         stats = result["stats"]
         if artwork_boxes is None:
             # Artwork wasn't part of this run — keep the previous artwork usage report.
-            prev_setting = get_setting(db, "poster_renamer_stats")
+            prev_setting = get_setting(db, "asset_renamer_stats")
             try:
                 prev_stats = json.loads(prev_setting.value) if prev_setting and prev_setting.value else {}
             except json.JSONDecodeError:
@@ -275,7 +276,7 @@ def _run_poster_pass(db, job, config_data, media_dict, artwork_boxes=None, artwo
                     stats[key] = prev_stats[key]
         style_counts = stats.get("style_counts", {})
         stats_json = json.dumps(stats)
-        upsert_setting(db, "poster_renamer_stats", stats_json)
+        upsert_setting(db, "asset_renamer_stats", stats_json)
         db.commit()
         log_info(LogTags.RENAMER, f"Stored stats: matched={stats.get('total_matched', 0)}, movies={stats.get('movies', 0)}, series={stats.get('series', 0)}, collections={stats.get('collections', 0)}, styles={style_counts}")
 
@@ -554,13 +555,13 @@ def _run_artwork_only_pass(db, job, config_data, media_dict, artwork_boxes, artw
 
     progress("renaming", 50, 100, "Renaming and organizing artwork...")
 
-    from services.poster_renamer import apply_poster_overrides
+    from services.asset_renamer import apply_poster_overrides
     apply_poster_overrides(db, matched, media_dict, domains=("artwork",))
 
     def _rename_progress(current: int, total: int, message: str) -> None:
         progress("renaming", 50 + int((current / total) * 50), 100, message)
 
-    *_, artwork_renamed = PosterRenameService(db).rename_files(
+    *_, artwork_renamed = AssetRenamerService(db).rename_files(
         matched, dest, action_type=action_type, asset_folders=bool(asset_folders),
         dry_run=dry_run, progress_callback=_rename_progress,
         artwork_slot_filter=artwork_slot_filter,
@@ -569,14 +570,14 @@ def _run_artwork_only_pass(db, job, config_data, media_dict, artwork_boxes, artw
     # Refresh just the artwork drive-usage keys in the stats blob (the poster pass owns the
     # rest) so an artwork-only run still updates the Drive Usage report.
     if not dry_run:
-        from services.poster_renamer import build_artwork_drive_usage
-        stats_setting = get_setting(db, "poster_renamer_stats")
+        from services.asset_renamer import build_artwork_drive_usage
+        stats_setting = get_setting(db, "asset_renamer_stats")
         try:
             stored = json.loads(stats_setting.value) if stats_setting and stats_setting.value else {}
         except json.JSONDecodeError:
             stored = {}
         stored.update(build_artwork_drive_usage(db, artwork_renamed))
-        upsert_setting(db, "poster_renamer_stats", json.dumps(stored))
+        upsert_setting(db, "asset_renamer_stats", json.dumps(stored))
         db.commit()
 
     # Files actually written this run (not resolved slots), so "placed" means placed.
@@ -634,7 +635,7 @@ def run_rename_background_job(
     """
     db = SessionLocal()
 
-    handler_id = add_job_log_handler("poster_renamer", job_id, "Asset Renamer")
+    handler_id = add_job_log_handler("asset_renamer", job_id, "Asset Renamer")
     success = False
 
     try:
@@ -657,8 +658,8 @@ def run_rename_background_job(
             return
 
         # One media fetch, shared by both passes.
-        library_setting_key = config_data.get("library_setting_key") or "poster_renamer_libraries"
-        service = PosterRenameService(db)
+        library_setting_key = config_data.get("library_setting_key") or "asset_renamer_libraries"
+        service = AssetRenamerService(db)
         log_phase(LogTags.RENAMER, "Fetching media from configured instances")
         update_job_state(db, job, message="Fetching media from configured instances...")
         media_dict = service.get_media_from_instances(setting_key=library_setting_key)
@@ -765,7 +766,7 @@ def run_rename_background_job(
         if do_posters and poster_result:
             output = poster_result.get("output", {}) if isinstance(poster_result.get("output"), dict) else {}
             try:
-                upsert_setting(db, "poster_renamer_last_output", json.dumps(output))
+                upsert_setting(db, "asset_renamer_last_output", json.dumps(output))
                 db.commit()
             except Exception:  # nosec B110
                 pass
@@ -804,7 +805,7 @@ def run_rename_background_job(
                 fields.append({"name": "Asset Cleanup", "value": cleanup_summary, "inline": False})
             send_notification(
                 db,
-                feature_key="poster_renamer",
+                feature_key="asset_renamer",
                 event_type="success",
                 title="Asset Renamer Notification",
                 description=" · ".join(desc_bits),
@@ -824,7 +825,7 @@ def run_rename_background_job(
         if not skip_discord:
             send_notification(
                 db,
-                feature_key="poster_renamer",
+                feature_key="asset_renamer",
                 event_type="error",
                 title="Asset Renamer Failed",
                 description=str(e),
@@ -833,7 +834,7 @@ def run_rename_background_job(
             )
             send_major_error_notification(
                 db,
-                source="poster_renamer",
+                source="asset_renamer",
                 message=str(e),
                 job_id=job_id,
             )
@@ -844,5 +845,5 @@ def run_rename_background_job(
             db.rollback()
     finally:
         run_post_job_hook(HOOK_KEY_RENAMER, success=success, triggered_by=triggered_by, db=db)
-        remove_job_log_handler(handler_id, "poster_renamer", success=success)
+        remove_job_log_handler(handler_id, "asset_renamer", success=success)
         db.close()

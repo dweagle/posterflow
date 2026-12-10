@@ -13,7 +13,7 @@ from models.job import Job
 
 
 def _running_job(test_db):
-    job = Job(job_type="Sync All (2 drives)", status="running", progress=9, message="Stopping…")
+    job = Job(job_type="sync_all", status="running", progress=9, message="Stopping…")
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)

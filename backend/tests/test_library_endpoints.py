@@ -93,7 +93,7 @@ def test_library_override_response_filters_non_media_types(client, test_db):
             {"title": "Collections", "key": "c3", "type": "boxsets", "enabled": True},
         ]},
     ]))
-    upsert_setting(test_db, "plex_upload_library_override", json.dumps({
+    upsert_setting(test_db, "asset_upload_library_override", json.dumps({
         "enabled": True,
         "configs": [
             {"instance_name": "jf", "libraries": [
@@ -104,7 +104,7 @@ def test_library_override_response_filters_non_media_types(client, test_db):
     }))
     test_db.commit()
 
-    response = client.get("/api/posterflow/plex-upload/library-override")
+    response = client.get("/api/posterflow/asset-upload/library-override")
     assert response.status_code == 200
     payload = response.json()
     assert [lib["title"] for lib in payload["global_configs"][0]["libraries"]] == ["Movies"]
@@ -114,13 +114,13 @@ def test_library_override_response_filters_non_media_types(client, test_db):
 def test_cache_entries_show_server_labels(client, test_db):
     """Cache entries derive per-server labels from library-key prefixes via the
     media_server_id_map, so same-named libraries on two servers are tellable apart."""
-    from models.plex_upload import PlexUploadRecord
+    from models.asset_upload import AssetUploadRecord
 
     upsert_setting(test_db, "media_server_id_map", json.dumps({
         "plexsrv": {"name": "main", "type": "plex", "libraries": {"1": "Movies"}},
         "jfsrv": {"name": "jelly", "type": "jellyfin", "libraries": {"lib1": "Movies"}},
     }))
-    test_db.add(PlexUploadRecord(
+    test_db.add(AssetUploadRecord(
         file_path="/assets/Heat (1995)/poster.jpg",
         file_hash="x",
         uploaded_to_libraries=json.dumps(["Movies"]),
@@ -131,7 +131,7 @@ def test_cache_entries_show_server_labels(client, test_db):
     ))
     test_db.commit()
 
-    response = client.get("/api/posterflow/plex-upload/upload-cache/entries")
+    response = client.get("/api/posterflow/asset-upload/upload-cache/entries")
     assert response.status_code == 200
     entry = response.json()["entries"][0]
     assert entry["server_libraries"] == ["Movies (Plex 'main')", "Movies (Jellyfin 'jelly')"]

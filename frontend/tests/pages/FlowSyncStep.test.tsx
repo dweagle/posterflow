@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
-import FlowTab from '../../src/components/poster-manager/FlowTab'
+import FlowTab from '../../src/components/asset-manager/FlowTab'
 import type { FlowConfig } from '../../src/api/client'
 
 const mockGetOverlaysConfig = vi.fn()
@@ -27,7 +27,7 @@ const flowConfig = (
     rename_assets: { enabled: true, stop_on_error: true },
     detect_unmatched: { enabled: true, stop_on_error: true, ...detect },
     border_replacer: { enabled: false, stop_on_error: true },
-    plex_upload: { enabled: false, stop_on_error: false },
+    asset_upload: { enabled: false, stop_on_error: false },
     cleanup_assets: { enabled: true, delete_unknown: false },
   }) as FlowConfig
 

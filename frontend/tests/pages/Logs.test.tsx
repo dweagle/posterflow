@@ -83,7 +83,7 @@ describe('Logs', () => {
       workflow: [
         { name: 'workflow.log', path: 'workflow/workflow.log', size: 128, modified: 1700000000 },
       ],
-      poster_renamer: [],
+      asset_renamer: [],
       border_replacer: [],
       unmatched_assets: [],
     })

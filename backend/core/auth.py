@@ -31,6 +31,11 @@ _EXEMPT_PATHS: frozenset[str] = frozenset({
     "/api/version/update",
     "/api/auth/status",
     "/api/auth/verify",
+    "/api/posterflow/asset-upload/webhook",
+    "/api/posterflow/asset-upload/webhook/plex",
+    "/api/posterflow/asset-upload/webhook/jellyfin",
+    "/api/posterflow/asset-upload/webhook/tofa",
+    # the same receivers at the address saved before the page was renamed
     "/api/posterflow/plex-upload/webhook",
     "/api/posterflow/plex-upload/webhook/plex",
     "/api/posterflow/plex-upload/webhook/jellyfin",
@@ -47,8 +52,8 @@ _EXEMPT_PREFIXES: tuple[str, ...] = (
     "/api/artwork-finder/local-image",
     "/api/artwork-finder/gracenote-image-proxy",
     "/api/maker-tools/gemini-image/file",
-    "/api/posterflow/plex-upload/source-image",
-    "/api/posterflow/plex-upload/plex-thumb",
+    "/api/posterflow/asset-upload/source-image",
+    "/api/posterflow/asset-upload/plex-thumb",
     "/api/posterflow/drive-image",
 )
 

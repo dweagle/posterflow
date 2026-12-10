@@ -100,7 +100,7 @@ function ArtworkDrivesPanel() {
   useEffect(() => {
     let shouldRefresh = false
     for (const job of jobs) {
-      const affects = job.job_type.startsWith('Artwork Sync')
+      const affects = job.job_type === 'artwork_sync'
       const prev = prevJobStatusRef.current[job.id]
       if (jobsInitializedRef.current && affects && (job.status === 'completed' || job.status === 'failed') && prev !== job.status) {
         shouldRefresh = true

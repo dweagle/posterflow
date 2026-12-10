@@ -142,8 +142,8 @@ describe('downloadFile', () => {
 
   it('falls back when the server names nothing', async () => {
     serve()
-    await downloadFile('/api/posterflow/plex-upload/upload-cache/export', { fallbackName: 'plex_upload_cache_export.json' })
-    expect(saved[0].name).toBe('plex_upload_cache_export.json')
+    await downloadFile('/api/posterflow/asset-upload/upload-cache/export', { fallbackName: 'asset_upload_cache_export.json' })
+    expect(saved[0].name).toBe('asset_upload_cache_export.json')
   })
 
   it('rejects on a refused request, so the caller can say so', async () => {

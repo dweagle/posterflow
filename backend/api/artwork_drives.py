@@ -13,7 +13,7 @@ from datetime import datetime
 from database import get_db
 from models.artwork_drive import ArtworkDrive, ARTWORK_TYPES, ARTWORK_TYPE_SUBFOLDERS, ITEM_ARTWORK_TYPES
 from models.artwork import Artwork
-from models.job import Job, JOB_STATUS_PENDING, JOB_STATUSES_ACTIVE
+from models.job import Job, JOB_STATUS_PENDING, JOB_STATUSES_ACTIVE, JOB_TYPE_ARTWORK_SYNC, all_drives_target
 from models.setting import get_setting, upsert_setting
 from core.logging import LogTags, log_info, log_warning, log_error, log_user_action
 from core.job_queue import job_queue
@@ -365,7 +365,8 @@ def subscribe_artwork_drive(
     if not drive.sync_enabled:
         captured_drive_id = drive.id
         scan_job = Job(
-            job_type=f"Artwork Sync: {drive.name}",
+            job_type=JOB_TYPE_ARTWORK_SYNC,
+            target=drive.name,
             status=JOB_STATUS_PENDING,
             progress=0,
             message=f"Queued initial scan for {drive.name}",
@@ -602,12 +603,11 @@ def sync_artwork_drive(drive_id: int, db: Session = Depends(get_db)) -> Dict[str
     if not drive.subscribed:
         raise HTTPException(status_code=400, detail="Artwork drive not subscribed")
 
-    job_type = f"Artwork Sync: {drive.name}"
-    existing = db.query(Job).filter(Job.job_type == job_type, Job.status.in_(JOB_STATUSES_ACTIVE)).first()
+    existing = db.query(Job).filter(Job.job_type == JOB_TYPE_ARTWORK_SYNC, Job.target == drive.name, Job.status.in_(JOB_STATUSES_ACTIVE)).first()
     if existing:
         log_warning(LogTags.JOB, f"Duplicate artwork sync for '{drive.name}' (job {existing.id})")
 
-    job = Job(job_type=job_type, status=JOB_STATUS_PENDING, progress=0, message=f"Queued artwork sync for {drive.name}")
+    job = Job(job_type=JOB_TYPE_ARTWORK_SYNC, target=drive.name, status=JOB_STATUS_PENDING, progress=0, message=f"Queued artwork sync for {drive.name}")
     db.add(job)
     db.commit()
     db.refresh(job)
@@ -632,7 +632,8 @@ def sync_all_artwork_drives(db: Session = Depends(get_db)) -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="No subscribed artwork drives found")
 
     job = Job(
-        job_type=f"Artwork Sync All ({len(drives)} drives)",
+        job_type=JOB_TYPE_ARTWORK_SYNC,
+        target=all_drives_target(len(drives)),
         status=JOB_STATUS_PENDING,
         progress=0,
         message=f"Queued artwork sync for {len(drives)} drives",

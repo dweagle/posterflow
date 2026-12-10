@@ -125,9 +125,9 @@ export function AppEventsProvider({ children }: { children: ReactNode }) {
             const previousStatus = lastJobStatusRef.current[jobKey]
             
             // Detect transition to a terminal status
-            // Watch for both standalone "Unmatched Detection" and "Poster Workflow" (which may include unmatched detection)
+            // A workflow can detect unmatched items too, so both kinds of run refresh the count
             const isTerminal = job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled'
-            if ((job.job_type === 'Unmatched Detection' || job.job_type === 'Poster Workflow') &&
+            if ((job.job_type === 'unmatched_assets' || job.job_type === 'workflow') &&
                 isTerminal &&
                 previousStatus !== job.status) {
               // Refresh stats when unmatched detection finishes (success, failure, or stop)

@@ -896,7 +896,7 @@ function MakerTools() {
             </button>
           </Toolbar>
 
-          {/* Pops open under the toolbar; the toggle sits by the toolbar title (like Plex Upload). */}
+          {/* Pops open under the toolbar; the toggle sits by the toolbar title (like Asset Upload). */}
           {tmdbHelpExpanded && (
             <div className="tmdb-search-help-body">
                   <p>Search TMDB for movies, TV shows, and collections to look up IDs and metadata.</p>

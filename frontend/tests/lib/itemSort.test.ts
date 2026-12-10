@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { sortItems, type SortableItem } from '../../src/components/poster-manager/itemSort'
+import { sortItems, type SortableItem } from '../../src/components/asset-manager/itemSort'
 
 const item = (title: string, extra: Partial<SortableItem> = {}): SortableItem => ({
   title,

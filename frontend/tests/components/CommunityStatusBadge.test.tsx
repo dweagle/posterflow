@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
-import CommunityStatusBadge from '../../src/components/poster-manager/CommunityStatusBadge'
+import CommunityStatusBadge from '../../src/components/asset-manager/CommunityStatusBadge'
 
 /**
  * Check-only chips: color class carries the style (blue CL2K / green MM2K /

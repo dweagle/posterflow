@@ -5,7 +5,7 @@ import json
 from datetime import datetime
 
 from models.setting import upsert_setting
-from services.poster_renamer import PosterRenameService
+from services.asset_renamer import AssetRenamerService
 from util.media_server.plex import PlexClient
 from util.poster_settings import media_server_media_source_enabled
 
@@ -132,7 +132,7 @@ def run_fetch(test_db, monkeypatch, sections, selected_libraries=None):
 
     client = PlexClient("http://plex.local", "token", server=FakeServer(sections))
     monkeypatch.setattr(media_server_module, "create_media_server_client", lambda instance: client)
-    service = PosterRenameService(test_db)
+    service = AssetRenamerService(test_db)
     media_dict = {"movies": [], "series": [], "collections": []}
     service._fetch_media_server_media(
         {"name": "Plex", "url": "http://plex.local", "api_key": "token"},
@@ -193,7 +193,7 @@ def test_fetch_movie_mapping(test_db, monkeypatch):
     assert heat["added"] == "2026-01-02T03:04:05"
     assert heat["release_date"] == "1995-06-01T00:00:00"
     assert heat["thumb_url"] == (
-        "/api/posterflow/plex-upload/plex-thumb?instance=Plex&key=%2Flibrary%2Fmetadata%2F101%2Fthumb%2F1"
+        "/api/posterflow/asset-upload/plex-thumb?instance=Plex&key=%2Flibrary%2Fmetadata%2F101%2Fthumb%2F1"
     )
     assert heat["normalized_title"]
     assert "alternate_titles" in heat and "normalized_alternate_titles" in heat
@@ -216,7 +216,7 @@ def test_fetch_carries_the_servers_original_title_as_an_alternate(test_db, monke
 
 
 def test_fetch_warns_once_per_library_about_idless_items(test_db, monkeypatch):
-    import services.poster_renamer as pr
+    import services.asset_renamer as pr
 
     captured = []
     monkeypatch.setattr(pr, "log_warning", lambda tag, msg, **kw: captured.append(msg))
@@ -248,11 +248,11 @@ def test_idless_item_label_says_why_from_the_guid():
 def test_dedupe_names_the_idless_twin_it_could_not_merge(test_db, monkeypatch):
     """A HAMA copy with no id and the Sonarr entry share title+year but can't merge; the log
     should say which side lacks the id instead of leaving a silent duplicate."""
-    import services.poster_renamer as pr
+    import services.asset_renamer as pr
 
     captured = []
     monkeypatch.setattr(pr, "log_warning", lambda tag, msg, **kw: captured.append(msg))
-    service = PosterRenameService(test_db)
+    service = AssetRenamerService(test_db)
     sonarr = {"title": "Attack on Titan", "year": 2013, "tvdb_id": 267440, "instance": "sonarr-anime", "seasons": [], "folder": "/tv/Attack on Titan (2013)"}
     plex = {"title": "Attack on Titan", "year": 2013, "tvdb_id": None, "instance": "plex (Anime)", "seasons": [], "folder": "Attack on Titan (2013)"}
     merged = service._merge_duplicate_series([sonarr, plex])
@@ -321,7 +321,7 @@ def test_fetch_multi_version_item_carries_extra_folders(test_db, monkeypatch):
 def test_merge_duplicate_items_union_folder_names(test_db):
     """Separate items for the same movie (Jellyfin split copies, or one per server) in
     differently named folders merge into one entry that keeps every folder name."""
-    svc = PosterRenameService(test_db)
+    svc = AssetRenamerService(test_db)
     a = {"type": "movies", "title": "Gladiator", "year": 2000, "tmdb_id": 98,
          "folder": "Gladiator (2000) {imdb-tt0172495}", "instance": "Plex (Movies)"}
     b = {"type": "movies", "title": "Gladiator", "year": 2000, "tmdb_id": 98,
@@ -373,7 +373,7 @@ def test_rename_files_places_into_every_folder_name(test_db, tmp_path):
 
     dest = tmp_path / "dest"
     dest.mkdir()
-    svc = PosterRenameService(test_db)
+    svc = AssetRenamerService(test_db)
     svc.rename_files(matched, str(dest), action_type="copy", asset_folders=True, dry_run=False)
 
     assert (dest / "Gladiator (2000) {imdb-tt0172495}" / "poster.jpg").exists()
@@ -417,7 +417,7 @@ def test_fetch_marks_virtual_seasons_as_having_no_episodes(test_db):
                 MediaServerItem(item_id="s3", item_type="season", title="Season 3", index=3, parent_id="show", child_count=10, virtual=True),
             ]
 
-    service = PosterRenameService(test_db)
+    service = AssetRenamerService(test_db)
     media_dict = {"movies": [], "series": [], "collections": []}
     library = MediaServerLibrary(key="1", title="Series", type="show", locations=["/tv"])
     service._add_media_server_library(Client(), library, "series", media_dict, "Jellyfin", "jellyfin", LogTags.RENAMER)
@@ -436,7 +436,7 @@ def test_fetch_connection_failure_marks_both_types(test_db, monkeypatch):
     import util.media_server as media_server_module
 
     monkeypatch.setattr(media_server_module, "create_media_server_client", lambda instance: None)
-    service = PosterRenameService(test_db)
+    service = AssetRenamerService(test_db)
     media_dict = {"movies": [], "series": [], "collections": []}
     service._fetch_media_server_media({"name": "Plex", "url": "u", "api_key": "k"}, media_dict)
     assert service.media_fetch_failed_types == {"movies", "series"}
@@ -453,7 +453,7 @@ def test_fetch_library_failure_marks_that_type(test_db, monkeypatch):
     sections[1].search = boom
     client = PlexClient("http://plex.local", "token", server=FakeServer(sections))
     monkeypatch.setattr(media_server_module, "create_media_server_client", lambda instance: client)
-    service = PosterRenameService(test_db)
+    service = AssetRenamerService(test_db)
     media_dict = {"movies": [], "series": [], "collections": []}
     service._fetch_media_server_media({"name": "Plex", "url": "u", "api_key": "k"}, media_dict)
     assert service.media_fetch_failed_types == {"series"}
@@ -461,7 +461,7 @@ def test_fetch_library_failure_marks_that_type(test_db, monkeypatch):
 
 
 def test_arr_items_win_duplicate_merge(test_db):
-    service = PosterRenameService(test_db)
+    service = AssetRenamerService(test_db)
     arr_movie = {"type": "movies", "title": "Heat", "year": 1995, "tmdb_id": 949,
                  "folder": "/arr/Heat (1995)", "instance": "Radarr"}
     plex_movie = {"type": "movies", "title": "Heat", "year": 1995, "tmdb_id": 949,
@@ -480,7 +480,7 @@ def test_get_media_skips_media_server_media_when_disabled(test_db, monkeypatch):
     test_db.commit()
     client = PlexClient("http://plex.local", "token", server=FakeServer(default_sections()))
     monkeypatch.setattr(media_server_module, "create_media_server_client", lambda instance: client)
-    media_dict = PosterRenameService(test_db).get_media_from_instances()
+    media_dict = AssetRenamerService(test_db).get_media_from_instances()
     assert media_dict["movies"] == []
     assert media_dict["series"] == []
 
@@ -492,7 +492,7 @@ def test_get_media_fetches_media_server_media_when_enabled(test_db, monkeypatch)
     test_db.commit()
     client = PlexClient("http://plex.local", "token", server=FakeServer(default_sections()))
     monkeypatch.setattr(media_server_module, "create_media_server_client", lambda instance: client)
-    media_dict = PosterRenameService(test_db).get_media_from_instances()
+    media_dict = AssetRenamerService(test_db).get_media_from_instances()
     # 6 fetched; the two Godfather edition items merge by tmdb id
     assert len(media_dict["movies"]) == 5
     assert len(media_dict["series"]) == 1
@@ -511,7 +511,7 @@ def test_get_media_connects_once_per_instance(test_db, monkeypatch):
         return client
 
     monkeypatch.setattr(media_server_module, "create_media_server_client", factory)
-    media_dict = PosterRenameService(test_db).get_media_from_instances()
+    media_dict = AssetRenamerService(test_db).get_media_from_instances()
     # Collections AND movies/shows come over the same client — one connect, not two
     assert connects == ["Plex"]
     assert media_dict["movies"] and media_dict["series"]
@@ -617,10 +617,10 @@ def test_plex_episode_webhooks_dedupe_to_one_event(test_db):
 
 def test_plex_webhook_route_queues_job(client, test_db, monkeypatch):
     submitted = []
-    monkeypatch.setattr("api.plex_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
+    monkeypatch.setattr("api.asset_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
 
     response = client.post(
-        "/api/posterflow/plex-upload/webhook/plex",
+        "/api/posterflow/asset-upload/webhook/plex",
         data={"payload": json.dumps(_plex_payload(type="movie", ratingKey="101", title="Heat", year=1995))},
     )
     assert response.status_code == 200
@@ -632,10 +632,10 @@ def test_plex_webhook_route_queues_job(client, test_db, monkeypatch):
 
 def test_plex_webhook_route_skips_play_events(client, test_db, monkeypatch):
     submitted = []
-    monkeypatch.setattr("api.plex_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
+    monkeypatch.setattr("api.asset_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
 
     response = client.post(
-        "/api/posterflow/plex-upload/webhook/plex",
+        "/api/posterflow/asset-upload/webhook/plex",
         data={"payload": json.dumps(_plex_payload(event="media.play", type="movie", ratingKey="101", title="Heat"))},
     )
     assert response.status_code == 200
@@ -645,7 +645,7 @@ def test_plex_webhook_route_skips_play_events(client, test_db, monkeypatch):
 
 def test_plex_webhook_route_rejects_bad_json(client, test_db):
     response = client.post(
-        "/api/posterflow/plex-upload/webhook/plex",
+        "/api/posterflow/asset-upload/webhook/plex",
         data={"payload": "not json"},
     )
     assert response.status_code == 400
@@ -818,10 +818,10 @@ def test_resolve_jellyfin_ids_reports_missing_item(test_db, monkeypatch):
 
 def test_jellyfin_webhook_route_queues_job(client, test_db, monkeypatch):
     submitted = []
-    monkeypatch.setattr("api.plex_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
+    monkeypatch.setattr("api.asset_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
 
     response = client.post(
-        "/api/posterflow/plex-upload/webhook/jellyfin",
+        "/api/posterflow/asset-upload/webhook/jellyfin",
         content=json.dumps(_jellyfin_payload(ItemType="Movie", ItemId="a1", Name="Heat", Year="1995", Provider_tmdb="949")),
     )
     assert response.status_code == 200
@@ -833,10 +833,10 @@ def test_jellyfin_webhook_route_queues_job(client, test_db, monkeypatch):
 
 def test_jellyfin_webhook_route_skips_other_events(client, test_db, monkeypatch):
     submitted = []
-    monkeypatch.setattr("api.plex_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
+    monkeypatch.setattr("api.asset_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
 
     response = client.post(
-        "/api/posterflow/plex-upload/webhook/jellyfin",
+        "/api/posterflow/asset-upload/webhook/jellyfin",
         content=json.dumps(_jellyfin_payload(notification="PlaybackStart", ItemType="Movie", ItemId="a1", Name="Heat")),
     )
     assert response.status_code == 200
@@ -846,7 +846,7 @@ def test_jellyfin_webhook_route_skips_other_events(client, test_db, monkeypatch)
 
 def test_jellyfin_webhook_route_rejects_bad_json(client, test_db):
     response = client.post(
-        "/api/posterflow/plex-upload/webhook/jellyfin",
+        "/api/posterflow/asset-upload/webhook/jellyfin",
         content="not json",
     )
     assert response.status_code == 400
@@ -967,21 +967,21 @@ def test_resolve_tofa_ids_skips_unconfigured_server_and_reports_a_missing_title(
 
 def test_tofa_webhook_route_queues_a_job_and_counts_a_test(client, test_db, monkeypatch):
     submitted = []
-    monkeypatch.setattr("api.plex_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
+    monkeypatch.setattr("api.asset_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
 
     response = client.post(
-        "/api/posterflow/plex-upload/webhook/tofa",
+        "/api/posterflow/asset-upload/webhook/tofa",
         content=json.dumps(_tofa_payload(media_id="m1", title="Heat", tmdb_id=949, type="movie", year=1995)),
     )
     assert response.status_code == 200 and response.json()["queued"] is True
     assert submitted and submitted[0][3]["source"] == "tofa" and submitted[0][3]["tmdb_id"] == 949
 
-    response = client.post("/api/posterflow/plex-upload/webhook/tofa", content=json.dumps(_tofa_payload("test", message="hi")))
+    response = client.post("/api/posterflow/asset-upload/webhook/tofa", content=json.dumps(_tofa_payload("test", message="hi")))
     assert response.status_code == 200 and response.json()["queued"] is False and len(submitted) == 1
-    stats = client.get("/api/posterflow/plex-upload/webhook-stats").json()
+    stats = client.get("/api/posterflow/asset-upload/webhook-stats").json()
     assert stats["skipped_test"] == 1 and stats["queued"] == 1
 
-    assert client.post("/api/posterflow/plex-upload/webhook/tofa", content="{{title}} landed").status_code == 400
+    assert client.post("/api/posterflow/asset-upload/webhook/tofa", content="{{title}} landed").status_code == 400
 
 
 def test_tofa_webhook_route_takes_the_token_when_a_password_is_set(client, test_db, monkeypatch):
@@ -989,16 +989,16 @@ def test_tofa_webhook_route_takes_the_token_when_a_password_is_set(client, test_
     from core.auth import get_or_create_webhook_token, invalidate_auth_cache, set_password
 
     submitted = []
-    monkeypatch.setattr("api.plex_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
+    monkeypatch.setattr("api.asset_upload.job_queue.submit", lambda *a, **k: submitted.append(a))
     set_password(test_db, "hunter2")
     token = get_or_create_webhook_token(test_db)
     test_db.commit()
     invalidate_auth_cache()
     body = json.dumps(_tofa_payload(media_id="m1", title="Heat", tmdb_id=949, type="movie", year=1995))
     try:
-        assert client.post("/api/posterflow/plex-upload/webhook/tofa", content=body).status_code == 401
+        assert client.post("/api/posterflow/asset-upload/webhook/tofa", content=body).status_code == 401
         assert not submitted
-        assert client.post(f"/api/posterflow/plex-upload/webhook/tofa?token={token}", content=body).status_code == 200
+        assert client.post(f"/api/posterflow/asset-upload/webhook/tofa?token={token}", content=body).status_code == 200
         assert submitted
     finally:
         set_password(test_db, "")
@@ -1082,7 +1082,7 @@ def _configure_arrs(test_db):
 
 
 def test_unreachable_arr_marks_its_type_failed(test_db, monkeypatch):
-    import services.poster_renamer as renamer_module
+    import services.asset_renamer as renamer_module
 
     _configure_arrs(test_db)
     movie = {"type": "movie", "title": "Heat", "year": 1995, "tmdb_id": 949, "normalized_title": "heat"}
@@ -1091,7 +1091,7 @@ def test_unreachable_arr_marks_its_type_failed(test_db, monkeypatch):
         "create_arr_client",
         lambda url, key, arr_type, logger: _ArrClient([movie]) if arr_type == "radarr" else None,
     )
-    service = PosterRenameService(test_db)
+    service = AssetRenamerService(test_db)
     media_dict = service.get_media_from_instances()
     assert [m["title"] for m in media_dict["movies"]] == ["Heat"]
     assert media_dict["movies"][0]["instance"] == "Radarr"
@@ -1101,17 +1101,17 @@ def test_unreachable_arr_marks_its_type_failed(test_db, monkeypatch):
 
 
 def test_arr_returning_nothing_marks_its_type_failed(test_db, monkeypatch):
-    import services.poster_renamer as renamer_module
+    import services.asset_renamer as renamer_module
 
     _configure_arrs(test_db)
     monkeypatch.setattr(renamer_module, "create_arr_client", lambda url, key, arr_type, logger: _ArrClient([]))
-    service = PosterRenameService(test_db)
+    service = AssetRenamerService(test_db)
     service.get_media_from_instances()
     assert service.media_fetch_failed_types == {"movies", "series"}
 
 
 def test_arr_exception_marks_its_type_failed(test_db, monkeypatch):
-    import services.poster_renamer as renamer_module
+    import services.asset_renamer as renamer_module
 
     _configure_arrs(test_db)
 
@@ -1119,7 +1119,7 @@ def test_arr_exception_marks_its_type_failed(test_db, monkeypatch):
         raise RuntimeError("dns failure")
 
     monkeypatch.setattr(renamer_module, "create_arr_client", boom)
-    service = PosterRenameService(test_db)
+    service = AssetRenamerService(test_db)
     service.get_media_from_instances()
     assert service.media_fetch_failed_types == {"movies", "series"}
 
@@ -1192,7 +1192,7 @@ def _collection_servers(test_db, monkeypatch, clients, instances=None):
     upsert_setting(test_db, "media_server_media_source", "false")
     test_db.commit()
     monkeypatch.setattr(media_server_module, "create_media_server_client", lambda instance: clients.get(instance["name"]))
-    service = PosterRenameService(test_db)
+    service = AssetRenamerService(test_db)
     media_dict = service.get_media_from_instances()
     return service, [c["title"] for c in media_dict["collections"]]
 

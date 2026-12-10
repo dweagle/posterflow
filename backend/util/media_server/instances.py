@@ -57,6 +57,6 @@ def thumb_proxy_url(instance_name: str, thumb_path: Optional[str]) -> Optional[s
     if not thumb_path:
         return None
     return (
-        f"/api/posterflow/plex-upload/plex-thumb"
+        f"/api/posterflow/asset-upload/plex-thumb"
         f"?instance={quote(str(instance_name), safe='')}&key={quote(str(thumb_path), safe='')}"
     )

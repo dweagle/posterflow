@@ -1041,8 +1041,8 @@ def _card_series(title, year, tvdb_id, instance="sonarr"):
 
 
 def _coverage(monkeypatch, rows):
-    from services.plex_upload import PlexUploadService
-    monkeypatch.setattr(PlexUploadService, "card_coverage", lambda self: rows)
+    from services.asset_upload import AssetUploadService
+    monkeypatch.setattr(AssetUploadService, "card_coverage", lambda self: rows)
 
 
 def test_missing_cards_are_counted_per_episode(test_db, tmp_path, monkeypatch):
@@ -1088,7 +1088,7 @@ def test_an_ignored_show_leaves_the_card_numbers(test_db, tmp_path, monkeypatch)
 
 
 def test_a_card_check_that_cannot_reach_the_servers_keeps_the_last_numbers(test_db, tmp_path, monkeypatch):
-    from services.plex_upload import PlexUploadService
+    from services.asset_upload import AssetUploadService
     dest = tmp_path / "assets"
     dest.mkdir()
     media = {"movies": [], "collections": [], "series": [_card_series("Andor", 2022, 393189)]}
@@ -1098,7 +1098,7 @@ def test_a_card_check_that_cannot_reach_the_servers_keeps_the_last_numbers(test_
 
     def down(self):
         raise RuntimeError("no media server answered")
-    monkeypatch.setattr(PlexUploadService, "card_coverage", down)
+    monkeypatch.setattr(AssetUploadService, "card_coverage", down)
     again = service.detect_unmatched(media, [str(dest)], check_posters=False, artwork_types=["card"])
 
     assert "artwork" not in again

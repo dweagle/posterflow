@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { HardDriveDownload, LayoutDashboard, Logs, Settings, Image, Search, Fingerprint, Wrench, Globe, GripVertical, Eye, EyeOff, SlidersHorizontal, CircleStop, UploadCloud, Stamp, Hammer } from 'lucide-react'
 import { useAppEvents } from '../contexts/AppEventsContext'
 import { useDiscordAuth } from '../hooks/useDiscordAuth'
-import { formatJobType, getMakerIdarrConfig, cancelJob, getApiErrorMessage, getMyCommunityRequestCounts, type MakerIdarrConfig } from '../api/client'
+import { formatJobTitle, getMakerIdarrConfig, cancelJob, getApiErrorMessage, getMyCommunityRequestCounts, type MakerIdarrConfig } from '../api/client'
 import { getSettings, saveSettings } from '../api/settings'
 import { quickAddFilesToIdarr } from '../utils/idarrQuickAdd'
 import { useIdarrSyncTarget, resolveSyncTargetIndex, readStoredSyncTarget } from '../hooks/useIdarrSyncTarget'
@@ -39,10 +39,10 @@ type SidebarItemConfig = {
 
 const NAV_ITEM_DEFS: NavItemDef[] = [
   { id: 'dashboard', label: 'Dashboard', to: '/', iconColor: '#ff8800', isEnd: true },
-  { id: 'poster-manager', label: 'Asset Manager', to: '/poster-manager', iconColor: '#a855f7', badge: 'unmatched' },
+  { id: 'asset-manager', label: 'Asset Manager', to: '/asset-manager', iconColor: '#a855f7', badge: 'unmatched' },
   { id: 'drives', label: 'GDrives', to: '/drives', iconColor: '#4285F4', badge: 'drives' },
-  { id: 'poster-search', label: 'Asset Search', to: '/asset-search', iconColor: '#64b5f6' },
-  { id: 'plex-upload', label: 'Asset Upload', to: '/plex-upload', iconColor: '#e5a00d' },
+  { id: 'asset-search', label: 'Asset Search', to: '/asset-search', iconColor: '#64b5f6' },
+  { id: 'asset-upload', label: 'Asset Upload', to: '/asset-upload', iconColor: '#e5a00d' },
   { id: 'overlays', label: 'Overlays', to: '/overlays', iconColor: '#f06292' },
   { id: 'tools', label: 'Tools', to: '/tools', iconColor: '#ffb74d' },
   { id: 'community-requests', label: 'Requests', to: '/community-requests', iconColor: '#64b5f6', badge: 'community' },
@@ -100,10 +100,10 @@ function cacheSidebarConfigs(configs: SidebarItemConfig[]) {
 function getNavIcon(id: string, color: string, size = 20) {
   switch (id) {
     case 'dashboard': return <LayoutDashboard size={size} color={color} />
-    case 'poster-manager': return <Image size={size} color={color} />
+    case 'asset-manager': return <Image size={size} color={color} />
     case 'drives': return <HardDriveDownload size={size} color={color} />
-    case 'poster-search': return <Search size={size} color={color} />
-    case 'plex-upload': return <UploadCloud size={size} color={color} />
+    case 'asset-search': return <Search size={size} color={color} />
+    case 'asset-upload': return <UploadCloud size={size} color={color} />
     case 'overlays': return <Stamp size={size} color={color} />
     case 'tools': return <Hammer size={size} color={color} />
     case 'community-requests': return <Globe size={size} color={color} />
@@ -165,7 +165,7 @@ function Sidebar({ isOpen = false }: { isOpen?: boolean }) {
     setStoppingJobId(job.id)
     try {
       await cancelJob(job.id)
-      showToast(`Stopping ${formatJobType(job.job_type)}…`, 'success')
+      showToast(`Stopping ${formatJobTitle(job)}…`, 'success')
     } catch (error) {
       showToast(getApiErrorMessage(error, 'Failed to stop job'), 'error')
       setStoppingJobId(null)
@@ -638,7 +638,7 @@ function Sidebar({ isOpen = false }: { isOpen?: boolean }) {
       {showMiniProgress && currentRunningJob && (
         <div className="sidebar-job-mini" aria-live="polite">
           <div className="sidebar-job-mini-title">Current Job</div>
-          <div className="sidebar-job-mini-type" title={currentRunningJob.job_type}>{formatJobType(currentRunningJob.job_type)}</div>
+          <div className="sidebar-job-mini-type" title={formatJobTitle(currentRunningJob)}>{formatJobTitle(currentRunningJob)}</div>
           {currentRunningJob.message && (
             <div className="sidebar-job-mini-message" title={currentRunningJob.message}>
               {truncateText(currentRunningJob.message, 56)}
@@ -668,7 +668,7 @@ function Sidebar({ isOpen = false }: { isOpen?: boolean }) {
     <ConfirmDialog
       isOpen={stopConfirmOpen}
       title="Stop Job"
-      message={currentRunningJob ? `Stop "${formatJobType(currentRunningJob.job_type)}"? Any work in progress will be halted.` : ''}
+      message={currentRunningJob ? `Stop "${formatJobTitle(currentRunningJob)}"? Any work in progress will be halted.` : ''}
       confirmText="Stop Job"
       cancelText="Keep Running"
       variant="danger"

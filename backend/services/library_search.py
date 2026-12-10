@@ -1,4 +1,4 @@
-"""Title search over the library the poster renamer places for — the same media list it
+"""Title search over the library the Asset Renamer places for — the same media list it
 fetches from the configured sources (Plex/Jellyfin or Radarr/Sonarr, plus manual entries).
 The fetch takes seconds on a big library, so it is cached briefly; searches after the first
 are instant."""
@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from unidecode import unidecode
 
 from core.logging import LogTags
-from services.poster_renamer import MediaDict, PosterRenameService
+from services.asset_renamer import MediaDict, AssetRenamerService
 
 CACHE_TTL_SECONDS = 300
 TYPE_MAP = {"movies": "movie", "series": "show", "collections": "collection"}
@@ -40,7 +40,7 @@ def cached_media(db, refresh: bool = False) -> MediaDict:
         fresh = _cache["media"] is not None and time.monotonic() - _cache["at"] < CACHE_TTL_SECONDS
         if fresh and not refresh:
             return _cache["media"]
-        media = PosterRenameService(db).get_media_from_instances(
+        media = AssetRenamerService(db).get_media_from_instances(
             log_tag=LogTags.API, setting_key="asset_renamer_libraries"
         )
         _cache.update(at=time.monotonic(), media=media)

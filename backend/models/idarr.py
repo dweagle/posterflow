@@ -52,7 +52,7 @@ class IdarrPendingMatch(Base):
 
 
 class IdarrAssetCache(Base):
-    """Stores Idarr metadata cache records, separate from poster manager state."""
+    """Stores Idarr metadata cache records, separate from asset manager state."""
 
     __tablename__ = "idarr_asset_cache"
 

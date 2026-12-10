@@ -14,7 +14,7 @@
    last child drops its bottom margin, so the inset reads the same at the top and the bottom. */
 .flow-job-card,
 .unmatched-card,
-.plex-upload-card,
+.asset-upload-card,
 .tools-card,
 .maker-card,
 .stat-card,

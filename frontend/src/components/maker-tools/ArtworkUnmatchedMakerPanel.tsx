@@ -309,8 +309,8 @@ export default function ArtworkUnmatchedMakerPanel({ selected }: { selected: Ass
   }, [visibleItems.length, visibleCount, PAGE_SIZE])
 
   const goToDetection = () => {
-    localStorage.setItem('posterflow.posterManager.activeTab', 'unmatched')
-    navigate('/poster-manager')
+    localStorage.setItem('posterflow.assetManager.activeTab', 'unmatched')
+    navigate('/asset-manager')
   }
 
   if (loading) {

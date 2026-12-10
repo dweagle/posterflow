@@ -19,9 +19,10 @@ from database import get_db
 from util.constants import common_words, illegal_chars_regex, remove_special_chars
 from models.job import (
     JOB_STATUS_COMPLETED,
-    JOB_TYPE_POSTER_RENAMER,
+    JOB_TYPE_ASSET_RENAMER,
     JOB_TYPE_BORDER_REPLACER,
-    JOB_TYPE_GDRIVE_SYNC,
+    JOB_TYPE_SYNC_ALL,
+    JOB_TYPE_SYNC_ONE,
 )
 from models.drive import Drive
 from models.poster import Poster
@@ -623,7 +624,7 @@ def get_poster_daily_activity(db: Session = Depends(get_db)) -> Dict[str, Any]:
         if not message:
             continue
 
-        if job_type == JOB_TYPE_POSTER_RENAMER:
+        if job_type == JOB_TYPE_ASSET_RENAMER:
             matched_match = matched_pattern.search(message)
             if matched_match:
                 posters_matched_today += int(matched_match.group(1))
@@ -633,7 +634,7 @@ def get_poster_daily_activity(db: Session = Depends(get_db)) -> Dict[str, Any]:
             if border_match:
                 posters_borders_replaced_today += int(border_match.group(1))
 
-        if job_type.startswith("Sync") or job_type == JOB_TYPE_GDRIVE_SYNC:
+        if job_type in (JOB_TYPE_SYNC_ONE, JOB_TYPE_SYNC_ALL):
             added_match = sync_added_pattern.search(message)
             if added_match:
                 synced_new_today += int(added_match.group(1))
@@ -652,7 +653,7 @@ def get_poster_daily_activity(db: Session = Depends(get_db)) -> Dict[str, Any]:
         if not message:
             continue
 
-        if job_type.startswith("Sync") or job_type == JOB_TYPE_GDRIVE_SYNC:
+        if job_type in (JOB_TYPE_SYNC_ONE, JOB_TYPE_SYNC_ALL):
             added_match = sync_added_pattern.search(message)
             if added_match:
                 synced_new_week += int(added_match.group(1))
@@ -671,7 +672,7 @@ def get_poster_daily_activity(db: Session = Depends(get_db)) -> Dict[str, Any]:
         if not message:
             continue
 
-        if job_type.startswith("Sync") or job_type == JOB_TYPE_GDRIVE_SYNC:
+        if job_type in (JOB_TYPE_SYNC_ONE, JOB_TYPE_SYNC_ALL):
             added_match = sync_added_pattern.search(message)
             if added_match:
                 synced_new_month += int(added_match.group(1))

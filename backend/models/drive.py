@@ -36,7 +36,7 @@ class Drive(Base):
     def get_local_path(self, validate: bool = True) -> Path:
         """
         Get the local filesystem path where this drive's posters are stored.
-        This is the canonical path logic used by both sync and poster manager.
+        This is the canonical path logic used by both sync and asset manager.
         
         Args:
             validate: If True, logs a warning if the path doesn't exist on disk

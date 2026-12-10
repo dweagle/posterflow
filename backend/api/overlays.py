@@ -410,7 +410,7 @@ def overlay_preview(payload: OverlayPreviewRequest, db: Session = Depends(get_db
     overlay state. The badge rectangle, in the canvas's own space, comes back in X-Overlay-Rect
     so the page can offer a drag handle; the other layers' rectangles come back in
     X-Overlay-Layers, so those badges can be dragged too."""
-    from api.poster_manager import _load_preview_base
+    from api.asset_manager import _load_preview_base
 
     otype = get_type(payload.type)
     if otype is None:

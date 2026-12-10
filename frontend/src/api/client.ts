@@ -193,29 +193,28 @@ export {
   searchPosters,
   searchUnmatchedTmdb,
   startAssetRename,
-  startPosterRename,
   startUnmatchedDetection,
   tmdbCandidateKey,
   tmdbCandidateLink,
   updateWorkflow,
-} from './posterManager'
+} from './assetManager'
 
 export {
-  type PlexUploadCacheSummary,
-  type PlexUploadLibraryConfig,
-  type PlexUploadInstanceMap,
+  type AssetUploadCacheSummary,
+  type AssetUploadLibraryConfig,
+  type AssetUploadInstanceMap,
   type PlexSearchItem,
   type PlexWebhookDedupeEntry,
   type PlexWebhookStats,
-  getPlexUploadInstanceMap,
-  savePlexUploadInstanceMap,
-  clearPlexUploadCache,
+  getAssetUploadInstanceMap,
+  saveAssetUploadInstanceMap,
+  clearAssetUploadCache,
   clearPlexWebhookDedupe,
-  downloadPlexUploadCacheExport,
+  downloadAssetUploadCacheExport,
   getPlexManualSettings,
-  getPlexUploadCache,
-  getPlexUploadCacheEntries,
-  getPlexUploadLibraryOverrideSettings,
+  getAssetUploadCache,
+  getAssetUploadCacheEntries,
+  getAssetUploadLibraryOverrideSettings,
   getPlexWebhookDedupeEntries,
   getPlexWebhookSettings,
   getPlexWebhookStats,
@@ -223,12 +222,12 @@ export {
   regeneratePlexWebhookToken,
   resetPlexWebhookStats,
   runPlexSingleUpload,
-  runPlexUpload,
+  runAssetUpload,
   savePlexManualSettings,
-  savePlexUploadLibraryOverrideSettings,
+  saveAssetUploadLibraryOverrideSettings,
   savePlexWebhookSettings,
   searchPlexItems,
-} from './plexUpload'
+} from './assetUpload'
 
 export {
   type MakerMonitorConfig,
@@ -368,18 +367,17 @@ export const getWebSocketUrl = () => {
   return wsUrl
 }
 
+// What each job and schedule is called on screen
 const JOB_TYPE_LABELS: Record<string, string> = {
   gdrive_sync: 'Poster Drive Sync',
-  sync: 'Poster Drive Sync',
+  sync_one: 'Poster Drive Sync (One Drive)',
   sync_all: 'Poster Drive Sync (All)',
   artwork_sync: 'Artwork Drive Sync',
-  poster_workflow: 'Poster Workflow',
-  poster_renamer: 'Asset Renamer',
-  'Poster Renamer': 'Asset Renamer',
-  // Persisted job types keep the historical Plex names; display as Asset Upload
-  'Plex Upload': 'Asset Upload',
-  'Plex Upload Single': 'Asset Upload (Single)',
-  'Plex Upload Webhook': 'Asset Upload (Webhook)',
+  workflow: 'Workflow',
+  asset_renamer: 'Asset Renamer',
+  asset_upload: 'Asset Upload',
+  asset_upload_single: 'Asset Upload (Single)',
+  asset_upload_webhook: 'Asset Upload (Webhook)',
   idarr: 'IDarr',
   maker_monitor: 'Maker Monitor',
   unmatched_assets: 'Unmatched Assets',
@@ -387,7 +385,15 @@ const JOB_TYPE_LABELS: Record<string, string> = {
   overlays: 'Overlays',
   tools: 'Tools',
   artwork_pull: 'Artwork Pull',
+  match_report: 'Match Report',
+  backup: 'Backup',
 }
 
 export const formatJobType = (jobType: string): string =>
   JOB_TYPE_LABELS[jobType] ?? jobType
+
+// A run's title: a sync run names what it ran on in place of the label's bracket part
+export const formatJobTitle = (job: { job_type: string; target?: string | null }): string => {
+  const label = formatJobType(job.job_type)
+  return job.target ? `${label.replace(/ \(.*\)$/, '')}: ${job.target}` : label
+}

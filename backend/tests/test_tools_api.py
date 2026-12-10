@@ -199,7 +199,7 @@ def test_a_scheduled_tool_run_queues_the_tool_job_when_the_tool_is_ready(test_db
     scheduler_module.run_tool_for_schedule("radarr_rename", True, 12345)  # a profile that is gone: the default one runs
     assert len(submitted) == 1 and submitted[0][0] is scheduler_module.run_tool_background_job
     job = test_db.query(Job).one()
-    assert job.job_type == "Tools" and submitted[0][1][:3] == (job.id, "radarr_rename", True) and submitted[0][1][4] == "Default"
+    assert job.job_type == "tools" and submitted[0][1][:3] == (job.id, "radarr_rename", True) and submitted[0][1][4] == "Default"
     assert submitted[0][1][3]["instances"]["radarr-1"]["count"] == 25
     # A profile of an instance: the schedule runs that instance with the settings the profile holds now.
     nightly = create_profile(test_db, TOOLS["radarr_rename"], "Nightly", {"count": 3}, "radarr-1")

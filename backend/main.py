@@ -23,10 +23,10 @@ from api.logs import router as logs_router
 from api.jobs import router as jobs_router
 from api.job_logs import router as job_logs_router
 from api.schedules import router as schedules_router
-from api.poster_manager import router as poster_manager_router
+from api.asset_manager import router as asset_manager_router
 from api.artwork_unmatched import router as artwork_unmatched_router
 from api.asset_rename import router as asset_rename_router
-from api.plex_upload import router as plex_upload_router
+from api.asset_upload import router as asset_upload_router
 from api.backup import router as backup_router
 from api.database import router as database_router
 from api.idarr import router as idarr_router
@@ -563,10 +563,10 @@ app.include_router(logs_router)
 app.include_router(jobs_router)
 app.include_router(job_logs_router)
 app.include_router(schedules_router)
-app.include_router(poster_manager_router)
+app.include_router(asset_manager_router)
 app.include_router(artwork_unmatched_router)
 app.include_router(asset_rename_router)
-app.include_router(plex_upload_router)
+app.include_router(asset_upload_router)
 app.include_router(backup_router)
 app.include_router(database_router)
 app.include_router(idarr_router)

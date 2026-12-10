@@ -27,7 +27,7 @@ def test_list_job_logs_returns_all_primary_types(client, tmp_path):
         response = client.get("/api/job-logs/")
         assert response.status_code == 200
         data = response.json()
-        for expected_type in ["sync_one", "sync_all", "plex_upload", "workflow"]:
+        for expected_type in ["sync_one", "sync_all", "asset_upload", "workflow"]:
             assert expected_type in data
     finally:
         settings.log_file = prev

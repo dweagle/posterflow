@@ -41,7 +41,7 @@ from sqlalchemy.orm import Session
 from core.job_cancel import check_cancelled
 from core.logging import LogTags, log_debug, log_info, log_warning
 from models.overlay import OverlayItem
-from models.plex_upload import PlexUploadRecord
+from models.asset_upload import AssetUploadRecord
 from models.setting import get_setting_value
 from services.poster_borders import border_note, match_key
 from services.plex_bundles import is_plex_metadata_root, load_plex_metadata_paths, prune_plex_uploads, upload_gone
@@ -391,7 +391,7 @@ class ServerOverlayEngine:
             index: Dict[Tuple[str, str], str] = {}
             cards: Dict[Tuple[str, str], str] = {}
             try:
-                for rec in self.db.query(PlexUploadRecord):
+                for rec in self.db.query(AssetUploadRecord):
                     name = os.path.basename(str(rec.file_path or ""))
                     stem = os.path.splitext(name)[0].lower()
                     # Season files are recorded under the SHOW's id; they are found from the show's folder instead.

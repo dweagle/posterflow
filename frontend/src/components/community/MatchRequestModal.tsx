@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { AlertCircle, Check, ExternalLink, Link2, Loader2, Search, User, X } from 'lucide-react'
-import { type TmdbCandidate, searchUnmatchedTmdb, tmdbCandidateKey, tmdbCandidateLink, isTmdbKeyMissingError } from '../../api/posterManager'
+import { type TmdbCandidate, searchUnmatchedTmdb, tmdbCandidateKey, tmdbCandidateLink, isTmdbKeyMissingError } from '../../api/assetManager'
 import type { CommunityRequest, RequestMatch } from '../../api/community'
 import Modal from '../../components/Modal'
 

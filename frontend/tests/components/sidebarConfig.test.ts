@@ -16,7 +16,7 @@ describe('sidebar layout cache', () => {
     expect(configs.find((c) => c.id === 'logs')?.visible).toBe(false)
     expect(configs.some((c) => c.id === 'retired-item')).toBe(false)
     const rest = configs.slice(3)
-    expect(rest.map((c) => c.id)).toEqual(['poster-manager', 'drives', 'poster-search', 'plex-upload', 'overlays', 'tools', 'idarr', 'maker-tools'])
+    expect(rest.map((c) => c.id)).toEqual(['asset-manager', 'drives', 'asset-search', 'asset-upload', 'overlays', 'tools', 'idarr', 'maker-tools'])
     expect(rest.every((c, i) => c.visible && c.order === 4 + i)).toBe(true)
   })
 

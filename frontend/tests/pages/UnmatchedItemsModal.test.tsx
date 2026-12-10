@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import UnmatchedItemsModal, { type UnmatchedModalType } from '../../src/components/poster-manager/UnmatchedItemsModal'
+import UnmatchedItemsModal, { type UnmatchedModalType } from '../../src/components/asset-manager/UnmatchedItemsModal'
 import type { UnmatchedStats } from '../../src/api/client'
 
 /**

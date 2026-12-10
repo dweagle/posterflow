@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import BorderStyleControls, { type BorderStyleValue } from '../../src/components/poster-manager/BorderStyleControls'
-import { DEFAULT_SEASON_STYLE, snakeToStyle, styleToSnake } from '../../src/hooks/usePosterManagerBorder'
+import BorderStyleControls, { type BorderStyleValue } from '../../src/components/asset-manager/BorderStyleControls'
+import { DEFAULT_SEASON_STYLE, snakeToStyle, styleToSnake } from '../../src/hooks/useAssetManagerBorder'
 
-vi.mock('../../src/api/posterManager', () => ({
+vi.mock('../../src/api/assetManager', () => ({
   deleteBorderOverlay: vi.fn(),
   fetchBorderPreview: vi.fn(),
   uploadBorderOverlay: vi.fn(),

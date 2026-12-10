@@ -2,12 +2,23 @@
 
 import json
 
+from models.drive import Drive
+from models.job import Job
 from models.setting import Setting
-from api.poster_manager import _normalize_flow_config
+from api.asset_manager import _normalize_flow_config
 
 
 def _set_include(test_db, include):
     test_db.add(Setting(key="asset_renamer_include", value=json.dumps(include)))
+    test_db.commit()
+
+
+def _set_priority(test_db, subscribed=True):
+    """A poster drive priority naming one drive."""
+    drive = Drive(name="Maker", drive_id="maker-1", style_type="MM2K", subscribed=subscribed)
+    test_db.add(drive)
+    test_db.commit()
+    test_db.add(Setting(key="poster_drive_priority", value=json.dumps({"drive_ids": [drive.id]})))
     test_db.commit()
 
 
@@ -23,6 +34,7 @@ def _capture(monkeypatch):
 
 def test_asset_rename_posters_only(client, test_db, monkeypatch):
     _set_include(test_db, ["posters"])
+    _set_priority(test_db)
     calls = _capture(monkeypatch)
     resp = client.post("/api/posterflow/asset-rename", json={"dry_run": True})
     assert resp.status_code == 200
@@ -44,6 +56,7 @@ def test_asset_rename_artwork_only(client, test_db, monkeypatch):
 
 def test_asset_rename_both(client, test_db, monkeypatch):
     _set_include(test_db, ["posters", "logo", "squareart"])
+    _set_priority(test_db)
     calls = _capture(monkeypatch)
     resp = client.post("/api/posterflow/asset-rename", json={"dry_run": False})
     assert resp.status_code == 200
@@ -53,6 +66,7 @@ def test_asset_rename_both(client, test_db, monkeypatch):
 
 
 def test_asset_rename_default_is_posters(client, test_db, monkeypatch):
+    _set_priority(test_db)
     calls = _capture(monkeypatch)  # no asset_renamer_include set
     resp = client.post("/api/posterflow/asset-rename", json={"dry_run": True})
     assert resp.status_code == 200
@@ -68,6 +82,70 @@ def test_asset_rename_noop_when_nothing_selected(client, test_db, monkeypatch):
     assert resp.status_code == 200
     assert resp.json()["jobs"] == []
     assert calls == []
+
+
+def test_a_poster_run_saves_a_job_under_the_renamers_name(client, test_db, monkeypatch):
+    _set_priority(test_db)
+    _capture(monkeypatch)
+
+    job_id = client.post("/api/posterflow/asset-rename", json={"dry_run": False}).json()["job_id"]
+
+    assert test_db.query(Job).filter(Job.id == job_id).one().job_type == "asset_renamer"
+
+
+def test_a_poster_run_is_refused_before_a_job_is_made_when_no_drive_priority_is_set(client, test_db, monkeypatch):
+    calls = _capture(monkeypatch)
+
+    resp = client.post("/api/posterflow/asset-rename", json={"dry_run": False})
+
+    assert resp.status_code == 400
+    assert "No drive priority configured" in resp.json()["detail"]
+    assert calls == [] and test_db.query(Job).count() == 0
+
+
+def test_a_poster_run_is_refused_when_the_drive_priority_does_not_parse(client, test_db, monkeypatch):
+    test_db.add(Setting(key="poster_drive_priority", value="{invalid-json"))
+    test_db.commit()
+    calls = _capture(monkeypatch)
+
+    resp = client.post("/api/posterflow/asset-rename", json={"dry_run": False})
+
+    assert resp.status_code == 400
+    assert "Drive priority configuration is invalid" in resp.json()["detail"]
+    assert calls == []
+
+
+def test_a_poster_run_is_refused_when_the_drive_priority_is_empty(client, test_db, monkeypatch):
+    test_db.add(Setting(key="poster_drive_priority", value=json.dumps({"drive_ids": []})))
+    test_db.commit()
+    calls = _capture(monkeypatch)
+
+    resp = client.post("/api/posterflow/asset-rename", json={"dry_run": False})
+
+    assert resp.status_code == 400
+    assert "Drive priority list is empty" in resp.json()["detail"]
+    assert calls == []
+
+
+def test_a_poster_run_is_refused_when_no_priority_drive_is_subscribed(client, test_db, monkeypatch):
+    _set_priority(test_db, subscribed=False)
+    calls = _capture(monkeypatch)
+
+    resp = client.post("/api/posterflow/asset-rename", json={"dry_run": False})
+
+    assert resp.status_code == 400
+    assert "No drives in priority list are subscribed" in resp.json()["detail"]
+    assert calls == []
+
+
+def test_an_artwork_only_run_needs_no_poster_drive_priority(client, test_db, monkeypatch):
+    _set_include(test_db, ["logo"])
+    calls = _capture(monkeypatch)
+
+    resp = client.post("/api/posterflow/asset-rename", json={"dry_run": False})
+
+    assert resp.status_code == 200
+    assert [c["fn"] for c in calls] == ["run_rename_background_job"]
 
 
 # ── flow-config forward-map (legacy split rename steps → rename_assets) ───────

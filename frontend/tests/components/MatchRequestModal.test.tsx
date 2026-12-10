@@ -4,14 +4,14 @@ import userEvent from '@testing-library/user-event'
 import { AxiosError } from 'axios'
 
 const mockSearch = vi.fn()
-vi.mock('../../src/api/posterManager', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/api/posterManager')>()),
+vi.mock('../../src/api/assetManager', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/api/assetManager')>()),
   searchUnmatchedTmdb: (...args: unknown[]) => mockSearch(...args),
 }))
 
 import MatchRequestModal, { matchFromCandidate, searchTypeFor } from '../../src/components/community/MatchRequestModal'
 import type { CommunityRequest } from '../../src/api/community'
-import type { TmdbCandidate } from '../../src/api/posterManager'
+import type { TmdbCandidate } from '../../src/api/assetManager'
 
 const request = (over: Partial<CommunityRequest> = {}): CommunityRequest => ({
   id: 'req-1', tmdb_id: null, media_type: 'movie', title: 'Inceptoin', year: 2010, season_number: null,

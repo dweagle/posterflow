@@ -11,7 +11,7 @@ import json
 import pytest
 
 from models.artwork_drive import ArtworkDrive
-from models.job import Job, JOB_TYPE_POSTER_RENAMER, create_job
+from models.job import Job, JOB_TYPE_ASSET_RENAMER, create_job
 from models.setting import Setting, upsert_setting
 from modules.renamer import run_rename_background_job
 from asset_helpers import _seed_artwork
@@ -58,13 +58,13 @@ def artwork_env(test_db, tmp_path, monkeypatch):
         return MEDIA
 
     monkeypatch.setattr(
-        "services.poster_renamer.PosterRenameService.get_media_from_instances", fake_media
+        "services.asset_renamer.AssetRenamerService.get_media_from_instances", fake_media
     )
     return {"dest": tmp_path / "dest", "seen": seen}
 
 
 def _job(db) -> int:
-    job = create_job(db, job_type=JOB_TYPE_POSTER_RENAMER, message="test")
+    job = create_job(db, job_type=JOB_TYPE_ASSET_RENAMER, message="test")
     return job.id
 
 
@@ -117,7 +117,7 @@ def test_include_limits_which_types_are_placed(test_db, artwork_env):
 
 
 def test_flat_layout_places_artwork(test_db, artwork_env):
-    """asset_folders=False mirrors the poster renamer's flat naming."""
+    """asset_folders=False mirrors the poster pass's flat naming."""
     dest = artwork_env["dest"]
     _run(test_db, {"destination": str(dest), "dry_run": False, "asset_folders": False, "include": ["logo"]})
 
@@ -218,7 +218,7 @@ def test_workflow_step_config_actually_places_artwork(test_db, artwork_env, monk
     monkeypatch.setattr(flow_module, "_promote_child_progress_to_parent", _promote)
     monkeypatch.setattr(flow_module, "SessionLocal", lambda: test_db)
 
-    workflow_job = Job(job_type="Poster Workflow", status="pending", progress=0, message="Queued")
+    workflow_job = Job(job_type="workflow", status="pending", progress=0, message="Queued")
     test_db.add(workflow_job)
     test_db.commit()
     test_db.refresh(workflow_job)

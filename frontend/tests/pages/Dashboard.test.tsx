@@ -10,6 +10,7 @@ const mockGetStats = vi.fn()
 const mockGetSchedules = vi.fn()
 const mockGetDrives = vi.fn()
 const mockRunFlow = vi.fn()
+const mockStartAssetRename = vi.fn()
 const mockGetRecentSyncedPosters = vi.fn()
 const mockGetRecentSyncedArtwork = vi.fn()
 const mockGetMakerIdarrConfig = vi.fn()
@@ -54,8 +55,7 @@ vi.mock('../../src/api/client', () => ({
   runFlow: (...args: unknown[]) => mockRunFlow(...args),
   runBorderReplacer: vi.fn(),
   startUnmatchedDetection: vi.fn(),
-  startPosterRename: vi.fn(),
-  getPosterConfig: vi.fn(),
+  startAssetRename: (...args: unknown[]) => mockStartAssetRename(...args),
   getPosterActivityStats: vi.fn().mockResolvedValue({ items: [] }),
   getArtworkUnmatchedStats: vi.fn().mockResolvedValue({ logo: null, background: null, squareart: null, last_run: null }),
   getApiErrorMessage: vi.fn(() => 'error'),
@@ -87,6 +87,7 @@ describe('Dashboard', () => {
     mockGetRecentSyncedArtwork.mockResolvedValue({ items: [] })
     mockGetMakerIdarrConfig.mockResolvedValue({ sync_targets: [] })
     mockRunFlow.mockResolvedValue({ success: true, job_id: 10 })
+    mockStartAssetRename.mockResolvedValue({ jobs: [{ job_id: 11, type: 'posters' }], job_id: 11, status: 'started', message: '' })
   })
 
   it('fetches dashboard data on mount and renders stats', async () => {
@@ -121,6 +122,44 @@ describe('Dashboard', () => {
     expect(mockShowToast).toHaveBeenCalledWith('Workflow started! Check Job Logs for progress.', 'success')
   })
 
+  it('starts the Asset Renamer the way the Asset Manager does', async () => {
+    const user = userEvent.setup()
+    render(<Dashboard />)
+
+    await user.click(await screen.findByRole('button', { name: /Asset Renamer/i }))
+
+    await waitFor(() => {
+      expect(mockStartAssetRename).toHaveBeenCalledTimes(1)
+    })
+    expect(mockStartAssetRename).toHaveBeenCalledWith()
+    expect(mockShowToast).toHaveBeenCalledWith('Asset Renamer started!', 'success')
+  })
+
+  it('says so when the Asset Renamer has nothing picked to rename', async () => {
+    mockStartAssetRename.mockResolvedValue({ jobs: [], status: 'noop', message: '' })
+    const user = userEvent.setup()
+    render(<Dashboard />)
+
+    await user.click(await screen.findByRole('button', { name: /Asset Renamer/i }))
+
+    await waitFor(() => {
+      expect(mockShowToast).toHaveBeenCalledWith('Nothing selected to rename. Pick asset types under Include in the Asset Manager.', 'info')
+    })
+    expect(mockShowToast).not.toHaveBeenCalledWith('Asset Renamer started!', 'success')
+  })
+
+  it('shows why the Asset Renamer could not start', async () => {
+    mockStartAssetRename.mockRejectedValue(new Error('refused'))
+    const user = userEvent.setup()
+    render(<Dashboard />)
+
+    await user.click(await screen.findByRole('button', { name: /Asset Renamer/i }))
+
+    await waitFor(() => {
+      expect(mockShowToast).toHaveBeenCalledWith('error', 'error')
+    })
+  })
+
   it('calls out unmatched items whose placed folder needs attention', async () => {
     render(<Dashboard />)
     await screen.findByText('Dashboard')
@@ -136,7 +175,7 @@ describe('Dashboard', () => {
 
     // Dashboard shows poster coverage, so the link pins the poster sub-tab regardless of
     // which asset type the Unmatched view was last left on.
-    expect(mockNavigate).toHaveBeenCalledWith('/poster-manager', { state: { activeTab: 'unmatched', unmatchedScope: 'posters' } })
+    expect(mockNavigate).toHaveBeenCalledWith('/asset-manager', { state: { activeTab: 'unmatched', unmatchedScope: 'posters' } })
   })
 
   it('switches the recently synced carousel to the clicked coverage scope', async () => {

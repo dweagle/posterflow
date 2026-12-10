@@ -967,7 +967,7 @@ def test_the_end_of_an_upload_run_only_looks_at_items_without_a_file(test_db, is
 def test_the_end_of_an_upload_run_reads_that_runs_uploads(test_db, isolated_overlay_files):
     """The engine learned which items have a file before the run sent anything. A poster the
     run uploaded must not be taken for an item without one."""
-    from models.plex_upload import PlexUploadRecord
+    from models.asset_upload import AssetUploadRecord
 
     client = FakeClient()
     client.server_id = "abc"
@@ -979,7 +979,7 @@ def test_the_end_of_an_upload_run_reads_that_runs_uploads(test_db, isolated_over
     poster = isolated_overlay_files / "assets" / "Done (2010)" / "poster.jpg"
     poster.parent.mkdir(parents=True)
     poster.write_bytes(_flat_poster_bytes())
-    test_db.add(PlexUploadRecord(file_path=str(poster), uploaded_to_rating_keys=json.dumps(["30"]),
+    test_db.add(AssetUploadRecord(file_path=str(poster), uploaded_to_rating_keys=json.dumps(["30"]),
                                  uploaded_to_library_keys=json.dumps(["abc:/library/sections/2"])))
     test_db.commit()
 
@@ -1033,7 +1033,7 @@ def test_badges_on_server_posters_are_removed_by_resetting_to_the_servers_poster
 def test_sources_come_from_the_upload_records(test_db, isolated_overlay_files):
     """Without an injected map the engine reads the uploader's records: which file went to
     which item on which server. Artwork records are not posters; a vanished file is no source."""
-    from models.plex_upload import PlexUploadRecord
+    from models.asset_upload import AssetUploadRecord
 
     poster = isolated_overlay_files / "assets" / "Done (2010)" / "poster.jpg"
     poster.parent.mkdir(parents=True)
@@ -1041,16 +1041,16 @@ def test_sources_come_from_the_upload_records(test_db, isolated_overlay_files):
     logo = poster.parent / "logo.png"
     logo.write_bytes(b"png")
     keys = json.dumps(["abc:/library/sections/2"])
-    test_db.add(PlexUploadRecord(file_path=str(poster), uploaded_to_rating_keys=json.dumps(["30"]), uploaded_to_library_keys=keys))
-    test_db.add(PlexUploadRecord(file_path=str(logo), uploaded_to_rating_keys=json.dumps(["30", "20"]), uploaded_to_library_keys=keys))
-    test_db.add(PlexUploadRecord(file_path=str(isolated_overlay_files / "gone.jpg"), uploaded_to_rating_keys=json.dumps(["20"]), uploaded_to_library_keys=keys))
+    test_db.add(AssetUploadRecord(file_path=str(poster), uploaded_to_rating_keys=json.dumps(["30"]), uploaded_to_library_keys=keys))
+    test_db.add(AssetUploadRecord(file_path=str(logo), uploaded_to_rating_keys=json.dumps(["30", "20"]), uploaded_to_library_keys=keys))
+    test_db.add(AssetUploadRecord(file_path=str(isolated_overlay_files / "gone.jpg"), uploaded_to_rating_keys=json.dumps(["20"]), uploaded_to_library_keys=keys))
     # The uploader records season files under the SHOW's id: they must never become the show's source.
     live_dir = isolated_overlay_files / "assets" / "Live (2020)"
     live_dir.mkdir()
     (live_dir / "poster.jpg").write_bytes(_flat_poster_bytes())
     (live_dir / "Season01.jpg").write_bytes(_red_poster_bytes())
     for name in ("poster.jpg", "Season01.jpg"):
-        test_db.add(PlexUploadRecord(file_path=str(live_dir / name), uploaded_to_rating_keys=json.dumps(["20"]), uploaded_to_library_keys=keys))
+        test_db.add(AssetUploadRecord(file_path=str(live_dir / name), uploaded_to_rating_keys=json.dumps(["20"]), uploaded_to_library_keys=keys))
     test_db.commit()
     client = FakeClient()
     client.server_id = "abc"
@@ -1753,7 +1753,7 @@ def test_overlays_api_preview_and_run(client, test_db, isolated_overlay_files, m
 
 
 def test_overlays_api_preview_with_saved_borders(client, test_db, isolated_overlay_files, monkeypatch):
-    import api.poster_manager as pm
+    import api.asset_manager as pm
 
     flat = Image.new("RGB", (1000, 1500), (90, 90, 90))
     monkeypatch.setattr(pm, "_load_preview_base", lambda _db: flat.copy())
@@ -1772,7 +1772,7 @@ def test_overlays_api_preview_with_saved_borders(client, test_db, isolated_overl
 
 
 def test_overlays_api_preview_never_queries_the_media_server_for_border_rules(client, test_db, isolated_overlay_files, monkeypatch):
-    import api.poster_manager as pm
+    import api.asset_manager as pm
     import services.plex_border_rules as rules
 
     monkeypatch.setattr(pm, "_load_preview_base", lambda _db: Image.new("RGB", (1000, 1500), (90, 90, 90)))

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import NumberField from '../poster-manager/NumberField'
+import NumberField from '../asset-manager/NumberField'
 import { ColorField, InfoIcon, InfoLabel, Toggle } from './OptionFields'
 import ListPicker from './ListPicker'
 import PositionAnchors from './PositionAnchors'

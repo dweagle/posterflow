@@ -19,7 +19,7 @@ def _setup(db, dest: Path) -> Job:
     db.add(Setting(key="poster_destination", value=str(dest)))
     db.add(Setting(key="poster_drive_priority", value=json.dumps({"drive_ids": [1]})))
     db.add(Drive(id=1, name="Drive", drive_id="drive-1", style_type="MM2K", subscribed=True))
-    job = Job(job_type="Plex Upload Webhook", status="pending", progress=0, message="Queued")
+    job = Job(job_type="asset_upload_webhook", status="pending", progress=0, message="Queued")
     db.add(job)
     db.commit()
     return job
@@ -54,7 +54,7 @@ def test_webhook_plain_copy_leaves_the_other_placed_posters_alone(test_db, tmp_p
     _file(dest / "tmp" / "Elf (2003)" / "poster.jpg", b"plain")
     _file(dest / "Elf (2003)" / "poster.jpg", b"bordered")        # placed by a border pass earlier
     _file(dest / "tmp" / "Heat (1995)" / "poster.jpg", b"plain")   # staged, never placed
-    monkeypatch.setattr("modules.upload.PosterRenameService", _renamer({"Alien (1979)/poster.jpg": b"plain"}))
+    monkeypatch.setattr("modules.upload.AssetRenamerService", _renamer({"Alien (1979)/poster.jpg": b"plain"}))
 
     summary = upload_module._run_webhook_preupload_rename_pass(test_db, job, ALIEN)
     assert (dest / "Alien (1979)" / "poster.jpg").read_bytes() == b"plain"
@@ -72,7 +72,7 @@ def test_webhook_plain_copy_replaces_a_placed_poster_it_staged_again(test_db, tm
     test_db.commit()
     _file(dest / "tmp" / "Alien (1979)" / "poster.jpg", b"old")
     _file(dest / "Alien (1979)" / "poster.jpg", b"old")
-    monkeypatch.setattr("modules.upload.PosterRenameService", _renamer({"Alien (1979)/poster.jpg": b"new"}))
+    monkeypatch.setattr("modules.upload.AssetRenamerService", _renamer({"Alien (1979)/poster.jpg": b"new"}))
 
     upload_module._run_webhook_preupload_rename_pass(test_db, job, ALIEN)
     assert (dest / "Alien (1979)" / "poster.jpg").read_bytes() == b"new"
@@ -96,7 +96,7 @@ def test_webhook_runs_the_border_pass_when_it_placed_the_destinations_posters(te
             calls.append(kwargs)
             return {"success": True, "changed": 1, "skipped": 1}
 
-    monkeypatch.setattr("modules.upload.PosterRenameService", _renamer({"Alien (1979)/poster.jpg": b"plain"}))
+    monkeypatch.setattr("modules.upload.AssetRenamerService", _renamer({"Alien (1979)/poster.jpg": b"plain"}))
     monkeypatch.setattr("modules.upload.BorderReplacerService", _Border)
 
     summary = upload_module._run_webhook_preupload_rename_pass(test_db, job, ALIEN)
@@ -135,7 +135,7 @@ def test_renamers_plain_copy_notes_a_plain_placement(test_db, tmp_path, monkeypa
     job = _setup(test_db, dest)
     _file(dest / "Elf (2003)" / "poster.jpg", b"bordered")
     note_placement(test_db, by_border_pass=True)
-    monkeypatch.setattr("modules.renamer.PosterRenameService", _renamer({"Elf (2003)/poster.jpg": b"plain"}))
+    monkeypatch.setattr("modules.renamer.AssetRenamerService", _renamer({"Elf (2003)/poster.jpg": b"plain"}))
     monkeypatch.setattr("modules.renamer.reconcile_community_lists", lambda *a, **k: None)
 
     renamer_module._run_poster_pass(test_db, job, {"destination": str(dest), "auto_run_border": False}, media_dict={})

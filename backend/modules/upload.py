@@ -38,7 +38,7 @@ from models.job import (
     JOB_STATUS_COMPLETED,
     JOB_STATUS_FAILED,
     JOB_STATUSES_ACTIVE,
-    JOB_TYPE_PLEX_UPLOAD_WEBHOOK,
+    JOB_TYPE_ASSET_UPLOAD_WEBHOOK,
     create_job,
     format_start_message,
     format_complete_message,
@@ -50,9 +50,9 @@ from models.poster import Poster
 from services.border_replacer import BorderReplacerService
 from services.notifications import send_notification, send_major_error_notification
 from services.poster_borders import forget_borders
-from services.poster_renamer import PosterRenameService
-from services.plex_upload import (
-    PlexUploadService,
+from services.asset_renamer import AssetRenamerService
+from services.asset_upload import (
+    AssetUploadService,
     empty_unmatched_reasons,
     artwork_summary_lines,
     format_outcome_breakdown,
@@ -79,23 +79,23 @@ SETTING_PLEX_WEBHOOK_DEDUPE_CACHE = "plex_webhook_dedupe_cache"
 SETTING_PLEX_WEBHOOK_ENABLED = "plex_webhook_enabled"
 SETTING_PLEX_WEBHOOK_REMOVE_OVERLAY_LABEL = "plex_webhook_remove_overlay_label"
 SETTING_PLEX_WEBHOOK_ARTWORK = "plex_webhook_artwork"
-SETTING_PLEX_UPLOAD_ARTWORK = "plex_upload_artwork"
+SETTING_ASSET_UPLOAD_ARTWORK = "asset_upload_artwork"
 SETTING_PLEX_WEBHOOK_CARDS = "plex_webhook_cards"
-SETTING_PLEX_UPLOAD_CARDS = "plex_upload_cards"
+SETTING_ASSET_UPLOAD_CARDS = "asset_upload_cards"
 SETTING_PLEX_WEBHOOK_RENAME_THEN_UPLOAD = "plex_webhook_rename_then_upload"
 SETTING_PLEX_WEBHOOK_ADOPT_EXISTING_PROCESSED = "plex_webhook_adopt_existing_processed"
 SETTING_PLEX_WEBHOOK_RETRY_ATTEMPTS = "plex_webhook_retry_attempts"
 SETTING_PLEX_WEBHOOK_RETRY_DELAY_SECONDS = "plex_webhook_retry_delay_seconds"
 SETTING_PLEX_WEBHOOK_STATS = "plex_webhook_stats"
 SETTING_PLEX_LIBRARY_CONFIG = "plex_library_config"
-SETTING_PLEX_UPLOAD_LIBRARY_OVERRIDE = "plex_upload_library_override"
-SETTING_PLEX_UPLOAD_MANUAL_DRY_RUN = "plex_upload_manual_dry_run"
-SETTING_PLEX_UPLOAD_MANUAL_REAPPLY = "plex_upload_manual_reapply"
-SETTING_PLEX_UPLOAD_MANUAL_REMOVE_OVERLAY_LABEL = "plex_upload_manual_remove_overlay_label"
-SETTING_PLEX_UPLOAD_MANUAL_RENAME_BEFORE_UPLOAD = "plex_upload_manual_rename_before_upload"
-SETTING_PLEX_UPLOAD_MANUAL_SYNC_BEFORE_UPLOAD = "plex_upload_manual_sync_before_upload"
-SETTING_PLEX_UPLOAD_MANUAL_BORDER_BEFORE_UPLOAD = "plex_upload_manual_border_before_upload"
-SETTING_PLEX_UPLOAD_MANUAL_UPLOAD_DELAY_MS = "plex_upload_manual_upload_delay_ms"
+SETTING_ASSET_UPLOAD_LIBRARY_OVERRIDE = "asset_upload_library_override"
+SETTING_ASSET_UPLOAD_MANUAL_DRY_RUN = "asset_upload_manual_dry_run"
+SETTING_ASSET_UPLOAD_MANUAL_REAPPLY = "asset_upload_manual_reapply"
+SETTING_ASSET_UPLOAD_MANUAL_REMOVE_OVERLAY_LABEL = "asset_upload_manual_remove_overlay_label"
+SETTING_ASSET_UPLOAD_MANUAL_RENAME_BEFORE_UPLOAD = "asset_upload_manual_rename_before_upload"
+SETTING_ASSET_UPLOAD_MANUAL_SYNC_BEFORE_UPLOAD = "asset_upload_manual_sync_before_upload"
+SETTING_ASSET_UPLOAD_MANUAL_BORDER_BEFORE_UPLOAD = "asset_upload_manual_border_before_upload"
+SETTING_ASSET_UPLOAD_MANUAL_UPLOAD_DELAY_MS = "asset_upload_manual_upload_delay_ms"
 SETTING_PLEX_WEBHOOK_UPLOAD_DELAY_MS = "plex_webhook_upload_delay_ms"
 PLEX_WEBHOOK_DEDUPE_WINDOW_SECONDS = 600
 PLEX_WEBHOOK_RETRY_ATTEMPTS = 10
@@ -284,7 +284,7 @@ def _run_webhook_preupload_rename_pass(
             if callable(reuse):
                 destination_assets_cache = reuse(Path(destination_dir))
             else:
-                destination_assets_cache = PlexUploadService(db)._discover_local_assets(Path(destination_dir))
+                destination_assets_cache = AssetUploadService(db)._discover_local_assets(Path(destination_dir))
         except Exception:
             destination_assets_cache = []
         return destination_assets_cache
@@ -487,7 +487,7 @@ def _run_webhook_preupload_rename_pass(
         dry_run=dry_run,
     )
 
-    rename_service = PosterRenameService(db)
+    rename_service = AssetRenamerService(db)
     summary["rename"]["attempted"] = True
     rename_result = rename_service.rename_posters(
         source_dirs=source_dirs,
@@ -736,36 +736,36 @@ def _read_bool_setting(db: Session, key: str, *, default: bool = False) -> bool:
 
 
 def _get_manual_dry_run_enabled(db: Session) -> bool:
-    return _read_bool_setting(db, SETTING_PLEX_UPLOAD_MANUAL_DRY_RUN, default=True)
+    return _read_bool_setting(db, SETTING_ASSET_UPLOAD_MANUAL_DRY_RUN, default=True)
 
 
 def _get_manual_reapply_enabled(db: Session) -> bool:
-    return _read_bool_setting(db, SETTING_PLEX_UPLOAD_MANUAL_REAPPLY, default=False)
+    return _read_bool_setting(db, SETTING_ASSET_UPLOAD_MANUAL_REAPPLY, default=False)
 
 
 def _get_manual_remove_overlay_label_enabled(db: Session) -> bool:
-    return _read_bool_setting(db, SETTING_PLEX_UPLOAD_MANUAL_REMOVE_OVERLAY_LABEL, default=False)
+    return _read_bool_setting(db, SETTING_ASSET_UPLOAD_MANUAL_REMOVE_OVERLAY_LABEL, default=False)
 
 
 def _get_manual_rename_before_upload_enabled(db: Session) -> bool:
-    return _read_bool_setting(db, SETTING_PLEX_UPLOAD_MANUAL_RENAME_BEFORE_UPLOAD, default=True)
+    return _read_bool_setting(db, SETTING_ASSET_UPLOAD_MANUAL_RENAME_BEFORE_UPLOAD, default=True)
 
 
 def _get_manual_sync_before_upload_enabled(db: Session) -> bool:
-    return _read_bool_setting(db, SETTING_PLEX_UPLOAD_MANUAL_SYNC_BEFORE_UPLOAD, default=False)
+    return _read_bool_setting(db, SETTING_ASSET_UPLOAD_MANUAL_SYNC_BEFORE_UPLOAD, default=False)
 
 
 def _get_manual_border_before_upload_enabled(db: Session) -> bool:
-    return _read_bool_setting(db, SETTING_PLEX_UPLOAD_MANUAL_BORDER_BEFORE_UPLOAD, default=False)
+    return _read_bool_setting(db, SETTING_ASSET_UPLOAD_MANUAL_BORDER_BEFORE_UPLOAD, default=False)
 
 
 # Manual + workflow uploads share this; the webhook has its own plex_webhook_artwork.
 def _get_upload_artwork_enabled(db: Session) -> bool:
-    return _read_bool_setting(db, SETTING_PLEX_UPLOAD_ARTWORK, default=False)
+    return _read_bool_setting(db, SETTING_ASSET_UPLOAD_ARTWORK, default=False)
 
 
 def _get_upload_cards_enabled(db: Session) -> bool:
-    return _read_bool_setting(db, SETTING_PLEX_UPLOAD_CARDS, default=False)
+    return _read_bool_setting(db, SETTING_ASSET_UPLOAD_CARDS, default=False)
 
 
 def _place_webhook_cards(db: Session, service: Any, parsed_payload: Dict[str, Any]) -> int:
@@ -801,7 +801,7 @@ def _place_webhook_cards(db: Session, service: Any, parsed_payload: Dict[str, An
         return 0
     target_dir = Path(destination) / folder_name if asset_folders else Path(destination)
     action_type = get_setting_value(db, "poster_action_type", "copy")
-    renamer = PosterRenameService(db)
+    renamer = AssetRenamerService(db)
     written = 0
     for key, source in sorted(cards.items()):
         dest_file = target_dir / slot_dest_name(SLOT_EPISODE, os.path.splitext(source)[1], folder_name, asset_folders, episode=key)
@@ -822,7 +822,7 @@ def _place_webhook_cards(db: Session, service: Any, parsed_payload: Dict[str, An
 
 
 def _get_manual_upload_delay_ms(db: Session) -> int:
-    s = get_setting(db, SETTING_PLEX_UPLOAD_MANUAL_UPLOAD_DELAY_MS)
+    s = get_setting(db, SETTING_ASSET_UPLOAD_MANUAL_UPLOAD_DELAY_MS)
     try:
         return max(0, int(s.value)) if s and s.value else 50
     except (ValueError, TypeError):
@@ -950,8 +950,8 @@ def _load_library_configs_setting(db: Session, setting_key: str) -> list[Dict[st
     return parsed
 
 
-def _load_plex_upload_library_override(db: Session) -> Dict[str, Any]:
-    setting = get_setting(db, SETTING_PLEX_UPLOAD_LIBRARY_OVERRIDE)
+def _load_asset_upload_library_override(db: Session) -> Dict[str, Any]:
+    setting = get_setting(db, SETTING_ASSET_UPLOAD_LIBRARY_OVERRIDE)
     if not setting or not setting.value:
         return {"enabled": False, "configs": []}
     try:
@@ -972,9 +972,9 @@ def _load_plex_upload_library_override(db: Session) -> Dict[str, Any]:
     }
 
 
-def _load_plex_upload_file_cache(db: Session) -> Dict[str, Dict[str, Any]]:
-    from models.plex_upload import PlexUploadRecord
-    records = db.query(PlexUploadRecord).all()
+def _load_asset_upload_file_cache(db: Session) -> Dict[str, Dict[str, Any]]:
+    from models.asset_upload import AssetUploadRecord
+    records = db.query(AssetUploadRecord).all()
     return {record.file_path: record.to_dict() for record in records}
 
 
@@ -1047,14 +1047,14 @@ def _fast_cache_summary(db: Session) -> Dict[str, Any]:
     for the recent-entries display widget.  Aggregate counts use SQL so the event
     loop is not held up iterating thousands of ORM objects.
     """
-    from models.plex_upload import PlexUploadRecord
+    from models.asset_upload import AssetUploadRecord
 
-    entries_count = db.query(func.count()).select_from(PlexUploadRecord).scalar() or 0
+    entries_count = db.query(func.count()).select_from(AssetUploadRecord).scalar() or 0
 
     total_library_refs = (
         db.query(
             func.coalesce(
-                func.sum(func.json_array_length(PlexUploadRecord.uploaded_to_libraries)),
+                func.sum(func.json_array_length(AssetUploadRecord.uploaded_to_libraries)),
                 0,
             )
         ).scalar()
@@ -1064,7 +1064,7 @@ def _fast_cache_summary(db: Session) -> Dict[str, Any]:
     total_edition_refs = (
         db.query(
             func.coalesce(
-                func.sum(func.json_array_length(PlexUploadRecord.uploaded_editions)),
+                func.sum(func.json_array_length(AssetUploadRecord.uploaded_editions)),
                 0,
             )
         ).scalar()
@@ -1072,8 +1072,8 @@ def _fast_cache_summary(db: Session) -> Dict[str, Any]:
     )
 
     recent_records_desc = (
-        db.query(PlexUploadRecord)
-        .order_by(PlexUploadRecord.id.desc())
+        db.query(AssetUploadRecord)
+        .order_by(AssetUploadRecord.id.desc())
         .limit(10)
         .all()
     )
@@ -1366,7 +1366,7 @@ _UNKNOWN_INSTANCE_TOKEN_CAP = 10
 
 def _record_unknown_instance_token(db: Session, token: str, source: str) -> None:
     """Track a webhook ?instance= token that matched no configured arr instance so the
-    Plex Upload page can warn that a webhook URL is stale (typically after a rename)."""
+    Asset Upload page can warn that a webhook URL is stale (typically after a rename)."""
     stats = _load_webhook_stats(db)
     tokens = stats.get("unknown_instance_tokens")
     if not isinstance(tokens, dict):
@@ -2454,7 +2454,7 @@ def _discord_outcome_fields(
     return fields
 
 
-SETTING_PLEX_UPLOAD_STATS = "plex_upload_stats"
+SETTING_ASSET_UPLOAD_STATS = "asset_upload_stats"
 
 
 def _instance_fields(by_instance: Any, *, dry_run: bool) -> list:
@@ -2479,8 +2479,8 @@ def _did_not_answer_fields(servers: Any) -> list:
     return [{"name": "⚠️ Did Not Answer", "value": names, "inline": False}] if names else []
 
 
-def build_plex_upload_embed(stats: Dict[str, Any], *, dry_run: bool) -> Dict[str, Any]:
-    """description/fields/color for the Plex upload embed, shared by the standalone job
+def build_asset_upload_embed(stats: Dict[str, Any], *, dry_run: bool) -> Dict[str, Any]:
+    """description/fields/color for the asset upload embed, shared by the standalone job
     and the workflow step so both report the same run the same way."""
     artwork = stats.get("artwork") if isinstance(stats.get("artwork"), dict) else {}
     artwork_scanned = int(artwork.get("scanned", 0))
@@ -2520,7 +2520,7 @@ def build_plex_upload_embed(stats: Dict[str, Any], *, dry_run: bool) -> Dict[str
         fields.append({"name": "⚠️ Year Discrepancy", "value": year_discrepancy_text, "inline": False})
 
     return {
-        "description": _plex_upload_description(
+        "description": _asset_upload_description(
             uploaded_count=uploaded_count,
             artwork_uploaded=artwork_uploaded,
             posters_current=int(stats.get("already_current", 0)),
@@ -2534,7 +2534,7 @@ def build_plex_upload_embed(stats: Dict[str, Any], *, dry_run: bool) -> Dict[str
     }
 
 
-def _plex_upload_description(
+def _asset_upload_description(
     *,
     uploaded_count: int,
     artwork_uploaded: int,
@@ -2561,7 +2561,7 @@ def _plex_upload_description(
     return f"Nothing uploaded ({mode})"
 
 
-def run_plex_upload_background_job(
+def run_asset_upload_background_job(
     job_id: int,
     dry_run: bool = False,
     reapply: bool = False,
@@ -2569,7 +2569,7 @@ def run_plex_upload_background_job(
     skip_discord: bool = False,
 ) -> None:
     db = SessionLocal()
-    handler_id = add_job_log_handler("plex_upload", job_id, "Asset Upload")
+    handler_id = add_job_log_handler("asset_upload", job_id, "Asset Upload")
     success = False
 
     try:
@@ -2592,7 +2592,7 @@ def run_plex_upload_background_job(
 
         log_section_start(LogTags.UPLOADER, f"Asset Upload Job {job_id}")
 
-        service = PlexUploadService(db, upload_delay_ms=_get_manual_upload_delay_ms(db))
+        service = AssetUploadService(db, upload_delay_ms=_get_manual_upload_delay_ms(db))
 
         callback_label = "Asset upload dry run" if dry_run else "Asset upload"
         callback_start = 10
@@ -2776,10 +2776,10 @@ def run_plex_upload_background_job(
                 "the next run sends what that server is missing",
             )
 
-        embed = build_plex_upload_embed(stats, dry_run=dry_run)
+        embed = build_asset_upload_embed(stats, dry_run=dry_run)
         # The workflow suppresses this notification and rebuilds the embed from these.
         try:
-            upsert_setting(db, SETTING_PLEX_UPLOAD_STATS, json.dumps({
+            upsert_setting(db, SETTING_ASSET_UPLOAD_STATS, json.dumps({
                 **{k: v for k, v in stats.items() if k not in {"library_totals"}},
                 "dry_run": dry_run,
             }, default=str))
@@ -2791,7 +2791,7 @@ def run_plex_upload_background_job(
         if not skip_discord:
             send_notification(
                 db,
-                feature_key="plex_upload",
+                feature_key="asset_upload",
                 event_type="success",
                 title="Asset Upload Completed",
                 description=embed["description"],
@@ -2813,7 +2813,7 @@ def run_plex_upload_background_job(
         if not skip_discord:
             send_notification(
                 db,
-                feature_key="plex_upload",
+                feature_key="asset_upload",
                 event_type="error",
                 title="Asset Upload Failed",
                 description=str(e),
@@ -2822,7 +2822,7 @@ def run_plex_upload_background_job(
             )
             send_major_error_notification(
                 db,
-                source="plex_upload.full",
+                source="asset_upload.full",
                 message=str(e),
                 job_id=job_id,
             )
@@ -2845,7 +2845,7 @@ def run_plex_upload_background_job(
             service.invalidate_record_cache()
         except Exception:  # nosec B110
             pass
-        remove_job_log_handler(handler_id, "plex_upload", success=success)
+        remove_job_log_handler(handler_id, "asset_upload", success=success)
         db.close()
 
 def _finish_overlays(service: Any) -> None:
@@ -2857,7 +2857,7 @@ def _finish_overlays(service: Any) -> None:
 
 
 def _has_destination_assets_for_target(
-    service: PlexUploadService,
+    service: AssetUploadService,
     media_type: str | None,
     title: str | None,
     parsed_payload: Dict[str, Any],
@@ -2882,7 +2882,7 @@ def _has_destination_assets_for_target(
 
 
 def _has_destination_cards_for_target(
-    service: PlexUploadService,
+    service: AssetUploadService,
     title: str | None,
     parsed_payload: Dict[str, Any],
     season_number: Optional[int],
@@ -2904,7 +2904,7 @@ def _has_destination_cards_for_target(
         return False
 
 
-def _imported_cards_waiting(service: PlexUploadService, title: str | None, parsed_payload: Dict[str, Any]) -> Dict[str, list[str]]:
+def _imported_cards_waiting(service: AssetUploadService, title: str | None, parsed_payload: Dict[str, Any]) -> Dict[str, list[str]]:
     """The imported episodes whose placed card a server cannot take yet, with the servers that
     have not scanned the episode in: {'S02E05': ["Jellyfin 'main'"]}."""
     imported = parsed_payload.get("imported_episodes") or []
@@ -2942,7 +2942,7 @@ def _badge_server_images(
     attempts: int, delay_seconds: int, wait_for_servers: bool = True, episodes_only: bool = False,
 ) -> Dict[str, int]:
     """A webhook's last step. What its title has no Posterflow file for gets its badge on the image
-    the server has, when Overlays is set to badge those (PlexUploadService.badge_target_server_images).
+    the server has, when Overlays is set to badge those (AssetUploadService.badge_target_server_images).
     An imported episode a server has not scanned in yet is waited for, as its card would be, and so
     is a server that does not have the title ready, unless the uploads waited for it already.
     episodes_only: the imported episodes alone, for a job that leaves the posters be.
@@ -3103,7 +3103,7 @@ def _complete_no_local_assets_warning(
 
     send_notification(
         db,
-        feature_key="plex_upload",
+        feature_key="asset_upload",
         event_type="info",
         title="Asset Upload Skipped",
         description=reason,
@@ -3120,7 +3120,7 @@ def _complete_no_local_assets_warning(
 
 def _build_destination_presence_checks(
     webhook_targets: list[Dict[str, Any]],
-    service: PlexUploadService,
+    service: AssetUploadService,
     media_type: str | None,
     title: str | None,
     parsed_payload: Dict[str, Any],
@@ -3359,7 +3359,7 @@ def _webhook_completion_message(
 
 
 def _handle_radarr_upgrade_edition_check(
-    service: PlexUploadService,
+    service: AssetUploadService,
     parsed_payload: Dict[str, Any],
     media_type: str,
     title: str,
@@ -3410,7 +3410,7 @@ def _handle_radarr_upgrade_edition_check(
             imdb_id=parsed_payload.get("imdb_id"),
         )
         log_info(LogTags.UPLOADER, "Radarr upgrade: upload cache cleared for re-upload", title=title, removed_entries=removed)
-        service.set_expected_edition(edition_hint or PlexUploadService.DEFAULT_EDITION_MOVIE)
+        service.set_expected_edition(edition_hint or AssetUploadService.DEFAULT_EDITION_MOVIE)
         return
 
     if not edition_hint:
@@ -3427,7 +3427,7 @@ def _handle_radarr_upgrade_edition_check(
             tvdb_id=parsed_payload.get("tvdb_id"),
             imdb_id=parsed_payload.get("imdb_id"),
         )
-        real_cached_editions = {e for e in cached_editions if e != PlexUploadService.DEFAULT_EDITION_MOVIE}
+        real_cached_editions = {e for e in cached_editions if e != AssetUploadService.DEFAULT_EDITION_MOVIE}
 
         if not real_cached_editions:
             # Case (a): no prior edition, no new edition — quality-only upgrade.
@@ -3461,7 +3461,7 @@ def _handle_radarr_upgrade_edition_check(
             title=title,
             removed_entries=removed,
         )
-        service.set_expected_edition(PlexUploadService.DEFAULT_EDITION_MOVIE)
+        service.set_expected_edition(AssetUploadService.DEFAULT_EDITION_MOVIE)
         return
 
     cached_editions = service.get_cached_editions_for_target(
@@ -3579,7 +3579,7 @@ def _run_late_episodes(
         season_text = f" Season {season_number:02d}" if season_number is not None else ""
         send_notification(
             db,
-            feature_key="plex_upload",
+            feature_key="asset_upload",
             event_type="success",
             title="Asset Upload",
             description=f"Uploaded episode cards: {title}{season_text}",
@@ -3602,7 +3602,7 @@ def _queue_late_episodes(db: Session, parsed_payload: Dict[str, Any], *, settled
         if follow is None:
             return
         names = _episode_names(follow["imported_episodes"])
-        next_job = create_job(db, job_type=JOB_TYPE_PLEX_UPLOAD_WEBHOOK, message=f"Queued webhook upload for {parsed_payload.get('title')} {names}")
+        next_job = create_job(db, job_type=JOB_TYPE_ASSET_UPLOAD_WEBHOOK, message=f"Queued webhook upload for {parsed_payload.get('title')} {names}")
         _webhook_season_job(follow, next_job.id)
         log_info(
             LogTags.UPLOADER,
@@ -3625,7 +3625,7 @@ def run_plex_webhook_background_job(
     retry_delay_seconds: int = PLEX_WEBHOOK_RETRY_DELAY_SECONDS,
 ) -> None:
     db = SessionLocal()
-    handler_id = add_job_log_handler("plex_upload", job_id, "Asset Upload Webhook")
+    handler_id = add_job_log_handler("asset_upload", job_id, "Asset Upload Webhook")
     success = False
     stopped = False
     title: str | None = None
@@ -3694,7 +3694,7 @@ def run_plex_webhook_background_job(
             + (f", replaced {_quoted_file_names(replaced)}" if replaced else ""),
         )
 
-        service = PlexUploadService(db, upload_delay_ms=_get_webhook_upload_delay_ms(db))
+        service = AssetUploadService(db, upload_delay_ms=_get_webhook_upload_delay_ms(db))
         service.quiet_scan_logging = True  # the placed-folder scan matters for full runs, not one item
         service.set_arr_instance_scope(parsed_payload.get("arr_instance"))
         # Jellyfin recreates a movie item when the file is renamed; an item on the old file is not a target
@@ -4071,7 +4071,7 @@ def run_plex_webhook_background_job(
             if not normalized:
                 return False
             return (
-                normalized == str(PlexUploadService.ERROR_INDEX_BUILD_FAILED).strip().lower()
+                normalized == str(AssetUploadService.ERROR_INDEX_BUILD_FAILED).strip().lower()
                 or re.search(r"failed to connect to \w+ instance", normalized) is not None  # Plex, Jellyfin or Tofa
             )
 
@@ -4647,7 +4647,7 @@ def run_plex_webhook_background_job(
                 )
             send_notification(
                 db,
-                feature_key="plex_upload",
+                feature_key="asset_upload",
                 event_type="success",
                 title="Asset Upload",
                 description=f"Uploaded {pretty_media if uploaded_count > 0 else 'episode cards'}: {title}{season_text}",
@@ -4668,7 +4668,7 @@ def run_plex_webhook_background_job(
         log_error(LogTags.UPLOADER, f"Webhook upload failed: {e}\n{traceback.format_exc()}")
         send_notification(
             db,
-            feature_key="plex_upload",
+            feature_key="asset_upload",
             event_type="error",
             title="Asset Upload Failed",
             description=str(e),
@@ -4681,7 +4681,7 @@ def run_plex_webhook_background_job(
         )
         send_major_error_notification(
             db,
-            source="plex_upload.webhook",
+            source="asset_upload.webhook",
             message=str(e),
             job_id=job_id,
         )
@@ -4708,7 +4708,7 @@ def run_plex_webhook_background_job(
             db, parsed_payload, settled=success, stopped=stopped,
             job_args=(remove_overlay_label, rename_then_upload, retry_attempts, retry_delay_seconds),
         )
-        remove_job_log_handler(handler_id, "plex_upload", success=success)
+        remove_job_log_handler(handler_id, "asset_upload", success=success)
         db.close()
 
 
@@ -4717,7 +4717,7 @@ def run_plex_single_manual_background_job(
     payload: Dict[str, Any],
 ) -> None:
     db = SessionLocal()
-    handler_id = add_job_log_handler("plex_upload", job_id, "Asset Upload Single")
+    handler_id = add_job_log_handler("asset_upload", job_id, "Asset Upload Single")
     success = False
 
     try:
@@ -4761,7 +4761,7 @@ def run_plex_single_manual_background_job(
         else:
             log_info(LogTags.UPLOADER, "Skipping rename pass before upload (rename_before_upload=False)")
 
-        service = PlexUploadService(db, upload_delay_ms=_get_manual_upload_delay_ms(db))
+        service = AssetUploadService(db, upload_delay_ms=_get_manual_upload_delay_ms(db))
 
         # Build a targeted Plex index scoped to just this item
         targeted_context_error = service.prepare_webhook_context(
@@ -4918,11 +4918,11 @@ def run_plex_single_manual_background_job(
             service.invalidate_record_cache()
         except Exception:  # nosec B110
             pass
-        remove_job_log_handler(handler_id, "plex_upload", success=success)
+        remove_job_log_handler(handler_id, "asset_upload", success=success)
         db.close()
 
 __all__ = [
-    "run_plex_upload_background_job",
+    "run_asset_upload_background_job",
     "run_plex_webhook_background_job",
     "run_plex_single_manual_background_job",
 ]

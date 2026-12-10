@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import SettingsTab from '../../src/components/poster-manager/SettingsTab'
+import SettingsTab from '../../src/components/asset-manager/SettingsTab'
 import type { PosterConfig } from '../../src/api/client'
 
 /**
  * The destination help text explains a shared setting: posters and artwork are renamed
  * into the same folder. The path example must track what the rename services actually
- * write (poster_renamer.py / artwork_rename.py), so it stays trustworthy.
+ * write (asset_renamer.py / artwork_rename.py), so it stays trustworthy.
  */
 
 const config = (overrides: Partial<PosterConfig> = {}): PosterConfig =>
@@ -51,7 +51,7 @@ describe('SettingsTab destination help', () => {
     expect(screen.getByText(/container sees it, not the host path/i)).toBeTruthy()
   })
 
-  // Mirrors asset_folders=True in poster_renamer.py and artwork_rename.py.
+  // Mirrors asset_folders=True in asset_renamer.py and artwork_rename.py.
   it('shows the per-item folder layout when asset folders are on', () => {
     renderTab(config({ asset_folders: true }))
 

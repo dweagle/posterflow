@@ -56,21 +56,21 @@ const ALL_KINDS = ['poster', 'background', 'logo', 'squareart']
 const one = (id: number, settings: Record<string, unknown>, instance: string | null = null) => [{ id, name: 'Default', instance, is_default: true, settings }]
 const groups = [
   { id: 'plex', label: 'Plex', instances: ['plex'], tools: [
-    { id: 'plex_cleanup', label: 'Clean up Plex uploads', description: 'Removes superseded uploads.', job_type: 'Tools', group: 'plex', confirm: null, dry_run: true, kinds: ALL_KINDS, run_label: 'Clean', available: false, reason: 'Set the Plex Metadata folder for at least one server first.', profiles: one(1, { kinds: ALL_KINDS }), defaults: { kinds: ALL_KINDS } },
-    { id: 'plex_reset_posters', label: 'Reset Plex images', description: 'Puts images back.', job_type: 'Tools', group: 'plex', confirm: 'Yes, reset them', dry_run: true, kinds: ALL_KINDS, run_label: 'Reset', available: true, reason: '', profiles: one(2, { kinds: ALL_KINDS, posterflow_only: false, check_all: false }), defaults: { kinds: ALL_KINDS, posterflow_only: false, check_all: false } },
+    { id: 'plex_cleanup', label: 'Clean up Plex uploads', description: 'Removes superseded uploads.', job_type: 'tools', group: 'plex', confirm: null, dry_run: true, kinds: ALL_KINDS, run_label: 'Clean', available: false, reason: 'Set the Plex Metadata folder for at least one server first.', profiles: one(1, { kinds: ALL_KINDS }), defaults: { kinds: ALL_KINDS } },
+    { id: 'plex_reset_posters', label: 'Reset Plex images', description: 'Puts images back.', job_type: 'tools', group: 'plex', confirm: 'Yes, reset them', dry_run: true, kinds: ALL_KINDS, run_label: 'Reset', available: true, reason: '', profiles: one(2, { kinds: ALL_KINDS, posterflow_only: false, check_all: false }), defaults: { kinds: ALL_KINDS, posterflow_only: false, check_all: false } },
   ] },
   { id: 'jellyfin', label: 'Jellyfin', instances: ['jf'], tools: [
-    { id: 'jellyfin_clean_image_cache', label: 'Clean Jellyfin image cache', description: 'Asks the server to clean its cache.', job_type: 'Tools', group: 'jellyfin', confirm: null, dry_run: false, kinds: [], run_label: 'Run', available: true, reason: '', profiles: [], defaults: null },
-    { id: 'jellyfin_reset_posters', label: 'Reset Jellyfin images', description: 'Deletes images and refetches.', job_type: 'Tools', group: 'jellyfin', confirm: 'Yes, reset them', dry_run: true, kinds: ['poster', 'background', 'logo'], run_label: 'Reset', available: true, reason: '', profiles: one(3, { kinds: ['poster', 'background', 'logo'], posterflow_only: false }), defaults: { kinds: ['poster', 'background', 'logo'], posterflow_only: false } },
+    { id: 'jellyfin_clean_image_cache', label: 'Clean Jellyfin image cache', description: 'Asks the server to clean its cache.', job_type: 'tools', group: 'jellyfin', confirm: null, dry_run: false, kinds: [], run_label: 'Run', available: true, reason: '', profiles: [], defaults: null },
+    { id: 'jellyfin_reset_posters', label: 'Reset Jellyfin images', description: 'Deletes images and refetches.', job_type: 'tools', group: 'jellyfin', confirm: 'Yes, reset them', dry_run: true, kinds: ['poster', 'background', 'logo'], run_label: 'Reset', available: true, reason: '', profiles: one(3, { kinds: ['poster', 'background', 'logo'], posterflow_only: false }), defaults: { kinds: ['poster', 'background', 'logo'], posterflow_only: false } },
   ] },
   { id: 'tofa', label: 'Tofa', instances: ['den'], tools: [
-    { id: 'tofa_reset_posters', label: 'Reset Tofa images', description: 'Puts images back to the ones Tofa picks.', job_type: 'Tools', group: 'tofa', confirm: 'Yes, reset them', dry_run: true, kinds: ['poster', 'background', 'logo'], run_label: 'Reset', available: true, reason: '', profiles: one(7, { kinds: ['poster', 'background', 'logo'], posterflow_only: false }), defaults: { kinds: ['poster', 'background', 'logo'], posterflow_only: false } },
+    { id: 'tofa_reset_posters', label: 'Reset Tofa images', description: 'Puts images back to the ones Tofa picks.', job_type: 'tools', group: 'tofa', confirm: 'Yes, reset them', dry_run: true, kinds: ['poster', 'background', 'logo'], run_label: 'Reset', available: true, reason: '', profiles: one(7, { kinds: ['poster', 'background', 'logo'], posterflow_only: false }), defaults: { kinds: ['poster', 'background', 'logo'], posterflow_only: false } },
   ] },
   { id: 'sonarr', label: 'Sonarr', instances: ['sonarr-1'], tools: [
-    { id: 'sonarr_rename', label: 'Rename Sonarr files', description: 'Asks Sonarr to rename drifted files.', job_type: 'Tools', group: 'sonarr', confirm: 'Yes, rename them', dry_run: true, kinds: [], run_label: 'Run', available: true, reason: '', per_instance: true, instances: ['sonarr-1'], profiles: one(4, renameDefaults, 'sonarr-1'), defaults: renameDefaults },
+    { id: 'sonarr_rename', label: 'Rename Sonarr files', description: 'Asks Sonarr to rename drifted files.', job_type: 'tools', group: 'sonarr', confirm: 'Yes, rename them', dry_run: true, kinds: [], run_label: 'Run', available: true, reason: '', per_instance: true, instances: ['sonarr-1'], profiles: one(4, renameDefaults, 'sonarr-1'), defaults: renameDefaults },
   ] },
   { id: 'radarr', label: 'Radarr', instances: [], tools: [
-    { id: 'radarr_rename', label: 'Rename Radarr files', description: 'Asks Radarr to rename drifted files.', job_type: 'Tools', group: 'radarr', confirm: 'Yes, rename them', dry_run: true, kinds: [], run_label: 'Run', available: false, reason: 'No Radarr instance is configured.', per_instance: true, instances: [] as string[], profiles: [] as ReturnType<typeof one>, defaults: renameDefaults },
+    { id: 'radarr_rename', label: 'Rename Radarr files', description: 'Asks Radarr to rename drifted files.', job_type: 'tools', group: 'radarr', confirm: 'Yes, rename them', dry_run: true, kinds: [], run_label: 'Run', available: false, reason: 'No Radarr instance is configured.', per_instance: true, instances: [] as string[], profiles: [] as ReturnType<typeof one>, defaults: renameDefaults },
   ] },
 ]
 
@@ -89,7 +89,7 @@ describe('Tools page', () => {
     mockCreateToolProfile.mockImplementation(async (_toolId: string, name: string, settings: Record<string, unknown>, instance?: string) => ({ id: 9, name, instance: instance ?? null, is_default: false, settings }))
     mockDeleteToolProfile.mockResolvedValue(undefined)
     mockRunTool.mockResolvedValue({ success: true, job_id: 5, message: 'queued' })
-    mockGetJob.mockResolvedValue({ id: 5, job_type: 'Overlays', status: 'completed', progress: 100, message: 'Poster reset complete: 4 reset, 0 failed', error: null })
+    mockGetJob.mockResolvedValue({ id: 5, job_type: 'overlays', status: 'completed', progress: 100, message: 'Poster reset complete: 4 reset, 0 failed', error: null })
   })
 
   afterEach(() => {
@@ -521,8 +521,8 @@ describe('Tools page', () => {
 
   it('shows a tool that is still busy from before the page opened, and frees it when its job ends', async () => {
     mockGetTools.mockResolvedValue({ groups: groups.map((g) => (g.id === 'sonarr' ? { ...g, tools: g.tools.map((t) => ({ ...t, active_job: 9 })) } : g)) })
-    mockGetJob.mockResolvedValueOnce({ id: 9, job_type: 'Tools', status: 'running', progress: 40, message: 'Sonarr rename: Alpha', error: null })
-      .mockResolvedValue({ id: 9, job_type: 'Tools', status: 'completed', progress: 100, message: 'Rename Sonarr files complete', error: null })
+    mockGetJob.mockResolvedValueOnce({ id: 9, job_type: 'tools', status: 'running', progress: 40, message: 'Sonarr rename: Alpha', error: null })
+      .mockResolvedValue({ id: 9, job_type: 'tools', status: 'completed', progress: 100, message: 'Rename Sonarr files complete', error: null })
     const user = userEvent.setup()
     renderPage()
     await screen.findByRole('region', { name: 'Plex tools' })
@@ -587,7 +587,7 @@ describe('Tools page', () => {
   }
   const withUpgraders = () => {
     const tool = (group: string, label: string, instances: string[], profiles: unknown[]) => ({
-      id: `${group}_upgrade`, label: `Search ${label} for upgrades`, description: `Has ${label} search for upgrades.`, job_type: 'Tools', group, confirm: 'Yes, search', destructive: false, dry_run: true, kinds: [] as string[],
+      id: `${group}_upgrade`, label: `Search ${label} for upgrades`, description: `Has ${label} search for upgrades.`, job_type: 'tools', group, confirm: 'Yes, search', destructive: false, dry_run: true, kinds: [] as string[],
       run_label: 'Search', available: true, reason: '', per_instance: true, instances, profiles, defaults: upgradeDefaults, active_job: null,
     })
     const radarrs = ['Radarr', 'Radarr4K']

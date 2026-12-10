@@ -25,7 +25,7 @@ from models.workflow import Workflow  # noqa: F401
 from models.tool_profile import ToolProfile  # noqa: F401
 from models.poster_override import PosterOverride  # noqa: F401
 from models.poster_reminder import PosterReminder  # noqa: F401
-from models.plex_upload import PlexUploadRecord  # noqa: F401
+from models.asset_upload import AssetUploadRecord  # noqa: F401
 from models.server_poster import ServerPoster  # noqa: F401
 from models.overlay import OverlayItem, OverlayMetadataCache  # noqa: F401
 

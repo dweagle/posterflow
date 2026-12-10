@@ -3,6 +3,7 @@ import {
   createSchedule,
   deleteSchedule,
   Drive,
+  formatJobType,
   listWorkflows,
   Schedule,
   updateSchedule,
@@ -58,38 +59,11 @@ export const useSettingsSchedules = ({
     return normalizedTokens.join(',')
   }
 
-  const isSyncJobType = (jobType: string) => jobType === 'gdrive_sync' || jobType === 'sync'
+  const isSyncJobType = (jobType: string) => jobType === 'gdrive_sync'
   const isIdarrJobType = (jobType: string) => jobType === 'idarr'
 
-  const getTaskLabel = (jobType: string) => {
-    switch (jobType) {
-      case 'gdrive_sync':
-      case 'sync':
-        return 'Drive Sync'
-      case 'poster_workflow':
-        return 'Poster Workflow'
-      case 'poster_renamer':
-        return 'Asset Renamer'
-      case 'idarr':
-        return 'IDarr'
-      case 'maker_monitor':
-        return 'Maker Monitor'
-      case 'plex_upload':
-        return 'Asset Upload'
-      case 'unmatched_assets':
-        return 'Unmatched Assets'
-      case 'border_replacer':
-        return 'Border Replacer'
-      case 'overlays':
-        return 'Overlays'
-      case 'backup':
-        return 'Backup'
-      case 'tools':
-        return 'Tool'
-      default:
-        return 'Unknown Task'
-    }
-  }
+  // A schedule runs one tool, so its row says Tool
+  const getTaskLabel = (jobType: string) => jobType === 'tools' ? 'Tool' : formatJobType(jobType)
 
   const [editingSchedule, setEditingSchedule] = useState<{ schedule: Schedule; index: number } | null>(null)
   const [scheduleValueCache, setScheduleValueCache] = useState<Record<string, string>>({})
@@ -486,7 +460,7 @@ export const useSettingsSchedules = ({
       driveInfo = `All ${schedule.drive_group}`
     }
 
-    const workflowName = schedule.job_type === 'poster_workflow' ? getWorkflowName(schedule) : null
+    const workflowName = schedule.job_type === 'workflow' ? getWorkflowName(schedule) : null
     const toolName = schedule.job_type === 'tools' ? getToolName(schedule) : null
     const summaryScope = isSyncSchedule
       ? `${taskLabel} · ${driveInfo}`

@@ -14,7 +14,7 @@ from typing import Any, Dict, List
 
 from models.drive import Drive
 from models.setting import upsert_setting
-from services.poster_renamer import sourced_poster_slots_by_media
+from services.asset_renamer import sourced_poster_slots_by_media
 from asset_helpers import _collection, _make_folder, _movie, _run, _series
 
 
@@ -30,7 +30,7 @@ def _full_media(dest_movies: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, A
 def _patch_sourced(monkeypatch, builder):
     """Control what the drives 'currently provide' per media, keyed by id(media)."""
     monkeypatch.setattr(
-        "services.poster_renamer.sourced_poster_slots_by_media",
+        "services.asset_renamer.sourced_poster_slots_by_media",
         lambda db, media_dict: builder(media_dict),
     )
     # Keep the artwork half quiet (no artwork drives in these tests).
@@ -109,7 +109,7 @@ def test_no_subscribed_poster_drives_prunes_nothing(test_db, tmp_path, monkeypat
     def raising(db, media_dict):
         raise ValueError("No poster drives in the priority list are subscribed")
 
-    monkeypatch.setattr("services.poster_renamer.sourced_poster_slots_by_media", raising)
+    monkeypatch.setattr("services.asset_renamer.sourced_poster_slots_by_media", raising)
     monkeypatch.setattr("services.artwork_scan.sourced_types_by_media", lambda db, md, boxes=None: {})
     result = _run(test_db, dest, media, dry_run=False)
 
@@ -125,7 +125,7 @@ def test_unreadable_poster_drive_prunes_nothing(test_db, tmp_path, monkeypatch):
     def unreadable(db, media_dict):
         raise OSError("poster drive not mounted")
 
-    monkeypatch.setattr("services.poster_renamer.sourced_poster_slots_by_media", unreadable)
+    monkeypatch.setattr("services.asset_renamer.sourced_poster_slots_by_media", unreadable)
     monkeypatch.setattr("services.artwork_scan.sourced_types_by_media", lambda db, md, boxes=None: {})
     result = _run(test_db, dest, media, dry_run=False)
 
@@ -143,7 +143,7 @@ def test_a_defect_in_the_poster_scan_is_not_swallowed(test_db, tmp_path, monkeyp
     def broken(db, media_dict):
         raise TypeError("unexpected keyword argument")
 
-    monkeypatch.setattr("services.poster_renamer.sourced_poster_slots_by_media", broken)
+    monkeypatch.setattr("services.asset_renamer.sourced_poster_slots_by_media", broken)
     monkeypatch.setattr("services.artwork_scan.sourced_types_by_media", lambda db, md, boxes=None: {})
     with _pytest.raises(TypeError):
         _run(test_db, dest, media, dry_run=False)

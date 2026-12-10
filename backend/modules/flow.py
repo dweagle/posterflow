@@ -24,11 +24,12 @@ from models.setting import get_setting, get_setting_value
 from util.poster_settings import get_asset_include, get_poster_destination
 from models.job import (
     Job,
-    JOB_TYPE_SYNC_ALL_PREFIX,
-    JOB_TYPE_POSTER_RENAMER,
+    JOB_TYPE_SYNC_ALL,
+    JOB_TYPE_ARTWORK_SYNC,
+    JOB_TYPE_ASSET_RENAMER,
     JOB_TYPE_BORDER_REPLACER,
-    JOB_TYPE_UNMATCHED_DETECTION,
-    JOB_TYPE_PLEX_UPLOAD,
+    JOB_TYPE_UNMATCHED_ASSETS,
+    JOB_TYPE_ASSET_UPLOAD,
     JOB_TYPE_IDARR,
     JOB_STATUS_PENDING,
     JOB_STATUS_RUNNING,
@@ -46,7 +47,7 @@ from modules.sync import run_sync_all_job
 from modules.renamer import run_rename_background_job, _build_renamer_section
 from modules.border import run_border_replacer_background_job
 from modules.unmatched import build_unmatched_embed, run_unmatched_detection_background_job
-from modules.upload import run_plex_upload_background_job
+from modules.upload import run_asset_upload_background_job
 from modules.idarr import run_idarr_workflow_step
 from services.notifications import send_notification, send_workflow_summary, send_major_error_notification
 from core.hooks import run_post_job_hook, HOOK_KEY_WORKFLOW
@@ -154,7 +155,7 @@ def _promote_child_progress_to_parent(
 def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optional[Callable[[], None]] = None, triggered_by: str = "manual", config_override: Optional[dict] = None) -> None:
     """
     Execute the Flow workflow in a background thread.
-    Shared orchestration used by poster manager entrypoints.
+    Shared orchestration used by asset manager entrypoints.
 
     Args:
         job_id: Workflow job id
@@ -164,7 +165,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
     """
     db = SessionLocal()
 
-    workflow_handler_id = add_job_log_handler("workflow", job_id, "Poster Workflow")
+    workflow_handler_id = add_job_log_handler("workflow", job_id, "Workflow")
     success = False
 
     try:
@@ -183,7 +184,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
             progress=0,
         )
 
-        log_section_start(LogTags.WORKFLOW, f"Starting poster workflow execution in background (Job ID: {job_id})")
+        log_section_start(LogTags.WORKFLOW, f"Starting workflow execution in background (Job ID: {job_id})")
 
         check_cancelled(job_id)
 
@@ -199,7 +200,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
                 "rename_assets": {"enabled": True, "stop_on_error": True},
                 "detect_unmatched": {"enabled": True, "stop_on_error": True},
                 "border_replacer": {"enabled": False, "stop_on_error": True},
-                "plex_upload": {"enabled": False, "stop_on_error": False},
+                "asset_upload": {"enabled": False, "stop_on_error": False},
                 "cleanup_assets": {"enabled": True, "delete_unknown": False},
             }
 
@@ -234,7 +235,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
             flow_config.get("sync_drives", {}).get("enabled", False),
             flow_config.get("rename_assets", {}).get("enabled", False),
             flow_config.get("border_replacer", {}).get("enabled", False),
-            flow_config.get("plex_upload", {}).get("enabled", False),
+            flow_config.get("asset_upload", {}).get("enabled", False),
             flow_config.get("detect_unmatched", {}).get("enabled", False),
         ) if enabled)
         step = 0
@@ -338,7 +339,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
             # Artwork drives are a separate table with their own sync job, so they get
             # their own child below rather than riding along with the poster sync.
             _poster_sync_end = 32 if _sync_artwork else 40
-            sync_child = _create_child_job(db, JOB_TYPE_SYNC_ALL_PREFIX, "Workflow requested sync all")
+            sync_child = _create_child_job(db, JOB_TYPE_SYNC_ALL, "Workflow requested sync all")
             try:
                 sync_result = _promote_child_progress_to_parent(
                     db,
@@ -426,7 +427,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
             log_info(LogTags.WORKFLOW, "Syncing artwork drives")
             update_job_state(db, job, progress=32, message=format_workflow_step(step, total_steps, "Syncing artwork drives..."))
 
-            artwork_sync_child = _create_child_job(db, "Artwork Sync All", "Workflow requested artwork sync all")
+            artwork_sync_child = _create_child_job(db, JOB_TYPE_ARTWORK_SYNC, "Workflow requested artwork sync all")
             try:
                 artwork_sync_result = _promote_child_progress_to_parent(
                     db,
@@ -526,7 +527,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
 
             # One child runs the merged Asset Renamer (posters and/or artwork per the Include).
             if include:
-                rename_child = _create_child_job(db, JOB_TYPE_POSTER_RENAMER, "Workflow requested Asset Renamer")
+                rename_child = _create_child_job(db, JOB_TYPE_ASSET_RENAMER, "Workflow requested Asset Renamer")
                 try:
                     config_data: dict[str, Any] = {
                         "destination": _dest,
@@ -553,14 +554,14 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
                     _ro: dict = {}
                     try:
                         import json as _json
-                        _rs_raw = get_setting_value(db, "poster_renamer_stats")
+                        _rs_raw = get_setting_value(db, "asset_renamer_stats")
                         if _rs_raw:
                             _rs = _json.loads(_rs_raw)
-                        _ro_raw = get_setting_value(db, "poster_renamer_last_output")
+                        _ro_raw = get_setting_value(db, "asset_renamer_last_output")
                         if _ro_raw:
                             _ro = _json.loads(_ro_raw)
                     except Exception as e:
-                        log_debug(LogTags.WORKFLOW, f"Could not load poster_renamer stats/output from settings: {e}")
+                        log_debug(LogTags.WORKFLOW, f"Could not load asset_renamer stats/output from settings: {e}")
                     results["jobs_run"].append({
                         "job": "rename_assets",
                         "success": child_ok,
@@ -685,7 +686,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
 
         # ── Asset cleanup (opt-in toggle) ─────────────────────────────────────
         # Runs once dest/ is finalized by rename (+ optional border) and BEFORE
-        # Plex upload, so upload never pushes stale/orphaned posters.
+        # asset upload, so upload never pushes stale/orphaned posters.
         # Asset cleanup is auxiliary, not a numbered step, so it stays out of the
         # run/skipped/failed tallies and is surfaced via its own summary embed.
         # Gated on rename: the UI nests the cleanup toggle under Rename & Organize, so a
@@ -731,17 +732,17 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
                     "color": 0xF44336,
                 }
 
-        # ── Plex Upload ───────────────────────────────────────────────────────
-        if flow_config.get("plex_upload", {}).get("enabled", False):
+        # ── Asset Upload ───────────────────────────────────────────────────────
+        if flow_config.get("asset_upload", {}).get("enabled", False):
             badging = overlays_active(load_overlays_config(db))  # posters go up badged while overlays are on
             upload_label = "Asset upload" + (" + overlays" if badging else "")
             step += 1
             log_step(LogTags.WORKFLOW, step, total_steps, f"Uploading posters{' with overlays' if badging else ''} to media servers")
             update_job_state(db, job, progress=78, message=format_workflow_step(step, total_steps, f"Uploading posters{' with overlays' if badging else ''} to media servers..."))
 
-            plex_child = _create_child_job(db, JOB_TYPE_PLEX_UPLOAD, "Workflow requested asset upload")
+            plex_child = _create_child_job(db, JOB_TYPE_ASSET_UPLOAD, "Workflow requested asset upload")
             try:
-                remove_overlay_label_setting = get_setting(db, "plex_upload_manual_remove_overlay_label")
+                remove_overlay_label_setting = get_setting(db, "asset_upload_manual_remove_overlay_label")
                 remove_overlay_label = (
                     str(remove_overlay_label_setting.value).lower() == "true"
                     if remove_overlay_label_setting and remove_overlay_label_setting.value
@@ -755,7 +756,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
                     78,
                     90,
                     format_workflow_step(step, total_steps, f"Uploading posters{' with overlays' if badging else ''} to media servers..."),
-                    run_plex_upload_background_job,
+                    run_asset_upload_background_job,
                     False,   # dry_run
                     False,   # reapply
                     remove_overlay_label,
@@ -770,18 +771,18 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
                     "color": 0x4CAF50,
                 }
                 try:
-                    from modules.upload import SETTING_PLEX_UPLOAD_STATS, build_plex_upload_embed
-                    _pu_raw = get_setting_value(db, SETTING_PLEX_UPLOAD_STATS)
+                    from modules.upload import SETTING_ASSET_UPLOAD_STATS, build_asset_upload_embed
+                    _pu_raw = get_setting_value(db, SETTING_ASSET_UPLOAD_STATS)
                     if _pu_raw:
                         _pu_stats = json.loads(_pu_raw)
-                        _pu_embed = build_plex_upload_embed(
+                        _pu_embed = build_asset_upload_embed(
                             _pu_stats, dry_run=bool(_pu_stats.get("dry_run", False))
                         )
                 except Exception as e:
-                    log_debug(LogTags.WORKFLOW, f"Could not load plex_upload stats from settings: {e}")
+                    log_debug(LogTags.WORKFLOW, f"Could not load asset_upload stats from settings: {e}")
 
                 results["jobs_run"].append({
-                    "job": "plex_upload",
+                    "job": "asset_upload",
                     "success": child_ok,
                     "child_job_id": plex_child.id,
                     "embed_spec": {
@@ -800,9 +801,9 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
             except Exception as e:
                 error_msg = str(e)
                 log_error(LogTags.WORKFLOW, f"Asset upload failed: {error_msg}\n{traceback.format_exc()}")
-                results["jobs_failed"].append({"job": "plex_upload", "error": error_msg, "child_job_id": plex_child.id})
+                results["jobs_failed"].append({"job": "asset_upload", "error": error_msg, "child_job_id": plex_child.id})
 
-                if flow_config.get("plex_upload", {}).get("stop_on_error", False):
+                if flow_config.get("asset_upload", {}).get("stop_on_error", False):
                     results["success"] = False
                     update_job_state(db, job, status=JOB_STATUS_FAILED, error=error_msg)
                     send_notification(
@@ -819,14 +820,14 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
                     )
                     send_major_error_notification(
                         db,
-                        source="workflow.plex_upload",
+                        source="workflow.asset_upload",
                         message=error_msg,
                         job_id=job_id,
                     )
                     return results
         else:
             log_info(LogTags.WORKFLOW, "Asset upload disabled - skipping")
-            results["jobs_skipped"].append({"job": "plex_upload", "reason": "Disabled in configuration"})
+            results["jobs_skipped"].append({"job": "asset_upload", "reason": "Disabled in configuration"})
             update_job_state(db, job, progress=90, message="Asset upload skipped")
 
         # ── Detect Unmatched ────────────────────────────────────────────────
@@ -838,7 +839,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
             update_job_state(db, job, progress=90, message=format_workflow_step(step, total_steps, "Detecting unmatched assets..."))
 
             _poster_detect_end = 99
-            unmatched_child = _create_child_job(db, JOB_TYPE_UNMATCHED_DETECTION, "Workflow requested unmatched detection")
+            unmatched_child = _create_child_job(db, JOB_TYPE_UNMATCHED_ASSETS, "Workflow requested unmatched detection")
             try:
                 unmatched_stats = _promote_child_progress_to_parent(
                     db,
@@ -916,7 +917,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
             "rename_artwork": "Rename Artwork",
             "border_replacer": "Border Replacer",
             "detect_unmatched": "Detect Unmatched",
-            "plex_upload": "Asset Upload",
+            "asset_upload": "Asset Upload",
             "cleanup_assets": "Asset Cleanup",
         }
 

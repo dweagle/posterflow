@@ -52,7 +52,7 @@ def _build_progress_callback(
 def run_border_replacer_background_job(job_id: int, dry_run: bool = False, mode: str = "full", triggered_by: str = "manual") -> None:
     """
     Execute border replacer in a background thread.
-    Shared orchestration used by poster manager entrypoints.
+    Shared orchestration used by asset manager entrypoints.
 
     Args:
         job_id: The job ID to track
@@ -101,8 +101,8 @@ def run_border_replacer_background_job(job_id: int, dry_run: bool = False, mode:
         if not os.path.exists(tmp_dir) or not os.listdir(tmp_dir):
             raise Exception(
                 f"tmp/ folder not found or empty: {tmp_dir}\n"
-                "Border replacer requires the tmp/ folder created by Poster Renamer.\n"
-                "Please run Poster Renamer first, or use the full Workflow."
+                "Border replacer requires the tmp/ folder created by Asset Renamer.\n"
+                "Please run Asset Renamer first, or use the full Workflow."
             )
 
         source_dir = tmp_dir

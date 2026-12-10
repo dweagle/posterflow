@@ -23,13 +23,13 @@ from sqlalchemy.orm import Session
 from core.logging import LogTags, log_info, log_warning, log_error
 from models.setting import get_setting_value
 from util.constants import POSTER_ID_PATTERN  # canonical {tmdb-..}/{imdb-..}/{tvdb-..} token parser
-from util.data.normalization import normalize_titles  # canonical title normalization (shared with poster_renamer)
+from util.data.normalization import normalize_titles  # canonical title normalization (shared with asset_renamer)
 
 _MATCH_TYPES = ("label", "genre", "collection")
 _MODES = ("include", "except", "skip")
 
 
-# Matching mirrors poster_renamer._asset_matches_target so border rules identify items the
+# Matching mirrors asset_renamer._asset_matches_target so border rules identify items the
 # same way the rest of the app does:
 #   - External IDs take precedence. tvdb and imdb are definitive for either media type;
 #     tmdb is trusted only for MOVIES (movie and TV tmdb IDs share numbers).
@@ -72,7 +72,7 @@ def folder_match_keys(folder: str) -> Set[str]:
 
 def _item_match_keys(item: Any, is_movie: bool) -> Set[str]:
     """Match keys for a Plex item, following the same ID precedence as
-    poster_renamer._asset_matches_target: tvdb/imdb definitive, tmdb movie-only, plus a
+    asset_renamer._asset_matches_target: tvdb/imdb definitive, tmdb movie-only, plus a
     year+type-scoped title fallback.
 
     A collection is keyed by title as a yearless MOVIE regardless of the library it lives in:

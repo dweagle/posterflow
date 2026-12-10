@@ -38,7 +38,7 @@ _SLOT_TO_TYPE = {name: atype for atype, name in ARTWORK_TYPE_TO_NAME.items()}
 def drives_in_priority_order(db: Session, require: bool = True) -> List[ArtworkDrive]:
     """Subscribed artwork drives from the `artwork_drive_priority` list, in order.
 
-    Mirrors the poster renamer: only drives in the configured priority list are used, and
+    Mirrors the Asset Renamer's poster pass: only drives in the configured priority list are used, and
     a missing/empty/unsubscribed configuration is an error (not a silent fallback).
 
     require=False returns [] instead of raising, so the merged Asset Renamer can soft-skip
@@ -328,7 +328,7 @@ def sourced_types_by_media(
     index = build_artwork_index(scan_artwork_drive_boxes(db) if boxes is None else boxes)
     matched = match_assets_to_media(media_dict, index, label="artwork drive sources", report_near_misses=False)
     # Same override swaps the rename applies (file picks included) — keeps place/prune parity.
-    from services.poster_renamer import apply_poster_overrides
+    from services.asset_renamer import apply_poster_overrides
     apply_poster_overrides(db, matched, media_dict, domains=("artwork",))
     return sourced_types_from_matched(matched)
 

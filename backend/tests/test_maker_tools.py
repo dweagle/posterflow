@@ -2130,7 +2130,7 @@ def test_psd_export_sanitizes_dangerous_filename_chars(client, test_db):
 
 def test_psd_export_strips_leading_dots_so_file_isnt_hidden(client, test_db):
     """A title starting with '...' must not produce a hidden dotfile — the scanner,
-    poster renamer (IDarr), and drive counts all skip names starting with '.', so
+    Asset Renamer (IDarr), and drive counts all skip names starting with '.', so
     such a file would be invisible (and Photopea couldn't load it)."""
     _seed_tmdb_key(test_db)
     poster_bytes = _make_jpeg_bytes(20, 30)

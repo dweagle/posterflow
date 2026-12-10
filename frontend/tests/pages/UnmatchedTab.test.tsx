@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import UnmatchedTab from '../../src/components/poster-manager/UnmatchedTab'
+import UnmatchedTab from '../../src/components/asset-manager/UnmatchedTab'
 import type { PlexLibraryConfig, UnmatchedStats } from '../../src/api/client'
 
 /**

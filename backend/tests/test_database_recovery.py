@@ -16,12 +16,12 @@ from models.artwork import Artwork
 from models.artwork_drive import ArtworkDrive
 from models.drive import Drive
 from models.job import Job, JOB_STATUSES_RECENT_TERMINAL, mark_job_failed
-from models.plex_upload import PlexUploadRecord
+from models.asset_upload import AssetUploadRecord
 from models.poster import Poster
 from models.setting import Setting
 from modules.upload import _mark_job_failed
 from services.artwork_sync import ArtworkSyncService
-from services.plex_upload import AssetOutcome, PlexUploadService
+from services.asset_upload import AssetOutcome, AssetUploadService
 from services.poster_sync import PosterSyncService
 
 
@@ -77,7 +77,7 @@ def _add_drives(db, tmp_path, asset, count=2, remote=False):
 
 
 def _add_job(db, status="pending"):
-    job = Job(job_type="Sync All", status=status)
+    job = Job(job_type="sync_all", status=status)
     db.add_all([job, Setting(key="unique", value="original")])
     db.commit()
     return job.id
@@ -131,7 +131,7 @@ def test_job_is_marked_failed_after_a_failed_write(sessions, helper):
 @pytest.mark.parametrize("status", JOB_STATUSES_RECENT_TERMINAL)
 def test_late_progress_does_not_change_a_finished_job(sessions, status):
     with sessions() as db:
-        job = Job(job_type="Sync All", status=status, progress=100, message="Final")
+        job = Job(job_type="sync_all", status=status, progress=100, message="Final")
         db.add(job)
         db.commit()
         job_id = job.id
@@ -425,10 +425,10 @@ def test_single_drive_runner_recovers_the_session_before_notifying(sessions, ass
         assert "UNIQUE" in saved.error
 
 
-# ---- Plex upload records ----------------------------------------------------------------
+# ---- Asset upload records ----------------------------------------------------------------
 
 def _uploaded_libraries(observer):
-    return {row.file_path: row.uploaded_to_libraries for row in observer.query(PlexUploadRecord).all()}
+    return {row.file_path: row.uploaded_to_libraries for row in observer.query(AssetUploadRecord).all()}
 
 
 def test_failed_record_save_leaves_the_session_usable(sessions, tmp_path):
@@ -436,7 +436,7 @@ def test_failed_record_save_leaves_the_session_usable(sessions, tmp_path):
     with sessions() as db:
         db.add(Setting(key="unique", value="original"))
         db.commit()
-        service = PlexUploadService(db, upload_delay_ms=0)
+        service = AssetUploadService(db, upload_delay_ms=0)
         service._mark_uploaded(first, library_name="Movies")
         failures = []
 
@@ -454,7 +454,7 @@ def test_failed_record_read_leaves_the_session_usable(sessions, tmp_path):
     with sessions() as db:
         db.add(Setting(key="unique", value="original"))
         db.commit()
-        service = PlexUploadService(db, upload_delay_ms=0)
+        service = AssetUploadService(db, upload_delay_ms=0)
         service._mark_uploaded(path, library_name="Movies")
         service.invalidate_record_cache()
 
@@ -474,9 +474,9 @@ def test_failed_mtime_backfill_still_returns_the_record(sessions, tmp_path):
     with sessions() as db:
         db.add(Setting(key="unique", value="original"))
         db.commit()
-        service = PlexUploadService(db, upload_delay_ms=0)
+        service = AssetUploadService(db, upload_delay_ms=0)
         service._mark_uploaded(path, library_name="Movies")
-        db.query(PlexUploadRecord).filter_by(file_path=path).update({"file_mtime": None})
+        db.query(AssetUploadRecord).filter_by(file_path=path).update({"file_mtime": None})
         db.commit()
         service.invalidate_record_cache()
         failures = []
@@ -488,7 +488,7 @@ def test_failed_mtime_backfill_still_returns_the_record(sessions, tmp_path):
         assert record["uploaded_to_libraries"] == ["Movies"]
         assert db.is_active
     with sessions() as observer:
-        assert observer.query(PlexUploadRecord).one().file_mtime is None
+        assert observer.query(AssetUploadRecord).one().file_mtime is None
 
 
 @pytest.mark.parametrize("kind", ["poster", "artwork"])
@@ -499,7 +499,7 @@ def test_one_asset_failing_does_not_stop_the_next(sessions, tmp_path, kind, erro
     with sessions() as db:
         db.add(Setting(key="unique", value="original"))
         db.commit()
-        service = PlexUploadService(db, upload_delay_ms=0)
+        service = AssetUploadService(db, upload_delay_ms=0)
         stats = service._build_run_stats(assets, {})
 
         def upload(asset, *args, **kwargs):

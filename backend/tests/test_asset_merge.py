@@ -272,7 +272,7 @@ class TestSlotsMergePerSlot:
 class TestNoSpaceSeasonQuirk:
     """construct's season regex tolerates "Season01"; the RENAMER's placement regex does not.
 
-    The quirk lives in placement (services/poster_renamer.py `r"Season (\\d+)"`), not here —
+    The quirk lives in placement (services/asset_renamer.py `r"Season (\\d+)"`), not here —
     so a merged box can carry a season that placement will skip.
     """
 

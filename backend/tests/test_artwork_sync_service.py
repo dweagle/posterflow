@@ -15,7 +15,7 @@ from services.artwork_sync import ArtworkSyncService, scan_artwork_files, scan_a
 
 def _drive_and_job(test_db, folder, drive_id="maker-a", name="MakerA"):
     drive = ArtworkDrive(name=name, drive_id=drive_id, subscribed=True, sync_enabled=True, custom_path=str(folder))
-    job = Job(job_type=f"Artwork Sync: {name}", status="pending", progress=0, message="queued")
+    job = Job(job_type="artwork_sync", target=name, status="pending", progress=0, message="queued")
     test_db.add(drive)
     test_db.add(job)
     test_db.commit()

@@ -1,7 +1,7 @@
 """Orchestration helper for the opt-in asset cleanup post-action.
 
 Not a background-job entrypoint of its own — it is invoked at the tail of a
-Poster Renamer / Border Replacer run (and the workflow) when the cleanup toggle
+Asset Renamer / Border Replacer run (and the workflow) when the cleanup toggle
 is enabled, mirroring how ``auto_run_border`` is resolved and run inline.
 """
 

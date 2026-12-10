@@ -8,14 +8,14 @@ from util.utc_datetime import UTCDateTime
 
 
 # Canonical default workflow step configuration. Mirrors the FlowConfig defaults
-# used by the poster manager API and the flow executor.
+# used by the asset manager API and the flow executor.
 DEFAULT_FLOW_CONFIG: Dict[str, Any] = {
     "idarr": {"enabled": False, "stop_on_error": False, "scope_indices": [], "sync_after_run": False},
     "sync_drives": {"enabled": True, "stop_on_error": True},
     "rename_assets": {"enabled": True, "stop_on_error": True},
     "detect_unmatched": {"enabled": True, "stop_on_error": True},
     "border_replacer": {"enabled": False, "stop_on_error": True},
-    "plex_upload": {"enabled": False, "stop_on_error": False},
+    "asset_upload": {"enabled": False, "stop_on_error": False},
     "cleanup_assets": {"enabled": True, "delete_unknown": False},
 }
 
@@ -26,7 +26,7 @@ def default_flow_config() -> Dict[str, Any]:
 
 
 class Workflow(Base):
-    """A named, saved poster workflow (a combination of enabled steps)."""
+    """A named, saved workflow (a combination of enabled steps)."""
     __tablename__ = "workflows"
 
     id = Column(Integer, primary_key=True, index=True)

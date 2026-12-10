@@ -136,9 +136,9 @@ function Logs() {
   const [jobLogs, setJobLogs] = useState<JobLogsData>({
     sync_one: [],
     sync_all: [],
-    plex_upload: [],
+    asset_upload: [],
     workflow: [],
-    poster_renamer: [],
+    asset_renamer: [],
     border_replacer: [],
     overlays: [],
     tools: [],
@@ -165,9 +165,9 @@ function Logs() {
   const [collapsedSections, setCollapsedSections] = useState<{ [key: string]: boolean }>({
     sync_one: true,
     sync_all: true,
-    plex_upload: true,
+    asset_upload: true,
     workflow: false,  // Workflow section open by default
-    poster_renamer: true,
+    asset_renamer: true,
     border_replacer: true,
     unmatched_assets: true,
     idarr: true,
@@ -220,9 +220,9 @@ function Logs() {
         return {
           sync_one: true,
           sync_all: true,
-          plex_upload: true,
+          asset_upload: true,
           workflow: true,
-          poster_renamer: true,
+          asset_renamer: true,
           border_replacer: true,
           unmatched_assets: true,
           idarr: true,
@@ -412,7 +412,7 @@ function Logs() {
         const data = await getJobLogs()
         setJobLogs({
           ...data,
-          poster_renamer: data.poster_renamer ?? [],
+          asset_renamer: data.asset_renamer ?? [],
           idarr: data.idarr ?? [],
           artwork_pull: data.artwork_pull ?? [],
         })
@@ -950,7 +950,7 @@ function Logs() {
 
               <div className="log-section">
                 <h2 onClick={() => toggleSection('sync_one')}>
-                  <span>Single Drive Sync</span>
+                  <span>Drive Sync (One Drive)</span>
                   <div className="section-header-actions">
                     <button
                       className={`live-btn ${liveJobType === 'sync_one' ? 'active' : ''}`}
@@ -999,7 +999,7 @@ function Logs() {
 
               <div className="log-section">
                 <h2 onClick={() => toggleSection('sync_all')}>
-                  <span>Sync All Drives</span>
+                  <span>Drive Sync (All)</span>
                   <div className="section-header-actions">
                     <button
                       className={`live-btn ${liveJobType === 'sync_all' ? 'active' : ''}`}
@@ -1047,30 +1047,30 @@ function Logs() {
               </div>
 
               <div className="log-section">
-                <h2 onClick={() => toggleSection('poster_renamer')}>
+                <h2 onClick={() => toggleSection('asset_renamer')}>
                   <span>Asset Renamer</span>
                   <div className="section-header-actions">
                     <button
-                      className={`live-btn ${liveJobType === 'poster_renamer' ? 'active' : ''}`}
-                      onClick={(e) => { e.stopPropagation(); liveJobType === 'poster_renamer' ? stopLiveTail() : startLiveTail('poster_renamer') }}
-                      title={liveJobType === 'poster_renamer' ? 'Stop live view' : 'Live tail log'}
+                      className={`live-btn ${liveJobType === 'asset_renamer' ? 'active' : ''}`}
+                      onClick={(e) => { e.stopPropagation(); liveJobType === 'asset_renamer' ? stopLiveTail() : startLiveTail('asset_renamer') }}
+                      title={liveJobType === 'asset_renamer' ? 'Stop live view' : 'Live tail log'}
                     >
-                      <Radio size={10} />{liveJobType === 'poster_renamer' ? 'Stop' : 'Live'}
+                      <Radio size={10} />{liveJobType === 'asset_renamer' ? 'Stop' : 'Live'}
                     </button>
-                    <ChevronDown size={18} className={`collapse-icon ${collapsedSections['poster_renamer'] ? 'collapsed' : ''}`} />
+                    <ChevronDown size={18} className={`collapse-icon ${collapsedSections['asset_renamer'] ? 'collapsed' : ''}`} />
                   </div>
                 </h2>
-                {!collapsedSections['poster_renamer'] && (
+                {!collapsedSections['asset_renamer'] && (
                   <div className="log-section-content">
-                    {jobLogs.poster_renamer.length === 0 ? (
+                    {jobLogs.asset_renamer.length === 0 ? (
                       <p className="no-logs">No rename logs yet</p>
                     ) : (
                       <div className="log-list">
-                        {jobLogs.poster_renamer.map((file) => (
+                        {jobLogs.asset_renamer.map((file) => (
                           <div
                             key={file.name}
                             className={`log-item ${selectedLog?.file.name === file.name ? 'active' : ''}`}
-                            onClick={() => viewLog('poster_renamer', file)}
+                            onClick={() => viewLog('asset_renamer', file)}
                           >
                             <div className="log-item-content">
                               <span className="log-name">{file.job_id != null ? `Job #${file.job_id}` : file.name}</span>
@@ -1081,7 +1081,7 @@ function Logs() {
                               className="btn-icon btn-icon-sm btn-download-mini"
                               onClick={(e) => {
                                 e.stopPropagation()
-                                handleDownload('poster_renamer', file.name)
+                                handleDownload('asset_renamer', file.name)
                               }}
                               title="Download log"
                             >
@@ -1390,30 +1390,30 @@ function Logs() {
               </div>
 
               <div className="log-section">
-                <h2 onClick={() => toggleSection('plex_upload')}>
+                <h2 onClick={() => toggleSection('asset_upload')}>
                   <span>Asset Upload</span>
                   <div className="section-header-actions">
                     <button
-                      className={`live-btn ${liveJobType === 'plex_upload' ? 'active' : ''}`}
-                      onClick={(e) => { e.stopPropagation(); liveJobType === 'plex_upload' ? stopLiveTail() : startLiveTail('plex_upload') }}
-                      title={liveJobType === 'plex_upload' ? 'Stop live view' : 'Live tail log'}
+                      className={`live-btn ${liveJobType === 'asset_upload' ? 'active' : ''}`}
+                      onClick={(e) => { e.stopPropagation(); liveJobType === 'asset_upload' ? stopLiveTail() : startLiveTail('asset_upload') }}
+                      title={liveJobType === 'asset_upload' ? 'Stop live view' : 'Live tail log'}
                     >
-                      <Radio size={10} />{liveJobType === 'plex_upload' ? 'Stop' : 'Live'}
+                      <Radio size={10} />{liveJobType === 'asset_upload' ? 'Stop' : 'Live'}
                     </button>
-                    <ChevronDown size={18} className={`collapse-icon ${collapsedSections['plex_upload'] ? 'collapsed' : ''}`} />
+                    <ChevronDown size={18} className={`collapse-icon ${collapsedSections['asset_upload'] ? 'collapsed' : ''}`} />
                   </div>
                 </h2>
-                {!collapsedSections['plex_upload'] && (
+                {!collapsedSections['asset_upload'] && (
                   <div className="log-section-content">
-                    {jobLogs.plex_upload.length === 0 ? (
+                    {jobLogs.asset_upload.length === 0 ? (
                       <p className="no-logs">No asset upload logs yet</p>
                     ) : (
                       <div className="log-list">
-                        {jobLogs.plex_upload.map((file) => (
+                        {jobLogs.asset_upload.map((file) => (
                           <div
                             key={file.name}
                             className={`log-item ${selectedLog?.file.name === file.name ? 'active' : ''}`}
-                            onClick={() => viewLog('plex_upload', file)}
+                            onClick={() => viewLog('asset_upload', file)}
                           >
                             <div className="log-item-content">
                               <span className="log-name">{file.job_id != null ? `Job #${file.job_id}` : file.name}</span>
@@ -1424,7 +1424,7 @@ function Logs() {
                               className="btn-icon btn-icon-sm btn-download-mini"
                               onClick={(e) => {
                                 e.stopPropagation()
-                                handleDownload('plex_upload', file.name)
+                                handleDownload('asset_upload', file.name)
                               }}
                               title="Download log"
                             >

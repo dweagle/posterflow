@@ -9,22 +9,23 @@ from database import Base
 from util.utc_datetime import UTCDateTime
 
 
-JOB_TYPE_POSTER_WORKFLOW = "Poster Workflow"
-JOB_TYPE_POSTER_RENAMER = "Poster Renamer"  # internal id kept; displayed as "Asset Renamer"
-JOB_TYPE_BORDER_REPLACER = "Border Replacer"
-JOB_TYPE_OVERLAYS = "Overlays"
-JOB_TYPE_TOOLS = "Tools"
-JOB_TYPE_UNMATCHED_DETECTION = "Unmatched Detection"
-JOB_TYPE_MATCH_REPORT = "Match Report"
+JOB_TYPE_WORKFLOW = "workflow"
+JOB_TYPE_ASSET_RENAMER = "asset_renamer"
+JOB_TYPE_BORDER_REPLACER = "border_replacer"
+JOB_TYPE_OVERLAYS = "overlays"
+JOB_TYPE_TOOLS = "tools"
+JOB_TYPE_UNMATCHED_ASSETS = "unmatched_assets"
+JOB_TYPE_MATCH_REPORT = "match_report"
 JOB_TYPE_IDARR = "idarr"
-JOB_TYPE_ARTWORK_PULL = "artwork_pull"   # batch artwork pull
+JOB_TYPE_ARTWORK_PULL = "artwork_pull"
 JOB_TYPE_MAKER_MONITOR = "maker_monitor"
-JOB_TYPE_PLEX_UPLOAD = "Plex Upload"
-JOB_TYPE_PLEX_UPLOAD_SINGLE = "Plex Upload Single"
-JOB_TYPE_PLEX_UPLOAD_WEBHOOK = "Plex Upload Webhook"
-JOB_TYPE_GDRIVE_SYNC = "gdrive_sync"
-JOB_TYPE_SYNC_ONE_PREFIX = "Sync: "
-JOB_TYPE_SYNC_ALL_PREFIX = "Sync All"
+JOB_TYPE_ASSET_UPLOAD = "asset_upload"
+JOB_TYPE_ASSET_UPLOAD_SINGLE = "asset_upload_single"
+JOB_TYPE_ASSET_UPLOAD_WEBHOOK = "asset_upload_webhook"
+# A sync run says what it ran on in its target
+JOB_TYPE_SYNC_ONE = "sync_one"
+JOB_TYPE_SYNC_ALL = "sync_all"
+JOB_TYPE_ARTWORK_SYNC = "artwork_sync"
 
 JOB_STATUS_PENDING = "pending"
 JOB_STATUS_RUNNING = "running"
@@ -40,18 +41,11 @@ JOB_HISTORY_KEEP_FAILED_DAYS = 14
 JOB_HISTORY_MAX_PER_TYPE = 750
 
 
-def job_type_sync_one(drive_name: str) -> str:
-    return f"{JOB_TYPE_SYNC_ONE_PREFIX}{drive_name}"
-
-
-def job_type_sync_all(drives_count: Optional[int] = None) -> str:
-    if drives_count and drives_count > 0:
-        return f"{JOB_TYPE_SYNC_ALL_PREFIX} ({drives_count} drives)"
-    return JOB_TYPE_SYNC_ALL_PREFIX
-
-
-def job_type_sync_group(drive_group: str) -> str:
-    return f"Sync Group ({drive_group})"
+def all_drives_target(count: Optional[int] = None, group: Optional[str] = None) -> str:
+    """The target of a sync of every drive, or of every drive in one group."""
+    if group:
+        return f"all {group} drives"
+    return f"all {count} drives" if count and count > 1 else "all drives"
 
 
 def format_start_message(action: str, *, dry_run: bool = False, qualifier: Optional[str] = None) -> str:
@@ -89,7 +83,8 @@ class Job(Base):
     __tablename__ = "jobs"
 
     id = Column(Integer, primary_key=True, index=True)
-    job_type = Column(String, nullable=False)  # "sync", "match", "process"
+    job_type = Column(String, nullable=False)  # a JOB_TYPE_* name
+    target = Column(String, nullable=True)  # what a sync run ran on: a drive, or "all 3 drives"
     status = Column(String, nullable=False)  # "pending", "running", "completed", "failed"
     progress = Column(Integer, default=0)  # 0-100 percentage
     message = Column(Text, nullable=True)  # Current status message
@@ -113,6 +108,7 @@ def prune_job_history(
     Rules:
     - Completed jobs older than keep_completed_days are deleted.
     - Failed jobs older than keep_failed_days are deleted.
+    - A finished job saved without a finish time goes by its start time.
     - Remaining terminal rows are capped to max_per_job_type per exact job_type.
     """
     now = datetime.now(timezone.utc)
@@ -140,12 +136,13 @@ def prune_job_history(
         Job.completed_at < failed_cutoff,
     ).delete(synchronize_session=False)
 
-    # Also prune legacy failed jobs where completed_at was never set
-    deleted_total += db.query(Job).filter(
-        Job.status == JOB_STATUS_FAILED,
-        Job.completed_at.is_(None),
-        Job.started_at < failed_cutoff,
-    ).delete(synchronize_session=False)
+    # A finished run saved without a finish time goes by when it started
+    for status, cutoff in ((JOB_STATUS_COMPLETED, completed_cutoff), (JOB_STATUS_FAILED, failed_cutoff), (JOB_STATUS_CANCELLED, failed_cutoff)):
+        deleted_total += db.query(Job).filter(
+            Job.status == status,
+            Job.completed_at.is_(None),
+            Job.started_at < cutoff,
+        ).delete(synchronize_session=False)
 
     per_type_limit = max(1, int(max_per_job_type))
     job_types = [
@@ -266,10 +263,12 @@ def create_job(
     message: str,
     status: str = JOB_STATUS_PENDING,
     progress: int = 0,
+    target: Optional[str] = None,
 ) -> Job:
     """Create and persist a job record."""
     job = Job(
         job_type=job_type,
+        target=target,
         status=status,
         progress=progress,
         message=message,

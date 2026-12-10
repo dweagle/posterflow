@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react'
-import NumberField from '../poster-manager/NumberField'
+import NumberField from '../asset-manager/NumberField'
 import BadgeImage from './BadgeImage'
 import RuleEditor from './RuleEditor'
 import type { OverlayBadgeRow, OverlayField, OverlayRule, OverlayRuleField } from '../../api/overlays'

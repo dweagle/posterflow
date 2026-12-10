@@ -30,7 +30,7 @@ from models.job import (
     finalize_job_cancelled,
 )
 from core.job_cancel import JobCancelled, check_cancelled
-from services.poster_renamer import PosterRenameService
+from services.asset_renamer import AssetRenamerService
 from services.unmatched_assets import UnmatchedAssetsService
 from models.artwork_drive import ITEM_ARTWORK_TYPES
 from services.community_reconcile import reconcile_community_lists
@@ -231,7 +231,7 @@ def run_unmatched_detection_background_job(
         update_job_state(db, job, message="Fetching media from instances...", progress=8)
 
         log_info(LogTags.UNMATCHED, "Fetching media library data from media server/Radarr/Sonarr instances...")
-        rename_service = PosterRenameService(db)
+        rename_service = AssetRenamerService(db)
         media_dict = rename_service.get_media_from_instances(log_tag=LogTags.UNMATCHED, setting_key="unmatched_assets_libraries")
 
         if not any(media_dict.values()):
