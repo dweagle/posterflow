@@ -6,6 +6,23 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-10
+### Added
+- Artwork Drives: added the LionCityGaming drive (logos, backgrounds and squareart).
+
+### Changed
+- Jobs: every job now goes by one name. The older names Plex Upload, Poster Renamer, Poster Manager and Poster Workflow are now Asset Upload, Asset Renamer, Asset Manager and Workflow everywhere, including page addresses, job logs and saved data.
+  - Existing installs are converted on upgrade. The upgrade is one-way, so back up first.
+  - Webhooks answer at the new asset-upload addresses. The old plex-upload addresses keep working, and old page addresses redirect.
+  - Scripts: `POSTERFLOW_JOB` changes for three jobs. `poster_workflow` is now `workflow`, `unmatched` is `unmatched_assets` and `poster_renamer` is `asset_renamer`.
+  - A sync run shows what it ran on, such as "Poster Drive Sync: BZ".
+
+### Fixed
+- Logs: a job's log no longer stops partway through a run after a restart, or when debug logging is switched on or off.
+- Settings: Overlays can now run a script when it finishes. The Scripts section lists every job that supports one.
+- Tofa: files removed from disk no longer count as a title's files, so an upgraded movie drops its old edition badge.
+- GDrives: a deprecated drive's card no longer hides the drive's name and details.
+
 ## [0.21.2] - 2026-12-07
 ### Fixed
 - Webhooks: later episodes of a season are no longer dropped when they arrive right after the first one.
