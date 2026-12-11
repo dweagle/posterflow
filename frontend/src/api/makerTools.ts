@@ -701,6 +701,7 @@ export type GeminiOperation = 'remove_text' | 'extract_logo'
 /** Gemini's image models as offered in the Gemini modal (first = default). */
 export const GEMINI_IMAGE_MODELS: { id: string; label: string }[] = [
   { id: 'gemini-nano-banana-2.1', label: 'Nano Banana 2.1' },
+  { id: 'gemini-nano-banana-3', label: 'Nano Banana 3' },
   { id: 'gemini-3.1-flash-image', label: 'Nano Banana 2' },
   { id: 'gemini-3-pro-image', label: 'Nano Banana Pro' },
 ]

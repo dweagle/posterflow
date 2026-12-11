@@ -101,6 +101,16 @@ def test_remove_text_sends_interaction_and_fits_result_back(monkeypatch):
     assert result["total_tokens"] == 1234
 
 
+def test_nano_banana_3_is_offered_and_asked_for_a_filled_frame(monkeypatch):
+    assert "gemini-nano-banana-3" in gi.MODELS
+    calls = {}
+    _spy(monkeypatch, _interaction(_png((1365, 2048), (0, 200, 0))), calls)
+    gi.remove_text(_jpg((2000, 3000)), api_key="k", model="gemini-nano-banana-3", image_size="2K")
+    assert calls["json"]["model"] == "gemini-nano-banana-3"
+    assert calls["json"]["response_format"] == {"type": "image", "aspect_ratio": "2:3", "image_size": "2K",
+                                                "background": "opaque"}
+
+
 def test_remove_text_scales_small_posters_up_to_the_floor(monkeypatch):
     # 680x1000 is under 1000x1500; Gemini rendered 1365x2048, so the result is 1020x1500 (same aspect).
     monkeypatch.setattr(gi.requests, "post", lambda *a, **k: _Resp(200, _interaction(_png((1365, 2048)))))

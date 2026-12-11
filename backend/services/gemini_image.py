@@ -21,7 +21,9 @@ from services.rejected_keys import warn_rejected_key
 
 GEMINI_API = "https://generativelanguage.googleapis.com/v1beta/interactions"
 DEFAULT_MODEL = "gemini-nano-banana-2.1"
-MODELS = ("gemini-nano-banana-2.1", "gemini-3.1-flash-image", "gemini-3-pro-image")
+MODELS = ("gemini-nano-banana-2.1", "gemini-nano-banana-3", "gemini-3.1-flash-image", "gemini-3-pro-image")
+# These can answer with a transparent PNG on their own; both operations need a filled frame.
+OPAQUE_BACKGROUND_MODELS = ("gemini-nano-banana-3",)
 IMAGE_SIZES = ("1K", "2K", "4K")
 # Gemini's output ratios (w:h); the source is snapped to the nearest one.
 ASPECT_RATIOS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9",
@@ -211,14 +213,17 @@ def _generate(data: bytes, *, api_key: str, prompt: str, model: str, image_size:
     aspect_ratio None snaps to the source's."""
     src = _open_source(data)
     b64, mime = _upload_payload(data, src)
+    response_format = {"type": "image", "aspect_ratio": aspect_ratio or aspect_ratio_for(*src.size),
+                       "image_size": image_size}
+    if model in OPAQUE_BACKGROUND_MODELS:
+        response_format["background"] = "opaque"
     payload = {
         "model": model,
         "input": [
             {"type": "text", "text": prompt},
             {"type": "image", "mime_type": mime, "data": b64},
         ],
-        "response_format": {"type": "image", "aspect_ratio": aspect_ratio or aspect_ratio_for(*src.size),
-                            "image_size": image_size},
+        "response_format": response_format,
     }
     started = time.monotonic()
     try:
