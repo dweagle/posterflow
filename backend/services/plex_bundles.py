@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from models.setting import get_setting_value, upsert_setting
 from services.server_posters import upload_sha
 from util.media_server.plex import PLEX_TYPE_DIRS, bundle_identity
+from util.media_types import SHOW_PART_TYPES
 
 SETTING_PLEX_METADATA_PATHS = "plex_metadata_paths"
 UPLOAD_FOLDERS = {"poster": "posters", "background": "art", "logo": "clearLogos", "squareart": "squareArt"}  # Uploads/<folder> per image kind
@@ -87,7 +88,7 @@ def plex_uploads_dir(metadata_root: str, item: Any, parent: Any = None, kind: st
     (or the kind does not apply: seasons and episodes only take posters, an episode's being its
     card)."""
     folder = UPLOAD_FOLDERS.get(kind)
-    if folder is None or (item.item_type in ("season", "episode") and kind != "poster"):
+    if folder is None or (item.item_type in SHOW_PART_TYPES and kind != "poster"):
         return None
     bundle = plex_item_bundle(metadata_root, item, parent)
     if bundle is None:
@@ -107,7 +108,7 @@ def shown_by_copies(client: Any, copies: List[Any], item: Any, parent: Any, kind
     lookup = getattr(client, "selected_image_key", None)
     if not callable(lookup):
         return None
-    own = parent if item.item_type in ("season", "episode") else item
+    own = parent if item.item_type in SHOW_PART_TYPES else item
     shown: Set[str] = set()
     for copy in copies:
         if own is None or str(copy.item_id) == str(own.item_id):

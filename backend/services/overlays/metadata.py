@@ -33,6 +33,7 @@ from core.logging import LogTags, log_info, log_warning
 from util.data.normalization import normalize_titles
 
 from .base import ItemContext, MEDIA_MOVIE, MEDIA_SHOW
+from util.media_types import LIBRARY_TYPES
 
 TMDB_BASE = "https://api.themoviedb.org/3"
 SETTLED_TTL_SECONDS = 7 * 86400
@@ -469,7 +470,7 @@ class MetadataProvider:
         {} when unknown. The TMDB id comes from the item's ids (tvdb/imdb are translated via
         /find); an item with no ids at all is searched by exact title + year. `lookup` says
         where the record came from, for the engine's per-item debug line."""
-        if ctx.media_type not in (MEDIA_MOVIE, MEDIA_SHOW):
+        if ctx.media_type not in LIBRARY_TYPES:
             return {}
         with self._lock:
             media = ctx.media_type

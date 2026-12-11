@@ -1,4 +1,5 @@
 import { Dispatch, SetStateAction } from 'react'
+import type { TitleType } from '../utils/mediaTypes'
 import {
   getApiErrorMessage,
   MakerIdarrPendingCandidate,
@@ -15,7 +16,7 @@ interface UseIDarrResolverActionsParams {
   resolverTmdbId: string
   resolverTvdbId: string
   resolverImdbId: string
-  resolverTmdbType: 'movie' | 'tv_series' | 'collection' | ''
+  resolverTmdbType: TitleType | ''
   setResolving: Dispatch<SetStateAction<boolean>>
   showToast: (message: string, type?: ToastType) => void
   refreshPendingAndHandleResolverAdvance: (
@@ -156,8 +157,6 @@ export const useIDarrResolverActions = ({
       return
     }
 
-    const candidateTmdbType = candidate.media_type === 'show' ? 'tv_series' : candidate.media_type === 'collection' ? 'collection' : 'movie'
-
     const sourceFilenames = options?.andRename
       ? (resolverItem.source_filenames ?? []).filter(Boolean)
       : []
@@ -171,7 +170,7 @@ export const useIDarrResolverActions = ({
         tmdb_id: candidate.tmdb_id,
         tvdb_id: candidate.tvdb_id ?? null,
         imdb_id: candidate.imdb_id ?? null,
-        tmdb_type: candidateTmdbType,
+        tmdb_type: candidate.media_type,
         sync_target_index: selectedSyncTargetIndex,
         mark_as_renamed: sourceFilenames.length > 0,
       })

@@ -30,6 +30,7 @@ from services.rejected_keys import note_tmdb_response
 from util.data.normalization import normalize_titles
 from util.image_types import SOURCE_EXTENSIONS
 from util.id_providers import ID_PROVIDER_PATTERN
+from util.media_types import LIBRARY_TYPES, TITLE_TMDB_TYPES, TITLE_TYPES, TMDB_TITLE_TYPES, TMDB_TYPES
 
 router = APIRouter(prefix="/api/idarr", tags=["idarr"])
 
@@ -603,22 +604,16 @@ def _parse_tmdb_input(value: str | None) -> tuple[int | None, str | None]:
     inferred_type: str | None = None
     lowered = raw.lower()
     if "/tv/" in lowered:
-        inferred_type = "tv_series"
+        inferred_type = "show"
     elif "/movie/" in lowered:
         inferred_type = "movie"
     elif "/collection/" in lowered:
         inferred_type = "collection"
 
-    match = re.search(r"/(tv|movie|collection)/(\d+)", lowered)
+    match = re.search(rf"/({'|'.join(TMDB_TYPES)})/(\d+)", lowered)
     if match:
         tmdb_id = int(match.group(2))
-        if match.group(1) == "tv":
-            inferred_type = "tv_series"
-        elif match.group(1) == "movie":
-            inferred_type = "movie"
-        elif match.group(1) == "collection":
-            inferred_type = "collection"
-        return tmdb_id, inferred_type
+        return tmdb_id, TMDB_TITLE_TYPES[match.group(1)]
 
     numeric = re.search(r"(\d+)", raw)
     if numeric:
@@ -646,7 +641,7 @@ def _infer_ignored_entry_type(title: str, asset_type: Any) -> str:
     collection are typed collection so the list badge and the runner's scan-time
     typing agree."""
     normalized = _normalize_idarr_asset_type(asset_type)
-    if normalized in ("movie", "tv_series", "collection"):
+    if normalized in TITLE_TYPES:
         return normalized
     if _COLLECTION_WORD_REGEX.search(str(title or "")):
         return "collection"
@@ -741,7 +736,7 @@ def _fold_ignored_entry(base: dict[str, Any], extra: dict[str, Any], *, prefer_c
     folded = dict(base)
     base_type = normalize_idarr_asset_type(base.get("type"))
     extra_type = normalize_idarr_asset_type(extra.get("type"))
-    if prefer_concrete_type and base_type not in ("movie", "tv_series", "collection") and extra_type in ("movie", "tv_series", "collection"):
+    if prefer_concrete_type and base_type not in TITLE_TYPES and extra_type in TITLE_TYPES:
         folded["asset_key"] = extra["asset_key"]
         folded["type"] = extra["type"]
     aliases: list[str] = []
@@ -1798,14 +1793,13 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
         selected_candidate: dict[str, Any] | None = None
         if isinstance(resolved_tmdb_id, int):
             _wanted_type = _normalize_idarr_asset_type(payload.tmdb_type) if isinstance(payload.tmdb_type, str) and payload.tmdb_type.strip() else None
-            _wanted_media = "show" if _wanted_type == "tv_series" else _wanted_type
             candidate_rows = cache_payload.get("candidate_results")
             if isinstance(candidate_rows, list):
                 for candidate in candidate_rows:
                     if not (isinstance(candidate, dict) and candidate.get("tmdb_id") == resolved_tmdb_id):
                         continue
                     # Same number can exist in both namespaces — honor the requested type.
-                    if _wanted_media and str(candidate.get("media_type") or "").strip().lower() not in ("", _wanted_media):
+                    if _wanted_type and str(candidate.get("media_type") or "").strip().lower() not in ("", _wanted_type):
                         continue
                     selected_source = "candidate"
                     selected_candidate = candidate
@@ -1841,7 +1835,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
                 explicit_type = _normalize_idarr_asset_type(payload.tmdb_type) if isinstance(payload.tmdb_type, str) and payload.tmdb_type.strip() else None
                 base_type = row.asset_type if row.asset_type not in (None, "pending") else None
                 target_type_for_resolve = explicit_type or inferred_type or base_type or "movie"
-                tmdb_entity = "tv" if target_type_for_resolve == "tv_series" else ("collection" if target_type_for_resolve == "collection" else "movie")
+                tmdb_entity = TITLE_TMDB_TYPES.get(target_type_for_resolve, "movie")
                 try:
                     tmdb_resp = requests.get(
                         f"https://api.themoviedb.org/3/{tmdb_entity}/{resolved_tmdb_id}",
@@ -1881,7 +1875,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
                     find_resp.raise_for_status()
                     find_data = find_resp.json()
                     if isinstance(find_data, dict):
-                        preferred = find_data.get("tv_results") if target_type_for_resolve == "tv_series" else find_data.get("movie_results")
+                        preferred = find_data.get("tv_results") if target_type_for_resolve == "show" else find_data.get("movie_results")
                         results = preferred if isinstance(preferred, list) and preferred else (
                             (find_data.get("movie_results") or []) + (find_data.get("tv_results") or [])
                         )
@@ -1939,15 +1933,13 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
         )
 
         # Never store the resolved cache under the "pending" placeholder type — the
-        # runner indexes by actual type ("movie", "tv_series", "collection") so a
+        # runner indexes by actual type ("movie", "show", "collection") so a
         # "pending"-typed key would be a cache miss on every subsequent run.
         _explicit_type = _normalize_idarr_asset_type(payload.tmdb_type) if isinstance(payload.tmdb_type, str) and payload.tmdb_type.strip() else None
         _candidate_type: str | None = None
         if isinstance(selected_candidate, dict):
             _cmt = str(selected_candidate.get("media_type") or "").strip().lower()
-            if _cmt == "show":
-                _candidate_type = "tv_series"
-            elif _cmt in ("collection", "movie"):
+            if _cmt in TITLE_TYPES:
                 _candidate_type = _cmt
         _base_type = row.asset_type if row.asset_type not in (None, "pending") else None
         target_asset_type = _normalize_idarr_asset_type(_explicit_type or inferred_type or _candidate_type or _base_type) or "movie"
@@ -1971,7 +1963,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
             db.delete(existing_cache)
         superseded_keys = {
             _idarr_asset_key(sibling_type, row.title, row.year, scope_token)
-            for sibling_type in ("movie", "tv_series", "collection", "pending")
+            for sibling_type in (*TITLE_TYPES, "pending")
         }
         superseded_keys.discard(target_asset_key)
         superseded_keys.discard(row.asset_key)
@@ -2166,8 +2158,8 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
     if not title:
         raise HTTPException(status_code=400, detail="title is required")
 
-    if normalized_media_type not in {"movie", "tv_series", "collection", "pending"}:
-        raise HTTPException(status_code=400, detail="type must be one of: movie, show, season, collection, tv_series, pending")
+    if normalized_media_type not in {*TITLE_TYPES, "pending"}:
+        raise HTTPException(status_code=400, detail="type must be one of: movie, show, season, collection, pending")
 
     tmdb_api_key = _get_maker_idarr_tmdb_key(db)
     if not tmdb_api_key:
@@ -2176,13 +2168,9 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
 
     # "pending" type searches both movie and tv to cover unmatched items with no type hint
     if normalized_media_type == "pending":
-        lookup_types = ["movie", "show"]
-    elif normalized_media_type == "tv_series":
-        lookup_types = ["show"]
-    elif normalized_media_type == "collection":
-        lookup_types = ["collection"]
+        lookup_types = list(LIBRARY_TYPES)
     else:
-        lookup_types = ["movie"]
+        lookup_types = [normalized_media_type]
 
     candidates: list[dict[str, Any]] = []
     # Keyed by (lookup_type, id): movie and TV tmdb ids are separate namespaces sharing

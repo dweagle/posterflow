@@ -7,7 +7,7 @@ from models.job import JOB_STATUS_COMPLETED, JOB_STATUS_FAILED, JOB_TYPE_MATCH_R
 from services import match_report_store as store
 
 
-ITEM = {"media_type": "series", "title": "Wonder Man", "year": 2026, "tmdb_id": None,
+ITEM = {"media_type": "shows", "title": "Wonder Man", "year": 2026, "tmdb_id": None,
         "tvdb_id": 428629, "imdb_id": None, "missing_seasons": [], "missing_main": False, "artwork_type": None}
 
 

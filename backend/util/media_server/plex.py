@@ -15,6 +15,7 @@ from util.media_server.types import (
     MediaServerLibrary,
 )
 from util.id_providers import ID_PROVIDERS, NUMERIC_ID_PROVIDERS
+from util.media_types import LIBRARY_TYPES, TITLE_TYPES
 
 # Image kind → the /library/metadata/<ratingKey>/<endpoint> plexapi's upload methods POST to
 UPLOAD_ENDPOINTS = {
@@ -36,7 +37,6 @@ MEDIA_TYPE_TO_SECTION_TYPE = {
     "movies": "movie",
     "show": "show",
     "shows": "show",
-    "series": "show",
 }
 
 # The Metadata subfolder holding an item type's bundles; a season's and an episode's images live in their show's
@@ -226,7 +226,7 @@ class PlexClient(MediaServerClient):
         updatedAt yet. Fetching the item before that leaves it without ids and cast, so the row
         is then read as delivered, never refetched."""
         attrib = getattr(getattr(item, "_data", None), "attrib", None)
-        if attrib is None or attrib.get("type") not in ("movie", "show") or attrib.get("updatedAt"):
+        if attrib is None or attrib.get("type") not in LIBRARY_TYPES or attrib.get("updatedAt"):
             return False
         try:
             item._autoReload = False
@@ -390,7 +390,7 @@ class PlexClient(MediaServerClient):
             section = self._find_section(library_key)
             sections = [section] if section is not None else []
         else:
-            sections = [s for s in self._sections() if str(s.type) in ("movie", "show")]
+            sections = [s for s in self._sections() if str(s.type) in LIBRARY_TYPES]
         collections: List[MediaServerItem] = []
         for section in sections:
             try:
@@ -648,7 +648,7 @@ class PlexClient(MediaServerClient):
         for section in self._sections():
             if section_type and str(section.type) != section_type:
                 continue
-            if not section_type and str(section.type) not in ("movie", "show"):
+            if not section_type and str(section.type) not in LIBRARY_TYPES:
                 continue
             if library_keys and not self._section_selected(section, library_keys):
                 continue
@@ -722,7 +722,7 @@ class PlexClient(MediaServerClient):
         for section in self._sections():
             if section_type and str(section.type) != section_type:
                 continue
-            if not section_type and str(section.type) not in ("movie", "show"):
+            if not section_type and str(section.type) not in LIBRARY_TYPES:
                 continue
             if library_keys and not self._section_selected(section, library_keys):
                 continue
@@ -748,7 +748,7 @@ class PlexClient(MediaServerClient):
         limit: int = 30,
     ) -> List[MediaServerItem]:
         plex_types = []
-        for media_type in media_types or ["movie", "show", "collection"]:
+        for media_type in media_types or TITLE_TYPES:
             mapped = MEDIA_TYPE_TO_SECTION_TYPE.get(media_type.lower(), media_type.lower())
             if mapped not in plex_types:
                 plex_types.append(mapped)
@@ -813,7 +813,7 @@ class PlexClient(MediaServerClient):
         copies: Dict[Tuple[str, str], List[MediaServerItem]] = {}
         try:
             for section in self._sections():
-                if str(section.type) not in ("movie", "show"):
+                if str(section.type) not in LIBRARY_TYPES:
                     continue
                 for row in self._iter_listing(section, libtype=str(section.type)):
                     entry = self._parse_item(row, section, bulk=True)
@@ -1030,7 +1030,7 @@ class PlexClient(MediaServerClient):
         its show's and its season's)."""
         section = self._find_section(library_key)
         section_type = str(getattr(section, "type", "") or "")
-        if section is None or section_type not in ("movie", "show"):
+        if section is None or section_type not in LIBRARY_TYPES:
             return {}
         out: Dict[str, List[Dict[str, Any]]] = {}
         libtype = 1 if section_type == "movie" else 4

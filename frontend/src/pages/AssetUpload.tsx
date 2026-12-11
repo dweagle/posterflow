@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { LibraryType } from '../utils/mediaTypes'
 import { BookOpen, UploadCloud, RefreshCw, Webhook, Search } from 'lucide-react'
 import {
   getApiErrorMessage,
@@ -176,7 +177,7 @@ function AssetUpload() {
   const [webhookStatsLoading, setWebhookStatsLoading] = useState(false)
   const [webhookStatsResetting, setWebhookStatsResetting] = useState(false)
   const [webhookDedupeClearing, setWebhookDedupeClearing] = useState(false)
-  const [webhookDedupeMediaType, setWebhookDedupeMediaType] = useState<'movie' | 'series' | null>(null)
+  const [webhookDedupeMediaType, setWebhookDedupeMediaType] = useState<LibraryType | null>(null)
   const [webhookDedupeTitle, setWebhookDedupeTitle] = useState('')
   const [webhookDedupeYear, setWebhookDedupeYear] = useState('')
   const [webhookDedupeSeason, setWebhookDedupeSeason] = useState('')
@@ -687,7 +688,7 @@ function AssetUpload() {
       parsedYear = nextYear
     }
 
-    if (webhookDedupeMediaType === 'series' && seasonTrimmed) {
+    if (webhookDedupeMediaType === 'show' && seasonTrimmed) {
       const nextSeason = Number(seasonTrimmed)
       if (!Number.isInteger(nextSeason) || nextSeason < 0) {
         showToast('Season must be a whole number', 'error')
@@ -702,7 +703,7 @@ function AssetUpload() {
         media_type: webhookDedupeMediaType ?? undefined,
         title,
         year: parsedYear,
-        season_number: webhookDedupeMediaType === 'series' ? parsedSeason : undefined,
+        season_number: webhookDedupeMediaType === 'show' ? parsedSeason : undefined,
       })
       showToast(`Cleared duplicate lock entries: ${response.removed}`, 'success')
       setWebhookDedupeTitle('')
@@ -1151,7 +1152,7 @@ function AssetUpload() {
   }
 
   useEffect(() => {
-    if (webhookDedupeMediaType !== 'series') {
+    if (webhookDedupeMediaType !== 'show') {
       setWebhookDedupeSeason('')
     }
   }, [webhookDedupeMediaType])
@@ -1410,11 +1411,11 @@ function AssetUpload() {
 
   const selectWebhookDedupeSearchResult = (item: PlexWebhookDedupeEntry) => {
     suppressNextWebhookDedupeSearchRef.current = true
-    const mediaType = item.media_type === 'series' ? 'series' : 'movie'
+    const mediaType = item.media_type === 'show' ? 'show' : 'movie'
     setWebhookDedupeMediaType(mediaType)
     setWebhookDedupeTitle(item.title)
     setWebhookDedupeYear(item.year ? String(item.year) : '')
-    setWebhookDedupeSeason(mediaType === 'series' && item.season_number != null ? String(item.season_number) : '')
+    setWebhookDedupeSeason(mediaType === 'show' && item.season_number != null ? String(item.season_number) : '')
     setWebhookDedupeSearchResults([])
   }
 
@@ -2283,8 +2284,8 @@ function AssetUpload() {
                   ) : (
                     webhookDedupeSearchResults.map((item, index) => {
                       const key = `${item.dedupe_key}-${index}`
-                      const typeLabel = item.media_type === 'series' ? 'Series' : 'Movie'
-                      const label = `${item.title}${item.year ? ` (${item.year})` : ''}${item.media_type === 'series' && item.season_number != null ? ` • Season ${item.season_number}` : ''} • ${typeLabel}`
+                      const typeLabel = item.media_type === 'show' ? 'Series' : 'Movie'
+                      const label = `${item.title}${item.year ? ` (${item.year})` : ''}${item.media_type === 'show' && item.season_number != null ? ` • Season ${item.season_number}` : ''} • ${typeLabel}`
                       return (
                         <button
                           key={key}
@@ -2308,7 +2309,7 @@ function AssetUpload() {
               onChange={(event) => setWebhookDedupeYear(event.target.value)}
               disabled={webhookDedupeClearing}
             />
-            {webhookDedupeMediaType === 'series' && (
+            {webhookDedupeMediaType === 'show' && (
               <input
                 type="number"
                 className="webhook-dedupe-input webhook-dedupe-number no-spinner"

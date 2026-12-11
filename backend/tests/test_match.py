@@ -149,7 +149,7 @@ class TestIsMatchByIds:
         assert matched is False
 
         series = self._base_media(title="Star Wars Visions", normalized_title="starwarsvisions",
-                                  tmdb_id=None, tvdb_id=393190, type="series", year=2021)
+                                  tmdb_id=None, tvdb_id=393190, type="shows", year=2021)
         matched, reason = is_match(artwork, series)
         assert matched is True
         assert "tvdb_id" in reason
@@ -173,8 +173,8 @@ class TestIsMatchByIds:
         # Sonarr series carry tmdb on tmdb_id_ref (kept off search_matches). A
         # tmdb-tagged series poster with no tvdb should still match on it, even
         # when tvdb/imdb disagree.
-        asset = {"title": "A", "type": "series", "tmdb_id": 302228, "normalized_title": "a"}
-        media = {"title": "A", "type": "series", "tvdb_id": 479385,
+        asset = {"title": "A", "type": "shows", "tmdb_id": 302228, "normalized_title": "a"}
+        media = {"title": "A", "type": "shows", "tvdb_id": 479385,
                  "tmdb_id_ref": 302228, "imdb_id": "tt42028933", "normalized_title": "a"}
         matched, reason = is_match(asset, media)
         assert matched is True
@@ -361,7 +361,7 @@ class TestNoSharedId:
     is reported rather than dropped silently."""
 
     def _series(self, **ids):
-        base = {"type": "series", "title": "RIPLEY", "year": 2024,
+        base = {"type": "shows", "title": "RIPLEY", "year": 2024,
                 "normalized_title": "ripley", "tmdb_id": None, "tvdb_id": None, "imdb_id": None}
         return {**base, **ids}
 
@@ -399,7 +399,7 @@ class TestNoSharedId:
         messages: list = []
         sink_id = logger.add(messages.append, level="WARNING")
         try:
-            result = match_assets_to_media({"series": [media]}, index)
+            result = match_assets_to_media({"shows": [media]}, index)
         finally:
             logger.remove(sink_id)
         return result, "".join(messages)
@@ -410,7 +410,7 @@ class TestNoSharedId:
 
         result, logged = self._run_capturing_logs(asset, media)
 
-        assert result["series"] == []
+        assert result["shows"] == []
         assert "share no id" in logged
         assert "{imdb-tt11016042}" in logged          # poster side
         assert "{tvdb-372727}" in logged              # library side
@@ -423,7 +423,7 @@ class TestNoSharedId:
 
         result, logged = self._run_capturing_logs(asset, media)
 
-        assert len(result["series"]) == 1
+        assert len(result["shows"]) == 1
         assert "share no id" not in logged
 
 
@@ -555,7 +555,7 @@ class TestYearMismatch(TestNoSharedId):
 
         result, logged = self._run_capturing_logs(asset, media)
 
-        assert result["series"] == []
+        assert result["shows"] == []
         assert "no year lined up" in logged
         assert "poster  year=None" in logged
         assert "library year=2024" in logged
@@ -568,7 +568,7 @@ class TestYearMismatch(TestNoSharedId):
 
         result, logged = self._run_capturing_logs(asset, media)
 
-        assert len(result["series"]) == 1
+        assert len(result["shows"]) == 1
         assert "no year lined up" not in logged
 
 
@@ -602,7 +602,7 @@ class TestIdConflict(TestNoSharedId):
 
         result, logged = self._run_capturing_logs(asset, media)
 
-        assert result["series"] == []
+        assert result["shows"] == []
         assert "DIFFERENT id" in logged
         assert "{tvdb-111}" in logged                 # poster side
         assert "{tvdb-222}" in logged                 # library side
@@ -629,7 +629,7 @@ class TestIdConflict(TestNoSharedId):
 
         result, logged = self._run_capturing_logs(asset, media)
 
-        assert result["series"] == []
+        assert result["shows"] == []
         assert "DIFFERENT id" not in logged
 
     def test_single_shared_id_conflict_still_reported(self):
@@ -640,5 +640,5 @@ class TestIdConflict(TestNoSharedId):
 
         result, logged = self._run_capturing_logs(asset, media)
 
-        assert result["series"] == []
+        assert result["shows"] == []
         assert "DIFFERENT id" in logged

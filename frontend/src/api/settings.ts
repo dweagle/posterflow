@@ -1,3 +1,4 @@
+import type { TitleType } from '../utils/mediaTypes'
 import { getData, postData } from './http'
 
 
@@ -309,7 +310,7 @@ export interface ResolveMakerIdarrPendingPayload {
   tmdb_id?: number | null
   tvdb_id?: number | null
   imdb_id?: string | null
-  tmdb_type?: 'movie' | 'tv_series' | 'collection' | null
+  tmdb_type?: TitleType | null
   sync_target_index?: number
   mark_as_renamed?: boolean
 }
@@ -324,7 +325,7 @@ export interface MakerIdarrPendingCandidate {
   overview?: string
   popularity?: number
   vote_average?: number
-  media_type: 'movie' | 'show' | 'collection'
+  media_type: TitleType
   match_reason?: {
     score?: number
     reasons?: string[]

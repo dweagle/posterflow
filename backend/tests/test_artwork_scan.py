@@ -116,7 +116,7 @@ def test_artwork_matching_goes_through_the_poster_matcher_and_logs(test_db, tmp_
     for box in boxes:
         build_search_index(index, box["title"], box)
     media = {"movies": [_movie("Inception", 2010, 27205, "Inception (2010)")],
-             "series": [], "collections": []}
+             "shows": [], "collections": []}
 
     messages: list = []
     sink_id = logger.add(messages.append, level="DEBUG")
@@ -170,7 +170,7 @@ def test_sourced_types_reuses_a_supplied_scan(test_db, tmp_path, monkeypatch):
     monkeypatch.setattr(ascan, "scan_artwork_drive_boxes",
                         lambda db: pytest.fail("re-scanned the drives instead of reusing the scan"))
 
-    media = {"movies": [_movie("Inception", 2010, 27205, "Inception (2010)")], "series": [], "collections": []}
+    media = {"movies": [_movie("Inception", 2010, 27205, "Inception (2010)")], "shows": [], "collections": []}
     sourced = ascan.sourced_types_by_media(test_db, media, boxes)
     assert sourced[id(media["movies"][0])] == {"logo": {".png"}}
 
@@ -200,7 +200,7 @@ def test_per_slot_drive_priority_survives_matching(test_db, tmp_path):
 
     index = build_artwork_index(scan_artwork_drive_boxes(test_db))
     media = _movie("Inception", 2010, 27205, "Inception (2010) {tmdb-27205}")
-    matched = match_assets_to_media({"movies": [media], "series": [], "collections": []}, index)
+    matched = match_assets_to_media({"movies": [media], "shows": [], "collections": []}, index)
 
     assert len(matched["movies"]) == 1
     slots = matched["movies"][0]["asset_ref"]["slots"]

@@ -122,7 +122,7 @@ def test_create_series_returns_correct_type():
         "Breaking Bad", 2008, 81189, "tt0903747", "breaking bad",
         ["/poster.jpg", "/Season 01.jpg", "/Season 02.jpg"]
     )
-    assert result["type"] == "series"
+    assert result["type"] == "shows"
 
 
 def test_create_series_extracts_season_numbers():

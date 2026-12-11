@@ -32,6 +32,7 @@ from services.rejected_keys import note_tmdb_response
 from util.image_sources import SQUAREART_SOURCES
 from util.image_types import IMAGE_EXTENSIONS
 from util.id_providers import ID_FIELDS
+from util.media_types import TITLE_TMDB_TYPES, TITLE_TYPES, TMDB_LIBRARY_TYPES, TMDB_TITLE_TYPES
 
 Image.MAX_IMAGE_PIXELS = None  # some TMDB logos are 12000px wide
 
@@ -73,8 +74,7 @@ class FinderItem:
 
     def idarr_type(self) -> str:
         """The type string IDarr's filename writer / matcher expects."""
-        return {"movie": "movie", "tv": "tv_series", "collection": "collection"}.get(
-            self.media_type, "movie")
+        return TMDB_TITLE_TYPES.get(self.media_type, "movie")
 
     def plex_type(self) -> int:
         """Gracenote /matches type param: 1=movie, 2=show."""
@@ -723,7 +723,7 @@ def save_candidate(*, source_dir: Path, is_asset_drive: bool, item: FinderItem, 
 def build_card_filename(item: FinderItem, season: int, episode: int) -> str:
     """An episode card's on-disk name, via IDarr's writer: 'Show (2020) {ids} - S01E01.jpg'."""
     from services.idarr_runner import IdarrRunner
-    asset = {**item.to_asset("card"), "type": "tv_series"}
+    asset = {**item.to_asset("card"), "type": "show"}
     return IdarrRunner._generate_new_filename(asset, f"seed - S{int(season):02d}E{int(episode):02d}.jpg")
 
 
@@ -924,7 +924,7 @@ def _parse_with_identity(file_path: Path, identity: Optional[dict]) -> dict:
     # Only a RESOLVED type may override the filename's own. Unresolvable files (custom
     # collections especially) cache as type "pending", and stomping "collection" with that fell
     # through to movie — so their artwork stopped matching the collection items it was made for.
-    if cached.get("asset_type") in ("movie", "tv_series", "collection"):
+    if cached.get("asset_type") in TITLE_TYPES:
         parsed["type"] = cached["asset_type"]
     for key in ID_FIELDS:
         if parsed.get(key) is None and cached.get(key) is not None:
@@ -934,13 +934,12 @@ def _parse_with_identity(file_path: Path, identity: Optional[dict]) -> dict:
 
 def finder_from_parsed_asset(parsed: dict) -> FinderItem:
     """A FinderItem from an IDarr-parsed asset dict (shared by the scope index and the item list)."""
-    idarr_to_media = {"movie": "movie", "tv_series": "tv", "collection": "collection"}
     return FinderItem(
         title=str(parsed.get("title") or ""),
         year=parsed.get("year") if isinstance(parsed.get("year"), int) else None,
         tmdb_id=parsed.get("tmdb_id"), tvdb_id=parsed.get("tvdb_id"),
         imdb_id=parsed.get("imdb_id"),
-        media_type=idarr_to_media.get(str(parsed.get("type") or "").lower(), "movie"),
+        media_type=TITLE_TMDB_TYPES.get(str(parsed.get("type") or "").lower(), "movie"),
     )
 
 
@@ -1068,7 +1067,7 @@ def resolve_tmdb_identity(item: FinderItem, tmdb_api_key: str, *, known_identity
                 return item
         return None
 
-    if known_identity and item.tmdb_id and item.media_type in ("movie", "tv"):
+    if known_identity and item.tmdb_id and item.media_type in TMDB_LIBRARY_TYPES:
         return item
 
     for src, val in (("tvdb_id", item.tvdb_id), ("imdb_id", item.imdb_id)):
@@ -1087,7 +1086,7 @@ def resolve_tmdb_identity(item: FinderItem, tmdb_api_key: str, *, known_identity
                       # bare id (no title) can't be disambiguated and defaults to movie.
         want = normalize_titles(item.title) if item.title else ""
         fallback = None
-        for mt in ("movie", "tv"):
+        for mt in TMDB_LIBRARY_TYPES:
             detail = _tmdb_get(f"/{mt}/{item.tmdb_id}", tmdb_api_key)
             if not (detail and detail.get("id")):
                 continue
@@ -1107,7 +1106,7 @@ def resolve_tmdb_identity(item: FinderItem, tmdb_api_key: str, *, known_identity
     if item.title:  # title-only -> exact search
         want = normalize_titles(item.title)
         best = None
-        for mt in ("movie", "tv"):
+        for mt in TMDB_LIBRARY_TYPES:
             params = {"query": item.title}
             if item.year:
                 params["year" if mt == "movie" else "first_air_date_year"] = item.year

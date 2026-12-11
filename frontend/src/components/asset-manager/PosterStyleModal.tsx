@@ -129,7 +129,7 @@ export default function PosterStyleModal({
         key,
         title: it.year ? it.title.replace(/\s*\(\d{4}\)\s*$/, '').trim() : it.title,
         year: it.year,
-        badgeType: it.type === 'show' ? 'series' : it.type === 'collection' ? 'collection' : 'movie',
+        badgeType: it.type === 'show' ? 'show' : it.type === 'collection' ? 'collection' : 'movie',
         posterUrl: it.poster_url,
         claimStatus: getClaimStatus({ tmdb_id: it.tmdb_id, tvdb_id: it.tvdb_id, media_type: it.type, title: it.title, year: it.year }),
         available: it.available,

@@ -32,7 +32,7 @@ def test_prunes_artwork_whose_source_left_the_drive(test_db, tmp_path, monkeypat
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)"), _movie("Inception", 2010, "/m/Inception (2010)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -60,7 +60,7 @@ def test_prunes_stale_extension_for_a_still_sourced_type(test_db, tmp_path, monk
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -85,7 +85,7 @@ def test_keeps_placed_file_when_source_extension_matches(test_db, tmp_path, monk
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -108,7 +108,7 @@ def test_conservative_when_a_type_has_no_source_anywhere(test_db, tmp_path, monk
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -127,7 +127,7 @@ def test_no_subscribed_artwork_drives_prunes_nothing(test_db, tmp_path, monkeypa
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -147,7 +147,7 @@ def test_unreadable_artwork_drive_prunes_nothing(test_db, tmp_path, monkeypatch)
     dest = tmp_path / "assets"
     _make_folder(dest, "The Matrix (1999)", ["poster.jpg", "logo.png"])
     media = {"movies": [_movie("The Matrix", 1999, "/movies/The Matrix (1999)", tmdb_id=603)],
-             "series": [], "collections": []}
+             "shows": [], "collections": []}
 
     def unreadable(db, media_dict, boxes=None):
         raise OSError("artwork drive not mounted")
@@ -167,7 +167,7 @@ def test_a_defect_in_the_artwork_scan_is_not_swallowed(test_db, tmp_path, monkey
     dest = tmp_path / "assets"
     _make_folder(dest, "The Matrix (1999)", ["poster.jpg", "logo.png"])
     media = {"movies": [_movie("The Matrix", 1999, "/movies/The Matrix (1999)", tmdb_id=603)],
-             "series": [], "collections": []}
+             "shows": [], "collections": []}
 
     def broken(db, media_dict, boxes=None):
         raise TypeError("unexpected keyword argument")
@@ -187,7 +187,7 @@ def test_down_media_source_never_wipes_its_artwork(test_db, tmp_path, monkeypatc
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)"), _movie("Inception", 2010, "/m/Inception (2010)")],
-        "series": [],  # Sonarr down
+        "shows": [],  # Sonarr down
         "collections": [_collection("Marvel")],
     }
 
@@ -210,7 +210,7 @@ def test_dry_run_reports_but_does_not_remove(test_db, tmp_path, monkeypatch):
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)"), _movie("Inception", 2010, "/m/Inception (2010)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
     _make_folder(dest, "Inception (2010)", ["poster.jpg", "logo.png"])
@@ -233,7 +233,7 @@ def test_ignore_list_protects_a_folders_artwork(test_db, tmp_path, monkeypatch):
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)"), _movie("Inception", 2010, "/m/Inception (2010)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
     _make_folder(dest, "Inception (2010)", ["poster.jpg", "logo.png"])
@@ -269,7 +269,7 @@ def test_sourced_types_drops_a_type_when_its_file_is_removed(test_db, tmp_path):
     media = {
         "movies": [{"title": "Inception", "year": 2010, "tmdb_id": 27205,
                     "folder": "Inception (2010) {tmdb-27205}", "instance": "plex"}],
-        "series": [], "collections": [],
+        "shows": [], "collections": [],
     }
     movie_id = id(media["movies"][0])
 
@@ -285,7 +285,7 @@ def test_sourced_types_drops_a_type_when_its_file_is_removed(test_db, tmp_path):
 def test_sourced_types_raises_without_subscribed_drives(test_db):
     import pytest
     with pytest.raises(ValueError):
-        sourced_types_by_media(test_db, {"movies": [], "series": [], "collections": []})
+        sourced_types_by_media(test_db, {"movies": [], "shows": [], "collections": []})
 
 
 def test_sourced_matches_collection_tmdb_on_ref(test_db, tmp_path):
@@ -303,7 +303,7 @@ def test_sourced_matches_collection_tmdb_on_ref(test_db, tmp_path):
     test_db.commit()
 
     media = {
-        "movies": [], "series": [],
+        "movies": [], "shows": [],
         "collections": [{"title": "Naked Gun", "tmdb_id_ref": 37139,
                          "folder": "Naked Gun", "instance": "plex"}],
     }
@@ -332,7 +332,7 @@ def test_flat_prunes_artwork_whose_source_left(test_db, tmp_path, monkeypatch):
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)"), _movie("Inception", 2010, "/m/Inception (2010)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -360,7 +360,7 @@ def test_flat_prunes_stale_extension(test_db, tmp_path, monkeypatch):
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -384,7 +384,7 @@ def test_flat_conservative_when_type_unsourced(test_db, tmp_path, monkeypatch):
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
     _patch_sourced(monkeypatch, lambda md: {})
@@ -408,7 +408,7 @@ def test_flat_reconciliation_only_touches_matched_items(test_db, tmp_path, monke
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)"), _movie("Inception", 2010, "/m/Inception (2010)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -430,7 +430,7 @@ def test_flat_reconciliation_only_touches_matched_items(test_db, tmp_path, monke
 def _cards_media():
     return {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42), _series("Other Show", 2018, "/tv/Other Show (2018)", tvdb_id=43)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42), _series("Other Show", 2018, "/tv/Other Show (2018)", tvdb_id=43)],
         "collections": [_collection("Marvel")],
     }
 
@@ -447,7 +447,7 @@ def test_prunes_cards_the_drives_no_longer_source(test_db, tmp_path, monkeypatch
     _include(test_db, "posters", "card")
 
     def sourced(md):
-        by_title = {m["title"]: m for m in md["series"]}
+        by_title = {m["title"]: m for m in md["shows"]}
         return {id(by_title["Living Show"]): {"card": {"S01E01.jpg", "S01E03.jpg"}}}
 
     _patch_sourced(monkeypatch, sourced)
@@ -470,7 +470,7 @@ def test_cards_are_left_alone_while_the_cards_type_is_off(test_db, tmp_path, mon
     dest = tmp_path / "assets"
     _make_folder(dest, "Living Show (2015)", ["poster.jpg", "S01E02.jpg"])
     _include(test_db, "posters", "logo")
-    _patch_sourced(monkeypatch, lambda md: {id(md["series"][0]): {"card": {"S01E01.jpg"}}})
+    _patch_sourced(monkeypatch, lambda md: {id(md["shows"][0]): {"card": {"S01E01.jpg"}}})
 
     result = _run(test_db, dest, _cards_media(), dry_run=False, delete_unknown=False)
 
@@ -481,7 +481,7 @@ def test_cards_are_left_alone_when_no_drive_sources_any(test_db, tmp_path, monke
     dest = tmp_path / "assets"
     _make_folder(dest, "Living Show (2015)", ["poster.jpg", "logo.png", "S01E02.jpg"])
     _include(test_db, "posters", "logo", "card")
-    _patch_sourced(monkeypatch, lambda md: {id(md["series"][0]): {"logo": {".png"}}})
+    _patch_sourced(monkeypatch, lambda md: {id(md["shows"][0]): {"logo": {".png"}}})
 
     result = _run(test_db, dest, _cards_media(), dry_run=False, delete_unknown=False)
 
@@ -494,7 +494,7 @@ def test_flat_prunes_cards_the_drives_no_longer_source(test_db, tmp_path, monkey
     for name in ("Living Show (2015).jpg", "Living Show (2015)_S01E01.jpg", "Living Show (2015)_S01E02.jpg", "Living Show (2015)_S01E01_background.jpg"):
         (dest / name).write_bytes(b"img")
     _include(test_db, "posters", "card")
-    _patch_sourced(monkeypatch, lambda md: {id(md["series"][0]): {"card": {"S01E01.jpg"}}})
+    _patch_sourced(monkeypatch, lambda md: {id(md["shows"][0]): {"card": {"S01E01.jpg"}}})
 
     _run(test_db, dest, _cards_media(), dry_run=False, delete_unknown=False)
 
@@ -516,7 +516,7 @@ def test_sourced_types_carry_the_card_names_a_show_is_given(test_db, tmp_path):
 
     sourced = sourced_types_by_media(test_db, media)
 
-    assert sourced == {id(media["series"][0]): {"card": {"S01E01.jpg", "S01E02.png"}}}
+    assert sourced == {id(media["shows"][0]): {"card": {"S01E01.jpg", "S01E02.png"}}}
 
 
 def test_a_folder_holding_only_cards_is_still_its_shows_folder(test_db, tmp_path, monkeypatch):
@@ -524,7 +524,7 @@ def test_a_folder_holding_only_cards_is_still_its_shows_folder(test_db, tmp_path
     _make_folder(dest, "Living Show (2015)", ["S01E01.jpg", "S01E02.jpg"])
     _make_folder(dest, "Gone Show (2001)", ["S01E01.jpg"])
     _include(test_db, "posters", "card")
-    _patch_sourced(monkeypatch, lambda md: {id(md["series"][0]): {"card": {"S01E01.jpg"}}})
+    _patch_sourced(monkeypatch, lambda md: {id(md["shows"][0]): {"card": {"S01E01.jpg"}}})
     # Poster reconciliation runs too: a card is never judged as a poster.
     monkeypatch.setattr("services.asset_renamer.sourced_poster_slots_by_media", lambda db, media_dict: {id(media_dict["movies"][0]): {"poster": {".jpg"}}})
 

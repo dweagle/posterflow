@@ -351,13 +351,13 @@ def sanitize_idarr_scope_token(value: Any) -> str | None:
 def normalize_idarr_asset_type(asset_type: Any) -> str | None:
     """Return the canonical Idarr asset type string for *asset_type*, or ``None`` if not recognised.
 
-    Canonical values: ``"movie"``, ``"tv_series"``, ``"collection"``, ``"pending"``.
+    Canonical values: ``"movie"``, ``"show"``, ``"collection"``, ``"pending"``.
     """
     raw = str(asset_type or "").strip().lower()
     if raw in {"movie", "movies"}:
         return "movie"
-    if raw in {"tv_series", "series", "tv", "show", "shows", "season", "seasons"}:
-        return "tv_series"
+    if raw in {"show", "shows", "tv", "season", "seasons"}:
+        return "show"
     if raw in {"collection", "collections"}:
         return "collection"
     if raw == "pending":
@@ -428,7 +428,7 @@ def is_id_keyed_idarr_key(asset_key: Any) -> bool:
 
 
 def idarr_ignore_identity(asset_key: Any) -> str:
-    """Type-less form of an ignore key: the runner matches ignores across movie/tv_series/
+    """Type-less form of an ignore key: the runner matches ignores across movie/show/
     collection/pending, so those variants of one title are one entry."""
     key = strip_idarr_conflict_token(asset_key)
     _type, sep, rest = key.partition("::")

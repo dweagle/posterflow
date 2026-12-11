@@ -133,7 +133,7 @@ def run_fetch(test_db, monkeypatch, sections, selected_libraries=None):
     client = PlexClient("http://plex.local", "token", server=FakeServer(sections))
     monkeypatch.setattr(media_server_module, "create_media_server_client", lambda instance: client)
     service = AssetRenamerService(test_db)
-    media_dict = {"movies": [], "series": [], "collections": []}
+    media_dict = {"movies": [], "shows": [], "collections": []}
     service._fetch_media_server_media(
         {"name": "Plex", "url": "http://plex.local", "api_key": "token"},
         media_dict,
@@ -350,7 +350,7 @@ def test_matched_entries_carry_extra_folders(test_db, tmp_path):
         "normalized_title": "gladiator", "alternate_titles": [],
         "folder": "Gladiator (2000) {imdb-tt0172495}",
         "extra_folders": ["Gladiator (2000) {tmdb-98}"],
-    }], "series": [], "collections": []}
+    }], "shows": [], "collections": []}
 
     matched = match_assets_to_media(media, index, report_near_misses=False)
     assert matched["movies"][0]["extra_folders"] == ["Gladiator (2000) {tmdb-98}"]
@@ -364,7 +364,7 @@ def test_rename_files_places_into_every_folder_name(test_db, tmp_path):
     poster = src / "Gladiator (2000) {tmdb-98}.jpg"
     poster.write_bytes(b"poster-bytes")
 
-    matched = {"collections": [], "series": [], "movies": [{
+    matched = {"collections": [], "shows": [], "movies": [{
         "type": "movies", "title": "Gladiator", "year": 2000, "tmdb_id": 98,
         "folder": "Gladiator (2000) {imdb-tt0172495}",
         "extra_folders": ["Gladiator (2000) {tmdb-98}"],
@@ -382,9 +382,9 @@ def test_rename_files_places_into_every_folder_name(test_db, tmp_path):
 
 def test_fetch_show_mapping(test_db, monkeypatch):
     _, media_dict = run_fetch(test_db, monkeypatch, default_sections())
-    assert len(media_dict["series"]) == 1
-    wire = media_dict["series"][0]
-    assert wire["type"] == "series"
+    assert len(media_dict["shows"]) == 1
+    wire = media_dict["shows"][0]
+    assert wire["type"] == "shows"
     assert wire["tvdb_id"] == 79126
     assert wire["tmdb_id_ref"] == 1438
     assert "tmdb_id" not in wire
@@ -418,10 +418,10 @@ def test_fetch_marks_virtual_seasons_as_having_no_episodes(test_db):
             ]
 
     service = AssetRenamerService(test_db)
-    media_dict = {"movies": [], "series": [], "collections": []}
+    media_dict = {"movies": [], "shows": [], "collections": []}
     library = MediaServerLibrary(key="1", title="Series", type="show", locations=["/tv"])
-    service._add_media_server_library(Client(), library, "series", media_dict, "Jellyfin", "jellyfin", LogTags.RENAMER)
-    show = media_dict["series"][0]
+    service._add_media_server_library(Client(), library, "shows", media_dict, "Jellyfin", "jellyfin", LogTags.RENAMER)
+    show = media_dict["shows"][0]
     assert {s["season_number"]: s["season_has_episodes"] for s in show["seasons"]} == {1: True, 2: True, 3: False}
     assert show["has_episodes"] is True
 
@@ -429,7 +429,7 @@ def test_fetch_marks_virtual_seasons_as_having_no_episodes(test_db):
 def test_fetch_respects_selected_libraries(test_db, monkeypatch):
     _, media_dict = run_fetch(test_db, monkeypatch, default_sections(), selected_libraries=["Plex:1"])
     assert media_dict["movies"]
-    assert media_dict["series"] == []
+    assert media_dict["shows"] == []
 
 
 def test_fetch_connection_failure_marks_both_types(test_db, monkeypatch):
@@ -437,9 +437,9 @@ def test_fetch_connection_failure_marks_both_types(test_db, monkeypatch):
 
     monkeypatch.setattr(media_server_module, "create_media_server_client", lambda instance: None)
     service = AssetRenamerService(test_db)
-    media_dict = {"movies": [], "series": [], "collections": []}
+    media_dict = {"movies": [], "shows": [], "collections": []}
     service._fetch_media_server_media({"name": "Plex", "url": "u", "api_key": "k"}, media_dict)
-    assert service.media_fetch_failed_types == {"movies", "series"}
+    assert service.media_fetch_failed_types == {"movies", "shows"}
 
 
 def test_fetch_library_failure_marks_that_type(test_db, monkeypatch):
@@ -454,9 +454,9 @@ def test_fetch_library_failure_marks_that_type(test_db, monkeypatch):
     client = PlexClient("http://plex.local", "token", server=FakeServer(sections))
     monkeypatch.setattr(media_server_module, "create_media_server_client", lambda instance: client)
     service = AssetRenamerService(test_db)
-    media_dict = {"movies": [], "series": [], "collections": []}
+    media_dict = {"movies": [], "shows": [], "collections": []}
     service._fetch_media_server_media({"name": "Plex", "url": "u", "api_key": "k"}, media_dict)
-    assert service.media_fetch_failed_types == {"series"}
+    assert service.media_fetch_failed_types == {"shows"}
     assert media_dict["movies"]
 
 
@@ -482,7 +482,7 @@ def test_get_media_skips_media_server_media_when_disabled(test_db, monkeypatch):
     monkeypatch.setattr(media_server_module, "create_media_server_client", lambda instance: client)
     media_dict = AssetRenamerService(test_db).get_media_from_instances()
     assert media_dict["movies"] == []
-    assert media_dict["series"] == []
+    assert media_dict["shows"] == []
 
 
 def test_get_media_fetches_media_server_media_when_enabled(test_db, monkeypatch):
@@ -495,7 +495,7 @@ def test_get_media_fetches_media_server_media_when_enabled(test_db, monkeypatch)
     media_dict = AssetRenamerService(test_db).get_media_from_instances()
     # 6 fetched; the two Godfather edition items merge by tmdb id
     assert len(media_dict["movies"]) == 5
-    assert len(media_dict["series"]) == 1
+    assert len(media_dict["shows"]) == 1
 
 
 def test_get_media_connects_once_per_instance(test_db, monkeypatch):
@@ -514,7 +514,7 @@ def test_get_media_connects_once_per_instance(test_db, monkeypatch):
     media_dict = AssetRenamerService(test_db).get_media_from_instances()
     # Collections AND movies/shows come over the same client — one connect, not two
     assert connects == ["Plex"]
-    assert media_dict["movies"] and media_dict["series"]
+    assert media_dict["movies"] and media_dict["shows"]
 
 
 # ── Plex webhook parsing + dedupe ────────────────────────────────────────
@@ -559,7 +559,7 @@ def test_parse_plex_webhook_episode_resolves_to_show():
             grandparentRatingKey="201", grandparentTitle="The Wire", parentIndex=2,
         )
     )
-    assert parsed["media_type"] == "series"
+    assert parsed["media_type"] == "show"
     assert parsed["plex_rating_key"] == "201"
     assert parsed["title"] == "The Wire"
     assert parsed["season_number"] == 2
@@ -695,7 +695,7 @@ def test_parse_jellyfin_webhook_series_takes_tvdb():
     parsed = _parse_jellyfin_webhook_payload(
         _jellyfin_payload(ItemType="Series", ItemId="s1", Name="The Wire", Year="2002", Provider_tvdb="79126")
     )
-    assert parsed["media_type"] == "series"
+    assert parsed["media_type"] == "show"
     assert parsed["tvdb_id"] == 79126
     assert parsed["plex_rating_key"] == "s1"
 
@@ -711,7 +711,7 @@ def test_parse_jellyfin_webhook_episode_resolves_to_series_and_drops_item_ids():
             Provider_tvdb="5555555", Provider_tmdb="777",
         )
     )
-    assert parsed["media_type"] == "series"
+    assert parsed["media_type"] == "show"
     assert parsed["plex_rating_key"] == "s1"
     assert parsed["title"] == "The Wire"
     assert parsed["season_number"] == 2
@@ -798,7 +798,7 @@ def test_resolve_jellyfin_ids_walks_season_to_series(test_db, monkeypatch):
     season = MediaServerItem(item_id="sea2", item_type="season", title="Season 2", parent_id="s1")
     _resolver_setup(test_db, monkeypatch, {"s1": series, "sea2": season})
 
-    parsed = {"media_type": "series", "title": "The Wire", "year": None,
+    parsed = {"media_type": "show", "title": "The Wire", "year": None,
               "plex_rating_key": "sea2", "plex_server_uuid": "jf-server-1"}
     assert _resolve_jellyfin_webhook_ids(test_db, parsed) is None
     assert parsed["tvdb_id"] == 79126
@@ -889,7 +889,7 @@ def test_parse_tofa_webhook_names_every_episode_of_the_message():
 
     episodes = [{"season": 2, "episode": 5, "episode_end": None, "title": "Chikhai Bardo"}, {"season": 2, "episode": 6, "episode_end": 7}]
     parsed = _parse_tofa_webhook_payload(_tofa_payload("episode.imported", media_id="s1", title="Severance", tmdb_id=95396, type="show", episodes=episodes))
-    assert parsed["media_type"] == "series" and parsed["tmdb_id"] is None and parsed["tvdb_id"] is None
+    assert parsed["media_type"] == "show" and parsed["tmdb_id"] is None and parsed["tvdb_id"] is None
     assert parsed["season_number"] == 2 and parsed["imported_episodes"] == [[2, 5], [2, 6], [2, 7]]
     assert parsed["plex_rating_key"] == "s1"
 
@@ -959,9 +959,9 @@ def test_resolve_tofa_ids_skips_unconfigured_server_and_reports_a_missing_title(
     from modules.upload import _resolve_tofa_webhook_ids
 
     _tofa_resolver_setup(test_db, monkeypatch, {})
-    elsewhere = {"media_type": "series", "plex_rating_key": "s1", "plex_server_uuid": "another-tofa"}
+    elsewhere = {"media_type": "show", "plex_rating_key": "s1", "plex_server_uuid": "another-tofa"}
     assert _resolve_tofa_webhook_ids(test_db, elsewhere) is None and elsewhere["_unconfigured_server"] is True
-    gone = {"media_type": "series", "plex_rating_key": "ghost", "plex_server_uuid": "tofa-server-1"}
+    gone = {"media_type": "show", "plex_rating_key": "ghost", "plex_server_uuid": "tofa-server-1"}
     assert "not found on any configured Tofa server" in _resolve_tofa_webhook_ids(test_db, gone)
 
 
@@ -1095,9 +1095,9 @@ def test_unreachable_arr_marks_its_type_failed(test_db, monkeypatch):
     media_dict = service.get_media_from_instances()
     assert [m["title"] for m in media_dict["movies"]] == ["Heat"]
     assert media_dict["movies"][0]["instance"] == "Radarr"
-    assert media_dict["series"] == []
+    assert media_dict["shows"] == []
     # Sonarr down: series stays protected from cleanup even though the fetch "succeeded" overall
-    assert service.media_fetch_failed_types == {"series"}
+    assert service.media_fetch_failed_types == {"shows"}
 
 
 def test_arr_returning_nothing_marks_its_type_failed(test_db, monkeypatch):
@@ -1107,7 +1107,7 @@ def test_arr_returning_nothing_marks_its_type_failed(test_db, monkeypatch):
     monkeypatch.setattr(renamer_module, "create_arr_client", lambda url, key, arr_type, logger: _ArrClient([]))
     service = AssetRenamerService(test_db)
     service.get_media_from_instances()
-    assert service.media_fetch_failed_types == {"movies", "series"}
+    assert service.media_fetch_failed_types == {"movies", "shows"}
 
 
 def test_arr_exception_marks_its_type_failed(test_db, monkeypatch):
@@ -1121,7 +1121,7 @@ def test_arr_exception_marks_its_type_failed(test_db, monkeypatch):
     monkeypatch.setattr(renamer_module, "create_arr_client", boom)
     service = AssetRenamerService(test_db)
     service.get_media_from_instances()
-    assert service.media_fetch_failed_types == {"movies", "series"}
+    assert service.media_fetch_failed_types == {"movies", "shows"}
 
 
 def test_resolve_plex_ids_never_fetches_an_item_plex_is_still_loading(test_db, monkeypatch):

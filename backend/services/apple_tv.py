@@ -22,6 +22,7 @@ from core.logging import LogTags, log_warning
 from core.rate_limiter import TokenBucket, tmdb_bucket
 from models.setting import get_setting
 from services.rejected_keys import note_tmdb_response
+from util.media_types import TMDB_LIBRARY_TYPES
 
 UTS_API = "https://uts-api.itunes.apple.com/uts/v2"
 # The web finder's fixed query; Apple checks that utsk is present, not what it says.
@@ -212,7 +213,7 @@ def storefront_hints(tmdb_id: Optional[int], media_type: str, tmdb_api_key: str)
     """(origin countries, countries whose Apple TV Store sells or rents the title), from TMDB.
     Both empty without an id or key."""
     global _store_name_warned
-    if not tmdb_id or not tmdb_api_key or media_type not in ("movie", "tv"):
+    if not tmdb_id or not tmdb_api_key or media_type not in TMDB_LIBRARY_TYPES:
         return [], []
     base = f"/{media_type}/{int(tmdb_id)}"
     detail = _tmdb(base, {"api_key": tmdb_api_key, "language": "en-US"}, ttl=_ORIGIN_TTL, what="country of origin")

@@ -14,11 +14,11 @@ def test_idarr_collect_conflict_pending_marks_new_vs_old(test_db):
     runner._scope_token = "t0_demo"
     old_asset = {
         "file_path": Path("/plexart/logos/Show (2020) {tmdb-5} - logo.png"),
-        "title": "Show", "year": 2020, "type": "tv_series", "_previously_tracked": True,
+        "title": "Show", "year": 2020, "type": "show", "_previously_tracked": True,
     }
     new_asset = {
         "file_path": Path("/plexart/logos/junk999.png"),
-        "title": "Show", "year": 2020, "type": "tv_series", "_previously_tracked": False,
+        "title": "Show", "year": 2020, "type": "show", "_previously_tracked": False,
     }
     conflict_rows = [{
         "resolution": "intra_batch_filename_conflict",

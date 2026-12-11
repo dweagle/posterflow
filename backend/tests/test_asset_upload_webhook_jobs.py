@@ -558,7 +558,7 @@ def test_webhook_background_job_short_circuits_when_target_is_fully_cached(test_
     monkeypatch.setattr("modules.upload.AssetUploadService", _FakeAssetUploadService)
 
     parsed_payload = {
-        "media_type": "series",
+        "media_type": "show",
         "title": "Family Guy",
         "year": 1999,
         "season_number": 24,
@@ -655,7 +655,7 @@ def test_webhook_background_job_series_season_runs_season_and_show_posters(test_
     monkeypatch.setattr("modules.upload.AssetUploadService", _FakeAssetUploadService)
 
     parsed_payload = {
-        "media_type": "series",
+        "media_type": "show",
         "title": "A New Show",
         "year": 2026,
         "season_number": 1,
@@ -751,7 +751,7 @@ def test_webhook_background_job_series_season_cache_gate_requires_both_targets(t
     monkeypatch.setattr("modules.upload.AssetUploadService", _FakeAssetUploadService)
 
     parsed_payload = {
-        "media_type": "series",
+        "media_type": "show",
         "title": "A New Show",
         "year": 2026,
         "season_number": 1,
@@ -959,19 +959,19 @@ def test_arr_availability_scope_limits_to_firing_instance(test_db, monkeypatch):
     monkeypatch.setattr(svc_mod, "create_arr_client", _make)
 
     # No scope -> every Sonarr instance is queried.
-    service._build_arr_availability_index(media_type_filter="series")
+    service._build_arr_availability_index(media_type_filter="show")
     assert calls == ["u-sonarr", "u-sonarr4k"]
 
     # Scope to the firing instance -> only that instance is connected to.
     calls.clear()
     service.set_arr_instance_scope("Sonarr")
-    service._build_arr_availability_index(media_type_filter="series")
+    service._build_arr_availability_index(media_type_filter="show")
     assert calls == ["u-sonarr"]
 
     # An unknown scope falls back to all instances (never connects to nothing).
     calls.clear()
     service.set_arr_instance_scope("Nonexistent")
-    service._build_arr_availability_index(media_type_filter="series")
+    service._build_arr_availability_index(media_type_filter="show")
     assert calls == ["u-sonarr", "u-sonarr4k"]
 
 
@@ -1137,7 +1137,7 @@ def _run_season_gate_job(test_db, monkeypatch, service_cls, rename_result, place
 
     upload_module.run_plex_webhook_background_job(
         job_id,
-        {"media_type": "series", "title": "The Diplomat (US)", "year": 2023, "season_number": 4, "tmdb_id": None, "tvdb_id": 415239, "imdb_id": None},
+        {"media_type": "show", "title": "The Diplomat (US)", "year": 2023, "season_number": 4, "tmdb_id": None, "tvdb_id": 415239, "imdb_id": None},
         False,
         True,
         2,
@@ -1774,7 +1774,7 @@ def test_webhook_settle_time_counts_the_time_spent_in_the_queue():
 
 # ── episode cards in the webhook job ────────────────────────────────────────
 
-_CARD_PAYLOAD = {"media_type": "series", "title": "Andor", "year": 2022, "season_number": 2, "tvdb_id": 393189,
+_CARD_PAYLOAD = {"media_type": "show", "title": "Andor", "year": 2022, "season_number": 2, "tvdb_id": 393189,
                  "imported_episodes": [[2, 5]]}
 
 
@@ -2080,7 +2080,7 @@ def test_webhook_badges_the_servers_own_card_of_a_new_episode_when_its_posters_a
     assert job.message == "Webhook skipped (already uploaded) complete: Andor already uploaded for matched libraries; badged 1 episode card on the image the server has"
     assert len(fake.looks) == 1
     look = fake.looks[0]
-    assert (look["media_type"], look["title"], look["year"], look["season_number"], look["tvdb_id"]) == ("series", "Andor", 2022, 2, 393189)
+    assert (look["media_type"], look["title"], look["year"], look["season_number"], look["tvdb_id"]) == ("show", "Andor", 2022, 2, 393189)
     assert look["imported_episodes"] == [[2, 5]]
     assert sent == []  # badging the server's own image is not news
 
@@ -2193,7 +2193,7 @@ def test_a_webhooks_title_hands_the_engine_what_it_has_no_file_for(test_db):
     service._preflight_context_cache = (None, Path("/tmp"), {"movies": {}, "shows": {"id:tvdb:393189": [plex, jelly]}, "collections": {}}, [])
     hook = _TitleHook(tracked={("plexy", "20e24")})                       # S02E04 on Plex already carries its badge
     service._overlay_hook = hook
-    target = dict(media_type="series", title="Andor", year=2022, tvdb_id=393189)
+    target = dict(media_type="show", title="Andor", year=2022, tvdb_id=393189)
 
     outcome = service.badge_target_server_images(**target, season_number=2, imported_episodes=[[2, 5]])
     assert hook.handed == [

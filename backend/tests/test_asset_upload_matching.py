@@ -278,7 +278,7 @@ def test_missing_show_match_logged_once_per_run(test_db, monkeypatch):
             "season_number": season,
             "folder_year": 2012,
         }
-        service._upload_asset(asset, index, dry_run=True, media_type_filter="series")
+        service._upload_asset(asset, index, dry_run=True, media_type_filter="show")
 
     missing_lines = [m for m in messages if "can't be applied yet" in m]
     assert len(missing_lines) == 1
@@ -352,7 +352,7 @@ def test_run_single_upload_series_season_only_processes_season_asset(test_db, mo
     monkeypatch.setattr(service, "_upload_asset", _fake_upload_asset)
 
     result = service.run_single_upload(
-        media_type="series",
+        media_type="show",
         title="The Show",
         year=None,
         season_number=2,
@@ -1338,7 +1338,7 @@ def test_upload_asset_applies_main_poster_to_idless_folder_twin(test_db):
         "folder_name": "Attack on Titan (2013) {tvdb-267440}",
     }
 
-    outcome = service._upload_asset(asset, index, dry_run=True, media_type_filter="series")
+    outcome = service._upload_asset(asset, index, dry_run=True, media_type_filter="show")
 
     assert outcome.matched is True
     assert outcome.plex_targets == 2
@@ -1433,7 +1433,7 @@ def test_discover_marks_folder_with_season_posters_as_series(test_db, tmp_path):
 
     mains = {a["folder_name"]: a for a in service._discover_local_assets(tmp_path) if a["asset_type"] == "main"}
 
-    assert service._infer_media_type_filter_from_asset(mains["Girl Taken (2026) {tmdb-296523}"]) == "series"
+    assert service._infer_media_type_filter_from_asset(mains["Girl Taken (2026) {tmdb-296523}"]) == "show"
     assert service._infer_media_type_filter_from_asset(mains["Man Down (2015) {tmdb-296523}"]) is None
 
 
@@ -1471,7 +1471,7 @@ def test_show_webhook_leaves_the_movies_folder_sharing_its_tmdb_number(test_db, 
     service = AssetUploadService(test_db)
 
     selected = service._select_local_assets_for_target(
-        service._discover_local_assets(tmp_path), media_type="series", title="Girl Taken", year=2026,
+        service._discover_local_assets(tmp_path), media_type="show", title="Girl Taken", year=2026,
         tmdb_id=296523, tvdb_id=465411, index=_collision_index(),
     )
 
@@ -1540,12 +1540,12 @@ def test_series_filter_refuses_the_movies_folder(test_db):
                   "path": "/a/Girl Taken (2026) {tmdb-296523}/poster.jpg"}
 
     resolve = lambda asset: service._resolve_target_media_type(  # noqa: E731
-        asset, media_type_filter="series", arr_availability=None,
+        asset, media_type_filter="show", arr_availability=None,
         movies_raw=[_man_down()], shows_raw=[_girl_taken()], collections_raw=[],
     )
 
     assert resolve(movie_asset) == (None, service.REASON_OTHER_ITEMS_FOLDER)
-    assert resolve(show_asset) == ("series", None)
+    assert resolve(show_asset) == ("show", None)
 
 
 def test_upload_asset_skips_the_movies_folder_on_a_show_target(test_db, tmp_path):
@@ -1554,7 +1554,7 @@ def test_upload_asset_skips_the_movies_folder_on_a_show_target(test_db, tmp_path
     service = AssetUploadService(test_db)
 
     outcome = service._upload_asset(_main_poster(service, tmp_path, "Man Down"), _collision_index(),
-                                    dry_run=True, media_type_filter="series")
+                                    dry_run=True, media_type_filter="show")
 
     assert outcome.uploaded == 0 and outcome.media_counts.get("shows", 0) == 0
     assert outcome.skip_reason == "other_items_folder"
@@ -1567,7 +1567,7 @@ def test_folder_owner_needs_the_title_and_year_to_agree(test_db):
 
     assert service._folder_owner(folder, [_FakePlexItem("movie", "Hairspray", 2007, "Movies")], []) is None
     assert service._folder_owner(folder, [_FakePlexItem("movie", "Hairspray", 1988, "Movies")], []) == "movie"
-    assert service._folder_owner(folder, [], [_FakePlexItem("show", "Hairspray", None, "TV Shows")]) == "series"
+    assert service._folder_owner(folder, [], [_FakePlexItem("show", "Hairspray", None, "TV Shows")]) == "show"
     assert service._folder_owner(
         folder, [_FakePlexItem("movie", "Hairspray", 1988, "Movies")], [_FakePlexItem("show", "Hairspray", 1988, "TV Shows")]
     ) is None

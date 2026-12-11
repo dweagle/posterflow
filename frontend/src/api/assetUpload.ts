@@ -1,4 +1,5 @@
 import { downloadFile, getData, postData } from './http'
+import type { LibraryType, TitleType } from '../utils/mediaTypes'
 
 export interface AssetUploadRunOptions {
   dry_run?: boolean
@@ -17,7 +18,7 @@ export interface AssetUploadRunResponse {
 }
 
 export interface PlexSingleUploadPayload {
-  media_type: 'movie' | 'series' | 'collection'
+  media_type: TitleType
   title: string
   year?: number | null
   season_number?: number | null
@@ -32,7 +33,7 @@ export interface PlexSingleUploadPayload {
 }
 
 export interface PlexSearchItem {
-  media_type: 'movie' | 'series' | 'collection'
+  media_type: TitleType
   title: string
   year: number | null
   tmdb_id: number | null
@@ -132,7 +133,7 @@ export interface PlexWebhookDedupeClearPayload {
   instance?: string
   source?: string
   event_type?: string
-  media_type?: 'movie' | 'series'
+  media_type?: LibraryType
   title?: string
   year?: number
   season_number?: number
@@ -150,7 +151,7 @@ export interface PlexWebhookDedupeEntry {
   instance?: string | null
   source: string
   event_type: string
-  media_type: 'movie' | 'series' | string
+  media_type: LibraryType | string
   media_id?: string | null
   title: string
   year: number | null
@@ -161,7 +162,7 @@ export interface PlexWebhookDedupeEntry {
 
 export interface PlexWebhookDedupeEntriesResponse {
   query: string
-  media_type: 'movie' | 'series' | null
+  media_type: LibraryType | null
   count: number
   total: number
   window_seconds: number
@@ -265,7 +266,7 @@ export const runPlexSingleUpload = async (payload: PlexSingleUploadPayload): Pro
 
 export const searchPlexItems = async (
   query: string,
-  mediaType?: 'movie' | 'series' | 'collection',
+  mediaType?: TitleType,
   limit: number = 25,
 ): Promise<PlexSearchResponse> => {
   const params = new URLSearchParams({ q: query, limit: String(limit) })
@@ -318,7 +319,7 @@ export const clearPlexWebhookDedupe = async (
 
 export const getPlexWebhookDedupeEntries = async (
   query: string,
-  mediaType?: 'movie' | 'series',
+  mediaType?: LibraryType,
   limit: number = 25,
 ): Promise<PlexWebhookDedupeEntriesResponse> => {
   const params = new URLSearchParams({

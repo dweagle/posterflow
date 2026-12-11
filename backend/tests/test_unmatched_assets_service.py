@@ -33,7 +33,7 @@ def test_detect_unmatched_returns_empty_when_asset_scan_fails(test_db, monkeypat
 
     monkeypatch.setattr("services.unmatched_assets.get_assets_files", _raise_scan_error)
 
-    media_dict = {"movies": [], "series": [], "collections": []}
+    media_dict = {"movies": [], "shows": [], "collections": []}
     result = service.detect_unmatched(media_dict, ["/tmp/posters"])
 
     assert result["summary"]["grand_total"]["total"] == 0
@@ -59,7 +59,7 @@ def test_empty_destination_reports_everything_missing_not_complete(test_db, monk
                 "imdb_id": None, "status": "released", "instance": "Plex A",
             },
         ],
-        "series": [],
+        "shows": [],
         "collections": [],
     }
 
@@ -130,7 +130,7 @@ def test_detect_unmatched_successful_flow_saves_results(test_db, monkeypatch):
                 "instance": "Plex A",
             },
         ],
-        "series": [],
+        "shows": [],
         "collections": [],
     }
 
@@ -218,7 +218,7 @@ def test_detect_unmatched_ignores_unmonitored_when_enabled(test_db, monkeypatch)
                 "instance": "Radarr A",
             },
         ],
-        "series": [],
+        "shows": [],
         "collections": [],
     }
 
@@ -287,7 +287,7 @@ def test_detect_unmatched_ignores_root_folders(test_db, monkeypatch):
                 "instance": "Radarr A",
             },
         ],
-        "series": [],
+        "shows": [],
         "collections": [],
     }
 
@@ -340,7 +340,7 @@ def test_detect_unmatched_ignores_migrated_collections_by_title(test_db, monkeyp
 
     media_dict = {
         "movies": [],
-        "series": [],
+        "shows": [],
         "collections": [
             {
                 "title": "Ignore Me",
@@ -392,7 +392,7 @@ def test_detect_unmatched_ignore_unmonitored_keeps_items_without_monitored_flag(
                 "instance": "Radarr A",
             }
         ],
-        "series": [
+        "shows": [
             {
                 "title": "Series Without Monitored Flag",
                 "normalized_title": "serieswithoutmonitoredflag",
@@ -415,7 +415,7 @@ def test_detect_unmatched_ignore_unmonitored_keeps_items_without_monitored_flag(
     )
 
     assert len(filtered["movies"]) == 1
-    assert len(filtered["series"]) == 1
+    assert len(filtered["shows"]) == 1
 
 
 def test_detect_unmatched_incinemas_flagged_only_when_in_library(test_db, monkeypatch):
@@ -469,7 +469,7 @@ def test_detect_unmatched_incinemas_flagged_only_when_in_library(test_db, monkey
                 "instance": "Radarr A",
             },
         ],
-        "series": [],
+        "shows": [],
         "collections": [],
     }
 
@@ -530,7 +530,7 @@ def test_detect_unmatched_stats_exclude_undownloaded_unreleased(test_db, monkeyp
              "alternate_titles": [], "normalized_alternate_titles": [], "year": 2027,
              "tmdb_id": 303, "status": "announced", "has_file": False, "instance": "Radarr A"},
         ],
-        "series": [],
+        "shows": [],
         "collections": [],
     }
 
@@ -572,7 +572,7 @@ def test_unified_pass_reports_only_items_missing_the_artwork_type(test_db, tmp_p
              "alternate_titles": [], "normalized_alternate_titles": [], "year": 2023,
              "tmdb_id": 202, "status": "released", "has_file": True, "instance": "Radarr A"},
         ],
-        "series": [], "collections": [],
+        "shows": [], "collections": [],
     }
 
     payload = service.detect_unmatched(media_dict, [str(dest)], artwork_types=["logo", "background", "squareart"], asset_folders=True)["artwork"]
@@ -616,7 +616,7 @@ def test_detect_unmatched_slot_aware_checks_posters_and_artwork_in_one_pass(test
              "normalized_alternate_titles": [], "year": 2022, "tmdb_id": 303,
              "status": "released", "has_file": True, "instance": "Radarr A"},
         ],
-        "series": [], "collections": [],
+        "shows": [], "collections": [],
     }
 
     result = service.detect_unmatched(media_dict, [str(dest)], artwork_types=["logo", "background", "squareart"], asset_folders=True)
@@ -644,7 +644,7 @@ def test_artwork_types_scopes_which_types_are_checked(test_db, tmp_path):
         "movies": [{"title": "Movie A", "normalized_title": "moviea", "alternate_titles": [],
                     "normalized_alternate_titles": [], "year": 2024, "tmdb_id": 101,
                     "status": "released", "has_file": True, "instance": "R"}],
-        "series": [], "collections": [],
+        "shows": [], "collections": [],
     }
 
     # Run 1: check background only.
@@ -667,7 +667,7 @@ def test_check_posters_false_leaves_poster_stats_untouched(test_db, tmp_path):
     dest = tmp_path / "assets"
     dest.mkdir()
     service = UnmatchedAssetsService(test_db)
-    media = {"movies": [], "series": [], "collections": []}
+    media = {"movies": [], "shows": [], "collections": []}
 
     result = service.detect_unmatched(media, [str(dest)], check_posters=False, artwork_types=["logo"])
 
@@ -694,7 +694,7 @@ def test_unified_both_run_logs_poster_line_and_compact_artwork_line(test_db, tmp
 
     media_dict = {"movies": [_movie("Has Both", "hasboth", 2024, 101),
                              _movie("Nothing", "nothing", 2022, 303)],
-                  "series": [], "collections": []}
+                  "shows": [], "collections": []}
 
     lines: list[str] = []
     sink = logger.add(lambda m: lines.append(str(m)), level="DEBUG")
@@ -728,7 +728,7 @@ def test_unified_artwork_only_self_contained_line_with_reason(test_db, tmp_path)
     both.mkdir(parents=True)
     (both / "logo.png").write_bytes(b"img")
 
-    media_dict = {"movies": [_movie("Has Both", "hasboth", 2024, 101)], "series": [], "collections": []}
+    media_dict = {"movies": [_movie("Has Both", "hasboth", 2024, 101)], "shows": [], "collections": []}
 
     lines: list[str] = []
     sink = logger.add(lambda m: lines.append(str(m)), level="DEBUG")
@@ -762,7 +762,7 @@ def test_unified_single_walk_does_not_rescan_for_artwork(test_db, tmp_path, monk
     monkeypatch.setattr(ua, "get_assets_files", lambda *a, **k: (calls.__setitem__("gaf", calls["gaf"] + 1), real_gaf(*a, **k))[1])
     monkeypatch.setattr(ua, "scan_destination_artwork", lambda *a, **k: (calls.__setitem__("scan", calls["scan"] + 1), real_scan(*a, **k))[1])
 
-    media_dict = {"movies": [_movie("Has Both", "hasboth", 2024, 101)], "series": [], "collections": []}
+    media_dict = {"movies": [_movie("Has Both", "hasboth", 2024, 101)], "shows": [], "collections": []}
     UnmatchedAssetsService(test_db).detect_unmatched(
         media_dict, [str(dest)], artwork_types=["logo", "background", "squareart"], asset_folders=True)
 
@@ -780,7 +780,7 @@ def test_unified_skipped_item_logs_once_no_artwork_line(test_db, tmp_path):
         {"title": "Announced", "normalized_title": "announced", "alternate_titles": [],
          "normalized_alternate_titles": [], "year": 2030, "tmdb_id": 999,
          "status": "announced", "has_file": False, "instance": "Radarr A"},
-    ], "series": [], "collections": []}
+    ], "shows": [], "collections": []}
 
     lines: list[str] = []
     sink = logger.add(lambda m: lines.append(str(m)), level="DEBUG")
@@ -804,7 +804,7 @@ def test_unified_combined_stats_table_has_column_per_type(test_db, tmp_path):
     (both / "poster.jpg").write_bytes(b"img")
     (both / "logo.png").write_bytes(b"img")
 
-    media_dict = {"movies": [_movie("Has Both", "hasboth", 2024, 101)], "series": [], "collections": []}
+    media_dict = {"movies": [_movie("Has Both", "hasboth", 2024, 101)], "shows": [], "collections": []}
 
     lines: list[str] = []
     sink = logger.add(lambda m: lines.append(str(m)), level="DEBUG")
@@ -847,7 +847,7 @@ def test_detect_unmatched_skips_ignore_list_items(test_db, monkeypatch):
             _movie("Kept Movie", "keptmovie", 2024, 101),
             _movie("Ignored Movie", "ignoredmovie", 2023, 202),
         ],
-        "series": [],
+        "shows": [],
         "collections": [],
     }
 
@@ -876,13 +876,13 @@ def test_add_and_remove_ignore_item(test_db):
 
     items = service.add_ignore_item({"media_type": "show", "title": "Some Show", "year": 2022, "tvdb_id": 9})
     assert len(items) == 1
-    assert items[0]["media_type"] == "series"  # 'show' normalized
+    assert items[0]["media_type"] == "show"
 
     # Duplicate (same identity) is not added twice.
-    items = service.add_ignore_item({"media_type": "series", "title": "Some Show", "year": 2022, "tvdb_id": 9})
+    items = service.add_ignore_item({"media_type": "show", "title": "Some Show", "year": 2022, "tvdb_id": 9})
     assert len(items) == 1
 
-    items = service.remove_ignore_item({"media_type": "series", "title": "Some Show", "year": 2022, "tvdb_id": 9})
+    items = service.remove_ignore_item({"media_type": "show", "title": "Some Show", "year": 2022, "tvdb_id": 9})
     assert items == []
     assert service.get_ignore_items() == []
 
@@ -891,12 +891,12 @@ def test_filter_ignored_results_strips_items_and_counts(test_db):
     """Read-time filter removes ignored items from cached lists AND the summary counts."""
     service = UnmatchedAssetsService(test_db)
     service.add_ignore_item({"media_type": "movie", "title": "Old Movie", "year": 2001, "tmdb_id": 11})
-    service.add_ignore_item({"media_type": "series", "title": "Old Show", "year": 2002, "tvdb_id": 22})
+    service.add_ignore_item({"media_type": "show", "title": "Old Show", "year": 2002, "tvdb_id": 22})
 
     result = {
         "summary": {
             "movies": {"total": 10, "unmatched": 2, "percent_complete": 80.0},
-            "series": {"total": 5, "unmatched": 1, "percent_complete": 80.0},
+            "shows": {"total": 5, "unmatched": 1, "percent_complete": 80.0},
             "seasons": {"total": 20, "unmatched": 3, "percent_complete": 85.0},
             "collections": {"total": 2, "unmatched": 1, "percent_complete": 50.0},
             "grand_total": {"total": 37, "unmatched": 7, "percent_complete": 81.08},
@@ -907,7 +907,7 @@ def test_filter_ignored_results_strips_items_and_counts(test_db):
                 {"title": "Old Movie", "year": 2001, "tmdb_id": 11, "instance": "Plex A"},
                 {"title": "Kept Movie", "year": 2020, "tmdb_id": 12, "instance": "Plex A"},
             ],
-            "series": [
+            "shows": [
                 {"title": "Old Show", "year": 2002, "tvdb_id": 22, "instance": "Plex A",
                  "missing_main_poster": True, "missing_seasons": [1, 2]},
             ],
@@ -919,12 +919,12 @@ def test_filter_ignored_results_strips_items_and_counts(test_db):
     filtered = service.filter_ignored_results(result)
 
     assert [m["title"] for m in filtered["unmatched"]["movies"]] == ["Kept Movie"]
-    assert filtered["unmatched"]["series"] == []
+    assert filtered["unmatched"]["shows"] == []
     assert len(filtered["unmatched"]["collections"]) == 1
 
     s = filtered["summary"]
     assert s["movies"] == {"total": 9, "unmatched": 1, "percent_complete": (8 / 9) * 100}
-    assert s["series"]["total"] == 4 and s["series"]["unmatched"] == 0
+    assert s["shows"]["total"] == 4 and s["shows"]["unmatched"] == 0
     assert s["seasons"]["total"] == 18 and s["seasons"]["unmatched"] == 1
     # Grand total drops 1 (movie) + 1 (series) + 2 (seasons) from both columns.
     assert s["grand_total"]["total"] == 33 and s["grand_total"]["unmatched"] == 3
@@ -969,24 +969,24 @@ def test_yearless_placed_folder_is_flagged_for_attention(test_db, monkeypatch):
               "tmdb_id": None, "tvdb_id": None, "imdb_id": None, "files": ["/assets/Wonder Man {tvdb-428629}/poster.jpg"],
               "folder": "Wonder Man {tvdb-428629}", "media_folder": None, "season_numbers": []}
     result = _run_detection(test_db, monkeypatch, [placed],
-                            {"movies": [], "series": [_attention_media()], "collections": []})
-    row = result["unmatched"]["series"][0]
+                            {"movies": [], "shows": [_attention_media()], "collections": []})
+    row = result["unmatched"]["shows"][0]
     assert row["attention"]["reason"] == "yearless_folder"
     assert row["attention"]["folder"] == "Wonder Man {tvdb-428629}"
     assert "no (year)" in row["attention"]["message"] and "sonarr-1080" in row["attention"]["message"]
-    assert result["summary"]["series"]["attention"] == 1
+    assert result["summary"]["shows"]["attention"] == 1
     assert result["summary"]["grand_total"]["attention"] == 1
 
 
 def test_stale_tag_placed_folder_is_flagged_for_attention(test_db, monkeypatch):
-    placed = {"type": "series", "title": "A Teacher", "normalized_title": "ateacher", "year": 2020,
+    placed = {"type": "shows", "title": "A Teacher", "normalized_title": "ateacher", "year": 2020,
               "tmdb_id": None, "tvdb_id": 352440, "imdb_id": None,
               "files": ["/assets/A Teacher (2020) {tvdb-352440}/poster.jpg"],
               "folder": "A Teacher (2020) {tvdb-352440}", "media_folder": None, "season_numbers": []}
     media = _attention_media(title="A Teacher", normalized_title="ateacher", year=2020, tvdb_id=473725,
                              folder="/tv/A Teacher (2020) {tvdb-352440}")
-    result = _run_detection(test_db, monkeypatch, [placed], {"movies": [], "series": [media], "collections": []})
-    assert result["unmatched"]["series"][0]["attention"]["reason"] == "stale_tag"
+    result = _run_detection(test_db, monkeypatch, [placed], {"movies": [], "shows": [media], "collections": []})
+    assert result["unmatched"]["shows"][0]["attention"]["reason"] == "stale_tag"
 
 
 def test_imdb_only_folder_under_another_name_is_flagged_unfindable(test_db, monkeypatch):
@@ -999,7 +999,7 @@ def test_imdb_only_folder_under_another_name_is_flagged_unfindable(test_db, monk
              "normalized_alternate_titles": [], "year": 2025, "tmdb_id": 541671, "tvdb_id": None,
              "imdb_id": "tt7181546", "status": "released", "instance": "radarr-1080", "has_file": True,
              "folder": "/movies/From the World of John Wick Ballerina (2025) {imdb-tt7181546}"}
-    result = _run_detection(test_db, monkeypatch, [placed], {"movies": [media], "series": [], "collections": []})
+    result = _run_detection(test_db, monkeypatch, [placed], {"movies": [media], "shows": [], "collections": []})
     row = result["unmatched"]["movies"][0]
     assert row["attention"]["reason"] == "unfindable"
     assert "radarr-1080" in row["attention"]["message"]
@@ -1014,14 +1014,14 @@ def test_same_titled_other_film_is_not_attention(test_db, monkeypatch):
     media = {"title": "Ballerina", "normalized_title": "ballerina", "alternate_titles": [],
              "normalized_alternate_titles": [], "year": 2025, "tmdb_id": 541671, "tvdb_id": None,
              "imdb_id": "tt7181546", "status": "released", "instance": "radarr-1080", "has_file": True}
-    result = _run_detection(test_db, monkeypatch, [placed], {"movies": [media], "series": [], "collections": []})
+    result = _run_detection(test_db, monkeypatch, [placed], {"movies": [media], "shows": [], "collections": []})
     assert "attention" not in result["unmatched"]["movies"][0]
     assert result["summary"]["grand_total"]["attention"] == 0
 
 
 def test_truly_missing_item_has_no_attention(test_db, monkeypatch):
-    result = _run_detection(test_db, monkeypatch, [], {"movies": [], "series": [_attention_media()], "collections": []})
-    assert "attention" not in result["unmatched"]["series"][0]
+    result = _run_detection(test_db, monkeypatch, [], {"movies": [], "shows": [_attention_media()], "collections": []})
+    assert "attention" not in result["unmatched"]["shows"][0]
     assert result["summary"]["grand_total"]["attention"] == 0
 
 
@@ -1035,7 +1035,7 @@ def test_season_list_names_specials_and_sorts():
 
 
 def _card_series(title, year, tvdb_id, instance="sonarr"):
-    return {"type": "series", "title": title, "year": year, "tvdb_id": tvdb_id, "imdb_id": None, "tmdb_id_ref": None, "status": "continuing",
+    return {"type": "shows", "title": title, "year": year, "tvdb_id": tvdb_id, "imdb_id": None, "tmdb_id_ref": None, "status": "continuing",
             "has_episodes": True, "instance": instance, "seasons": [{"season_number": 1, "season_has_episodes": True}],
             "normalized_title": title.lower(), "alternate_titles": [], "normalized_alternate_titles": [], "folder": f"/tv/{title} ({year})"}
 
@@ -1048,7 +1048,7 @@ def _coverage(monkeypatch, rows):
 def test_missing_cards_are_counted_per_episode(test_db, tmp_path, monkeypatch):
     dest = tmp_path / "assets"
     dest.mkdir()
-    media = {"movies": [], "collections": [], "series": [_card_series("Andor", 2022, 393189), _card_series("Loki", 2021, 362472), _card_series("Not On Server", 2020, 5)]}
+    media = {"movies": [], "collections": [], "shows": [_card_series("Andor", 2022, 393189), _card_series("Loki", 2021, 362472), _card_series("Not On Server", 2020, 5)]}
     _coverage(monkeypatch, [
         {"title": "Andor", "year": 2022, "provider_ids": {"tvdb": "393189"}, "episodes": {(1, 1), (1, 2), (2, 1)}, "carded": {(1, 1), (9, 9)}},
         # the same show on a second server: its episodes and cards count once
@@ -1061,9 +1061,9 @@ def test_missing_cards_are_counted_per_episode(test_db, tmp_path, monkeypatch):
     card = result["artwork"]["card"]
     assert card["summary"]["episodes"] == {"total": 4, "unmatched": 2, "percent_complete": 50.0}
     assert card["summary"]["grand_total"] == card["summary"]["episodes"]
-    assert (card["summary"]["series"]["total"], card["summary"]["series"]["unmatched"]) == (2, 1)      # a show with no episodes on a server is not counted
+    assert (card["summary"]["shows"]["total"], card["summary"]["shows"]["unmatched"]) == (2, 1)      # a show with no episodes on a server is not counted
     assert card["summary"]["by_library"]["sonarr"]["episodes"]["unmatched"] == 2
-    shows = card["unmatched"]["series"]
+    shows = card["unmatched"]["shows"]
     assert [(s["title"], s["missing_episodes"], s["episode_count"], s["tvdb_id"]) for s in shows] == [("Andor", ["S01E02", "S02E01"], 3, 393189)]
     assert card["last_run"] and UnmatchedAssetsService(test_db).get_cached_artwork_results()["card"]["summary"]["episodes"]["total"] == 4
 
@@ -1071,27 +1071,27 @@ def test_missing_cards_are_counted_per_episode(test_db, tmp_path, monkeypatch):
 def test_an_ignored_show_leaves_the_card_numbers(test_db, tmp_path, monkeypatch):
     dest = tmp_path / "assets"
     dest.mkdir()
-    media = {"movies": [], "collections": [], "series": [_card_series("Andor", 2022, 393189), _card_series("Loki", 2021, 362472)]}
+    media = {"movies": [], "collections": [], "shows": [_card_series("Andor", 2022, 393189), _card_series("Loki", 2021, 362472)]}
     _coverage(monkeypatch, [
         {"title": "Andor", "year": 2022, "provider_ids": {"tvdb": "393189"}, "episodes": {(1, 1), (1, 2)}, "carded": set()},
         {"title": "Loki", "year": 2021, "provider_ids": {"tvdb": "362472"}, "episodes": {(1, 1)}, "carded": set()},
     ])
     service = UnmatchedAssetsService(test_db)
     service.detect_unmatched(media, [str(dest)], check_posters=False, artwork_types=["card"])
-    monkeypatch.setattr(service, "get_ignore_items", lambda: [{"media_type": "series", "title": "Andor", "year": 2022, "tvdb_id": 393189}])
+    monkeypatch.setattr(service, "get_ignore_items", lambda: [{"media_type": "show", "title": "Andor", "year": 2022, "tvdb_id": 393189}])
 
     card = service.filter_ignored_artwork_results(service.get_cached_artwork_results())["card"]
 
-    assert [s["title"] for s in card["unmatched"]["series"]] == ["Loki"]
+    assert [s["title"] for s in card["unmatched"]["shows"]] == ["Loki"]
     assert card["summary"]["episodes"] == {"total": 1, "unmatched": 1, "percent_complete": 0.0}
-    assert (card["summary"]["series"]["total"], card["summary"]["series"]["unmatched"]) == (1, 1)
+    assert (card["summary"]["shows"]["total"], card["summary"]["shows"]["unmatched"]) == (1, 1)
 
 
 def test_a_card_check_that_cannot_reach_the_servers_keeps_the_last_numbers(test_db, tmp_path, monkeypatch):
     from services.asset_upload import AssetUploadService
     dest = tmp_path / "assets"
     dest.mkdir()
-    media = {"movies": [], "collections": [], "series": [_card_series("Andor", 2022, 393189)]}
+    media = {"movies": [], "collections": [], "shows": [_card_series("Andor", 2022, 393189)]}
     _coverage(monkeypatch, [{"title": "Andor", "year": 2022, "provider_ids": {"tvdb": "393189"}, "episodes": {(1, 1)}, "carded": set()}])
     service = UnmatchedAssetsService(test_db)
     service.detect_unmatched(media, [str(dest)], check_posters=False, artwork_types=["card"])

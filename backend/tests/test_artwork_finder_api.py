@@ -574,8 +574,8 @@ def test_parse_with_identity_pending_type_never_overrides(tmp_path):
 
     # A genuinely resolved type still wins over the filename's guess.
     resolved = {"1940s collection - background.jpg":
-                {"asset_type": "tv_series", "tmdb_id": 225948, "tvdb_id": None, "imdb_id": None}}
-    assert af._parse_with_identity(f, resolved)["type"] == "tv_series"
+                {"asset_type": "show", "tmdb_id": 225948, "tvdb_id": None, "imdb_id": None}}
+    assert af._parse_with_identity(f, resolved)["type"] == "show"
 
 
 def test_candidates_language_param_maps_to_tmdb_value(client, test_db, monkeypatch):

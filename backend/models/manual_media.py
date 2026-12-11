@@ -16,7 +16,7 @@ class ManualMediaEntry(Base):
     id = Column(Integer, primary_key=True, index=True)
     title = Column(String, nullable=False)
     year = Column(Integer, nullable=True)
-    media_type = Column(String, nullable=False)  # 'movie' or 'series'
+    media_type = Column(String, nullable=False)  # 'movie' or 'show'
     tmdb_id = Column(Integer, nullable=True)
     tvdb_id = Column(Integer, nullable=True)
     imdb_id = Column(String, nullable=True)

@@ -93,7 +93,7 @@ def test_scan_flat_folder_parses_series_with_season_files(tmp_path):
     (tmp_path / "Breaking Bad (2008) {tvdb-81189} - Season 01.jpg").write_bytes(b"img")
     results = scan_files_in_flat_folder(str(tmp_path))
     assert len(results) == 1
-    assert results[0]["type"] == "series"
+    assert results[0]["type"] == "shows"
 
 
 def test_scan_flat_folder_returns_empty_for_missing_dir():
@@ -247,7 +247,7 @@ def test_parse_folder_group_series_detected_by_multiple_season_files(tmp_path):
     for f in files:
         (folder / f).write_bytes(b"img")
     result = parse_folder_group(str(folder), "Breaking Bad (2008)", files)
-    assert result["type"] == "series"
+    assert result["type"] == "shows"
 
 
 def test_parse_folder_group_collection_when_no_year(tmp_path):
@@ -282,7 +282,7 @@ def test_parse_file_group_series_by_season_file(tmp_path):
         "Show (2020)",
         ["Show (2020) - Season 01.jpg"],
     )
-    assert result["type"] == "series"
+    assert result["type"] == "shows"
 
 
 def test_parse_file_group_collection_no_year(tmp_path):
@@ -358,7 +358,7 @@ def test_series_imdb_only_parsed_as_found(tmp_path):
     results = scan_files_in_nested_folders(str(tmp_path))
 
     assert len(results) == 1
-    assert results[0]["type"] == "series"
+    assert results[0]["type"] == "shows"
     assert results[0]["imdb_id"] == "tt11016042"
     assert results[0]["tvdb_id"] is None
 

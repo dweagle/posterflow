@@ -79,7 +79,7 @@ export default function PosterOverridesModal({ driveInfo, onClose }: PosterOverr
   const renderOverride = (ov: PosterOverride) => {
     const info = driveInfo.get(ov.drive_id)
     const styleKey = (info?.style ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
-    const badgeClass = ov.media_type === 'movie' ? 'movie' : ov.media_type === 'collection' ? 'collection' : 'series'
+    const badgeClass = ov.media_type === 'movie' ? 'movie' : ov.media_type === 'collection' ? 'collection' : 'show'
     const badgeLabel = ov.media_type === 'movie' ? 'Movie' : ov.media_type === 'collection' ? 'Collection' : 'Show'
     return (
       <div key={ov.id} className="unmatched-item drive-usage-item">

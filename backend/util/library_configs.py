@@ -1,4 +1,5 @@
 from typing import Any
+from util.media_types import LIBRARY_TYPES
 
 
 def media_libraries_only(configs: Any) -> Any:
@@ -10,6 +11,6 @@ def media_libraries_only(configs: Any) -> Any:
         if isinstance(entry, dict) and isinstance(entry.get("libraries"), list):
             entry["libraries"] = [
                 lib for lib in entry["libraries"]
-                if not isinstance(lib, dict) or lib.get("type") in ("movie", "show", None)
+                if not isinstance(lib, dict) or lib.get("type") in (*LIBRARY_TYPES, None)
             ]
     return configs

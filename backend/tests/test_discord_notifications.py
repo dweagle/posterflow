@@ -390,7 +390,7 @@ def _unmatched_result(with_posters=True, with_artwork=True):
     if with_posters:
         result["summary"] = {
             "grand_total": {"unmatched": 3, "total": 10, "percent_complete": 70.0},
-            "movies": {"unmatched": 2}, "series": {"unmatched": 1},
+            "movies": {"unmatched": 2}, "shows": {"unmatched": 1},
             "seasons": {"unmatched": 0}, "collections": {"unmatched": 0},
         }
         result["unmatched"] = {}

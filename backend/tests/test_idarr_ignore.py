@@ -100,11 +100,11 @@ def test_idarr_runner_expand_asset_key_aliases_covers_movie_and_show_variants():
     movie_key = "movie::tomandjerry::1940"
     expanded_movie = IdarrRunner._expand_asset_key_aliases(movie_key)
     assert "movie::tomandjerry::1940" in expanded_movie
-    assert "tv_series::tomandjerry::1940" in expanded_movie
+    assert "show::tomandjerry::1940" in expanded_movie
 
-    show_key = "tv_series::tomandjerry::1940"
+    show_key = "show::tomandjerry::1940"
     expanded_show = IdarrRunner._expand_asset_key_aliases(show_key)
-    assert "tv_series::tomandjerry::1940" in expanded_show
+    assert "show::tomandjerry::1940" in expanded_show
     assert "movie::tomandjerry::1940" in expanded_show
 
 
@@ -116,7 +116,7 @@ def test_idarr_runner_expand_asset_key_aliases_pending_covers_all_concrete_types
     expanded = IdarrRunner._expand_asset_key_aliases(pending_key)
     assert "collection::astarwarsstorycollection::::scope=t2_abc" in expanded
     assert "movie::astarwarsstorycollection::::scope=t2_abc" in expanded
-    assert "tv_series::astarwarsstorycollection::::scope=t2_abc" in expanded
+    assert "show::astarwarsstorycollection::::scope=t2_abc" in expanded
     assert "pending::astarwarsstorycollection::::scope=t2_abc" in expanded
 
 
@@ -126,7 +126,7 @@ def test_idarr_runner_expand_asset_key_aliases_handles_id_keyed_and_collection()
     id_key = "movie::tmdb=348"
     expanded_id = IdarrRunner._expand_asset_key_aliases(id_key)
     assert "movie::tmdb=348" in expanded_id
-    assert "tv_series::tmdb=348" in expanded_id
+    assert "show::tmdb=348" in expanded_id
     assert "collection::tmdb=348" in expanded_id
 
     collection_key = "collection::jamesbondcollection::1962"
@@ -205,18 +205,18 @@ def test_replace_keys_a_manual_line_by_title_and_keeps_row_ids_as_aliases(client
     by title/year, keeps the row's id key as an alias, and never carries a conflict token."""
     test_db.add_all([
         IdarrAssetCache(
-            asset_key="tv_series::tmdb=332219",
+            asset_key="show::tmdb=332219",
             title="The Legend of Zelda",
             year=1989,
-            asset_type="tv_series",
+            asset_type="show",
             matched=True,
             tmdb_id=332219,
         ),
         IdarrPendingMatch(
-            asset_key="tv_series::thelegendofzelda::1989::conflict=fbefaa2c36b8",
+            asset_key="show::thelegendofzelda::1989::conflict=fbefaa2c36b8",
             title="The Legend of Zelda",
             year=1989,
-            asset_type="tv_series",
+            asset_type="show",
         ),
     ])
     test_db.commit()
@@ -230,9 +230,9 @@ def test_replace_keys_a_manual_line_by_title_and_keeps_row_ids_as_aliases(client
 
     ignored = client.get("/api/idarr/ignored-titles", params={"sync_target_index": 0}).json()["items"]
     assert len(ignored) == 1
-    assert ignored[0]["asset_key"] == "tv_series::thelegendofzelda::1989"
-    assert ignored[0]["alias_keys"] == ["tv_series::tmdb=332219"]
-    assert ignored[0]["type"] == "tv_series"
+    assert ignored[0]["asset_key"] == "show::thelegendofzelda::1989"
+    assert ignored[0]["alias_keys"] == ["show::tmdb=332219"]
+    assert ignored[0]["type"] == "show"
 
 
 def test_replace_keeps_the_entry_a_line_already_has(client, test_db):
@@ -276,16 +276,16 @@ def test_add_from_a_conflict_card_stores_the_base_key(client):
         json={
             "title": "The Legend of Zelda",
             "year": 1989,
-            "type": "tv_series",
-            "asset_key": "tv_series::thelegendofzelda::1989::conflict=fbefaa2c36b8",
+            "type": "show",
+            "asset_key": "show::thelegendofzelda::1989::conflict=fbefaa2c36b8",
             "sync_target_index": 0,
         },
     )
     assert response.status_code == 200
-    assert response.json()["asset_key"] == "tv_series::thelegendofzelda::1989"
+    assert response.json()["asset_key"] == "show::thelegendofzelda::1989"
 
     ignored = client.get("/api/idarr/ignored-titles", params={"sync_target_index": 0}).json()["items"]
-    assert [item["asset_key"] for item in ignored] == ["tv_series::thelegendofzelda::1989"]
+    assert [item["asset_key"] for item in ignored] == ["show::thelegendofzelda::1989"]
 
 
 def test_ignored_list_folds_legacy_duplicates_and_migrates_id_keys(client, test_db):
@@ -296,8 +296,8 @@ def test_ignored_list_folds_legacy_duplicates_and_migrates_id_keys(client, test_
             key="maker_tools_idarr_ignored_titles",
             value=json.dumps([
                 {"asset_key": "pending::thelegendofzelda::1989", "title": "The Legend of Zelda", "year": 1989, "type": "pending", "created_at": "2026-09-10T20:36:35+00:00"},
-                {"asset_key": "tv_series::thelegendofzelda::1989::conflict=fbefaa2c36b8", "title": "The Legend of Zelda", "year": 1989, "type": "tv_series", "created_at": "2026-09-10T20:36:35+00:00"},
-                {"asset_key": "tv_series::tmdb=35466", "title": "Ghost Stories", "year": 2000, "type": "tv_series", "created_at": "2026-09-10T20:36:35+00:00"},
+                {"asset_key": "show::thelegendofzelda::1989::conflict=fbefaa2c36b8", "title": "The Legend of Zelda", "year": 1989, "type": "show", "created_at": "2026-09-10T20:36:35+00:00"},
+                {"asset_key": "show::tmdb=35466", "title": "Ghost Stories", "year": 2000, "type": "show", "created_at": "2026-09-10T20:36:35+00:00"},
             ]),
         )
     )
@@ -306,11 +306,11 @@ def test_ignored_list_folds_legacy_duplicates_and_migrates_id_keys(client, test_
     ignored = client.get("/api/idarr/ignored-titles", params={"sync_target_index": 0}).json()["items"]
     by_title = {item["title"]: item for item in ignored}
     assert len(ignored) == 2
-    assert by_title["The Legend of Zelda"]["asset_key"] == "tv_series::thelegendofzelda::1989"
-    assert by_title["The Legend of Zelda"]["type"] == "tv_series"
+    assert by_title["The Legend of Zelda"]["asset_key"] == "show::thelegendofzelda::1989"
+    assert by_title["The Legend of Zelda"]["type"] == "show"
     assert "alias_keys" not in by_title["The Legend of Zelda"]
-    assert by_title["Ghost Stories"]["asset_key"] == "tv_series::ghoststories::2000"
-    assert by_title["Ghost Stories"]["alias_keys"] == ["tv_series::tmdb=35466"]
+    assert by_title["Ghost Stories"]["asset_key"] == "show::ghoststories::2000"
+    assert by_title["Ghost Stories"]["alias_keys"] == ["show::tmdb=35466"]
 
 
 def test_remove_matches_any_typed_twin_of_the_title(client, test_db):
@@ -327,7 +327,7 @@ def test_remove_matches_any_typed_twin_of_the_title(client, test_db):
 
     response = client.post(
         "/api/idarr/ignored-titles/remove",
-        json={"title": "The Legend of Zelda", "year": 1989, "type": "tv_series", "sync_target_index": 0},
+        json={"title": "The Legend of Zelda", "year": 1989, "type": "show", "sync_target_index": 0},
     )
     assert response.status_code == 200
 
@@ -343,8 +343,8 @@ def test_idarr_runner_ignored_keys_cover_legacy_id_and_conflict_entries(test_db)
         Setting(
             key="maker_tools_idarr_ignored_titles",
             value=json.dumps([
-                {"asset_key": "tv_series::tmdb=332219", "title": "The Legend of Zelda", "year": 1989, "type": "tv_series"},
-                {"asset_key": "tv_series::ghoststories::2000::conflict=abc123", "title": "Ghost Stories", "year": 2000, "type": "tv_series"},
+                {"asset_key": "show::tmdb=332219", "title": "The Legend of Zelda", "year": 1989, "type": "show"},
+                {"asset_key": "show::ghoststories::2000::conflict=abc123", "title": "Ghost Stories", "year": 2000, "type": "show"},
             ]),
         )
     )
@@ -354,7 +354,7 @@ def test_idarr_runner_ignored_keys_cover_legacy_id_and_conflict_entries(test_db)
     keys = runner._load_ignored_asset_keys()
 
     assert runner.is_ignored({"type": "movie", "title": "The Legend of Zelda", "year": 1989}, keys) is True
-    assert runner.is_ignored({"type": "tv_series", "title": "Super Mario", "year": 1989, "tmdb_id": 332219}, keys) is True
+    assert runner.is_ignored({"type": "show", "title": "Super Mario", "year": 1989, "tmdb_id": 332219}, keys) is True
     assert runner.is_ignored({"type": "movie", "title": "Ghost Stories", "year": 2000}, keys) is True
     assert runner.is_ignored({"type": "movie", "title": "Ghost Stories", "year": 2019}, keys) is False
 
@@ -362,14 +362,14 @@ def test_idarr_runner_ignored_keys_cover_legacy_id_and_conflict_entries(test_db)
 def test_idarr_runner_sync_ignore_clears_conflict_rows_for_an_ignored_title(test_db):
     """Ignoring a title also clears its conflict card instead of needing a separate dismiss."""
     runner = IdarrRunner(test_db)
-    conflict_key = "tv_series::thelegendofzelda::1989::conflict=fbefaa2c36b8"
-    test_db.add(IdarrPendingMatch(asset_key=conflict_key, title="The Legend of Zelda", year=1989, asset_type="tv_series"))
+    conflict_key = "show::thelegendofzelda::1989::conflict=fbefaa2c36b8"
+    test_db.add(IdarrPendingMatch(asset_key=conflict_key, title="The Legend of Zelda", year=1989, asset_type="show"))
     test_db.add(
         IdarrAssetCache(
             asset_key=conflict_key,
             title="The Legend of Zelda",
             year=1989,
-            asset_type="tv_series",
+            asset_type="show",
             matched=False,
             payload_json=json.dumps({"status": "not_found"}),
         )

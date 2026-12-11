@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react'
+import type { TitleType } from '../../utils/mediaTypes'
 import type { ReactNode } from 'react'
 import { ListPlus, Loader2, Search, X, Check } from 'lucide-react'
 import CommunityStatusBadge from './CommunityStatusBadge'
@@ -13,7 +14,7 @@ export interface SelectableListItem {
   title: string
   year: number | null
   // Media type for the colored badge (matches the app's unmatched-cat-badge--*).
-  badgeType?: 'movie' | 'series' | 'season' | 'collection' | null
+  badgeType?: TitleType | 'season' | null
   posterUrl?: string | null
   // Same supplementary badges the Unmatched rows show.
   claimStatus?: StyleClaimStatus | null
@@ -21,9 +22,9 @@ export interface SelectableListItem {
   source?: string | null
 }
 
-const BADGE_LABEL: Record<'movie' | 'series' | 'season' | 'collection', string> = {
+const BADGE_LABEL: Record<TitleType | 'season', string> = {
   movie: 'Movie',
-  series: 'Series',
+  show: 'Series',
   season: 'Season',
   collection: 'Collection',
 }
@@ -60,7 +61,7 @@ export default function CreateListModal({ items, submitting, onAdd, onClose, sty
         ...it,
         type: (it.badgeType === 'collection'
           ? 'collection'
-          : it.badgeType === 'series' || it.badgeType === 'season'
+          : it.badgeType === 'show' || it.badgeType === 'season'
             ? 'show'
             : 'movie') as ItemType,
         seasonCount: it.badgeType === 'season' ? 1 : 0,

@@ -573,7 +573,7 @@ def test_idarr_resolve_removes_other_type_provisional_unmatched_row(client, test
             "asset_key": "pending::someshow::2021",
             "action": "resolve",
             "tmdb_id": 555,
-            "tmdb_type": "tv_series",
+            "tmdb_type": "show",
             "sync_target_index": 0,
         },
     )
@@ -581,9 +581,9 @@ def test_idarr_resolve_removes_other_type_provisional_unmatched_row(client, test
 
     # The inferred-type provisional unmatched row is gone.
     assert test_db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_key == "movie::someshow::2021").first() is None
-    # The pending placeholder is gone, the resolved row exists under the tv_series key.
+    # The pending placeholder is gone, the resolved row exists under the show key.
     assert test_db.query(IdarrPendingMatch).filter(IdarrPendingMatch.asset_key == "pending::someshow::2021").first() is None
-    assert test_db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_key == "tv_series::someshow::2021").first() is not None
+    assert test_db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_key == "show::someshow::2021").first() is not None
     # The distinct already-resolved (matched) sibling sharing title/year is untouched.
     assert test_db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_key == "movie::someshow::2021::tmdb=999").first() is not None
 

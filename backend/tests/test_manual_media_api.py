@@ -20,7 +20,7 @@ def test_list_manual_media_empty(client):
 def test_list_manual_media_returns_existing(client, test_db):
     """Returns all stored entries in insertion order."""
     test_db.add(ManualMediaEntry(title="Alien", year=1979, media_type="movie"))
-    test_db.add(ManualMediaEntry(title="The Wire", year=2002, media_type="series", seasons_json="[1,2,3,4,5]"))
+    test_db.add(ManualMediaEntry(title="The Wire", year=2002, media_type="show", seasons_json="[1,2,3,4,5]"))
     test_db.commit()
 
     response = client.get("/api/posterflow/manual-media")
@@ -58,7 +58,7 @@ def test_add_series_with_seasons(client):
     """Adding a series generates sequential season numbers."""
     response = client.post(
         "/api/posterflow/manual-media",
-        json={"title": "Breaking Bad", "year": 2008, "media_type": "series", "seasons_count": 5},
+        json={"title": "Breaking Bad", "year": 2008, "media_type": "show", "seasons_count": 5},
     )
     assert response.status_code == 200
     entry = response.json()["entry"]
@@ -73,7 +73,7 @@ def test_add_series_with_specials(client):
         json={
             "title": "The Simpsons",
             "year": 1989,
-            "media_type": "series",
+            "media_type": "show",
             "seasons_count": 3,
             "include_specials": True,
         },
@@ -90,7 +90,7 @@ def test_add_series_specials_only(client):
         json={
             "title": "Doctor Who Specials",
             "year": 2023,
-            "media_type": "series",
+            "media_type": "show",
             "include_specials": True,
         },
     )
@@ -193,7 +193,7 @@ def test_inject_manual_media_skips_entries_covered_by_other_sources(test_db):
     from services.asset_renamer import AssetRenamerService
 
     test_db.add(ManualMediaEntry(title="Heat", year=1995, media_type="movie", tmdb_id=949))
-    test_db.add(ManualMediaEntry(title="Solo Show", year=2020, media_type="series"))
+    test_db.add(ManualMediaEntry(title="Solo Show", year=2020, media_type="show"))
     test_db.add(ManualMediaEntry(title="Uncovered", year=2001, media_type="movie", tmdb_id=777))
     test_db.commit()
 
@@ -201,13 +201,13 @@ def test_inject_manual_media_skips_entries_covered_by_other_sources(test_db):
     media_dict = {
         "movies": [{"title": "Heat", "year": 1995, "tmdb_id": 949,
                     "normalized_title": "heat", "instance": "jf (Movies)"}],
-        "series": [{"title": "Solo Show", "year": 2020, "tmdb_id": None, "tvdb_id": None, "imdb_id": None,
+        "shows": [{"title": "Solo Show", "year": 2020, "tmdb_id": None, "tvdb_id": None, "imdb_id": None,
                     "normalized_title": "soloshow", "instance": "jf (TV)"}],
         "collections": [],
     }
     service._inject_manual_media(media_dict)
 
     assert [m["title"] for m in media_dict["movies"]] == ["Heat", "Uncovered"]
-    assert [s["title"] for s in media_dict["series"]] == ["Solo Show"]
+    assert [s["title"] for s in media_dict["shows"]] == ["Solo Show"]
     manual = [m for m in media_dict["movies"] if m.get("source") == "manual"]
     assert [m["title"] for m in manual] == ["Uncovered"]

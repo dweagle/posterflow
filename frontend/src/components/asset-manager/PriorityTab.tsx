@@ -193,7 +193,7 @@ function PriorityTab({
                       </div>
                       <div className="style-usage-preview-list">
                         {items.slice(0, PREVIEW_LIMIT).map((item, i) => {
-                          const badgeClass = item.type === 'movie' ? 'movie' : item.type === 'collection' ? 'collection' : 'series'
+                          const badgeClass = item.type === 'movie' ? 'movie' : item.type === 'collection' ? 'collection' : 'show'
                           const badgeLabel = item.type === 'movie' ? 'Movie' : item.type === 'collection' ? 'Collection' : 'Show'
                           const isSeasonItem = item.type === 'show' && item.season != null
                           return (

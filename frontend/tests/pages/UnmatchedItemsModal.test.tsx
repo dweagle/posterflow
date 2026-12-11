@@ -29,7 +29,7 @@ vi.mock('../../src/hooks/useCommunityClaimStatus', () => ({
 const posterStats = (): UnmatchedStats => ({
   summary: {
     movies: { total: 10, unmatched: 1, percent_complete: 90 },
-    series: { total: 5, unmatched: 1, percent_complete: 80 },
+    shows: { total: 5, unmatched: 1, percent_complete: 80 },
     seasons: { total: 8, unmatched: 1, percent_complete: 87.5 },
     collections: { total: 4, unmatched: 1, percent_complete: 75 },
     grand_total: { total: 19, unmatched: 4, percent_complete: 78.9 },
@@ -37,7 +37,7 @@ const posterStats = (): UnmatchedStats => ({
   },
   unmatched: {
     movies: [{ title: 'Inception', year: 2010, instance: 'Radarr' }],
-    series: [{ title: 'Breaking Bad', year: 2008, missing_seasons: [1], missing_main_poster: true, instance: 'Sonarr' }],
+    shows: [{ title: 'Breaking Bad', year: 2008, missing_seasons: [1], missing_main_poster: true, instance: 'Sonarr' }],
     collections: [{ title: 'Marvel Collection', year: 0, instance: 'Plex' }],
   },
   last_run: '2026-07-15T00:00:00Z',
@@ -47,7 +47,7 @@ const posterStats = (): UnmatchedStats => ({
 const artworkStats = (): UnmatchedStats => {
   const stats = posterStats()
   stats.summary.seasons = { total: 0, unmatched: 0, percent_complete: 100 }
-  stats.unmatched.series = [
+  stats.unmatched.shows = [
     { title: 'Breaking Bad', year: 2008, missing_seasons: [], missing_main_poster: true, instance: 'Sonarr' },
   ]
   return stats
@@ -91,19 +91,19 @@ describe('UnmatchedItemsModal heading', () => {
   })
 
   it('keeps "Main" for posters, where season posters also exist', () => {
-    renderModal('series', posterStats())
+    renderModal('shows', posterStats())
     expect(screen.getByText('Series Missing Main Posters', { selector: 'h2' })).toBeTruthy()
   })
 
   it('drops "Main" for artwork, which has no season dimension', () => {
-    renderModal('series', artworkStats(), 'Logos')
+    renderModal('shows', artworkStats(), 'Logos')
     expect(screen.getByText('Series Missing Logos', { selector: 'h2' })).toBeTruthy()
     expect(screen.queryByText('Series Missing Main Logos')).toBeNull()
   })
 
   // 'movies' renders no season rows, so a row-derived flag would wrongly read false here.
   it('keeps "Main" on a poster series view even when the open view has no season rows', () => {
-    renderModal('series', posterStats(), 'Posters')
+    renderModal('shows', posterStats(), 'Posters')
     expect(screen.getByText('Series Missing Main Posters', { selector: 'h2' })).toBeTruthy()
   })
 })
@@ -169,7 +169,7 @@ describe('UnmatchedItemsModal match report button', () => {
   })
 
   it('shows on artwork rows too — the report scans the artwork drives there', () => {
-    renderModal('series', artworkStats(), 'Logos')
+    renderModal('shows', artworkStats(), 'Logos')
     expect(screen.getByTitle(/Why isn't this matching/)).toBeTruthy()
   })
 })

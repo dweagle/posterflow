@@ -27,11 +27,10 @@ from services import artwork_finder as af
 from util.data.extract import extract_ids, extract_year
 from util.data.normalization import normalize_titles
 from util.posters.scanner import process_files
+from util.media_types import GROUP_TMDB_TYPES, TITLE_TMDB_TYPES
 
 TAG = LogTags.ARTWORK_PULL
 _ALL_TYPES = list(ITEM_ARTWORK_TYPES)
-_SCANNER_TYPE = {"movies": "movie", "series": "tv", "collections": "collection"}
-_IDARR_TYPE = {"movie": "movie", "tv_series": "tv", "collection": "collection"}
 
 
 # ------------------------------------------------------------------ item sources
@@ -43,7 +42,7 @@ def _finder_from_scanner(d: dict) -> Optional[af.FinderItem]:
         return None
     return af.FinderItem(title=title, year=d.get("year") if isinstance(d.get("year"), int) else None,
                          tmdb_id=d.get("tmdb_id"), tvdb_id=d.get("tvdb_id"), imdb_id=d.get("imdb_id"),
-                         media_type=_SCANNER_TYPE.get(str(d.get("type") or ""), "movie"))
+                         media_type=GROUP_TMDB_TYPES.get(str(d.get("type") or ""), "movie"))
 
 
 def _finder_from_idarr(parsed: dict) -> Optional[af.FinderItem]:
@@ -52,7 +51,7 @@ def _finder_from_idarr(parsed: dict) -> Optional[af.FinderItem]:
         return None
     return af.FinderItem(title=title, year=parsed.get("year") if isinstance(parsed.get("year"), int) else None,
                          tmdb_id=parsed.get("tmdb_id"), tvdb_id=parsed.get("tvdb_id"), imdb_id=parsed.get("imdb_id"),
-                         media_type=_IDARR_TYPE.get(str(parsed.get("type") or "").lower(), "movie"))
+                         media_type=TITLE_TMDB_TYPES.get(str(parsed.get("type") or "").lower(), "movie"))
 
 
 def _dedup_key(fi: af.FinderItem) -> str:
@@ -174,7 +173,7 @@ def _items_from_libraries(db) -> list[af.FinderItem]:
     from services.asset_renamer import AssetRenamerService
     media = AssetRenamerService(db).get_media_from_instances(log_tag=TAG, setting_key="asset_renamer_libraries")
     out: dict[str, af.FinderItem] = {}
-    for group, mt in (("movies", "movie"), ("series", "tv"), ("collections", "collection")):
+    for group, mt in GROUP_TMDB_TYPES.items():
         for m in (media.get(group) or []):
             title = str(m.get("title") or "").strip()
             if not title:

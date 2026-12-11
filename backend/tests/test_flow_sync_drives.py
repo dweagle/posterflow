@@ -153,7 +153,7 @@ def run_flow_cleanup(test_db, monkeypatch):
         # Stand in for the rename handing back its media fetch + artwork drive scan.
         scan_out = getattr(runner, "keywords", {}).get("scan_out")
         if scan_out is not None:
-            scan_out["media_dict"] = {"movies": ["m"], "series": [], "collections": []}
+            scan_out["media_dict"] = {"movies": ["m"], "shows": [], "collections": []}
             scan_out["artwork_boxes"] = ["box"]
         return {}
 
@@ -194,7 +194,7 @@ def test_cleanup_reuses_the_renames_media_and_artwork_scan(test_db, run_flow_cle
     calls = run_flow_cleanup()
 
     passed = calls[0]["_kwargs"]
-    assert passed["media_dict"] == {"movies": ["m"], "series": [], "collections": []}
+    assert passed["media_dict"] == {"movies": ["m"], "shows": [], "collections": []}
     assert passed["artwork_boxes"] == ["box"]
 
 

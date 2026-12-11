@@ -1,3 +1,4 @@
+import type { TitleType } from './mediaTypes'
 import type { ArtworkSearchType, CardSlot, LibraryItem, OverrideArtSlot, PosterOverride } from '../api/assetManager'
 import { ID_PROVIDER_PATTERN } from './idProviders'
 
@@ -27,7 +28,7 @@ export const artSlotLabel = (slot: ArtSlot): string => (isCardSlot(slot) ? `Card
 // piece. Artwork targets take their slot from each picked file's type.
 export interface OverrideTarget {
   domain?: 'poster' | 'artwork'
-  media_type: 'movie' | 'show' | 'collection'
+  media_type: TitleType
   tmdb_id?: number | null
   tvdb_id?: number | null
   imdb_id?: string | null

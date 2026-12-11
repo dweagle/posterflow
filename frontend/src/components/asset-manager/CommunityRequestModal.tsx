@@ -1,3 +1,4 @@
+import type { TitleType } from '../../utils/mediaTypes'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { AlertCircle, Check, ExternalLink, Loader2, Star, LogOut, User } from 'lucide-react'
 import { type TmdbCandidate, searchUnmatchedTmdb, tmdbCandidateKey, tmdbCandidateLink } from '../../api/client'
@@ -8,7 +9,7 @@ import { useVisiblePosterStyles, EXTRA_TAGS, isValidDiscordUsername, getStoredPo
 import { MATCHED_BY_ID_GENERIC } from '../../utils/mediaServer'
 import Modal from '../../components/Modal'
 
-type TmdbSearchType = 'movie' | 'show' | 'collection' | 'person'
+type TmdbSearchType = TitleType | 'person'
 
 type CommunityRequestModalProps = {
   title: string

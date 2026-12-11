@@ -144,7 +144,7 @@ export default function PosterStyleTmdbSearch({ item, tmdbApiKeyConfigured, seas
             <span className="item-title">{cleanTitle}</span>
             {item.year && <span className="item-year">({item.year})</span>}
             <span className={`unmatched-cat-badge unmatched-cat-badge--${
-              item.type === 'movie' ? 'movie' : item.type === 'collection' ? 'collection' : 'series'
+              item.type === 'movie' ? 'movie' : item.type === 'collection' ? 'collection' : 'show'
             }`}>
               {item.type === 'movie' ? 'Movie' : item.type === 'collection' ? 'Collection' : 'Show'}
             </span>

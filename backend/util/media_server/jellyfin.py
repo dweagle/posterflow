@@ -18,6 +18,7 @@ from util.media_server.types import (
     MediaServerLibrary,
     provider_ids_match,
 )
+from util.media_types import TITLE_TYPES
 
 logging.getLogger("requests").setLevel(logging.WARNING)
 
@@ -42,7 +43,6 @@ MEDIA_TYPE_TO_ITEM_KINDS = {
     "movies": ["Movie"],
     "show": ["Series"],
     "shows": ["Series"],
-    "series": ["Series"],
     "collection": ["BoxSet"],
     "collections": ["BoxSet"],
 }
@@ -572,7 +572,7 @@ class JellyfinClient(MediaServerClient):
         limit: int = 30,
     ) -> List[MediaServerItem]:
         kinds: List[str] = []
-        for media_type in media_types or ["movie", "show", "collection"]:
+        for media_type in media_types or TITLE_TYPES:
             for kind in MEDIA_TYPE_TO_ITEM_KINDS.get(media_type.lower(), []):
                 if kind not in kinds:
                     kinds.append(kind)

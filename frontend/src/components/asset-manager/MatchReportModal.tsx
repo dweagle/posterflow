@@ -14,9 +14,10 @@ import { useToast } from '../Toast'
 import { formatDateShortTime } from '../../utils/datetime'
 import Modal from '../../components/Modal'
 import { ID_PROVIDERS } from '../../utils/idProviders'
+import type { MediaGroup } from '../../utils/mediaTypes'
 
 export interface MatchReportItem {
-  media_type: 'movies' | 'series' | 'collections'
+  media_type: MediaGroup
   title: string
   year: number | null
   tmdb_id?: number | null
@@ -249,7 +250,7 @@ function MatchReportModal({ item, onClose, pollIntervalMs = 1500 }: MatchReportM
                             </td>
                           </tr>
                         )}
-                        {report.item.media_type === 'series' && (
+                        {report.item.media_type === 'shows' && (
                           <tr>
                             <td>seasons</td>
                             <td className="match-report-muted">

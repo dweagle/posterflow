@@ -40,7 +40,7 @@ def test_enrich_grouped_assets_reuses_single_tmdb_search(test_db, monkeypatch):
         staticmethod(
             lambda *, api_key, tmdb_id, asset_type, title, year=None: (
                 {"id": tmdb_id, "name": title, "first_air_date": "2021-12-19"},
-                "tv_series",
+                "show",
                 None,
             )
         ),
@@ -51,7 +51,7 @@ def test_enrich_grouped_assets_reuses_single_tmdb_search(test_db, monkeypatch):
             "file_path": Path("/tmp/1883 (2021) - Season 1.jpg"),
             "title": "1883",
             "year": 2021,
-            "type": "tv_series",
+            "type": "show",
             "tmdb_id": None,
             "tvdb_id": None,
             "imdb_id": None,
@@ -61,7 +61,7 @@ def test_enrich_grouped_assets_reuses_single_tmdb_search(test_db, monkeypatch):
             "file_path": Path("/tmp/1883 (2021) - Specials.jpg"),
             "title": "1883",
             "year": 2021,
-            "type": "tv_series",
+            "type": "show",
             "tmdb_id": None,
             "tvdb_id": None,
             "imdb_id": None,
@@ -371,18 +371,18 @@ def test_idarr_runner_skips_external_ids_for_collections(test_db, tmp_path, monk
 
 
 def test_idarr_runner_corrects_wrong_imdb_tag_against_fresh_cache(test_db, tmp_path, monkeypatch):
-    """A tv_series artwork file imported with a WRONG {imdb-...} tag self-heals: when the
+    """A show artwork file imported with a WRONG {imdb-...} tag self-heals: when the
     on-disk imdb disagrees with the authoritative (fresh) cache row, IDarr re-fetches
     external IDs by the known-good tmdb and OVERWRITES the wrong tag — even though the cache
     is fresh and a (wrong) imdb is already present. Verify/search must not run."""
     runner = IdarrRunner(test_db)
 
-    key = runner._asset_key(asset_type="tv_series", title="Doctor Who", year=1963, tmdb_id=121)
+    key = runner._asset_key(asset_type="show", title="Doctor Who", year=1963, tmdb_id=121)
     test_db.add(IdarrAssetCache(
         asset_key=key,
         title="Doctor Who",
         year=1963,
-        asset_type="tv_series",
+        asset_type="show",
         tmdb_id=121,
         tvdb_id=76107,
         imdb_id="tt0056751",  # authoritative / correct
@@ -413,7 +413,7 @@ def test_idarr_runner_corrects_wrong_imdb_tag_against_fresh_cache(test_db, tmp_p
         "file_path": art,
         "title": "Doctor Who",
         "year": 1963,
-        "type": "tv_series",
+        "type": "show",
         "tmdb_id": 121,
         "tvdb_id": 76107,
         "imdb_id": "tt0167261",  # WRONG (LOTR) baked into the filename
@@ -506,7 +506,7 @@ def test_idarr_runner_does_not_mark_low_confidence_when_existing_ids_present(tes
             "file_path": source_file,
             "title": "MASH",
             "year": 1972,
-            "type": "tv_series",
+            "type": "show",
             "tmdb_id": None,
             "tvdb_id": 70994,
             "imdb_id": "tt0068098",
@@ -603,7 +603,7 @@ def test_idarr_runner_tmdb_search_flags_ambiguous_when_multiple_exact_title_year
     candidate, reason = runner._tmdb_search(
         api_key="fake-key",
         title="The Office",
-        asset_type="tv_series",
+        asset_type="show",
         year=2005,
     )
 

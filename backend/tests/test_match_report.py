@@ -19,7 +19,7 @@ def _base_report(**overrides: Any) -> Dict[str, Any]:
     report: Dict[str, Any] = {
         "generated_at": "2026-08-05 12:00 UTC",
         "app_version": "0.0.test",
-        "item": {"media_type": "series", "title": "RIPLEY", "year": 2024,
+        "item": {"media_type": "shows", "title": "RIPLEY", "year": 2024,
                  "tmdb_id": None, "tvdb_id": 372727, "imdb_id": None, "missing_seasons": []},
         "library": {
             "found": True,
@@ -46,7 +46,7 @@ def _base_report(**overrides: Any) -> Dict[str, Any]:
 
 
 def _candidate(**overrides: Any) -> Dict[str, Any]:
-    candidate = {"title": "RIPLEY", "year": 2024, "type": "series", "tmdb_id": None, "tvdb_id": 372727,
+    candidate = {"title": "RIPLEY", "year": 2024, "type": "shows", "tmdb_id": None, "tvdb_id": 372727,
                  "imdb_id": None, "drive": "DriveA", "files": ["RIPLEY (2024) {tvdb-372727}.jpg"],
                  "season_numbers": [1], "has_main": True, "malformed_tags": [], "file_ids": None,
                  "found_by": "id", "matched": True, "reason": "by tvdb_id", "newest_file": None}
@@ -363,7 +363,7 @@ class TestVerdicts:
         monkeypatch.setattr(match_report, "_scan_source_drives",
                             lambda db_, **kw: called.update(poster_scan=True) or ([], None, [], None))
 
-        item = {"media_type": "series", "title": "Boxed Show", "year": 2020, "tmdb_id": None,
+        item = {"media_type": "shows", "title": "Boxed Show", "year": 2020, "tmdb_id": None,
                 "tvdb_id": 777, "imdb_id": None, "missing_seasons": [], "artwork_type": "logo"}
         report = build_match_report(test_db, item)
 
@@ -631,7 +631,7 @@ class TestRendering:
 
         monkeypatch.setattr(match_report.http_requests, "get", lambda *a, **k: FakeResponse())
         resolved = match_report._tmdb_reference(
-            test_db, {"media_type": "series", "tmdb_id": 316328, "tvdb_id": None, "imdb_id": None}
+            test_db, {"media_type": "shows", "tmdb_id": 316328, "tvdb_id": None, "imdb_id": None}
         )
         assert resolved["alternate_titles"][0] == "Onze Man bij de Vijand"
         assert "Some AKA" in resolved["alternate_titles"]
@@ -676,17 +676,17 @@ class TestBuildReport:
         return drives, index, [asset], None
 
     def test_end_to_end_with_matching_poster(self, test_db, monkeypatch):
-        record = {"type": "series", "instance": "Sonarr", "title": "RIPLEY", "year": 2024,
+        record = {"type": "shows", "instance": "Sonarr", "title": "RIPLEY", "year": 2024,
                   "folder": "/tv/RIPLEY (2024)", "tvdb_id": 372727, "tmdb_id_ref": None, "imdb_id": None,
                   "monitored": True, "normalized_title": "ripley", "alternate_titles": [],
                   "normalized_alternate_titles": [], "seasons": [{"season_number": 1, "season_has_episodes": True}]}
-        asset = {"type": "series", "title": "RIPLEY", "year": 2024, "tvdb_id": 372727,
+        asset = {"type": "shows", "title": "RIPLEY", "year": 2024, "tvdb_id": 372727,
                  "normalized_title": "ripley", "files": ["/d/a/RIPLEY (2024) {tvdb-372727}.jpg"],
                  "season_numbers": []}
         monkeypatch.setattr(match_report, "_fetch_library_records", lambda db, item: [record])
         monkeypatch.setattr(match_report, "_scan_source_drives", lambda db, **kw: self._fake_scan(asset))
 
-        item = {"media_type": "series", "title": "RIPLEY", "year": 2024,
+        item = {"media_type": "shows", "title": "RIPLEY", "year": 2024,
                 "tmdb_id": None, "tvdb_id": 372727, "imdb_id": None, "missing_seasons": []}
         report = build_match_report(test_db, item)
 
@@ -707,7 +707,7 @@ class TestBuildReport:
         monkeypatch.setattr(match_report, "_fetch_library_records", lambda db, item: [])
         monkeypatch.setattr(match_report, "_scan_source_drives", lambda db, **kw: self._fake_scan(noise))
 
-        item = {"media_type": "series", "title": "RIPLEY", "year": 2024,
+        item = {"media_type": "shows", "title": "RIPLEY", "year": 2024,
                 "tmdb_id": None, "tvdb_id": 372727, "imdb_id": None, "missing_seasons": []}
         report = build_match_report(test_db, item)
 
@@ -718,18 +718,18 @@ class TestBuildReport:
 
 
     def test_all_ids_disagree_is_reported_not_dropped(self, test_db, monkeypatch):
-        record = {"type": "series", "instance": "Sonarr", "title": "RIPLEY", "year": 2024,
+        record = {"type": "shows", "instance": "Sonarr", "title": "RIPLEY", "year": 2024,
                   "folder": "/tv/RIPLEY (2024)", "tvdb_id": 372727, "tmdb_id_ref": 555, "imdb_id": None,
                   "monitored": True, "normalized_title": "ripley", "alternate_titles": [],
                   "normalized_alternate_titles": [], "seasons": [{"season_number": 1, "season_has_episodes": True}]}
         # Same title and year, but every shared id type disagrees: is_match rejects silently.
-        asset = {"type": "series", "title": "RIPLEY", "year": 2024, "tvdb_id": 111, "tmdb_id": 222,
+        asset = {"type": "shows", "title": "RIPLEY", "year": 2024, "tvdb_id": 111, "tmdb_id": 222,
                  "normalized_title": "ripley", "files": ["/d/a/RIPLEY (2024) {tvdb-111} {tmdb-222}.jpg"],
                  "season_numbers": []}
         monkeypatch.setattr(match_report, "_fetch_library_records", lambda db, item: [record])
         monkeypatch.setattr(match_report, "_scan_source_drives", lambda db, **kw: self._fake_scan(asset))
 
-        item = {"media_type": "series", "title": "RIPLEY", "year": 2024,
+        item = {"media_type": "shows", "title": "RIPLEY", "year": 2024,
                 "tmdb_id": 555, "tvdb_id": 372727, "imdb_id": None, "missing_seasons": []}
         report = build_match_report(test_db, item)
 
@@ -740,17 +740,17 @@ class TestBuildReport:
         assert "rejected: ids mismatch" in render_match_report_text(report)
 
     def test_agreeing_id_is_never_an_ids_mismatch(self, test_db, monkeypatch):
-        record = {"type": "series", "instance": "Sonarr", "title": "RIPLEY", "year": 2024,
+        record = {"type": "shows", "instance": "Sonarr", "title": "RIPLEY", "year": 2024,
                   "folder": "/tv/RIPLEY (2024)", "tvdb_id": 372727, "tmdb_id_ref": 555, "imdb_id": None,
                   "monitored": True, "normalized_title": "ripley", "alternate_titles": [],
                   "normalized_alternate_titles": [], "seasons": [{"season_number": 1, "season_has_episodes": True}]}
-        asset = {"type": "series", "title": "RIPLEY", "year": 2024, "tvdb_id": 372727, "tmdb_id": 222,
+        asset = {"type": "shows", "title": "RIPLEY", "year": 2024, "tvdb_id": 372727, "tmdb_id": 222,
                  "normalized_title": "ripley", "files": ["/d/a/RIPLEY (2024) {tvdb-372727} {tmdb-222}.jpg"],
                  "season_numbers": []}
         monkeypatch.setattr(match_report, "_fetch_library_records", lambda db, item: [record])
         monkeypatch.setattr(match_report, "_scan_source_drives", lambda db, **kw: self._fake_scan(asset))
 
-        item = {"media_type": "series", "title": "RIPLEY", "year": 2024,
+        item = {"media_type": "shows", "title": "RIPLEY", "year": 2024,
                 "tmdb_id": 555, "tvdb_id": 372727, "imdb_id": None, "missing_seasons": []}
         report = build_match_report(test_db, item)
         assert report["candidates"]["items"][0]["matched"] is True
@@ -764,13 +764,13 @@ class TestEndpoint:
         monkeypatch.setattr("api.asset_manager.job_queue.submit", lambda fn, jid, *a, **k: submitted.append((jid, a)))
 
         resp = client.post("/api/posterflow/unmatched-match-report", json={
-            "media_type": "series", "title": "RIPLEY", "year": 2024, "tvdb_id": 372727,
+            "media_type": "shows", "title": "RIPLEY", "year": 2024, "tvdb_id": 372727,
         })
         assert resp.status_code == 200
         data = resp.json()
         assert data["success"] is True and data["status"] == "pending"
         assert submitted == [(data["job_id"], (data["job_id"], {
-            "media_type": "series", "title": "RIPLEY", "year": 2024, "tmdb_id": None, "tvdb_id": 372727,
+            "media_type": "shows", "title": "RIPLEY", "year": 2024, "tmdb_id": None, "tvdb_id": 372727,
             "imdb_id": None, "missing_seasons": None, "missing_main": False, "artwork_type": None,
         }))]
 
@@ -786,7 +786,7 @@ class TestEndpoint:
 # ---------------------------------------------------------------------------
 
 def _placed_item(**overrides: Any) -> Dict[str, Any]:
-    item = {"media_type": "series", "title": "Wonder Man", "year": 2026, "tmdb_id": None,
+    item = {"media_type": "shows", "title": "Wonder Man", "year": 2026, "tmdb_id": None,
             "tvdb_id": 428629, "imdb_id": None, "missing_seasons": [], "artwork_type": None}
     item.update(overrides)
     return item
@@ -929,7 +929,7 @@ class TestPlacedVerdicts:
 
     def _placed(self, **overrides: Any) -> Dict[str, Any]:
         placed = {"layout": "folders", "name": "RIPLEY (2024) {tvdb-372727}", "files": ["poster.jpg"],
-                  "year": 2024, "type": "series", "tmdb_id": None, "tvdb_id": 372727, "imdb_id": None,
+                  "year": 2024, "type": "shows", "tmdb_id": None, "tvdb_id": 372727, "imdb_id": None,
                   "season_numbers": [], "has_main": True, "matched": True, "reason": "by tvdb_id",
                   "retrievable": False, "retrieved_by": None, "id_conflicts": [], "siblings": []}
         placed.update(overrides)
@@ -1052,9 +1052,9 @@ class TestBuildPlumbing:
             captured["media_types"] = media_types
 
         monkeypatch.setattr(AssetRenamerService, "_fetch_media_server_media", fake_fetch)
-        match_report._fetch_library_records(test_db, {"media_type": "series", "title": "X", "year": None,
+        match_report._fetch_library_records(test_db, {"media_type": "shows", "title": "X", "year": None,
                                                       "tmdb_id": None, "tvdb_id": None, "imdb_id": None})
-        assert captured["media_types"] == ["series"]
+        assert captured["media_types"] == ["shows"]
 
     def test_server_probe_turns_a_failing_lookup_into_a_row(self, test_db, monkeypatch):
         class Library:
@@ -1071,7 +1071,7 @@ class TestBuildPlumbing:
         monkeypatch.setattr(match_report, "_plex_instances",
                             lambda db_: [{"name": "Jellyfin", "url": "http://j", "api_key": "k", "type": "jellyfin"}])
         monkeypatch.setattr(ms_client, "create_media_server_client", lambda *a, **k: Client())
-        result = match_report._plex_reference(test_db, {"media_type": "series", "title": "X", "year": 2020},
+        result = match_report._plex_reference(test_db, {"media_type": "shows", "title": "X", "year": 2020},
                                               {"tmdb_id": None, "tvdb_id": 5, "imdb_id": None})
         assert result["servers"][0]["error"] == "Jellyfin hiccup"
         assert result["error"].startswith("Media server lookup failed")

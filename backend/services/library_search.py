@@ -11,9 +11,9 @@ from unidecode import unidecode
 
 from core.logging import LogTags
 from services.asset_renamer import MediaDict, AssetRenamerService
+from util.media_types import GROUP_TITLE_TYPES
 
 CACHE_TTL_SECONDS = 300
-TYPE_MAP = {"movies": "movie", "series": "show", "collections": "collection"}
 
 # Bits of a drive file name that never appear in a library title: id tags, the artwork
 # subtype suffix, a season suffix, and the year (kept aside to rank by, never required).
@@ -89,14 +89,14 @@ def search_library(db, query: str, limit: int = 50, refresh: bool = False) -> Di
     and the year are peeled off the query so a pasted file name still finds its show. An empty
     query just warms the cache and reports the library size."""
     media = cached_media(db, refresh)
-    total = sum(len(media.get(t) or []) for t in TYPE_MAP)
+    total = sum(len(media.get(t) or []) for t in GROUP_TITLE_TYPES)
     words, year = parse_query(query)
     if not words and year is None:
         return {"query": query, "count": 0, "total": total, "items": []}
 
     def _hits(words: List[str], year: Optional[int]) -> List[tuple]:
         hits: List[tuple] = []
-        for asset_type, media_type in TYPE_MAP.items():
+        for asset_type, media_type in GROUP_TITLE_TYPES.items():
             for m in media.get(asset_type) or []:
                 title = _norm(m.get("title"))
                 names = [title] + [_norm(t) for t in (m.get("alternate_titles") or [])]

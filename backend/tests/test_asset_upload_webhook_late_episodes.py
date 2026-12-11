@@ -213,7 +213,7 @@ def test_a_webhook_after_the_window_takes_the_episodes_still_waiting_for_a_queue
 
 # ── the jobs ────────────────────────────────────────────────────────────────
 
-_PAYLOAD = {"media_type": "series", "title": "Andor", "year": 2022, "season_number": 2, "tvdb_id": 393189,
+_PAYLOAD = {"media_type": "show", "title": "Andor", "year": 2022, "season_number": 2, "tvdb_id": 393189,
             "source": "sonarr", "event_type": "download", "imported_episodes": [[2, 5]]}
 
 
@@ -389,7 +389,7 @@ def test_the_named_episodes_alone_are_handed_to_the_engine(test_db):
     hook = _TitleHook()   # no episode carries a badge yet
     service._overlay_hook = hook
 
-    outcome = service.badge_target_server_images(media_type="series", title="Andor", year=2022, tvdb_id=393189, season_number=2,
+    outcome = service.badge_target_server_images(media_type="show", title="Andor", year=2022, tvdb_id=393189, season_number=2,
                                                  imported_episodes=[[2, 6]], episodes_only=True)
     assert hook.handed == [("plexy", "episode", "20e26", "20")]   # no show poster, no season poster, no other episode
     assert outcome["waiting"] == {"S02E06": ["Jellyfin 'jelly'"]}
@@ -410,7 +410,7 @@ def test_a_single_upload_of_some_episodes_sends_their_cards_and_nothing_else(tes
     monkeypatch.setattr(service, "_process_artwork_for_upload", lambda **kwargs: handled.setdefault("artwork", kwargs["artwork_assets"]))
     monkeypatch.setattr(service, "_persist_upload_cache", lambda: None)
 
-    result = service.run_single_upload(media_type="series", title="Andor", year=2022, season_number=2,
+    result = service.run_single_upload(media_type="show", title="Andor", year=2022, season_number=2,
                                        include_artwork=True, include_cards=True, only_episodes=[(2, 6), (2, 7)])
     assert result["success"] is True
     assert "posters" not in handled

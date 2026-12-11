@@ -10,11 +10,11 @@ from sqlalchemy.orm import Session
 from core.logging import log_user_action
 from database import get_db
 from models.poster_reminder import PosterReminder
+from util.media_types import TMDB_TYPES
 
 router = APIRouter(prefix="/api/maker-tools/reminders", tags=["poster-reminders"])
 
 KINDS = ("poster", "artwork")
-MEDIA_TYPES = ("movie", "tv", "collection")
 NOTE_MAX_CHARS = 2000
 
 
@@ -79,7 +79,7 @@ def upsert_reminder(payload: ReminderInput, db: Session = Depends(get_db)) -> Di
     """Create a reminder, or update the note on the existing one for the same item + kind."""
     if payload.kind not in KINDS:
         raise HTTPException(status_code=400, detail="kind must be 'poster' or 'artwork'")
-    if payload.media_type not in MEDIA_TYPES:
+    if payload.media_type not in TMDB_TYPES:
         raise HTTPException(status_code=400, detail="media_type must be movie, tv or collection")
     title = payload.title.strip()
     if not title:

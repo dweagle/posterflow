@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import type { LibraryType } from '../utils/mediaTypes'
 import { ManualMediaEntry, addManualMedia, deleteManualMedia, listManualMedia } from '../api/assetManager'
 
 type ToastType = 'success' | 'error' | 'info'
@@ -11,7 +12,7 @@ export const useAssetManagerManualMedia = ({ showToast }: UseAssetManagerManualM
   const [manualEntries, setManualEntries] = useState<ManualMediaEntry[]>([])
   const [formTitle, setFormTitle] = useState('')
   const [formYear, setFormYear] = useState('')
-  const [formType, setFormType] = useState<'movie' | 'series'>('movie')
+  const [formType, setFormType] = useState<LibraryType>('movie')
   const [formSeasonCount, setFormSeasonCount] = useState('')
   const [formSpecials, setFormSpecials] = useState(false)
   const [formTmdbId, setFormTmdbId] = useState('')
@@ -44,7 +45,7 @@ export const useAssetManagerManualMedia = ({ showToast }: UseAssetManagerManualM
     }
     const year = formYear.trim() ? parseInt(formYear.trim(), 10) : null
     const seasonsCount =
-      formType === 'series' && formSeasonCount.trim() ? parseInt(formSeasonCount.trim(), 10) : null
+      formType === 'show' && formSeasonCount.trim() ? parseInt(formSeasonCount.trim(), 10) : null
 
     setAdding(true)
     try {
@@ -53,14 +54,14 @@ export const useAssetManagerManualMedia = ({ showToast }: UseAssetManagerManualM
         year,
         media_type: formType,
         seasons_count: seasonsCount,
-        include_specials: formType === 'series' ? formSpecials : false,
+        include_specials: formType === 'show' ? formSpecials : false,
         tmdb_id: formTmdbId.trim() ? parseInt(formTmdbId.trim(), 10) : null,
         tvdb_id: formTvdbId.trim() ? parseInt(formTvdbId.trim(), 10) : null,
         imdb_id: formImdbId.trim() || null,
       })
       setManualEntries((prev) => [...prev, result.entry])
       const seasonNote =
-        formType === 'series' && result.entry.seasons.length > 0
+        formType === 'show' && result.entry.seasons.length > 0
           ? ` (${result.entry.seasons.length} seasons)`
           : ''
       showToast(`Added "${result.entry.title}"${seasonNote}`, 'success')

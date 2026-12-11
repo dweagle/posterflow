@@ -12,13 +12,13 @@ from services.idarr_runner import IdarrRunner
 # ---------------------------------------------------------------------------
 
 
-def test_generate_filename_tv_series_retains_tvdb_in_output(test_db):
+def test_generate_filename_show_retains_tvdb_in_output(test_db):
     """TV show assets must still include {tvdb-...} in the generated filename."""
     runner = IdarrRunner(test_db)
     asset = {
         "title": "1883",
         "year": 2021,
-        "type": "tv_series",
+        "type": "show",
         "tmdb_id": 118357,
         "tvdb_id": 396390,
         "imdb_id": "tt13991232",
@@ -70,19 +70,19 @@ def test_scan_assets_movie_not_contaminated_by_tv_group_when_tmdb_differs(test_d
     # TV show files must be unaffected
     tv_files = [a for a in assets if a.get("tmdb_id") == 62576]
     assert len(tv_files) == 2, f"Expected 2 TV assets, found {len(tv_files)}"
-    assert all(a["type"] == "tv_series" for a in tv_files), "TV assets must keep tv_series type"
+    assert all(a["type"] == "show" for a in tv_files), "TV assets must keep show type"
     assert all(a.get("tvdb_id") == 354864 for a in tv_files), "TV assets must keep their TVDB ID"
 
 
 def test_enrich_movie_not_contaminated_by_tv_group_prefill_when_tmdb_differs(test_db, tmp_path, monkeypatch):
     """When a movie poster's TMDB ID differs from the TV group's resolved TMDB ID,
     the enrichment group-prefill must be skipped so the movie is not mis-typed as
-    tv_series and does not receive the TV show's TVDB ID."""
+    show and does not receive the TV show's TVDB ID."""
     runner = IdarrRunner(test_db)
 
     def fake_verify(*, api_key, tmdb_id, asset_type, title, year=None):
         if tmdb_id == 62576:
-            return {"id": 62576, "name": title, "first_air_date": "2013-01-01"}, "tv_series", None
+            return {"id": 62576, "name": title, "first_air_date": "2013-01-01"}, "show", None
         if tmdb_id == 763861:
             return {"id": 763861, "title": title, "release_date": "2013-01-01"}, "movie", None
         return None, None, "not_found"
@@ -98,7 +98,7 @@ def test_enrich_movie_not_contaminated_by_tv_group_prefill_when_tmdb_differs(tes
     # TV base poster (sorted alphabetically first because {tmdb-62576} < {tmdb-763861})
     tv_file = tmp_path / "LEGO Marvel Super Heroes Maximum Overload (2013) {tmdb-62576} {tvdb-354864}.jpg"
     tv_file.write_bytes(b"img")
-    # Movie poster — type intentionally set to "tv_series" to simulate scan-phase contamination
+    # Movie poster — type intentionally set to "show" to simulate scan-phase contamination
     movie_file = tmp_path / "LEGO Marvel Super Heroes Maximum Overload (2013) {tmdb-763861}.jpg"
     movie_file.write_bytes(b"img")
 
@@ -107,18 +107,18 @@ def test_enrich_movie_not_contaminated_by_tv_group_prefill_when_tmdb_differs(tes
             "file_path": tv_file,
             "title": "LEGO Marvel Super Heroes Maximum Overload",
             "year": 2013,
-            "type": "tv_series",
+            "type": "show",
             "tmdb_id": 62576,
             "tvdb_id": 354864,
             "imdb_id": None,
             "has_id": True,
         },
         {
-            # type deliberately set to tv_series to simulate scan contamination
+            # type deliberately set to show to simulate scan contamination
             "file_path": movie_file,
             "title": "LEGO Marvel Super Heroes Maximum Overload",
             "year": 2013,
-            "type": "tv_series",
+            "type": "show",
             "tmdb_id": 763861,
             "tvdb_id": None,
             "imdb_id": None,
@@ -131,7 +131,7 @@ def test_enrich_movie_not_contaminated_by_tv_group_prefill_when_tmdb_differs(tes
     tv = next(a for a in assets if a.get("tmdb_id") == 62576)
     movie = next(a for a in assets if a.get("tmdb_id") == 763861)
 
-    assert tv["type"] == "tv_series"
+    assert tv["type"] == "show"
     assert tv.get("tvdb_id") == 354864
 
     assert movie["type"] == "movie", (
@@ -164,7 +164,7 @@ def test_cache_prefill_does_not_restore_tvdb_for_movie_asset(test_db, tmp_path, 
         year=2013,
         asset_type="movie",
         tmdb_id=763861,
-        tvdb_id=354864,  # stale contamination from a previous tv_series mis-classification
+        tvdb_id=354864,  # stale contamination from a previous show mis-classification
         matched=True,
         last_checked_at=datetime.now(timezone.utc),  # fresh → verify will be skipped
     )

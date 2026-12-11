@@ -43,6 +43,7 @@ from util.data.normalization import normalize_titles
 from util.fs_scan import iter_file_entries
 from util.image_types import SOURCE_EXTENSIONS
 from util.id_providers import ID_FIELDS, ID_PROVIDER_PATTERN
+from util.media_types import LIBRARY_TYPES, TITLE_TMDB_TYPES, TITLE_TYPES, TMDB_TITLE_TYPES, TMDB_TYPES
 
 IMAGE_EXTENSIONS = SOURCE_EXTENSIONS
 UNSUPPORTED_IMAGE_EXTENSIONS = {".svg", ".gif", ".bmp", ".tiff", ".tif", ".ico", ".heic", ".heif", ".avif", ".eps"}
@@ -131,7 +132,7 @@ def ensure_title_year(
     normalized_year = int(year) if isinstance(year, int) else None
 
     normalized_type = str(asset_type or "").strip().lower()
-    if normalized_type not in {"movie", "tv_series", "collection"}:
+    if normalized_type not in TITLE_TYPES:
         normalized_type = "collection" if normalized_year is None else "movie"
 
     return normalized_title, normalized_year, normalized_type
@@ -285,8 +286,8 @@ class IdarrRunner:
         normalized = str(asset_type or "").strip().lower()
         if normalized in {"movie", "movies"}:
             return {"movie", "movies"}
-        if normalized in {"series", "show", "shows", "tv", "tv_series", "season", "seasons"}:
-            return {"series", "show", "shows", "tv", "tv_series", "season", "seasons"}
+        if normalized in {"show", "shows", "tv", "season", "seasons"}:
+            return {"show", "shows", "tv", "season", "seasons"}
         if normalized in {"collection", "collections"}:
             return {"collection", "collections"}
         return {normalized} if normalized else set()
@@ -306,7 +307,7 @@ class IdarrRunner:
         aliases = IdarrRunner._asset_type_aliases(type_part)
 
         movie_aliases = IdarrRunner._asset_type_aliases("movie")
-        show_aliases = IdarrRunner._asset_type_aliases("tv_series")
+        show_aliases = IdarrRunner._asset_type_aliases("show")
         collection_aliases = IdarrRunner._asset_type_aliases("collection")
         # Runner typing can flip between concrete types across runs (movie↔show, and
         # collection-named files demoted by stale cache hints), so any concrete type
@@ -459,7 +460,7 @@ class IdarrRunner:
             asset_type = "collection"
             type_is_inferred = False
         elif is_series:
-            asset_type = "tv_series"
+            asset_type = "show"
             type_is_inferred = False  # Explicit hint (season suffix or TVDB tag)
         else:
             asset_type = "movie"
@@ -578,7 +579,7 @@ class IdarrRunner:
             # cross-type by_tmdb collisions.
             group_has_season = any(SEASON_REGEX.search(str(a["file_path"].stem)) for a in group_assets)
             if group_has_season or isinstance(group_tvdb_id, int):
-                file_intrinsic_type: str | None = "tv_series"
+                file_intrinsic_type: str | None = "show"
             elif isinstance(group_year, int):
                 file_intrinsic_type = "movie"
             elif COLLECTION_REGEX.search(base_lower):
@@ -686,11 +687,11 @@ class IdarrRunner:
                 group_imdb_id = None
 
             if is_series:
-                group_type = "tv_series"
+                group_type = "show"
             elif cache_type == "collection":
                 group_type = "collection"
-            elif cache_type == "tv_series":
-                group_type = "tv_series"
+            elif cache_type == "show":
+                group_type = "show"
             elif cache_type == "movie":
                 group_type = "movie"
             elif COLLECTION_REGEX.search(base_lower) or is_collection:
@@ -761,7 +762,7 @@ class IdarrRunner:
 
         Used for asset drive files (logos, backgrounds) where filenames never carry
         season suffixes, so SEASON_REGEX would only produce false positives.
-        Type detection relies solely on ID tags (tvdb → tv_series) and TMDB lookup.
+        Type detection relies solely on ID tags (tvdb → show) and TMDB lookup.
         An episode card (`card`) is a series' file whatever its tags say, and its episode suffix
         is no part of the title, so a show's cards share one title and resolve once.
         """
@@ -797,7 +798,7 @@ class IdarrRunner:
             asset_type = "collection"
             type_is_inferred = False
         elif is_series:
-            asset_type = "tv_series"
+            asset_type = "show"
             type_is_inferred = False
         else:
             asset_type = "movie"
@@ -858,7 +859,7 @@ class IdarrRunner:
             # Intrinsic media type from the filename only (pre-cache), used to reject
             # cross-type by_tmdb collisions.
             if isinstance(asset_tvdb_id, int):
-                file_intrinsic_type: str | None = "tv_series"
+                file_intrinsic_type: str | None = "show"
             elif COLLECTION_REGEX.search(str(asset.get("title") or "").lower()):
                 file_intrinsic_type = "collection"
             else:
@@ -933,11 +934,11 @@ class IdarrRunner:
             is_collection = year is None and not is_series
 
             if is_series:
-                resolved_type = "tv_series"
+                resolved_type = "show"
             elif cache_type == "collection":
                 resolved_type = "collection"
-            elif cache_type == "tv_series":
-                resolved_type = "tv_series"
+            elif cache_type == "show":
+                resolved_type = "show"
             elif cache_type == "movie":
                 resolved_type = "movie"
             elif COLLECTION_REGEX.search(str(asset.get("title") or "").lower()) or is_collection:
@@ -1713,12 +1714,7 @@ class IdarrRunner:
         tvdb_id: int | None = None,
         imdb_id: str | None = None,
     ) -> tuple[dict[str, Any] | None, str | None]:
-        endpoint_map = {
-            "movie": "movie",
-            "tv_series": "tv",
-            "collection": "collection",
-        }
-        endpoint = endpoint_map.get(asset_type, "movie")
+        endpoint = TITLE_TMDB_TYPES.get(asset_type, "movie")
 
         best_match: dict[str, Any] | None = None
         best_meta: dict[str, Any] | None = None
@@ -1928,13 +1924,9 @@ class IdarrRunner:
 
     @staticmethod
     def _tmdb_external_ids(*, api_key: str, tmdb_id: int, asset_type: str) -> dict[str, Any]:
-        endpoint_map = {
-            "movie": "movie",
-            "tv_series": "tv",
-        }
-        endpoint = endpoint_map.get(asset_type)
-        if not endpoint:
+        if asset_type not in LIBRARY_TYPES:
             return {}
+        endpoint = TITLE_TMDB_TYPES[asset_type]
 
         payload = IdarrRunner._tmdb_get_json(
             path=f"/{endpoint}/{tmdb_id}/external_ids",
@@ -1945,13 +1937,9 @@ class IdarrRunner:
 
     @staticmethod
     def _tmdb_alternative_titles(*, api_key: str, tmdb_id: int, asset_type: str) -> list[dict[str, Any]]:
-        endpoint_map = {
-            "movie": "movie",
-            "tv_series": "tv",
-        }
-        endpoint = endpoint_map.get(asset_type)
-        if not endpoint:
+        if asset_type not in LIBRARY_TYPES:
             return []
+        endpoint = TITLE_TMDB_TYPES[asset_type]
 
         payload = IdarrRunner._tmdb_get_json(
             path=f"/{endpoint}/{tmdb_id}/alternative_titles",
@@ -1984,7 +1972,7 @@ class IdarrRunner:
         candidates: list[dict[str, Any]],
         max_candidates: int = 5,
     ) -> None:
-        if asset_type not in {"movie", "tv_series"}:
+        if asset_type not in LIBRARY_TYPES:
             return
 
         hydrated = 0
@@ -2020,13 +2008,9 @@ class IdarrRunner:
         title: str,
         year: int | None = None,
     ) -> tuple[dict[str, Any] | None, str | None]:
-        preferred = {
-            "movie": "movie",
-            "tv_series": "tv",
-            "collection": "collection",
-        }.get(asset_type)
+        preferred = TITLE_TMDB_TYPES.get(asset_type)
 
-        endpoint_order = [endpoint for endpoint in [preferred, "movie", "tv", "collection"] if endpoint]
+        endpoint_order = [endpoint for endpoint in [preferred, *TMDB_TYPES] if endpoint]
         deduped_order: list[str] = []
         seen: set[str] = set()
         for endpoint in endpoint_order:
@@ -2078,11 +2062,7 @@ class IdarrRunner:
                     if isinstance(candidate_year, int) and abs(candidate_year - year) > 1:
                         continue
 
-            resolved_type = {
-                "movie": "movie",
-                "tv": "tv_series",
-                "collection": "collection",
-            }.get(endpoint)
+            resolved_type = TMDB_TITLE_TYPES.get(endpoint)
             return payload, resolved_type, None
 
         reject_reason = "title_mismatch" if found_but_mismatch else "not_found"
@@ -2376,7 +2356,7 @@ class IdarrRunner:
 
                 grouped_resolution = grouped_resolution_map.get(cache_key)
                 _asset_has_season = bool(SEASON_REGEX.search(str(asset.get("file_path") or "")))
-                _group_is_confirmed_tv = grouped_resolution is not None and str(grouped_resolution.get("asset_type") or "") == "tv_series"
+                _group_is_confirmed_tv = grouped_resolution is not None and str(grouped_resolution.get("asset_type") or "") == "show"
                 _skip_verify_due_to_group_prefill = False
                 # If this asset has a different TMDB ID than the group resolved to, it's a
                 # separate entity sharing a title/year — skip group prefill to avoid
@@ -2451,10 +2431,10 @@ class IdarrRunner:
                         asset["tmdb_id"] = cache_row.tmdb_id
                         cache_applied = True
                     # Only restore tvdb_id for TV series — movies and collections never
-                    # have TVDB IDs, so skip restoration to prevent stale tv_series cache
+                    # have TVDB IDs, so skip restoration to prevent stale show cache
                     # rows from contaminating movie/collection assets with a stale tvdb_id.
-                    _is_tv_series_for_prefill = str(asset.get("type") or "").strip().lower() == "tv_series"
-                    if _is_tv_series_for_prefill and not asset.get("tvdb_id") and isinstance(cache_row.tvdb_id, int):
+                    _is_show_for_prefill = str(asset.get("type") or "").strip().lower() == "show"
+                    if _is_show_for_prefill and not asset.get("tvdb_id") and isinstance(cache_row.tvdb_id, int):
                         asset["tvdb_id"] = cache_row.tvdb_id
                         cache_applied = True
                     if not asset.get("imdb_id") and isinstance(cache_row.imdb_id, str):
@@ -2572,9 +2552,9 @@ class IdarrRunner:
                                         f"{_verified_title} ({_verified_year or asset.get('year')})"
                                     ),
                                 )
-                        if verified_type in {"movie", "tv_series", "collection"} and verified_type != str(asset.get("type") or ""):
+                        if verified_type in TITLE_TYPES and verified_type != str(asset.get("type") or ""):
                             asset["type"] = verified_type
-                            enrichment_stats["reclassified_tv"] += 1 if verified_type == "tv_series" else 0
+                            enrichment_stats["reclassified_tv"] += 1 if verified_type == "show" else 0
 
                         # Propagate verified TMDB title/year — TMDB is canonical, always wins
                         _current_title = str(asset.get("title") or "").strip()
@@ -2608,7 +2588,7 @@ class IdarrRunner:
 
                 if not asset.get("tmdb_id") and not general_recent and not skip_grouped_unresolved_search:
                     if bool(app_settings.debug):
-                        media_label = "tv_series" if str(asset.get("type") or "") == "tv_series" else "movie"
+                        media_label = "show" if str(asset.get("type") or "") == "show" else "movie"
                         log_info(
                             LogTags.IDARR,
                             f"🔍 Searching TMDB for “{str(asset.get('title') or '')}” ({asset.get('year')}) [{media_label}]...",
@@ -2655,10 +2635,10 @@ class IdarrRunner:
                     # When type was inferred (no TVDB tag / season suffix), search the
                     # alternate endpoint too and keep whichever result is more confident.
                     # This avoids committing to “movie” just because no season hint exists.
-                    if bool(asset.get("type_is_inferred")) and str(asset.get("type") or "") in {"movie", "tv_series"}:
+                    if bool(asset.get("type_is_inferred")) and str(asset.get("type") or "") in LIBRARY_TYPES:
                         _primary_rank = self._search_result_rank(search_result)
                         _current_type = str(asset.get("type") or "")
-                        _alt_type = "tv_series" if _current_type == "movie" else "movie"
+                        _alt_type = "show" if _current_type == "movie" else "movie"
                         if bool(app_settings.debug):
                             _title_val = str(asset.get("title") or "")
                             log_info(LogTags.IDARR, f"Type inferred - also searching {_alt_type}: {_title_val!r}")
@@ -2692,7 +2672,7 @@ class IdarrRunner:
                         if alt_result and _alt_rank > _primary_rank:
                             search_result = alt_result
                             asset['type'] = _alt_type
-                            if _alt_type == "tv_series":
+                            if _alt_type == "show":
                                 enrichment_stats["reclassified_tv"] += 1
                             else:
                                 enrichment_stats["reclassified_movie"] += 1
@@ -2801,7 +2781,7 @@ class IdarrRunner:
                         if bool(app_settings.debug):
                             matched_title = str(search_result.get("title") or search_result.get("name") or str(asset.get("title") or "")).strip()
                             matched_year = IdarrRunner._candidate_year(search_result) or asset.get("year")
-                            media_label = "tv_series" if str(asset.get("type") or "") == "tv_series" else "movie"
+                            media_label = "show" if str(asset.get("type") or "") == "show" else "movie"
                             log_info(
                                 LogTags.IDARR,
                                 (
@@ -2823,28 +2803,28 @@ class IdarrRunner:
                 if isinstance(asset.get("tmdb_id"), int):
                     _asset_type = str(asset.get("type") or "").strip().lower()
                     _is_movie = _asset_type == "movie"
-                    _is_tv_series = _asset_type == "tv_series"
+                    _is_show = _asset_type == "show"
                     missing_imdb = not bool(asset.get("imdb_id"))
                     missing_tvdb = not bool(asset.get("tvdb_id"))
                     if _is_movie and missing_imdb and not general_recent:
                         should_fetch_external_ids = True
-                    if _is_tv_series and missing_imdb and not general_recent:
+                    if _is_show and missing_imdb and not general_recent:
                         should_fetch_external_ids = True
-                    if _is_tv_series and missing_tvdb and not tvdb_recent:
+                    if _is_show and missing_tvdb and not tvdb_recent:
                         should_fetch_external_ids = True
                     # A present-but-wrong tag beats freshness — re-derive it authoritatively.
-                    if (_is_movie or _is_tv_series) and (_imdb_tag_conflicts or _tvdb_tag_conflicts):
+                    if (_is_movie or _is_show) and (_imdb_tag_conflicts or _tvdb_tag_conflicts):
                         should_fetch_external_ids = True
                     # Present-and-consistent ids still go stale when TMDB relinks a title
                     # upstream; once the freshness window lapses, re-verify them.
                     # TV only — movie details already carry imdb_id, applied by the stale
                     # verify pass above; /tv details do not, so TV needs external_ids here.
-                    if _is_tv_series and not should_fetch_external_ids and not general_recent:
+                    if _is_show and not should_fetch_external_ids and not general_recent:
                         should_fetch_external_ids = True
                         _stale_reverify = True
 
                 if should_fetch_external_ids and isinstance(asset.get("tmdb_id"), int):
-                    is_tv_series_asset = str(asset.get("type") or "").strip().lower() == "tv_series"
+                    is_show_asset = str(asset.get("type") or "").strip().lower() == "show"
                     _memo_key = (str(asset.get("type") or "movie"), int(asset["tmdb_id"]))
                     _memo_hit = _memo_key in external_ids_memo
                     if bool(app_settings.debug):
@@ -2856,9 +2836,9 @@ class IdarrRunner:
                             _need.append("imdb_id missing")
                         elif _imdb_tag_conflicts:
                             _need.append(f"imdb_id conflict (file {_asset_imdb} ≠ cache {_cache_imdb})")
-                        if is_tv_series_asset and not bool(asset.get("tvdb_id")):
+                        if is_show_asset and not bool(asset.get("tvdb_id")):
                             _need.append("tvdb_id missing")
-                        elif is_tv_series_asset and _tvdb_tag_conflicts:
+                        elif is_show_asset and _tvdb_tag_conflicts:
                             _need.append("tvdb_id conflict")
                         if _stale_reverify:
                             _need.append(f"periodic re-verify (unchecked in {frequency_days}d)")
@@ -2880,9 +2860,9 @@ class IdarrRunner:
                     network_lookup_performed = True
                     if isinstance(external_ids.get("imdb_id"), str) and (not asset.get("imdb_id") or _imdb_tag_conflicts or _stale_reverify):
                         asset["imdb_id"] = external_ids["imdb_id"]
-                    if is_tv_series_asset and isinstance(external_ids.get("tvdb_id"), int) and (not asset.get("tvdb_id") or _tvdb_tag_conflicts or _stale_reverify):
+                    if is_show_asset and isinstance(external_ids.get("tvdb_id"), int) and (not asset.get("tvdb_id") or _tvdb_tag_conflicts or _stale_reverify):
                         asset["tvdb_id"] = external_ids["tvdb_id"]
-                    if is_tv_series_asset and not before_tvdb and isinstance(asset.get("tvdb_id"), int):
+                    if is_show_asset and not before_tvdb and isinstance(asset.get("tvdb_id"), int):
                         enrichment_stats["tvdb_rehydrate_calls"] += 1
                     if bool(app_settings.debug):
                         _resolved = []
@@ -3319,7 +3299,7 @@ class IdarrRunner:
             # Only persist tvdb_id for TV series — movies and collections do not have
             # TVDB IDs, so never write one into their cache row to prevent a stale
             # tvdb_id from being pre-filled on the next run and causing oscillation.
-            if asset_type == "tv_series" and isinstance(asset.get("tvdb_id"), int):
+            if asset_type == "show" and isinstance(asset.get("tvdb_id"), int):
                 entry["tvdb_id"] = int(asset["tvdb_id"])
             if isinstance(asset.get("imdb_id"), str) and str(asset.get("imdb_id") or "").startswith("tt"):
                 entry["imdb_id"] = str(asset["imdb_id"])
@@ -3567,7 +3547,7 @@ class IdarrRunner:
             if resolved_asset_type == "pending":
                 _twin_keys = [
                     self._asset_key(asset_type=_t, title=resolved_title, year=resolved_year)
-                    for _t in ("movie", "tv_series", "collection")
+                    for _t in TITLE_TYPES
                 ]
                 _twin_keys = [k for k in _twin_keys if k != key]
                 if _twin_keys:
@@ -4526,7 +4506,7 @@ class IdarrRunner:
 
         if tmdb_id:
             id_parts.append(f"tmdb-{tmdb_id}")
-        if tvdb_id and str(asset.get("type") or "").strip().lower() == "tv_series":
+        if tvdb_id and str(asset.get("type") or "").strip().lower() == "show":
             id_parts.append(f"tvdb-{tvdb_id}")
         if imdb_id and imdb_id.startswith("tt"):
             id_parts.append(f"imdb-{imdb_id}")
@@ -4569,7 +4549,7 @@ class IdarrRunner:
         wanted: dict[tuple[str, int], list[dict[str, Any]]] = {}
         for asset in assets:
             asset_type = str(asset.get("type") or "").strip().lower()
-            if asset_type in ("movie", "tv_series") and isinstance(asset.get("tmdb_id"), int):
+            if asset_type in LIBRARY_TYPES and isinstance(asset.get("tmdb_id"), int):
                 wanted.setdefault((asset_type, int(asset["tmdb_id"])), []).append(asset)
         if not wanted:
             return 0
@@ -4593,7 +4573,7 @@ class IdarrRunner:
                 if cache_imdb and asset_imdb != cache_imdb:
                     changes.append(f"imdb {asset_imdb or 'none'} → {cache_imdb}")
                     asset["imdb_id"] = cache_imdb
-                if row_type == "tv_series" and isinstance(cache_tvdb, int) and asset.get("tvdb_id") != cache_tvdb:
+                if row_type == "show" and isinstance(cache_tvdb, int) and asset.get("tvdb_id") != cache_tvdb:
                     changes.append(f"tvdb {asset.get('tvdb_id') or 'none'} → {cache_tvdb}")
                     asset["tvdb_id"] = cache_tvdb
                 if changes:
@@ -5237,7 +5217,7 @@ class IdarrRunner:
         tvdb_missing_tv = sum(
             1
             for asset in assets
-            if str(asset.get("type") or "") == "tv_series"
+            if str(asset.get("type") or "") == "show"
             and isinstance(asset.get("tmdb_id"), int)
             and not isinstance(asset.get("tvdb_id"), int)
         )
@@ -5817,7 +5797,7 @@ class IdarrRunner:
 
         tvdb_missing_assets = [
             a for a in assets
-            if str(a.get("type") or "") == "tv_series"
+            if str(a.get("type") or "") == "show"
             and isinstance(a.get("tmdb_id"), int)
             and not isinstance(a.get("tvdb_id"), int)
         ]

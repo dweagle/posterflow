@@ -26,7 +26,7 @@ def _movie(title: str, year: int, folder: str, tmdb_id: Optional[int] = None) ->
 def _series(title: str, year: int, folder: str, tvdb_id: Optional[int] = None,
             seasons: Optional[List[int]] = None) -> Dict[str, Any]:
     return {
-        "type": "series", "title": title, "year": year, "tvdb_id": tvdb_id, "imdb_id": None,
+        "type": "shows", "title": title, "year": year, "tvdb_id": tvdb_id, "imdb_id": None,
         "normalized_title": normalize_titles(title), "alternate_titles": [],
         "normalized_alternate_titles": [], "folder": folder,
         "seasons": [{"season_number": n, "season_has_episodes": True} for n in (seasons or [1])],

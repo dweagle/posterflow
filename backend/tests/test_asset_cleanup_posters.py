@@ -22,7 +22,7 @@ def _full_media(dest_movies: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, A
     """Media with every type healthy, so per-type safety gates don't interfere."""
     return {
         "movies": dest_movies,
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -71,13 +71,13 @@ def test_prunes_only_unsourced_season_files(test_db, tmp_path, monkeypatch):
     show = _series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42, seasons=[1, 2])
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [show],
+        "shows": [show],
         "collections": [_collection("Marvel")],
     }
 
     # Drives still source the main poster and season 1; season 2's source is gone.
     def sourced(md):
-        return {id(md["series"][0]): {"poster": {".jpg"}, 1: {".jpg"}}}
+        return {id(md["shows"][0]): {"poster": {".jpg"}, 1: {".jpg"}}}
 
     _patch_sourced(monkeypatch, sourced)
     result = _run(test_db, dest, media, dry_run=False)
@@ -157,7 +157,7 @@ def test_down_media_source_never_touches_its_posters(test_db, tmp_path, monkeypa
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [],  # Sonarr down
+        "shows": [],  # Sonarr down
         "collections": [_collection("Marvel")],
     }
 
@@ -226,14 +226,14 @@ def test_prunes_stale_extension_beside_the_live_poster(test_db, tmp_path, monkey
     show = _series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42, seasons=[1])
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [show],
+        "shows": [show],
         "collections": [_collection("Marvel")],
     }
 
     def sourced(md):
         return {
             id(md["movies"][0]): {"poster": {".jpg"}},
-            id(md["series"][0]): {1: {".jpg"}},
+            id(md["shows"][0]): {1: {".jpg"}},
         }
 
     _patch_sourced(monkeypatch, sourced)
@@ -359,10 +359,10 @@ def test_sourced_poster_slots_drop_when_drive_file_removed(test_db, tmp_path):
 
     media = {
         "movies": [],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", seasons=[1])],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", seasons=[1])],
         "collections": [],
     }
-    show_id = id(media["series"][0])
+    show_id = id(media["shows"][0])
 
     sourced = sourced_poster_slots_by_media(test_db, media)
     assert sourced[show_id] == {"poster": {".jpg"}, 1: {".jpg"}}
@@ -376,7 +376,7 @@ def test_sourced_poster_slots_raise_without_subscribed_drives(test_db, tmp_path)
     import pytest
 
     with pytest.raises(ValueError):
-        sourced_poster_slots_by_media(test_db, {"movies": [], "series": [], "collections": []})
+        sourced_poster_slots_by_media(test_db, {"movies": [], "shows": [], "collections": []})
 
     drive = Drive(name="Off Drive", drive_id="drive-off", style_type="MM2K",
                   subscribed=False, custom_path=str(tmp_path))
@@ -387,7 +387,7 @@ def test_sourced_poster_slots_raise_without_subscribed_drives(test_db, tmp_path)
     test_db.commit()
 
     with pytest.raises(ValueError):
-        sourced_poster_slots_by_media(test_db, {"movies": [], "series": [], "collections": []})
+        sourced_poster_slots_by_media(test_db, {"movies": [], "shows": [], "collections": []})
 
 
 def test_sourced_poster_slots_raise_when_drive_folder_missing(test_db, tmp_path):
@@ -402,7 +402,7 @@ def test_sourced_poster_slots_raise_when_drive_folder_missing(test_db, tmp_path)
     test_db.commit()
 
     with pytest.raises(OSError):
-        sourced_poster_slots_by_media(test_db, {"movies": [], "series": [], "collections": []})
+        sourced_poster_slots_by_media(test_db, {"movies": [], "shows": [], "collections": []})
 
 
 def test_keeps_episode_cards_in_a_show_folder_with_no_sourced_poster(test_db, tmp_path, monkeypatch):
@@ -413,10 +413,10 @@ def test_keeps_episode_cards_in_a_show_folder_with_no_sourced_poster(test_db, tm
     show = _series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [show],
+        "shows": [show],
         "collections": [_collection("Marvel")],
     }
-    _patch_sourced(monkeypatch, lambda md: {id(md["series"][0]): {1: {".jpg"}}})
+    _patch_sourced(monkeypatch, lambda md: {id(md["shows"][0]): {1: {".jpg"}}})
     result = _run(test_db, dest, media, dry_run=False)
 
     assert all((dest / "Living Show (2015)" / card).exists() for card in cards)
@@ -434,10 +434,10 @@ def test_flat_keeps_episode_cards(test_db, tmp_path, monkeypatch):
     show = _series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [show],
+        "shows": [show],
         "collections": [_collection("Marvel")],
     }
-    _patch_sourced(monkeypatch, lambda md: {id(md["series"][0]): {"poster": {".jpg"}, 1: {".jpg"}}})
+    _patch_sourced(monkeypatch, lambda md: {id(md["shows"][0]): {"poster": {".jpg"}, 1: {".jpg"}}})
     _run(test_db, dest, media, dry_run=False)
 
     assert all((dest / name).exists() for name in names)
@@ -451,10 +451,10 @@ def test_keeps_season_backgrounds_beside_a_sourced_season_poster(test_db, tmp_pa
     show = _series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [show],
+        "shows": [show],
         "collections": [_collection("Marvel")],
     }
-    _patch_sourced(monkeypatch, lambda md: {id(md["series"][0]): {"poster": {".jpg"}, 1: {".jpg"}}})
+    _patch_sourced(monkeypatch, lambda md: {id(md["shows"][0]): {"poster": {".jpg"}, 1: {".jpg"}}})
     result = _run(test_db, dest, media, dry_run=False)
 
     assert all((dest / "Living Show (2015)" / name).exists() for name in ["poster.jpg", "Season01.jpg", *backgrounds])
@@ -469,10 +469,10 @@ def test_keeps_art_under_another_name_in_a_show_folder_with_no_sourced_poster(te
     show = _series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [show],
+        "shows": [show],
         "collections": [_collection("Marvel")],
     }
-    _patch_sourced(monkeypatch, lambda md: {id(md["series"][0]): {1: {".jpg"}}})
+    _patch_sourced(monkeypatch, lambda md: {id(md["shows"][0]): {1: {".jpg"}}})
     result = _run(test_db, dest, media, dry_run=False)
 
     assert all((dest / "Living Show (2015)" / name).exists() for name in ["Season01.jpg", *own])

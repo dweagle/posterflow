@@ -43,6 +43,7 @@ from util.posters.scanner import artwork_type_of, artwork_flat_base, card_flat_b
 from util.fs_scan import iter_file_entries
 from util.side_by_side import WORKERS, SideBySide
 from util.id_providers import ID_PROVIDERS
+from util.media_types import LIBRARY_TYPES, MEDIA_GROUPS, SHOW_PART_TYPES
 
 
 AssetUploadProgressCallback = Callable[[int, int, Dict[str, int], str], None]
@@ -1060,7 +1061,7 @@ class AssetUploadService:
 
         local_assets = self._select_local_assets_for_target(
             all_assets,
-            media_type="series",
+            media_type="show",
             title=title,
             year=year,
             season_number=None,
@@ -1076,14 +1077,14 @@ class AssetUploadService:
         if not show_main_assets:
             return False
 
-        arr_availability = self._get_arr_availability_index(media_type_filter="series")
+        arr_availability = self._get_arr_availability_index(media_type_filter="show")
         saw_prior_upload = False
         saw_re_added = False
         for asset in show_main_assets:
             if self._is_asset_fully_cached_for_targets(
                 asset,
                 index=index,
-                media_type_filter="series",
+                media_type_filter="show",
                 arr_availability=arr_availability,
             ):
                 self._series_show_poster_status = "current"
@@ -1308,7 +1309,7 @@ class AssetUploadService:
                 for asset in all_assets
                 if bool(target_id_keys & set(self._extract_asset_id_keys(asset)))
             ]
-            if index is not None and media_type in {"movie", "series"}:
+            if index is not None and media_type in LIBRARY_TYPES:
                 id_matched_assets = [a for a in id_matched_assets if not self._is_other_items_folder(a, media_type, index)]
             if id_matched_assets:
                 local_assets = id_matched_assets
@@ -1332,7 +1333,7 @@ class AssetUploadService:
                 no_year = [a for a in local_assets if a.get("folder_year") is None]
                 if no_year:
                     local_assets = no_year
-            elif media_type in {"movie", "series"}:
+            elif media_type in LIBRARY_TYPES:
                 with_year = [a for a in local_assets if a.get("folder_year") is not None]
                 if with_year:
                     local_assets = with_year
@@ -1341,7 +1342,7 @@ class AssetUploadService:
 
         if media_type in {"movie", "collection"}:
             local_assets = [asset for asset in local_assets if asset.get("asset_type") == "main"]
-        elif media_type == "series" and season_number is not None:
+        elif media_type == "show" and season_number is not None:
             local_assets = [
                 asset
                 for asset in local_assets
@@ -1353,7 +1354,7 @@ class AssetUploadService:
     def _own_instance_folder_assets(self, assets: List[Dict[str, Any]], media_type: str) -> List[Dict[str, Any]]:
         """A job for one Arr instance keeps to that instance's own placed folder when the title has several."""
         scope = str(self._arr_instance_scope or "").strip().lower()
-        if not scope or media_type not in {"movie", "series"}:
+        if not scope or media_type not in LIBRARY_TYPES:
             return assets
         if len({Path(str(asset.get("path") or "")).parent for asset in assets}) < 2:
             return assets
@@ -1822,7 +1823,7 @@ class AssetUploadService:
         show_folders = {
             os.path.dirname(str(a.get("path") or ""))
             for a in siblings
-            if a.get("folder_name") and a.get("asset_type") in ("season", "episode")
+            if a.get("folder_name") and a.get("asset_type") in SHOW_PART_TYPES
         }
         if not show_folders:
             return
@@ -1834,7 +1835,7 @@ class AssetUploadService:
     def _is_series_asset(asset: Dict[str, Any]) -> bool:
         # A season poster or card, a folder holding those, or a {tvdb-} id: never a movie's.
         return (
-            asset.get("asset_type") in ("season", "episode")
+            asset.get("asset_type") in SHOW_PART_TYPES
             or bool(asset.get("series_folder"))
             or "{tvdb-" in str(asset.get("path") or "").lower()
         )
@@ -1854,7 +1855,7 @@ class AssetUploadService:
         show = any(self._item_named_like_folder(asset, item) for item in shows)
         if movie == show:
             return None
-        return "movie" if movie else "series"
+        return "movie" if movie else "show"
 
     def _is_other_items_folder(self, asset: Dict[str, Any], media_type: str, index: Dict[str, Dict[str, List[Any]]]) -> bool:
         tmdb_keys = [key for key in self._extract_asset_id_keys(asset) if key.startswith("id:tmdb:")]
@@ -1867,7 +1868,7 @@ class AssetUploadService:
 
     @staticmethod
     def _other_items_folder_message(label: str, media_type_filter: Optional[str]) -> str:
-        if media_type_filter == "series":
+        if media_type_filter == "show":
             return f"Skipping {label}: a movie's folder sharing the show's TMDB number"
         return f"Skipping {label}: a show's folder, which never goes onto a movie"
 
@@ -2137,11 +2138,7 @@ class AssetUploadService:
         plex_instances: List[Dict[str, str]],
         selected_libraries: Dict[str, List[Dict[str, Any]]],
     ) -> Tuple[Dict[str, Dict[str, List[Any]]], List[Dict[str, Any]]]:
-        index: Dict[str, Dict[str, List[Any]]] = {
-            "movies": {},
-            "shows": {},
-            "collections": {},
-        }
+        index: Dict[str, Dict[str, List[Any]]] = {section: {} for section in MEDIA_GROUPS}
         library_totals: List[Dict[str, Any]] = []
         self._unanswered_servers = {}
 
@@ -2161,7 +2158,7 @@ class AssetUploadService:
             for library in client.get_libraries():
                 if not self._is_section_allowed(library, allowed):
                     continue
-                if library.type not in ("movie", "show"):
+                if library.type not in LIBRARY_TYPES:
                     continue
 
                 if per_library_collections or not instance_collections_indexed:
@@ -2252,16 +2249,12 @@ class AssetUploadService:
         section_types: set[str] = set()
         if media_type_normalized in {"movie"}:
             section_types = {"movie"}
-        elif media_type_normalized in {"series", "show"}:
+        elif media_type_normalized == "show":
             section_types = {"show"}
         else:
-            section_types = {"movie", "show"}
+            section_types = set(LIBRARY_TYPES)
 
-        index: Dict[str, Dict[str, List[Any]]] = {
-            "movies": {},
-            "shows": {},
-            "collections": {},
-        }
+        index: Dict[str, Dict[str, List[Any]]] = {section: {} for section in MEDIA_GROUPS}
         quiet = self.quiet_targeted_logging
         library_totals: List[Dict[str, Any]] = []
         found_any = False
@@ -2575,7 +2568,7 @@ class AssetUploadService:
                         title=title,
                         media_type=media_type,
                     )
-                self._preflight_context_cache = (None, destination_dir, {"movies": {}, "shows": {}, "collections": {}}, [])
+                self._preflight_context_cache = (None, destination_dir, {section: {} for section in MEDIA_GROUPS}, [])
                 return None
 
         self._preflight_context_cache = (None, destination_dir, index, library_totals)
@@ -2843,7 +2836,7 @@ class AssetUploadService:
                 # Undownloaded shows are absent from Plex because of that — blame *arr,
                 # not the match, so seasons agree with the show's own poster.
                 available, unavailable_reason = self._asset_has_arr_availability(
-                    asset, "series", arr_availability, asset_id_keys=asset_id_keys,
+                    asset, "show", arr_availability, asset_id_keys=asset_id_keys,
                 )
                 if media_key not in self._logged_missing_show_keys:
                     self._logged_missing_show_keys.add(media_key)
@@ -3226,7 +3219,7 @@ class AssetUploadService:
             return None
         if asset.get("folder_year") is None and not asset_id_keys:
             return None
-        for media_filter in ("movie", "series"):
+        for media_filter in LIBRARY_TYPES:
             available, reason = self._asset_has_arr_availability(
                 asset, media_filter, arr_availability, asset_id_keys=asset_id_keys,
             )
@@ -3244,7 +3237,7 @@ class AssetUploadService:
         """Split "nothing in Plex" from "in Plex under a different year"."""
         if folder_year is None:
             return "no_plex_match"
-        for section in ("movies", "shows", "collections"):
+        for section in MEDIA_GROUPS:
             index_map = index.get(section) or {}
             pool: List[Any] = []
             for id_key in asset_id_keys:
@@ -3453,7 +3446,7 @@ class AssetUploadService:
         media_key = asset["media_key"]
         asset_id_keys = self._extract_asset_id_keys(asset)
         if not asset_id_keys and arr_availability:
-            asset_id_keys = self._arr_id_keys_for_asset(asset, arr_availability, inferred_filter="series")
+            asset_id_keys = self._arr_id_keys_for_asset(asset, arr_availability, inferred_filter="show")
         folder_year, folder_name = asset.get("folder_year"), asset.get("folder_name")
         found = self._dedupe_plex_items(self._scope_candidates_to_asset(
             asset, self._resolve_index_candidates(index["shows"], media_key, asset_id_keys, folder_year, folder_name)))
@@ -3466,7 +3459,7 @@ class AssetUploadService:
             return shows, None
         if found:
             return [], "season_numbering_unverified"
-        available, _why = self._asset_has_arr_availability(asset, "series", arr_availability, asset_id_keys=asset_id_keys)
+        available, _why = self._asset_has_arr_availability(asset, "show", arr_availability, asset_id_keys=asset_id_keys)
         return [], "not_downloaded" if not available else self._diagnose_no_match(index, media_key, asset_id_keys, folder_year)
 
     def _episodes_of(self, show: MediaServerItem) -> Dict[Tuple[int, int], MediaServerItem]:
@@ -3497,10 +3490,10 @@ class AssetUploadService:
         if not wanted or error or destination is None or index is None:
             return {}
         cards = self._select_local_assets_for_target(
-            self._get_local_cards(destination), media_type="series", title=title, year=year, season_number=None,
+            self._get_local_cards(destination), media_type="show", title=title, year=year, season_number=None,
             tmdb_id=tmdb_id, tvdb_id=tvdb_id, imdb_id=imdb_id,
         )
-        arr_availability = self._get_arr_availability_index(media_type_filter="series")
+        arr_availability = self._get_arr_availability_index(media_type_filter="show")
         waiting: Dict[str, List[str]] = {}
         for card in cards:
             if card.get("asset_type") != "episode":
@@ -4256,9 +4249,9 @@ class AssetUploadService:
         # found in Plex for what is actually a series). Let the Plex index
         # resolution in _resolve_target_media_type handle ambiguous cases.
         if "{tvdb-" in file_path:
-            return "series"
+            return "show"
         if asset.get("series_folder"):
-            return "series"
+            return "show"
 
         return None
 
@@ -4285,7 +4278,7 @@ class AssetUploadService:
             if in_movies_by_id and not in_shows_by_id:
                 return "movie"
             if in_shows_by_id and not in_movies_by_id:
-                return "series"
+                return "show"
             if in_movies_by_id and in_shows_by_id:
                 # Same ID in both — genuinely ambiguous even with IDs
                 return "ambiguous"
@@ -4299,7 +4292,7 @@ class AssetUploadService:
         if in_movies:
             return "movie"
         if in_shows:
-            return "series"
+            return "show"
         return None
 
     def _resolve_movie_show_filter(
@@ -4325,7 +4318,7 @@ class AssetUploadService:
             if has_movies and not has_shows:
                 return "movie", None
             if has_shows and not has_movies:
-                return "series", None
+                return "show", None
             return None, "ARR matched both movie and series"
         if arr_inferred_filter:
             return arr_inferred_filter, None
@@ -4334,7 +4327,7 @@ class AssetUploadService:
         if has_movies:
             return "movie", None
         if has_shows:
-            return "series", None
+            return "show", None
         return None, None
 
     def _resolve_target_media_type(
@@ -4347,8 +4340,8 @@ class AssetUploadService:
         shows_raw: List[Any],
         collections_raw: List[Any],
     ) -> Tuple[Optional[str], Optional[str]]:
-        if media_type_filter in {"series", "collection"}:
-            if media_type_filter == "series" and self._folder_owner(asset, movies_raw, shows_raw) == "movie":
+        if media_type_filter in {"show", "collection"}:
+            if media_type_filter == "show" and self._folder_owner(asset, movies_raw, shows_raw) == "movie":
                 return None, self.REASON_OTHER_ITEMS_FOLDER
             if media_type_filter != "collection" and self._dedupe_plex_items(collections_raw):
                 return "collection", None
@@ -4357,7 +4350,7 @@ class AssetUploadService:
         if media_type_filter == "movie":
             # Explicit movie filter: honour it directly.  Don't redirect to a
             # collection even when one with the same normalized title exists.
-            if self._is_series_asset(asset) or self._folder_owner(asset, movies_raw, shows_raw) == "series":
+            if self._is_series_asset(asset) or self._folder_owner(asset, movies_raw, shows_raw) == "show":
                 return None, self.REASON_OTHER_ITEMS_FOLDER
             return "movie", None
 
@@ -4366,7 +4359,7 @@ class AssetUploadService:
             return explicit_filter, None
 
         if str(asset.get("asset_type", "")).lower() == "season":
-            return "series", None
+            return "show", None
 
         has_movies = bool(self._dedupe_plex_items(movies_raw))
         has_shows = bool(self._dedupe_plex_items(shows_raw))
@@ -4407,7 +4400,7 @@ class AssetUploadService:
         """
         if inferred_filter == "movie":
             return [movies_raw]
-        if inferred_filter == "series":
+        if inferred_filter == "show":
             return [shows_raw]
         return [collections_raw]
 
@@ -4454,7 +4447,7 @@ class AssetUploadService:
         lookup_keys = ([year_qualified_key] if year_qualified_key else []) + [media_key]
 
         id_keys: set[str] = set()
-        check_shows = inferred_filter in {None, "series"}
+        check_shows = inferred_filter in {None, "show"}
         check_movies = inferred_filter in {None, "movie"}
 
         if check_shows:
@@ -4591,7 +4584,7 @@ class AssetUploadService:
         if inferred_filter == "collection":
             return True, None
 
-        if asset_type == "season" or inferred_filter == "series":
+        if asset_type == "season" or inferred_filter == "show":
             show_record = arr_availability.get("shows", {}).get(media_key)
             if not isinstance(show_record, dict):
                 return True, None
@@ -4637,7 +4630,7 @@ class AssetUploadService:
 
         normalized_filter = str(media_type_filter or "").strip().lower()
         include_movies = normalized_filter in {"", "movie"}
-        include_shows = normalized_filter in {"", "series", "show"}
+        include_shows = normalized_filter in {"", "show"}
 
         if include_movies:
             for instance in self._availability_arr_instances(self.SETTING_RADARR_INSTANCES):

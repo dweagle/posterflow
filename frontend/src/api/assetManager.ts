@@ -1,3 +1,4 @@
+import type { LibraryType, MediaGroup, TitleType } from '../utils/mediaTypes'
 import axios from 'axios'
 import client, { API_URL, getData, postData, putData, deleteData } from './http'
 
@@ -33,7 +34,7 @@ export interface UnmatchedAttention {
 export interface UnmatchedStats {
   summary: {
     movies: { total: number; unmatched: number; percent_complete: number; released?: number; unreleased?: number; attention?: number }
-    series: { total: number; unmatched: number; percent_complete: number; continuing?: number; upcoming?: number; attention?: number }
+    shows: { total: number; unmatched: number; percent_complete: number; continuing?: number; upcoming?: number; attention?: number }
     seasons: { total: number; unmatched: number; percent_complete: number }
     collections: { total: number; unmatched: number; percent_complete: number; attention?: number }
     // Episode cards only: the episodes the media servers list, and the ones with no card file.
@@ -42,7 +43,7 @@ export interface UnmatchedStats {
     by_library: {
       [libraryName: string]: {
         movies?: { total: number; unmatched: number; percent_complete: number }
-        series?: { total: number; unmatched: number; percent_complete: number }
+        shows?: { total: number; unmatched: number; percent_complete: number }
         collections?: { total: number; unmatched: number; percent_complete: number; library_type?: string }
         episodes?: { total: number; unmatched: number; percent_complete: number }
       }
@@ -50,7 +51,7 @@ export interface UnmatchedStats {
   }
   unmatched: {
     movies: Array<{ title: string; year: number; instance: string; attention?: UnmatchedAttention | null; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null; poster_url?: string | null; thumb_url?: string | null; available?: boolean | null; source?: string | null; added?: string | null; release_date?: string | null }>
-    series: Array<{ title: string; year: number; missing_seasons: number[]; missing_main_poster: boolean; missing_episodes?: string[]; episode_count?: number; instance: string; attention?: UnmatchedAttention | null; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null; poster_url?: string | null; thumb_url?: string | null; available?: boolean | null; source?: string | null; added?: string | null; release_date?: string | null }>
+    shows: Array<{ title: string; year: number; missing_seasons: number[]; missing_main_poster: boolean; missing_episodes?: string[]; episode_count?: number; instance: string; attention?: UnmatchedAttention | null; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null; poster_url?: string | null; thumb_url?: string | null; available?: boolean | null; source?: string | null; added?: string | null; release_date?: string | null }>
     collections: Array<{ title: string; year: number; instance: string; attention?: UnmatchedAttention | null; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null; poster_url?: string | null; thumb_url?: string | null; available?: boolean | null; source?: string | null; added?: string | null; release_date?: string | null }>
   }
   last_run: string | null
@@ -222,7 +223,7 @@ export const startUnmatchedDetection = async (): Promise<{ success: boolean; job
 // One entry on the unmatched ignore list — items the user hid from unmatched
 // detection. Identified by ids when available, else title+year.
 export interface UnmatchedIgnoreItem {
-  media_type: 'movie' | 'series' | 'collection'
+  media_type: TitleType
   title: string
   year?: number | null
   tmdb_id?: number | null
@@ -252,7 +253,7 @@ export interface TmdbCandidate {
   poster_url: string | null
   overview: string
   popularity: number
-  media_type: 'movie' | 'show' | 'collection' | 'person'
+  media_type: TitleType | 'person'
   match_reason: string
   // True when this candidate was resolved directly from a carried *arr id
   // (exact, language-independent) rather than from the fuzzy title search.
@@ -284,7 +285,7 @@ export const isTmdbKeyMissingError = (err: unknown): boolean =>
 export const searchUnmatchedTmdb = async (params: {
   title: string
   year: number | null
-  type: 'movie' | 'show' | 'collection' | 'person'
+  type: TitleType | 'person'
   // Authoritative refs from Plex/*arr; when present the backend resolves the
   // exact TMDB entity by id and pins it to the top of the candidate list.
   tmdb_id?: number | null
@@ -412,7 +413,7 @@ export interface MatchReport {
   generated_at: string
   app_version: string
   item: {
-    media_type: 'movies' | 'series' | 'collections'
+    media_type: MediaGroup
     title: string
     year: number | null
     tmdb_id: number | null
@@ -456,7 +457,7 @@ export interface MatchReportResponse {
 }
 
 export interface MatchReportRequest {
-  media_type: 'movies' | 'series' | 'collections'
+  media_type: MediaGroup
   title: string
   year?: number | null
   tmdb_id?: number | null
@@ -510,7 +511,7 @@ export interface ManualMediaEntry {
   id: number
   title: string
   year: number | null
-  media_type: 'movie' | 'series'
+  media_type: LibraryType
   tmdb_id: number | null
   tvdb_id: number | null
   imdb_id: string | null
@@ -525,7 +526,7 @@ export const listManualMedia = async (): Promise<{ entries: ManualMediaEntry[] }
 export const addManualMedia = async (payload: {
   title: string
   year: number | null
-  media_type: 'movie' | 'series'
+  media_type: LibraryType
   seasons_count: number | null
   include_specials: boolean
   tmdb_id: number | null
@@ -661,7 +662,7 @@ export const deleteWorkflow = async (id: number): Promise<void> => {
 export interface FallbackItem {
   title: string
   year: number | null
-  type: 'movie' | 'show' | 'collection'
+  type: TitleType
   season?: number | null
   tmdb_id?: number | null
   tvdb_id?: number | null
@@ -687,7 +688,7 @@ export type OverrideArtSlot = 'logo' | 'background' | 'square' | CardSlot
 
 export interface PosterOverride {
   id: number
-  media_type: 'movie' | 'show' | 'collection'
+  media_type: TitleType
   tmdb_id?: number | null
   tvdb_id?: number | null
   imdb_id?: string | null
@@ -704,7 +705,7 @@ export interface PosterOverride {
 
 // A library item the Asset Renamer places for (from its configured media sources).
 export interface LibraryItem {
-  media_type: 'movie' | 'show' | 'collection'
+  media_type: TitleType
   title: string
   year: number | null
   tmdb_id: number | null

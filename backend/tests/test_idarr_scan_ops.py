@@ -14,8 +14,8 @@ def test_idarr_runner_sync_asset_ids_from_cache_realigns_stale_files(test_db, tm
     the item onto the final cache ids so collisions surface instead of silently no-oping."""
     runner = IdarrRunner(test_db)
     test_db.add(IdarrAssetCache(
-        asset_key="tv_series::littlehouseontheprairie::2026::tmdb=283304",
-        title="Little House on the Prairie", year=2026, asset_type="tv_series",
+        asset_key="show::littlehouseontheprairie::2026::tmdb=283304",
+        title="Little House on the Prairie", year=2026, asset_type="show",
         tmdb_id=283304, tvdb_id=459561, imdb_id="tt2431250", matched=True, payload_json="{}",
     ))
     test_db.commit()
@@ -24,9 +24,9 @@ def test_idarr_runner_sync_asset_ids_from_cache_realigns_stale_files(test_db, tm
     stale_file.write_bytes(b"x")
     assets = [
         {"file_path": stale_file, "title": "Little House on the Prairie", "year": 2026,
-         "type": "tv_series", "tmdb_id": 283304, "tvdb_id": 459561, "imdb_id": "tt13829154"},
+         "type": "show", "tmdb_id": 283304, "tvdb_id": 459561, "imdb_id": "tt13829154"},
         {"file_path": tmp_path / "unmatched.jpg", "title": "Unmatched", "year": None,
-         "type": "tv_series", "tmdb_id": None, "tvdb_id": None, "imdb_id": None},
+         "type": "show", "tmdb_id": None, "tvdb_id": None, "imdb_id": None},
     ]
     assert runner._sync_asset_ids_from_cache(assets) == 1
     assert assets[0]["imdb_id"] == "tt2431250"
@@ -48,8 +48,8 @@ def test_idarr_runner_stale_reverify_picks_up_upstream_relink_with_one_call(test
     runner = IdarrRunner(test_db)
     stale_checked = datetime.now(timezone.utc) - timedelta(days=60)
     test_db.add(IdarrAssetCache(
-        asset_key="tv_series::littlehouseontheprairie::2026::tmdb=283304",
-        title="Little House on the Prairie", year=2026, asset_type="tv_series",
+        asset_key="show::littlehouseontheprairie::2026::tmdb=283304",
+        title="Little House on the Prairie", year=2026, asset_type="show",
         tmdb_id=283304, tvdb_id=459561, imdb_id="tt13829154", matched=True,
         payload_json="{}", last_checked_at=stale_checked,
     ))
@@ -76,7 +76,7 @@ def test_idarr_runner_stale_reverify_picks_up_upstream_relink_with_one_call(test
         source_file.write_bytes(b"x")
         assets.append({
             "file_path": source_file, "title": "Little House on the Prairie", "year": 2026,
-            "type": "tv_series", "tmdb_id": 283304, "tvdb_id": 459561,
+            "type": "show", "tmdb_id": 283304, "tvdb_id": 459561,
             "imdb_id": "tt13829154", "has_id": True,
         })
 
@@ -96,13 +96,13 @@ def test_idarr_runner_orphan_prune_finds_nested_files_and_removes_orphans(test_d
     sub.mkdir()
     (sub / "Kept Show (2020) {tmdb-1} - logo.png").write_bytes(b"x")
     test_db.add(IdarrAssetCache(
-        asset_key="tv_series::keptshow::2020::tmdb=1", title="Kept Show", year=2020,
-        asset_type="tv_series", tmdb_id=1, matched=True,
+        asset_key="show::keptshow::2020::tmdb=1", title="Kept Show", year=2020,
+        asset_type="show", tmdb_id=1, matched=True,
         payload_json=json.dumps({"current_filenames": ["Kept Show (2020) {tmdb-1} - logo.png"]}),
     ))
     test_db.add(IdarrAssetCache(
-        asset_key="tv_series::goneshow::2020::tmdb=2", title="Gone Show", year=2020,
-        asset_type="tv_series", tmdb_id=2, matched=True,
+        asset_key="show::goneshow::2020::tmdb=2", title="Gone Show", year=2020,
+        asset_type="show", tmdb_id=2, matched=True,
         payload_json=json.dumps({"current_filenames": ["Gone Show (2020) {tmdb-2} - logo.png"]}),
     ))
     test_db.commit()
@@ -110,8 +110,8 @@ def test_idarr_runner_orphan_prune_finds_nested_files_and_removes_orphans(test_d
     stats = runner._prune_orphaned_cache_entries(tmp_path)
     assert stats["removed_cache"] == 1
     keys = {r.asset_key for r in test_db.query(IdarrAssetCache).all()}
-    assert "tv_series::keptshow::2020::tmdb=1" in keys
-    assert "tv_series::goneshow::2020::tmdb=2" not in keys
+    assert "show::keptshow::2020::tmdb=1" in keys
+    assert "show::goneshow::2020::tmdb=2" not in keys
 
 
 def test_idarr_runner_orphan_prune_refuses_empty_or_gutted_source(test_db, tmp_path):
@@ -169,8 +169,8 @@ def test_idarr_runner_targeted_scan_season_group_gets_hints(test_db, tmp_path):
     must include rows keyed by that group title, not just the per-file titles."""
     runner = IdarrRunner(test_db)
     test_db.add(IdarrAssetCache(
-        asset_key="tv_series::breakingbad::",
-        title="Breaking Bad", year=None, asset_type="tv_series",
+        asset_key="show::breakingbad::",
+        title="Breaking Bad", year=None, asset_type="show",
         tmdb_id=1396, tvdb_id=81189, matched=True, payload_json="{}",
     ))
     test_db.commit()
@@ -179,7 +179,7 @@ def test_idarr_runner_targeted_scan_season_group_gets_hints(test_db, tmp_path):
 
     assets = runner._scan_assets(tmp_path, only_filenames={"breaking bad - season 1.jpg"})
     assert len(assets) == 1
-    assert assets[0]["type"] == "tv_series"
+    assert assets[0]["type"] == "show"
     assert assets[0]["tvdb_id"] == 81189
 
 
@@ -287,12 +287,12 @@ def test_cards_folder_is_scanned_with_the_episode_left_out_of_the_title(test_db,
     card_assets = [a for a in assets if a["asset_subtype"] == "card"]
     assert len(card_assets) == 3
     # One title, one year, a series whatever the tags say: a show's cards resolve as one group.
-    assert {(a["title"], a["year"], a["type"], a["type_is_inferred"]) for a in card_assets} == {("Andor", 2022, "tv_series", False)}
+    assert {(a["title"], a["year"], a["type"], a["type_is_inferred"]) for a in card_assets} == {("Andor", 2022, "show", False)}
     assert found["Andor (2022) - logo.png"]["asset_subtype"] == "logo"
 
 
 def test_a_card_keeps_its_episode_when_it_is_renamed():
-    asset = {"asset_subtype": "card", "title": "Andor", "year": 2022, "type": "tv_series", "tmdb_id": 83867, "tvdb_id": 393189}
+    asset = {"asset_subtype": "card", "title": "Andor", "year": 2022, "type": "show", "tmdb_id": 83867, "tvdb_id": 393189}
     assert IdarrRunner._generate_new_filename(asset, "Andor (2022) - S01E01.png") == "Andor (2022) {tmdb-83867} {tvdb-393189} - S01E01.jpg"
     assert IdarrRunner._generate_new_filename(asset, "andor (2022)_s1e2.jpg") == "Andor (2022) {tmdb-83867} {tvdb-393189} - S01E02.jpg"
     assert IdarrRunner._generate_new_filename(asset, "Andor (2022) {tmdb-1} - S10E100.jpg") == "Andor (2022) {tmdb-83867} {tvdb-393189} - S10E100.jpg"
@@ -314,6 +314,6 @@ def test_a_shows_cards_ask_tmdb_once(test_db, tmp_path, monkeypatch):
     runner._enrich_assets_with_tmdb(assets, "fake-api-key", frequency_days=14, tvdb_frequency=14)
 
     assert len(assets) == 5 and len(calls) == 1
-    assert all(a["tvdb_id"] == 459561 and a["type"] == "tv_series" for a in assets)
+    assert all(a["tvdb_id"] == 459561 and a["type"] == "show" for a in assets)
     names = sorted(runner.generate_new_filename(a, a["file_path"].name) for a in assets)
     assert names[0] == "Little House on the Prairie (2026) {tmdb-283304} {tvdb-459561} {imdb-tt2431250} - S01E01.jpg" and len(set(names)) == 5

@@ -129,7 +129,7 @@ def _run_detection(db: Session, job: Job, job_id: int, media_dict: dict, destina
         reconcile_community_lists(db, {"unmatched"})
 
         movies_missing = int(summary.get("movies", {}).get("unmatched", 0))
-        shows_missing = int(summary.get("series", {}).get("unmatched", 0))
+        shows_missing = int(summary.get("shows", {}).get("unmatched", 0))
         seasons_missing = int(summary.get("seasons", {}).get("unmatched", 0))
         collections_missing = int(summary.get("collections", {}).get("unmatched", 0))
 
@@ -243,7 +243,7 @@ def run_unmatched_detection_background_job(
             f"Fetched {total_media:,} media items from configured instances",
             total=total_media,
             movies=len(media_dict.get('movies', [])),
-            series=len(media_dict.get('series', [])),
+            series=len(media_dict.get('shows', [])),
             collections=len(media_dict.get('collections', [])),
         )
 

@@ -8,6 +8,7 @@ import LibrarySelectGrid from './LibrarySelectGrid'
 import UnmatchedHeader from './UnmatchedHeader'
 import UnmatchedIgnoreList from './UnmatchedIgnoreList'
 import { UnmatchedScope } from './UnmatchedTypeSelector'
+import type { UnmatchedModalType } from './UnmatchedItemsModal'
 
 type PreviewItem = { title: string; year?: number | null; tmdb_id?: number | null; tvdb_id?: number | null; available?: boolean | null; source?: string | null; instance?: string | null }
 
@@ -37,7 +38,7 @@ type UnmatchedTabProps = {
   unmatchedIgnoreUnmonitored: boolean
   onSetUnmatchedIgnoreRootFoldersText: (value: string) => void
   onSetUnmatchedIgnoreUnmonitored: (value: boolean) => void
-  onOpenModal: (type: 'movies' | 'series' | 'seasons' | 'episodes' | 'collections' | 'all') => void
+  onOpenModal: (type: NonNullable<UnmatchedModalType>) => void
   /** Called when the per-item ignore list changes so the page can refresh stats. */
   onIgnoreListChanged?: () => void
 }
@@ -88,7 +89,7 @@ function UnmatchedTab({
   const seriesHeading = hasSeasons ? `Series (Main ${typeNoun})` : 'Series'
   // Episode cards are counted per episode: their own card stands in for the series one.
   const episodes = unmatchedStats?.summary?.episodes
-  const showsMissingCards = (unmatchedStats?.unmatched?.series ?? []).filter((s) => (s.missing_episodes?.length ?? 0) > 0)
+  const showsMissingCards = (unmatchedStats?.unmatched?.shows ?? []).filter((s) => (s.missing_episodes?.length ?? 0) > 0)
   const EPISODES_SHOWN = 8
 
   return (
@@ -183,7 +184,7 @@ function UnmatchedTab({
                   </div>
                   <div className="stat-row">
                     <span>Shows with every card:</span>
-                    <span>{unmatchedStats.summary.series.total - unmatchedStats.summary.series.unmatched} of {unmatchedStats.summary.series.total}</span>
+                    <span>{unmatchedStats.summary.shows.total - unmatchedStats.summary.shows.unmatched} of {unmatchedStats.summary.shows.total}</span>
                   </div>
                   <div className="progress-bar">
                     <div className="progress-fill" style={{ width: `${episodes.percent_complete}%` }} />
@@ -225,32 +226,32 @@ function UnmatchedTab({
               </div>
             )}
 
-            {!episodes && unmatchedStats.summary.series && unmatchedStats.summary.series.total > 0 && (
+            {!episodes && unmatchedStats.summary.shows && unmatchedStats.summary.shows.total > 0 && (
               <div className="unmatched-card">
                 <div className="card-header">
                   <h3>{seriesHeading}</h3>
-                  <span className={`badge ${unmatchedStats.summary.series.unmatched > 0 ? 'badge-warning' : 'badge-success'}`}>
-                    {unmatchedStats.summary.series.unmatched} missing
+                  <span className={`badge ${unmatchedStats.summary.shows.unmatched > 0 ? 'badge-warning' : 'badge-success'}`}>
+                    {unmatchedStats.summary.shows.unmatched} missing
                   </span>
                 </div>
                 <div className="card-stats">
                   <div className="stat-row">
                     <span>Total:</span>
-                    <span>{unmatchedStats.summary.series.total}</span>
+                    <span>{unmatchedStats.summary.shows.total}</span>
                   </div>
                   <div className="stat-row">
                     <span>With {typeNoun}:</span>
-                    <span>{unmatchedStats.summary.series.total - unmatchedStats.summary.series.unmatched}</span>
+                    <span>{unmatchedStats.summary.shows.total - unmatchedStats.summary.shows.unmatched}</span>
                   </div>
                   <div className="progress-bar">
-                    <div className="progress-fill" style={{ width: `${unmatchedStats.summary.series.percent_complete}%` }} />
+                    <div className="progress-fill" style={{ width: `${unmatchedStats.summary.shows.percent_complete}%` }} />
                   </div>
-                  <div className="progress-label">{formatPercent(unmatchedStats.summary.series.percent_complete)}% Complete</div>
+                  <div className="progress-label">{formatPercent(unmatchedStats.summary.shows.percent_complete)}% Complete</div>
                 </div>
-                {unmatchedStats.unmatched.series && unmatchedStats.unmatched.series.filter((s) => s.missing_main_poster).length > 0 && (
+                {unmatchedStats.unmatched.shows && unmatchedStats.unmatched.shows.filter((s) => s.missing_main_poster).length > 0 && (
                   <div className="card-list">
                     <div className="list-header">Missing Main {typeNoun}:</div>
-                    {unmatchedStats.unmatched.series
+                    {unmatchedStats.unmatched.shows
                       .filter((s) => s.missing_main_poster)
                       .slice(0, cardPreviewLimit)
                       .map((item, idx: number) => (
@@ -266,15 +267,15 @@ function UnmatchedTab({
                           </span>
                         </div>
                       ))}
-                    {unmatchedStats.unmatched.series.filter((s) => s.missing_main_poster).length > cardPreviewLimit && (
-                      <div className="list-more">+ {unmatchedStats.unmatched.series.filter((s) => s.missing_main_poster).length - cardPreviewLimit} more...</div>
+                    {unmatchedStats.unmatched.shows.filter((s) => s.missing_main_poster).length > cardPreviewLimit && (
+                      <div className="list-more">+ {unmatchedStats.unmatched.shows.filter((s) => s.missing_main_poster).length - cardPreviewLimit} more...</div>
                     )}
                   </div>
                 )}
-                {unmatchedStats.unmatched.series && unmatchedStats.unmatched.series.filter((s) => s.missing_main_poster).length > 0 && (
-                  <button className="btn-secondary btn-sm btn-block card-view-all-btn" onClick={() => onOpenModal('series')}>
+                {unmatchedStats.unmatched.shows && unmatchedStats.unmatched.shows.filter((s) => s.missing_main_poster).length > 0 && (
+                  <button className="btn-secondary btn-sm btn-block card-view-all-btn" onClick={() => onOpenModal('shows')}>
                     <List size={14} />
-                    View All {unmatchedStats.unmatched.series.filter((s) => s.missing_main_poster).length} Missing
+                    View All {unmatchedStats.unmatched.shows.filter((s) => s.missing_main_poster).length} Missing
                   </button>
                 )}
               </div>
@@ -302,10 +303,10 @@ function UnmatchedTab({
                   </div>
                   <div className="progress-label">{formatPercent(unmatchedStats.summary.seasons.percent_complete)}% Complete</div>
                 </div>
-                {unmatchedStats.unmatched.series && unmatchedStats.unmatched.series.filter((s) => s.missing_seasons?.length > 0).length > 0 && (
+                {unmatchedStats.unmatched.shows && unmatchedStats.unmatched.shows.filter((s) => s.missing_seasons?.length > 0).length > 0 && (
                   <div className="card-list">
                     <div className="list-header">Series with Missing Seasons:</div>
-                    {unmatchedStats.unmatched.series
+                    {unmatchedStats.unmatched.shows
                       .filter((s) => s.missing_seasons?.length > 0)
                       .slice(0, cardPreviewLimit)
                       .map((item, idx: number) => (
@@ -324,15 +325,15 @@ function UnmatchedTab({
                           <div className="missing-seasons-list">Missing: {item.missing_seasons.map((s: number) => `S${s}`).join(', ')}</div>
                         </div>
                       ))}
-                    {unmatchedStats.unmatched.series.filter((s) => s.missing_seasons?.length > 0).length > cardPreviewLimit && (
-                      <div className="list-more">+ {unmatchedStats.unmatched.series.filter((s) => s.missing_seasons?.length > 0).length - cardPreviewLimit} more...</div>
+                    {unmatchedStats.unmatched.shows.filter((s) => s.missing_seasons?.length > 0).length > cardPreviewLimit && (
+                      <div className="list-more">+ {unmatchedStats.unmatched.shows.filter((s) => s.missing_seasons?.length > 0).length - cardPreviewLimit} more...</div>
                     )}
                   </div>
                 )}
-                {unmatchedStats.unmatched.series && unmatchedStats.unmatched.series.filter((s) => s.missing_seasons?.length > 0).length > 0 && (
+                {unmatchedStats.unmatched.shows && unmatchedStats.unmatched.shows.filter((s) => s.missing_seasons?.length > 0).length > 0 && (
                   <button className="btn-secondary btn-sm btn-block card-view-all-btn" onClick={() => onOpenModal('seasons')}>
                     <List size={14} />
-                    View All {unmatchedStats.unmatched.series.filter((s) => s.missing_seasons?.length > 0).length} Missing
+                    View All {unmatchedStats.unmatched.shows.filter((s) => s.missing_seasons?.length > 0).length} Missing
                   </button>
                 )}
               </div>

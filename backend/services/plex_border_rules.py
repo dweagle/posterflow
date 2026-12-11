@@ -25,6 +25,7 @@ from models.setting import get_setting_value
 from util.constants import POSTER_ID_PATTERN  # canonical {tmdb-..}/{imdb-..}/{tvdb-..} token parser
 from util.data.normalization import normalize_titles  # canonical title normalization (shared with asset_renamer)
 from util.id_providers import ID_PROVIDERS
+from util.media_types import LIBRARY_TYPES
 
 _MATCH_TYPES = ("label", "genre", "collection")
 _MODES = ("include", "except", "skip")
@@ -255,7 +256,7 @@ def _query_plex_matches(db: Session, rules: List[PlexBorderRule]) -> tuple[int, 
             client = create_media_server_client(instance)
             if client is None:
                 raise RuntimeError("connection failed")
-            libraries = [l for l in client.get_libraries() if l.type in ("movie", "show")]
+            libraries = [l for l in client.get_libraries() if l.type in LIBRARY_TYPES]
         except Exception as e:
             log_warning(LogTags.BORDER_REPLACER, f"Border rules: cannot reach {label}: {e}")
             had_errors = True

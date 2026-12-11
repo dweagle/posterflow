@@ -41,6 +41,7 @@ from services.community_reconcile import reconcile_community_lists
 from core.hooks import run_post_job_hook, HOOK_KEY_RENAMER
 from util.poster_settings import ASSET_TYPES, get_asset_include, get_poster_destination, note_placement
 from util.posters.scanner import is_artwork_file
+from util.media_types import MEDIA_GROUPS
 
 
 def _extract_target_name(rename_message: str) -> str:
@@ -278,7 +279,7 @@ def _run_poster_pass(db, job, config_data, media_dict, artwork_boxes=None, artwo
         stats_json = json.dumps(stats)
         upsert_setting(db, "asset_renamer_stats", stats_json)
         db.commit()
-        log_info(LogTags.RENAMER, f"Stored stats: matched={stats.get('total_matched', 0)}, movies={stats.get('movies', 0)}, series={stats.get('series', 0)}, collections={stats.get('collections', 0)}, styles={style_counts}")
+        log_info(LogTags.RENAMER, f"Stored stats: matched={stats.get('total_matched', 0)}, movies={stats.get('movies', 0)}, series={stats.get('shows', 0)}, collections={stats.get('collections', 0)}, styles={style_counts}")
 
         # Headless cross-sync: the style-fallback set is now fresh, so drop any
         # of this user's published list items whose preferred-style poster now
@@ -543,7 +544,7 @@ def _run_artwork_only_pass(db, job, config_data, media_dict, artwork_boxes, artw
 
     progress = _build_progress_callback(db, job)
 
-    matched: dict[str, Any] = {"collections": [], "movies": [], "series": []}
+    matched: dict[str, Any] = {group: [] for group in MEDIA_GROUPS}
     if artwork_boxes:
         from util.posters.index import build_search_index, create_new_empty_index
         from util.posters.match import match_assets_to_media
@@ -779,18 +780,18 @@ def run_rename_background_job(
             if do_posters:
                 desc_bits.append(
                     f"Placed {stats.get('total_matched', 0)} poster(s) this run, {stats.get('already_placed', 0):,} already in place: "
-                    f"movies={stats.get('movies', 0)}, series={stats.get('series', 0)}, collections={stats.get('collections', 0)}"
+                    f"movies={stats.get('movies', 0)}, series={stats.get('shows', 0)}, collections={stats.get('collections', 0)}"
                 )
                 fields.extend([
                     {"name": f"Movies ({len(output.get('movies', []))})", "value": _build_renamer_section(output.get("movies", [])), "inline": False},
-                    {"name": f"Series ({len(output.get('series', []))})", "value": _build_renamer_section(output.get("series", [])), "inline": False},
+                    {"name": f"Series ({len(output.get('shows', []))})", "value": _build_renamer_section(output.get("shows", [])), "inline": False},
                     {"name": f"Collections ({len(output.get('collections', []))})", "value": _build_renamer_section(output.get("collections", [])), "inline": False},
                 ])
             if artwork_types:
                 desc_bits.append(f"Placed {artwork_placed:,} artwork file(s)")
                 # Break it down the way the poster fields do (per media type), plus per artwork type.
                 media_bits = ", ".join(
-                    f"{mt}={int(artwork_by_media.get(mt, 0)):,}" for mt in ("movies", "series", "collections")
+                    f"{mt}={int(artwork_by_media.get(mt, 0)):,}" for mt in MEDIA_GROUPS
                 )
                 type_bits = ", ".join(
                     f"{at}={int(artwork_by_type.get(at, 0)):,}" for at in ("logo", "background", "squareart", "card")

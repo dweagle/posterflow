@@ -25,6 +25,7 @@ from services.apprise_notifications import (
     send_apprise_test_notification,
 )
 from services.discord_notifications import DISCORD_NOTIFICATION_FEATURES
+from util.media_types import LIBRARY_TYPES
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -408,7 +409,7 @@ def _select_new_server_libraries(db: Session, instance_name: str, libraries: Lis
     known = {f"{instance_name}:{lib.get('key')}" for lib in listed}
     keys = [
         f"{instance_name}:{lib.get('key')}" for lib in listed
-        if lib.get("enabled") and lib.get("type") in ("movie", "show", None)
+        if lib.get("enabled") and lib.get("type") in (*LIBRARY_TYPES, None)
     ]
     changed = False
     for setting_key in NEW_SERVER_LIBRARY_SETTINGS:

@@ -56,7 +56,7 @@ def _make_movie(title: str, tmdb_id: int | None = None) -> dict:
 
 
 def _make_series(title: str, tvdb_id: int | None = None) -> dict:
-    return {"type": "series", "title": title, "tmdb_id": None, "tvdb_id": tvdb_id}
+    return {"type": "shows", "title": title, "tmdb_id": None, "tvdb_id": tvdb_id}
 
 
 def test_build_and_search_by_tmdb_id():

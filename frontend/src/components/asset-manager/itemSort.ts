@@ -1,7 +1,8 @@
 // Shared sort/group logic for the Poster Style + Unmatched Items modals.
+import type { TitleType } from '../../utils/mediaTypes'
 import { useCallback, useState } from 'react'
 
-export type ItemType = 'movie' | 'show' | 'collection'
+export type ItemType = TitleType
 export type SortField = 'title' | 'year' | 'seasons' | 'added' | 'released'
 export type SortDir = 'asc' | 'desc'
 export type GroupFilter = 'all' | ItemType

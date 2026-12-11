@@ -87,7 +87,7 @@ function toMergedItem(it: ArtworkScopeItem, index: number): MergedArtworkItem {
     key: `scope-${index}`,
     title: it.title,
     year: it.year,
-    category: it.media_type === 'tv' ? 'series' : it.media_type === 'collection' ? 'collection' : 'movie',
+    category: it.media_type === 'tv' ? 'show' : it.media_type === 'collection' ? 'collection' : 'movie',
     tmdbType: it.media_type === 'tv' ? 'show' : it.media_type === 'collection' ? 'collection' : 'movie',
     mediaType: it.media_type,
     tmdb_id: it.tmdb_id,
@@ -134,7 +134,7 @@ export default function DriveItemsPanel({
   // advertise items the list won't show.
   const counts = useMemo(() => {
     const base = missingOnly ? merged.filter((it) => it.missing.length > 0) : merged
-    const c: Record<FilterTab, number> = { all: base.length, movie: 0, series: 0, collection: 0 }
+    const c: Record<FilterTab, number> = { all: base.length, movie: 0, show: 0, collection: 0 }
     base.forEach((it) => { c[it.category] += 1 })
     return c
   }, [merged, missingOnly])

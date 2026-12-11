@@ -20,7 +20,7 @@ def _seed(src, names):
 
 
 def _matched(movies=None, series=None, collections=None):
-    return {"collections": collections or [], "movies": movies or [], "series": series or []}
+    return {"collections": collections or [], "movies": movies or [], "shows": series or []}
 
 
 def test_placement_movie_nested_and_flat(test_db, tmp_path):
@@ -142,12 +142,12 @@ def test_rename_posters_places_poster_and_artwork_and_counts(test_db, tmp_path, 
            "files": [str(posrc)],
            "slots": build_slots(poster=str(posrc), logo=str(art / "logo.png"), square=str(art / "square.jpg"))}
     matched = {
-        "collections": [], "series": [],
+        "collections": [], "shows": [],
         "movies": [{"title": "Movie One", "year": 2024, "tmdb_id": 123,
                     "folder": "Movie One (2024)", "files": [str(posrc)], "asset_ref": box}],
     }
     media = {"movies": [{"title": "Movie One", "year": 2024, "tmdb_id": 123, "folder": "Movie One (2024)"}],
-             "series": [], "collections": []}
+             "shows": [], "collections": []}
 
     service = AssetRenamerService(test_db)
     monkeypatch.setattr("services.asset_renamer.get_assets_files", lambda source_dirs, per_dir_callback=None: ([{"title": "Movie One", "files": [str(posrc)]}], {"m": []}))
@@ -199,7 +199,7 @@ def test_style_counts_attribute_by_drive_folder_not_index(test_db, tmp_path, mon
     ])
     media = {"movies": [{"title": "Movie One", "year": 2024, "tmdb_id": 1, "folder": "Movie One (2024)"},
                         {"title": "Movie Two", "year": 2023, "tmdb_id": 2, "folder": "Movie Two (2023)"}],
-             "series": [], "collections": []}
+             "shows": [], "collections": []}
 
     monkeypatch.setattr(
         "services.asset_renamer.get_assets_files",
@@ -314,7 +314,7 @@ def _override_fixture(test_db, tmp_path):
         "slots": {"poster": mm("Show One (2020).jpg"), "seasons": {1: mm("S1.jpg"), 2: mm("S2.jpg")}},
         "slot_runners": {"poster": [cl("Show One (2020).jpg")], "seasons": {1: [cl("S1.jpg")]}},  # no CL Season 2
     }
-    matched = {"collections": [], "movies": [], "series": [{
+    matched = {"collections": [], "movies": [], "shows": [{
         "title": "Show One", "year": 2020, "tmdb_id": 77, "folder": "Show One (2020)",
         "files": [box["slots"]["poster"]], "asset_ref": box,
     }]}
@@ -441,7 +441,7 @@ def test_apply_artwork_overrides_swaps_artwork_slot(test_db, tmp_path):
     matched = {"collections": [], "movies": [{
         "title": "Movie One", "year": 2024, "tmdb_id": 9, "folder": "Movie One (2024)",
         "files": [], "asset_ref": box,
-    }], "series": []}
+    }], "shows": []}
 
     test_db.add(PosterOverride(media_type="movie", tmdb_id=9, title="Movie One", year=2024,
                                domain="artwork", scope="slot", slot="logo", drive_id="art-b"))
@@ -491,7 +491,7 @@ def test_drive_usage_counts_outranked_matches(test_db, tmp_path, monkeypatch):
         "files": [win], "asset_ref": box,
     }])
     media = {"movies": [{"title": "Movie One", "year": 2024, "tmdb_id": 1, "folder": "Movie One (2024)"}],
-             "series": [], "collections": []}
+             "shows": [], "collections": []}
 
     monkeypatch.setattr(
         "services.asset_renamer.get_assets_files",
@@ -544,7 +544,7 @@ def test_mark_processed_stamps_rows_by_drive_and_name_despite_stale_path(test_db
                       "normalized_title": normalize_titles("Movie One"), "type": "movies", "files": [path]},
     }])
     media = {"movies": [{"title": "Movie One", "year": 2024, "tmdb_id": 1, "folder": "Movie One (2024)"}],
-             "series": [], "collections": []}
+             "shows": [], "collections": []}
 
     monkeypatch.setattr(
         "services.asset_renamer.get_assets_files",
@@ -577,7 +577,7 @@ def test_style_counts_unknown_for_file_outside_any_drive(test_db, tmp_path, monk
                       "normalized_title": normalize_titles("Movie One"), "type": "movies", "files": [path]},
     }])
     media = {"movies": [{"title": "Movie One", "year": 2024, "tmdb_id": 1, "folder": "Movie One (2024)"}],
-             "series": [], "collections": []}
+             "shows": [], "collections": []}
 
     monkeypatch.setattr(
         "services.asset_renamer.get_assets_files",
@@ -607,10 +607,10 @@ def test_artwork_bypasses_tmp_staging(test_db, tmp_path, monkeypatch):
            "normalized_title": normalize_titles("Movie One"), "type": "movies",
            "files": [str(posrc)],
            "slots": build_slots(poster=str(posrc), logo=str(art / "logo.png"))}
-    matched = {"collections": [], "series": [],
+    matched = {"collections": [], "shows": [],
                "movies": [{"title": "Movie One", "year": 2024, "tmdb_id": 123,
                            "folder": "Movie One (2024)", "files": [str(posrc)], "asset_ref": box}]}
-    media = {"movies": [{"title": "Movie One", "year": 2024, "tmdb_id": 123, "folder": "Movie One (2024)"}], "series": [], "collections": []}
+    media = {"movies": [{"title": "Movie One", "year": 2024, "tmdb_id": 123, "folder": "Movie One (2024)"}], "shows": [], "collections": []}
 
     service = AssetRenamerService(test_db)
     monkeypatch.setattr("services.asset_renamer.get_assets_files", lambda source_dirs, per_dir_callback=None: ([{"title": "Movie One", "files": [str(posrc)]}], {"m": []}))
@@ -630,11 +630,11 @@ def test_missing_destination_is_created_with_tmp_staging(test_db, tmp_path, monk
     """A first run has no destination yet, and tmp/ staging is always on for the poster pass —
     so it must create the destination, not refuse (Detect tells users to rename first)."""
     posrc = tmp_path / "Movie One.jpg"; posrc.write_bytes(b"p")
-    matched = {"collections": [], "series": [],
+    matched = {"collections": [], "shows": [],
                "movies": [{"title": "Movie One", "year": 2024, "tmdb_id": 123,
                            "folder": "Movie One (2024)", "files": [str(posrc)]}]}
     media = {"movies": [{"title": "Movie One", "year": 2024, "tmdb_id": 123, "folder": "Movie One (2024)"}],
-             "series": [], "collections": []}
+             "shows": [], "collections": []}
 
     monkeypatch.setattr("services.asset_renamer.get_assets_files", lambda source_dirs, per_dir_callback=None: ([{"title": "Movie One", "files": [str(posrc)]}], {"m": []}))
     monkeypatch.setattr("services.asset_renamer.match_assets_to_media", lambda *a, **k: matched)
@@ -692,7 +692,7 @@ def test_enrich_collections_with_tmdb_matches_and_skips(test_db, monkeypatch):
 
     media_dict = {
         "movies": [],
-        "series": [],
+        "shows": [],
         "collections": [
             {"type": "collections", "title": "John Wick", "tmdb_id": None},
             {"type": "collections", "title": "My Favorites", "tmdb_id": None},
@@ -730,7 +730,7 @@ def test_enrich_collections_with_tmdb_noops_without_api_key(test_db, monkeypatch
 
     media_dict = {
         "movies": [],
-        "series": [],
+        "shows": [],
         "collections": [{"type": "collections", "title": "John Wick", "tmdb_id": None}],
     }
     service._enrich_collections_with_tmdb(media_dict)
@@ -766,7 +766,7 @@ def test_rename_posters_fails_when_no_media_found(test_db, monkeypatch):
     ]
 
     monkeypatch.setattr("services.asset_renamer.get_assets_files", lambda source_dirs, per_dir_callback=None: (assets, {"m": assets}))
-    monkeypatch.setattr(service, "get_media_from_instances", lambda **kwargs: {"movies": [], "series": [], "collections": []})
+    monkeypatch.setattr(service, "get_media_from_instances", lambda **kwargs: {"movies": [], "shows": [], "collections": []})
 
     result = service.rename_posters(
         source_dirs=["/tmp/source"],
@@ -791,7 +791,7 @@ def test_rename_posters_fails_when_no_assets_match_media(test_db, monkeypatch):
     ]
     media = {
         "movies": [{"title": "Different Movie", "year": 2024, "folder": "Different Movie (2024)", "tmdb_id": 123}],
-        "series": [],
+        "shows": [],
         "collections": [],
     }
 
@@ -799,7 +799,7 @@ def test_rename_posters_fails_when_no_assets_match_media(test_db, monkeypatch):
     monkeypatch.setattr(service, "get_media_from_instances", lambda **kwargs: media)
     monkeypatch.setattr(
         "services.asset_renamer.match_assets_to_media",
-        lambda media_dict, prefix_index, strict_folder_match=False, **k: {"movies": [], "series": [], "collections": []},
+        lambda media_dict, prefix_index, strict_folder_match=False, **k: {"movies": [], "shows": [], "collections": []},
     )
 
     result = service.rename_posters(
@@ -825,7 +825,7 @@ def test_rename_posters_successful_flow_returns_stats(test_db, monkeypatch):
     ]
     media = {
         "movies": [{"title": "Movie One", "year": 2024, "folder": "Movie One (2024)", "tmdb_id": 123}],
-        "series": [],
+        "shows": [],
         "collections": [],
     }
     matched_assets = {
@@ -837,7 +837,7 @@ def test_rename_posters_successful_flow_returns_stats(test_db, monkeypatch):
                 "files": ["/tmp/source/Movie One.jpg"],
             }
         ],
-        "series": [],
+        "shows": [],
         "collections": [],
     }
 
@@ -851,12 +851,12 @@ def test_rename_posters_successful_flow_returns_stats(test_db, monkeypatch):
         service,
         "rename_files",
         lambda matched_assets, destination_dir, action_type, asset_folders, dry_run, progress_callback=None, artwork_index=None, artwork_destination=None, artwork_slot_filter=None: (
-            {"movies": [{"title": "Movie One", "year": 2024, "folder": "Movie One (2024)", "messages": ["renamed"]}], "series": [], "collections": []},
+            {"movies": [{"title": "Movie One", "year": 2024, "folder": "Movie One (2024)", "messages": ["renamed"]}], "shows": [], "collections": []},
             ["/tmp/dest/Movie One (2024)/poster.jpg"],
             ["/tmp/source/Movie One.jpg"],
             {"/tmp/dest/Movie One (2024)/poster.jpg": ("/tmp/source/Movie One.jpg", "Movie One", 2024, "movie", None, 27205, None, "tt0000001", "https://image.tmdb.org/t/p/original/x.jpg", True)},
             [],  # outranked_source_files
-            {"total": 0, "by_media": {"movies": 0, "series": 0, "collections": 0},
+            {"total": 0, "by_media": {"movies": 0, "shows": 0, "collections": 0},
              "by_type": {"logo": 0, "background": 0, "squareart": 0}},  # artwork written this run
         ),
     )
@@ -919,7 +919,7 @@ def test_filter_assets_for_target_respects_series_season_scope(test_db):
 
     assets = [
         {
-            "type": "series",
+            "type": "shows",
             "title": "The Show",
             "year": 2023,
             "normalized_title": "theshow2023",
@@ -928,7 +928,7 @@ def test_filter_assets_for_target_respects_series_season_scope(test_db):
             "files": ["/tmp/source/The Show/Season01.jpg", "/tmp/source/The Show/Season02.jpg"],
         },
         {
-            "type": "series",
+            "type": "shows",
             "title": "Other Show",
             "year": 2023,
             "normalized_title": "othershow2023",
@@ -940,7 +940,7 @@ def test_filter_assets_for_target_respects_series_season_scope(test_db):
 
     filtered_assets, _filtered_index = service._filter_assets_for_target(
         assets,
-        target_media_type="series",
+        target_media_type="show",
         target_title="The Show",
         target_year=2023,
         target_tmdb_id=None,
@@ -983,7 +983,7 @@ def test_artwork_stat_counts_files_written_not_matched_slots(test_db, tmp_path):
     assert second_written["total"] == 0, "a no-op re-run must not report artwork as newly placed"
 
     # Broken down like the poster counts (by media type) plus by artwork type.
-    assert first_written["by_media"] == {"movies": 0, "series": 2, "collections": 0}
+    assert first_written["by_media"] == {"movies": 0, "shows": 2, "collections": 0}
     assert first_written["by_type"] == {"logo": 1, "background": 0, "squareart": 1, "card": 0}
 
 
@@ -1057,10 +1057,10 @@ def test_apply_poster_overrides_file_pick_fills_unmatched_item(test_db, tmp_path
     from services.asset_renamer import apply_poster_overrides
 
     _, matched, mm, cl = _override_fixture(test_db, tmp_path)
-    matched["series"] = []  # nothing matched Show One this run
-    media = {"type": "series", "title": "Show One", "year": 2020, "tmdb_id": 77,
+    matched["shows"] = []  # nothing matched Show One this run
+    media = {"type": "shows", "title": "Show One", "year": 2020, "tmdb_id": 77,
              "folder": "/lib/Show One (2020)", "seasons": [{"season_number": 1}]}
-    media_dict = {"collections": [], "movies": [], "series": [media]}
+    media_dict = {"collections": [], "movies": [], "shows": [media]}
     poster_path, poster_row = _file_pick(tmp_path / "cl", "Any Poster.jpg", season=None)
     s1_path, s1_row = _file_pick(tmp_path / "cl", "Any - Season 1.jpg", season=1)
     s2_path, s2_row = _file_pick(tmp_path / "cl", "Any - Season 2.jpg", season=2)
@@ -1068,8 +1068,8 @@ def test_apply_poster_overrides_file_pick_fills_unmatched_item(test_db, tmp_path
     test_db.commit()
 
     assert apply_poster_overrides(test_db, matched, media_dict) == 2
-    assert len(matched["series"]) == 1
-    entry = matched["series"][0]
+    assert len(matched["shows"]) == 1
+    entry = matched["shows"][0]
     assert entry["media_ref"] is media and entry["folder"] == media["folder"]
     assert entry["asset_ref"]["slots"]["poster"] == poster_path
     assert entry["asset_ref"]["slots"]["seasons"] == {1: s1_path}
@@ -1077,10 +1077,10 @@ def test_apply_poster_overrides_file_pick_fills_unmatched_item(test_db, tmp_path
     assert test_db.query(PosterOverride).count() == 3
 
     # Already matched items never get a second, synthesized entry.
-    matched["series"][0]["media_ref"] = media
-    before = len(matched["series"])
+    matched["shows"][0]["media_ref"] = media
+    before = len(matched["shows"])
     apply_poster_overrides(test_db, matched, media_dict)
-    assert len(matched["series"]) == before
+    assert len(matched["shows"]) == before
 
 
 def test_apply_poster_overrides_domains_filter_keeps_posters_out_of_artwork_pass(test_db, tmp_path):
@@ -1134,10 +1134,10 @@ def test_apply_artwork_file_pick_synthesizes_in_the_artwork_only_pass(test_db, t
     from services.asset_renamer import apply_poster_overrides
 
     _, matched, mm, cl = _override_fixture(test_db, tmp_path)
-    matched["series"] = []
-    media = {"type": "series", "title": "Show One", "year": 2020, "tvdb_id": 5, "tmdb_id_ref": 77,
+    matched["shows"] = []
+    media = {"type": "shows", "title": "Show One", "year": 2020, "tvdb_id": 5, "tmdb_id_ref": 77,
              "folder": "/lib/Show One (2020)", "seasons": [{"season_number": 1}]}
-    media_dict = {"collections": [], "movies": [], "series": [media]}
+    media_dict = {"collections": [], "movies": [], "shows": [media]}
     bg_path, bg_row = _artwork_pick(test_db, tmp_path, "background", "Any Backdrop.jpg")
     sq_path, sq_row = _artwork_pick(test_db, tmp_path, "square", "Any Square.png")
     poster_path = tmp_path / "cl" / "Any Poster.jpg"
@@ -1147,7 +1147,7 @@ def test_apply_artwork_file_pick_synthesizes_in_the_artwork_only_pass(test_db, t
     test_db.commit()
 
     assert apply_poster_overrides(test_db, matched, media_dict, domains=("artwork",)) == 2
-    entry = matched["series"][0]
+    entry = matched["shows"][0]
     slots = entry["asset_ref"]["slots"]
     assert slots["background"] == bg_path and slots["square"] == sq_path
     assert slots["poster"] is None and slots["logo"] is None
@@ -1161,9 +1161,9 @@ def test_sourced_types_by_media_counts_artwork_file_picks(test_db, tmp_path):
     logo_path, logo_row = _artwork_pick(test_db, tmp_path, "logo", "Any Logo.png")
     test_db.add(logo_row)
     test_db.commit()
-    media = {"type": "series", "title": "Show One", "year": 2020, "tmdb_id_ref": 77, "folder": "/lib/Show One (2020)"}
+    media = {"type": "shows", "title": "Show One", "year": 2020, "tmdb_id_ref": 77, "folder": "/lib/Show One (2020)"}
 
-    sourced = sourced_types_by_media(test_db, {"collections": [], "movies": [], "series": [media]}, boxes=[])
+    sourced = sourced_types_by_media(test_db, {"collections": [], "movies": [], "shows": [media]}, boxes=[])
     assert sourced == {id(media): {"logo": {".png"}}}
 
 
@@ -1234,7 +1234,7 @@ def test_a_pinned_card_takes_its_episode_whatever_the_drives_offer(test_db, tmp_
     test_db.commit()
     media = {"title": "Show One", "year": 2024, "tmdb_id": 9, "folder": "Show One (2024)", "seasons": [{"season_number": 1}]}
     box = {"slots": build_slots(episodes={"S01E01": "/elsewhere/a.jpg", "S01E02": "/elsewhere/b.jpg"}), "slot_runners": {}}
-    matched = {"collections": [], "movies": [], "series": [{"title": "Show One", "year": 2024, "tmdb_id": 9, "folder": "Show One (2024)",
+    matched = {"collections": [], "movies": [], "shows": [{"title": "Show One", "year": 2024, "tmdb_id": 9, "folder": "Show One (2024)",
                                                             "files": [], "asset_ref": box, "media_ref": media}]}
 
     assert apply_poster_overrides(test_db, matched) == 1                  # season 7 is not in the library: that pin waits
@@ -1242,9 +1242,9 @@ def test_a_pinned_card_takes_its_episode_whatever_the_drives_offer(test_db, tmp_
 
     # A show nothing matched still gets its pinned card.
     lonely = {"title": "Show One", "year": 2024, "tmdb_id": 9, "folder": "Show One (2024)", "seasons": [{"season_number": 1}]}
-    unmatched = {"collections": [], "movies": [], "series": []}
-    assert apply_poster_overrides(test_db, unmatched, {"movies": [], "series": [lonely], "collections": []}) == 1
-    assert unmatched["series"][0]["asset_ref"]["slots"]["episodes"] == {"S01E02": str(pinned)}
+    unmatched = {"collections": [], "movies": [], "shows": []}
+    assert apply_poster_overrides(test_db, unmatched, {"movies": [], "shows": [lonely], "collections": []}) == 1
+    assert unmatched["shows"][0]["asset_ref"]["slots"]["episodes"] == {"S01E02": str(pinned)}
 
 
 # ── episode cards in Drive Usage ────────────────────────────────────────────

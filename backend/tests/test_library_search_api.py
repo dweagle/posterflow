@@ -11,8 +11,8 @@ def _media():
             {"type": "movies", "title": "Dead Heat", "year": 1988, "tmdb_id": 26171, "instance": "Radarr"},
             {"type": "movies", "title": "1917", "year": 2019, "tmdb_id": 530915, "instance": "Radarr"},
         ],
-        "series": [{
-            "type": "series", "title": "Breaking Bad", "year": 2008, "tvdb_id": 81189, "tmdb_id_ref": 1396,
+        "shows": [{
+            "type": "shows", "title": "Breaking Bad", "year": 2008, "tvdb_id": 81189, "tmdb_id_ref": 1396,
             "imdb_id": "tt0903747", "instance": "Sonarr", "alternate_titles": ["Br Ba"],
             "seasons": [{"season_number": 1}, {"season_number": 0}, {"season_number": 2}],
         }],

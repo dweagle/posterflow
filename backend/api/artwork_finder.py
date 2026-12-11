@@ -30,6 +30,7 @@ from services import fanart
 from services import text_logo
 from services import tvdb
 from util.image_sources import BROWSE_SOURCES, CANDIDATE_SOURCES, CARD_SOURCES
+from util.media_types import TMDB_TYPES
 
 router = APIRouter(prefix="/api/artwork-finder", tags=["artwork-finder"])
 
@@ -169,7 +170,7 @@ def _require_tvdb_creds(db: Session) -> tuple[str, str]:
 def _make_item(*, title: str, media_type: str, year: Optional[int], tmdb_id: Optional[int],
                tvdb_id: Optional[int], imdb_id: Optional[str]) -> af.FinderItem:
     mt = str(media_type or "").strip().lower()
-    if mt not in ("movie", "tv", "collection"):
+    if mt not in TMDB_TYPES:
         raise HTTPException(status_code=400, detail="media_type must be movie, tv, or collection")
     return af.FinderItem(title=title.strip(), year=year, tmdb_id=tmdb_id,
                          tvdb_id=tvdb_id, imdb_id=(imdb_id or None), media_type=mt)

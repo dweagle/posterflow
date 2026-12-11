@@ -1,4 +1,5 @@
 import { Dispatch, SetStateAction } from 'react'
+import type { TitleType } from '../utils/mediaTypes'
 import {
   getApiErrorMessage,
   getMakerIdarrPendingCandidates,
@@ -14,7 +15,7 @@ interface UseIDarrResolverWorkflowParams {
   showToast: (message: string, type?: ToastType) => void
   setResolverItem: Dispatch<SetStateAction<MakerIdarrPendingItem | null>>
   setResolverTmdbId: Dispatch<SetStateAction<string>>
-  setResolverTmdbType: Dispatch<SetStateAction<'movie' | 'tv_series' | 'collection' | ''>>
+  setResolverTmdbType: Dispatch<SetStateAction<TitleType | ''>>
   setResolverTvdbId: Dispatch<SetStateAction<string>>
   setResolverImdbId: Dispatch<SetStateAction<string>>
   setResolverCandidates: Dispatch<SetStateAction<MakerIdarrPendingCandidate[]>>

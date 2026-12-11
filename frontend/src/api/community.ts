@@ -1,3 +1,4 @@
+import type { TitleType } from '../utils/mediaTypes'
 import { getData, postData } from './http'
 
 export interface CommunityRequest {
@@ -42,7 +43,7 @@ export interface RequestMatch {
   title: string
   year: number | null
   poster_path: string | null
-  media_type: 'movie' | 'show' | 'collection' | 'person'
+  media_type: TitleType | 'person'
 }
 
 export interface SubmitRequestPayload {

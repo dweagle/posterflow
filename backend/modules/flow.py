@@ -573,13 +573,13 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
                                 f"Placed {int(_rs.get('total_matched', 0))} poster(s) this run, "
                                 f"{int(_rs.get('already_placed', 0) or 0):,} already in place: "
                                 f"movies={int(_rs.get('movies', 0))}, "
-                                f"series={int(_rs.get('series', 0))}, "
+                                f"series={int(_rs.get('shows', 0))}, "
                                 f"collections={int(_rs.get('collections', 0))}"
                                 + (f" · Placed {int(_rs.get('artwork', 0) or 0):,} artwork file(s)" if "artwork" in _rs else "")
                             ),
                             "fields": [
                                 {"name": f"Movies ({len(_ro.get('movies', []))})", "value": _build_renamer_section(_ro.get("movies", [])), "inline": False},
-                                {"name": f"Series ({len(_ro.get('series', []))})", "value": _build_renamer_section(_ro.get("series", [])), "inline": False},
+                                {"name": f"Series ({len(_ro.get('shows', []))})", "value": _build_renamer_section(_ro.get("shows", [])), "inline": False},
                                 {"name": f"Collections ({len(_ro.get('collections', []))})", "value": _build_renamer_section(_ro.get("collections", [])), "inline": False},
                             ] + ([{"name": "Artwork", "value": f"{int(_rs.get('artwork', 0) or 0):,} file(s) placed", "inline": False}] if "artwork" in _rs else []),
                             "color": 0x4CAF50,

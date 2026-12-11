@@ -15,7 +15,7 @@
   border-color: var(--color-button-primary);
 }
 
-.library-badge.badge-series {
+.library-badge.badge-show {
   background: rgba(var(--rgb-success), 0.15);
   color: var(--color-success-soft);
   border-color: var(--color-success);
@@ -668,7 +668,7 @@
   border: 1px solid rgba(var(--rgb-accent), 0.3);
 }
 
-.unmatched-cat-badge--series {
+.unmatched-cat-badge--show {
   background: rgba(var(--rgb-success), 0.15);
   color: var(--color-success-soft);
   border: 1px solid rgba(var(--rgb-success), 0.3);

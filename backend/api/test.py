@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from core.logging import LogTags, log_info, log_error, log_user_action
 from database import get_db
 from models.setting import get_setting
+from util.media_types import LIBRARY_TYPES
 
 router = APIRouter(prefix="/api/test", tags=["test"])
 
@@ -187,7 +188,7 @@ async def get_jellyfin_libraries(config: PlexTestRequest, db: Session = Depends(
                     "enabled": True,
                 }
                 for library in client.get_libraries()
-                if library.type in ("movie", "show")
+                if library.type in LIBRARY_TYPES
             ]
 
         libraries = await asyncio.to_thread(fetch_libraries)
@@ -268,7 +269,7 @@ async def get_tofa_libraries(config: PlexTestRequest, db: Session = Depends(get_
                     "enabled": True,
                 }
                 for library in client.get_libraries()
-                if library.type in ("movie", "show")
+                if library.type in LIBRARY_TYPES
             ]
 
         libraries = await asyncio.to_thread(fetch_libraries)
@@ -298,7 +299,7 @@ async def get_plex_libraries(config: PlexTestRequest, db: Session = Depends(get_
             libraries: List[Dict[str, Any]] = []
             for library in client.get_libraries():
                 # Only movie/show sections are selectable (photo/music aren't consumed)
-                if library.type not in ("movie", "show"):
+                if library.type not in LIBRARY_TYPES:
                     continue
                 libraries.append({
                     "title": library.title,

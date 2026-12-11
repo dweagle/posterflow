@@ -12,7 +12,7 @@ const reportResponse: MatchReportResponse = {
   report: {
     generated_at: '2026-08-05 12:00 UTC',
     app_version: '0.0.test',
-    item: { media_type: 'series', title: 'RIPLEY', year: 2024, tmdb_id: null, tvdb_id: 372727, imdb_id: null, missing_seasons: [] },
+    item: { media_type: 'shows', title: 'RIPLEY', year: 2024, tmdb_id: null, tvdb_id: 372727, imdb_id: null, missing_seasons: [] },
     verdicts: [
       { level: 'problem', code: 'poster_id_conflict', message: 'A poster with the same title and year carries a DIFFERENT id.' },
     ],
@@ -60,7 +60,7 @@ vi.mock('../../src/api/client', async (importOriginal) => ({
 }))
 vi.mock('../../src/api/jobs', () => ({ cancelJob: vi.fn().mockResolvedValue({}) }))
 
-const item = { media_type: 'series' as const, title: 'RIPLEY', year: 2024, tvdb_id: 372727 }
+const item = { media_type: 'shows' as const, title: 'RIPLEY', year: 2024, tvdb_id: 372727 }
 
 async function mocks() {
   const client = await import('../../src/api/client')
@@ -91,7 +91,7 @@ describe('MatchReportModal', () => {
 
     await waitFor(() => expect(screen.getByText(/Scanning drive 3\/44: Drazzilb/)).toBeTruthy())
     await waitFor(() => expect(screen.getByText(/DIFFERENT id/)).toBeTruthy())
-    expect(start).toHaveBeenCalledWith(expect.objectContaining({ media_type: 'series', title: 'RIPLEY', tvdb_id: 372727 }))
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ media_type: 'shows', title: 'RIPLEY', tvdb_id: 372727 }))
     expect(get).toHaveBeenCalledWith(7)
     // Candidate line names the conflicting poster tag (ids line + filename line).
     expect(screen.getAllByText(/\{tvdb-111\}/).length).toBeGreaterThan(0)

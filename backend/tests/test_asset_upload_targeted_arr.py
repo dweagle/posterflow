@@ -76,7 +76,7 @@ def test_build_plex_index_targeted_falls_back_to_title_when_guid_empty(test_db, 
         tvdb_id=81189,
         title="Breaking Bad",
         year=2008,
-        media_type="series",
+        media_type="show",
     )
 
     assert index
@@ -267,7 +267,7 @@ def test_arr_id_keys_for_asset_returns_show_tvdb_and_imdb(test_db):
         },
         "movies": {},
     }
-    keys = service._arr_id_keys_for_asset(asset, arr_availability, inferred_filter="series")
+    keys = service._arr_id_keys_for_asset(asset, arr_availability, inferred_filter="show")
     assert "id:tvdb:79337" in keys
     assert "id:imdb:tt0364978" in keys
 
@@ -290,14 +290,14 @@ def test_arr_id_keys_for_asset_returns_movie_tmdb_and_imdb(test_db):
 
 
 def test_arr_id_keys_for_asset_series_filter_skips_movies_index(test_db):
-    """inferred_filter='series' must not return IDs from the movies index."""
+    """inferred_filter='show' must not return IDs from the movies index."""
     service = AssetUploadService(test_db)
     asset = {"media_key": "somekey", "path": "/posters/Some Show/poster.jpg"}
     arr_availability = {
         "shows": {},
         "movies": {"somekey": {"tmdb_id": 999, "imdb_id": "tt9999999"}},
     }
-    assert service._arr_id_keys_for_asset(asset, arr_availability, inferred_filter="series") == []
+    assert service._arr_id_keys_for_asset(asset, arr_availability, inferred_filter="show") == []
 
 
 def test_arr_id_keys_for_asset_movie_filter_skips_shows_index(test_db):
@@ -391,7 +391,7 @@ def test_build_arr_availability_index_stores_tvdb_and_imdb_in_show_entries(test_
 
     monkeypatch.setattr("services.asset_upload.create_arr_client", lambda *args, **kwargs: _FakeClient())
 
-    result = service._build_arr_availability_index(media_type_filter="series")
+    result = service._build_arr_availability_index(media_type_filter="show")
 
     # normalize_titles strips the year tag, so the index key has no year
     entry = result["shows"].get("fridaynightlights")
@@ -506,7 +506,7 @@ def test_upload_asset_supplements_arr_ids_when_path_has_no_tokens(test_db):
         asset=asset,
         index=index,
         dry_run=True,
-        media_type_filter="series",
+        media_type_filter="show",
         arr_availability=arr_availability,
     )
 
@@ -558,7 +558,7 @@ def test_upload_asset_no_match_when_arr_empty_and_no_path_tokens(test_db):
         asset=asset,
         index=index,
         dry_run=True,
-        media_type_filter="series",
+        media_type_filter="show",
         arr_availability=None,
     )
 

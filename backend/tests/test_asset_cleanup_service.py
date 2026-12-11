@@ -15,7 +15,7 @@ def test_keeps_live_removes_orphans(test_db, tmp_path):
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/movies/The Matrix (1999)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],  # keeps collections type non-empty
     }
 
@@ -42,7 +42,7 @@ def test_folder_title_differs_from_media_title_is_kept_not_looped(test_db, tmp_p
     seven["imdb_id"] = "tt0114369"
     media = {
         "movies": [seven],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -63,7 +63,7 @@ def test_extra_folders_kept_not_stale_pruned(test_db, tmp_path):
     gladiator["extra_folders"] = ["Gladiator (2000) {tmdb-98}"]
     media = {
         "movies": [gladiator],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -91,7 +91,7 @@ def test_year_zero_series_folder_is_kept_not_looped(test_db, tmp_path):
 
     media = {
         "movies": [_movie("Filler", 2000, "/movies/Filler (2000)")],
-        "series": [_series("The Savant", 0, "/tv/The Savant", tvdb_id=432966)],
+        "shows": [_series("The Savant", 0, "/tv/The Savant", tvdb_id=432966)],
         "collections": [_collection("Marvel")],
     }
 
@@ -114,7 +114,7 @@ def test_year_resolved_later_keeps_new_folder_removes_stale_zero(test_db, tmp_pa
 
     media = {
         "movies": [_movie("Filler", 2000, "/movies/Filler (2000)")],
-        "series": [_series("The Savant", 2026, "/tv/The Savant (2026)", tvdb_id=432966)],
+        "shows": [_series("The Savant", 2026, "/tv/The Savant (2026)", tvdb_id=432966)],
         "collections": [_collection("Marvel")],
     }
 
@@ -133,7 +133,7 @@ def test_stale_duplicate_after_rename(test_db, tmp_path):
 
     media = {
         "movies": [_movie("Filler", 2000, "/movies/Filler (2000)")],
-        "series": [_series("Workin Moms", 2018, "/tv/Workin Moms (2018)")],
+        "shows": [_series("Workin Moms", 2018, "/tv/Workin Moms (2018)")],
         "collections": [_collection("Marvel")],
     }
 
@@ -155,7 +155,7 @@ def test_stale_duplicate_resolved_in_tmp_too(test_db, tmp_path):
 
     media = {
         "movies": [],
-        "series": [_series("Workin Moms", 2018, "/tv/Workin Moms (2018)")],
+        "shows": [_series("Workin Moms", 2018, "/tv/Workin Moms (2018)")],
         "collections": [_collection("Marvel")],
     }
 
@@ -173,7 +173,7 @@ def test_sole_copy_cosmetic_drift_is_kept(test_db, tmp_path):
 
     media = {
         "movies": [_movie("WALLE", 2008, "/movies/WALLE (2008)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -191,7 +191,7 @@ def test_stray_and_collection_kept_by_default_removed_with_delete_unknown(test_d
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/movies/The Matrix (1999)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],  # present so collections type is healthy
     }
 
@@ -213,7 +213,7 @@ def test_dry_run_deletes_nothing(test_db, tmp_path):
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/movies/The Matrix (1999)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -229,7 +229,7 @@ def test_aborts_when_all_media_empty(test_db, tmp_path):
     dest = tmp_path / "assets"
     _make_folder(dest, "Old Movie (2001)", ["poster.jpg"])
 
-    media = {"movies": [], "series": [], "collections": []}
+    media = {"movies": [], "shows": [], "collections": []}
     result = _run(test_db, dest, media, dry_run=False, delete_unknown=True)
 
     assert result["skipped_for_safety"] is True
@@ -244,7 +244,7 @@ def test_per_type_safety_gate_skips_empty_source(test_db, tmp_path):
 
     media = {
         "movies": [],  # unhealthy / down
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -266,7 +266,7 @@ def test_db_rows_purged_for_removed_folder(test_db, tmp_path):
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/movies/The Matrix (1999)")],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("Marvel")],
     }
 
@@ -294,7 +294,7 @@ def test_flat_series_not_deleted_when_sonarr_down(test_db, tmp_path):
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [],  # Sonarr down
+        "shows": [],  # Sonarr down
         "collections": [_collection("Marvel")],
     }
 
@@ -302,7 +302,7 @@ def test_flat_series_not_deleted_when_sonarr_down(test_db, tmp_path):
 
     assert (dest / "Breaking Bad (2008).jpg").exists()            # ambiguous → protected
     assert (dest / "The Matrix (1999).jpg").exists()             # live → kept
-    assert "series" in result["skipped_types"]
+    assert "shows" in result["skipped_types"]
 
 
 def test_movie_only_library_still_cleans_orphans_with_no_series(test_db, tmp_path):
@@ -315,7 +315,7 @@ def test_movie_only_library_still_cleans_orphans_with_no_series(test_db, tmp_pat
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [],  # user has no series at all
+        "shows": [],  # user has no series at all
         "collections": [_collection("Marvel")],
     }
 
@@ -337,7 +337,7 @@ def test_flat_series_artwork_not_deleted_when_sonarr_down(test_db, tmp_path):
 
     media = {
         "movies": [_movie("The Matrix", 1999, "/m/The Matrix (1999)")],
-        "series": [],  # Sonarr down
+        "shows": [],  # Sonarr down
         "collections": [_collection("Marvel")],
     }
     (dest / "The Matrix (1999).jpg").write_bytes(b"img")
@@ -362,7 +362,7 @@ def test_yearless_collection_folder_shadowing_movie_removed_when_server_has_no_c
 
     media = {
         "movies": [_movie("The Dark Knight", 2008, "/movies/The Dark Knight (2008) {tmdb-155}", tmdb_id=155)],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [],
     }
 
@@ -383,7 +383,7 @@ def test_shadowing_collection_folder_kept_when_collection_fetch_failed(test_db, 
 
     media = {
         "movies": [_movie("The Dark Knight", 2008, "/movies/The Dark Knight (2008) {tmdb-155}", tmdb_id=155)],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [],
     }
 
@@ -402,7 +402,7 @@ def test_collection_folders_are_kept_when_a_server_did_not_answer(test_db, tmp_p
         _make_folder(dest, "Marvel", ["poster.jpg"])
         media = {
             "movies": [_movie("The Matrix", 1999, "/movies/The Matrix (1999)")],
-            "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+            "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
             "collections": [_collection("Marvel")],
         }
         return dest, _run(test_db, dest, media, dry_run=False, delete_unknown=True, **kwargs)  # even when unmatched folders may go
@@ -424,7 +424,7 @@ def test_shadowing_collection_folder_kept_when_its_collection_exists(test_db, tm
 
     media = {
         "movies": [_movie("The Dark Knight", 2008, "/movies/The Dark Knight (2008) {tmdb-155}", tmdb_id=155)],
-        "series": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
+        "shows": [_series("Living Show", 2015, "/tv/Living Show (2015)", tvdb_id=42)],
         "collections": [_collection("The Dark Knight")],
     }
 

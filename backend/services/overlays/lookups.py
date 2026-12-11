@@ -31,6 +31,7 @@ from . import images
 from .base import ItemContext, MEDIA_MOVIE
 from .rules import ARR_TAG_FIELDS, CHARTS, MDBLIST, TMDB_LIST, Unavailable, forget_bad_patterns, item_keys
 from util.id_providers import NUMERIC_ID_PROVIDERS
+from util.media_types import LIBRARY_TYPES
 
 ARR_TTL_SECONDS = 5 * 60
 LIST_TTL_SECONDS = 6 * 3600
@@ -121,7 +122,7 @@ def parse_id_list(text: str) -> Set[str]:
         if imdb:
             keys.add(f"imdb:{imdb.lower()}")
             continue
-        kinds = ["show"] if kind.lower() in ("show", "tv") else ["movie"] if kind else ["show"] if source.lower() == "tvdb" else ["movie", "show"]
+        kinds = ["show"] if kind.lower() in ("show", "tv") else ["movie"] if kind else ["show"] if source.lower() == "tvdb" else list(LIBRARY_TYPES)
         keys |= {f"{media}:{source.lower()}:{number}" for media in kinds}
     return keys
 

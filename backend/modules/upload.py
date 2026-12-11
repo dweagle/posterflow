@@ -61,6 +61,7 @@ from services.asset_upload import (
 from util.constants import POSTER_ID_PATTERN
 from util.data.normalization import normalize_titles
 from util.media_server.instances import server_label as media_server_label
+from util.media_types import SHOW_PART_TYPES
 
 # Regex to extract edition title from a Radarr-style folder token like {edition-Extended Cut}
 _RADARR_EDITION_TOKEN_RE = re.compile(r"\{edition-([^}]+)\}", re.IGNORECASE)
@@ -238,7 +239,7 @@ def _run_webhook_preupload_rename_pass(
             "success": False,
             "matched": 0,
             "movies": 0,
-            "series": 0,
+            "shows": 0,
             "collections": 0,
         },
         "border": {
@@ -328,7 +329,7 @@ def _run_webhook_preupload_rename_pass(
 
         if media_type == "movie":
             return any(asset.get("asset_type") == "main" for asset in exact_id_assets)
-        if media_type == "series":
+        if media_type == "show":
             if isinstance(season_number, int):
                 return any(
                     asset.get("asset_type") == "season" and asset.get("season_number") == season_number
@@ -375,7 +376,7 @@ def _run_webhook_preupload_rename_pass(
         if media_type == "movie":
             return any(asset.get("asset_type") == "main" for asset in matching_assets)
 
-        if media_type == "series":
+        if media_type == "show":
             if isinstance(season_number, int):
                 return any(
                     asset.get("asset_type") == "season" and int(asset.get("season_number") or -1) == season_number
@@ -416,7 +417,7 @@ def _run_webhook_preupload_rename_pass(
         media_type = str(parsed_payload.get("media_type") or "").strip().lower()
         season_number = parsed_payload.get("season_number")
 
-        if media_type == "series":
+        if media_type == "show":
             filtered = []
             for poster in candidates:
                 stem = Path(poster.file_path).stem.lower()
@@ -669,7 +670,7 @@ def _run_webhook_preupload_rename_pass(
         summary["rename"]["success"] = True
         summary["rename"]["matched"] = int(stats.get("total_matched", 0))
         summary["rename"]["movies"] = int(stats.get("movies", 0))
-        summary["rename"]["series"] = int(stats.get("series", 0))
+        summary["rename"]["shows"] = int(stats.get("shows", 0))
         summary["rename"]["collections"] = int(stats.get("collections", 0))
 
         if run_border_pass:
@@ -691,7 +692,7 @@ def _run_webhook_preupload_rename_pass(
             title=parsed_payload.get("title"),
             matched=int(stats.get("total_matched", 0)),
             movies=int(stats.get("movies", 0)),
-            series=int(stats.get("series", 0)),
+            series=int(stats.get("shows", 0)),
             collections=int(stats.get("collections", 0)),
         )
         return summary
@@ -789,7 +790,7 @@ def _place_webhook_cards(db: Session, service: Any, parsed_payload: Dict[str, An
     # The show's folder is where its posters or cards already are, else the folder the Arr names.
     placed = service._select_local_assets_for_target(
         [*service._get_local_assets(destination), *service._get_local_cards(destination)],
-        media_type="series", season_number=None, **target,
+        media_type="show", season_number=None, **target,
     )
     folder_name = next((str(a["folder_name"]) for a in placed if a.get("folder_name")), None) if asset_folders else None
     if not asset_folders:
@@ -1512,7 +1513,7 @@ def _parse_arr_webhook_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
 
         return {
             "event_type": event_type,
-            "media_type": "series",
+            "media_type": "show",
             "title": title,
             "year": year,
             "season_number": season_number,
@@ -1563,19 +1564,19 @@ def _parse_plex_webhook_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         year = _to_int(metadata.get("year"))
         season_number = None
     elif item_type == "show":
-        media_type = "series"
+        media_type = "show"
         rating_key = metadata.get("ratingKey")
         title = str(metadata.get("title") or "").strip()
         year = _to_int(metadata.get("year"))
         season_number = None
     elif item_type == "season":
-        media_type = "series"
+        media_type = "show"
         rating_key = metadata.get("parentRatingKey")
         title = str(metadata.get("parentTitle") or "").strip()
         year = None
         season_number = _to_int(metadata.get("index"))
     elif item_type == "episode":
-        media_type = "series"
+        media_type = "show"
         rating_key = metadata.get("grandparentRatingKey")
         title = str(metadata.get("grandparentTitle") or "").strip()
         year = None
@@ -1719,13 +1720,13 @@ def _parse_jellyfin_webhook_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         year = _to_int(payload.get("Year"))
         season_number = None
     elif item_type == "series":
-        media_type = "series"
+        media_type = "show"
         rating_key = item_id
         title = str(payload.get("Name") or "").strip()
         year = _to_int(payload.get("Year"))
         season_number = None
-    elif item_type in ("season", "episode"):
-        media_type = "series"
+    elif item_type in SHOW_PART_TYPES:
+        media_type = "show"
         # SeriesId when the template carries it; otherwise the item's own id and the
         # resolver walks up to the series
         rating_key = series_id or item_id
@@ -1828,7 +1829,7 @@ def _parse_tofa_webhook_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     seasons = {season for season, _ in imported}
     return {
         "event_type": event_type,
-        "media_type": "movie" if movie else "series",
+        "media_type": "movie" if movie else "show",
         "title": title,
         "year": _to_int(data.get("year")),
         # Episodes of one season target that season, of several the whole show
@@ -1899,7 +1900,7 @@ def _resolve_server_webhook_ids(
             item = client.get_item(rating_key)
             # Season/episode keys walk up to the series (episodes carry SeriesId directly)
             hops = 0
-            while item is not None and item.item_type in ("season", "episode") and item.parent_id and hops < 2:
+            while item is not None and item.item_type in SHOW_PART_TYPES and item.parent_id and hops < 2:
                 item = client.get_item(item.parent_id)
                 hops += 1
             if item is None:
@@ -2134,7 +2135,7 @@ def _late_episodes_matter(db: Session) -> bool:
 
 def _claim_webhook_season(parsed_payload: Dict[str, Any]) -> None:
     """A show's webhook the dedupe cache calls new: its job has the season from here on."""
-    if parsed_payload.get("media_type") != "series":
+    if parsed_payload.get("media_type") != "show":
         return
     key, episodes, now = _webhook_season_key(parsed_payload), _payload_episodes(parsed_payload), time.time()
     with _SEASON_JOBS_LOCK:
@@ -2152,7 +2153,7 @@ def _late_webhook_episodes(db: Session, parsed_payload: Dict[str, Any]) -> Optio
     """What a webhook inside the dedupe window still brings: None when a job has been given all
     its episodes, else LATE_HANDED, or LATE_EPISODES / LATE_FULL for a job of its own."""
     episodes = _payload_episodes(parsed_payload)
-    if not episodes or parsed_payload.get("media_type") != "series" or not _late_episodes_matter(db):
+    if not episodes or parsed_payload.get("media_type") != "show" or not _late_episodes_matter(db):
         return None
     key = _webhook_season_key(parsed_payload)
     with _SEASON_JOBS_LOCK:
@@ -2891,7 +2892,7 @@ def _has_destination_cards_for_target(
     try:
         cards = service._select_local_assets_for_target(
             service._get_local_cards(service._get_destination_dir()),
-            media_type="series",
+            media_type="show",
             title=str(title or "").strip(),
             year=parsed_payload.get("year"),
             season_number=None,
@@ -3526,11 +3527,11 @@ def _run_late_episodes(
         for attempt in range(1, attempts + 1):
             if attempt > 1:
                 service.prepare_webhook_context(
-                    title=title, year=parsed_payload.get("year"), media_type="series", allow_full_fallback=False,
+                    title=title, year=parsed_payload.get("year"), media_type="show", allow_full_fallback=False,
                     arr_instance=parsed_payload.get("arr_instance"), **ids,
                 )
             result = service.run_single_upload(
-                media_type="series", title=title, year=parsed_payload.get("year"), season_number=season_number, dry_run=False,
+                media_type="show", title=title, year=parsed_payload.get("year"), season_number=season_number, dry_run=False,
                 remove_overlay_label=remove_overlay_label, include_cards=True, only_episodes=episodes, **ids,
             )
             if result.get("success", False):
@@ -3545,12 +3546,12 @@ def _run_late_episodes(
             else:
                 waiting_on = f"The episode cards could not be sent ({result.get('error') or 'no reason given'})"
             if attempt >= attempts:
-                log_warning(LogTags.UPLOADER, f"{waiting_on}; the next full upload run sends the card", media_type="series", title=title)
+                log_warning(LogTags.UPLOADER, f"{waiting_on}; the next full upload run sends the card", media_type="show", title=title)
                 break
             log_info(
                 LogTags.UPLOADER,
                 f"{waiting_on}, so the episode card waits; checking again in {delay_seconds}s (attempt {attempt} of {attempts})",
-                media_type="series",
+                media_type="show",
                 title=title,
             )
             update_job_state(db, job, message=f"Waiting to send an episode card: {waiting_on}")
@@ -3559,7 +3560,7 @@ def _run_late_episodes(
                 time.sleep(1)
 
     badged = _badge_server_images(
-        db, job, job_id, service, parsed_payload, "series", f"{item} {names}", max(1, attempts - attempt + 1), delay_seconds,
+        db, job, job_id, service, parsed_payload, "show", f"{item} {names}", max(1, attempts - attempt + 1), delay_seconds,
         wait_for_servers=False, episodes_only=True,
     )
 
@@ -3574,7 +3575,7 @@ def _run_late_episodes(
         completed_at=datetime.now(timezone.utc),
     )
     _finish_overlays(service)  # the overlay summary reads inside the section, before its end line
-    log_success(LogTags.UPLOADER, f"Webhook finished for {item} {names}", media_type="series", title=title, season_number=season_number)
+    log_success(LogTags.UPLOADER, f"Webhook finished for {item} {names}", media_type="show", title=title, season_number=season_number)
     if cards_sent:
         season_text = f" Season {season_number:02d}" if season_number is not None else ""
         send_notification(
@@ -3673,7 +3674,7 @@ def run_plex_webhook_background_job(
             event_type=parsed_payload.get("event_type"),
             source=parsed_payload.get("source"),
         )
-        if media_type == "series" and parsed_payload.get("episodes_only"):
+        if media_type == "show" and parsed_payload.get("episodes_only"):
             log_info(
                 LogTags.UPLOADER,
                 f"A webhook job has just handled this season's posters, so this one looks only at "
@@ -3800,7 +3801,7 @@ def run_plex_webhook_background_job(
             maximum=PLEX_WEBHOOK_RETRY_DELAY_SECONDS_MAX,
         )
 
-        if media_type == "series" and parsed_payload.get("episodes_only"):
+        if media_type == "show" and parsed_payload.get("episodes_only"):
             _run_late_episodes(
                 db, job, job_id, service, parsed_payload,
                 item=f"{title}{year_label}", attempts=attempts, delay_seconds=delay_seconds,
@@ -3810,11 +3811,11 @@ def run_plex_webhook_background_job(
             return
 
         # Before the cache check: a card placed now makes this import's episode a pending upload.
-        if media_type == "series" and rename_then_upload and _place_webhook_cards(db, service, parsed_payload):
+        if media_type == "show" and rename_then_upload and _place_webhook_cards(db, service, parsed_payload):
             service.invalidate_local_assets_cache()
 
         webhook_targets: list[Dict[str, Any]] = [{"season_number": season_number, "label": str(media_type or "item").lower()}]
-        if media_type == "series" and isinstance(season_number, int):
+        if media_type == "show" and isinstance(season_number, int):
             show_cached = service.is_series_show_poster_cached(
                 title=title,
                 year=parsed_payload.get("year"),
@@ -3925,7 +3926,7 @@ def run_plex_webhook_background_job(
             bool(check.get("cached", False)) for check in target_cache_checks
         )
         # The card of an episode the server has not scanned yet reads as cached: it is still owed.
-        watch_cards = bool(webhook_include_cards and media_type == "series")
+        watch_cards = bool(webhook_include_cards and media_type == "show")
         if all_targets_cached and watch_cards and _imported_cards_waiting(service, title, parsed_payload):
             all_targets_cached = False
         if all_targets_cached and pending_servers:
@@ -3981,7 +3982,7 @@ def run_plex_webhook_background_job(
 
         # A show with cards and no poster still has something to send.
         cards_waiting = bool(
-            webhook_include_cards and media_type == "series"
+            webhook_include_cards and media_type == "show"
             and _has_destination_cards_for_target(service, title, parsed_payload, season_number if isinstance(season_number, int) else None)
         )
         destination_has_any_target = cards_waiting or any(bool(check.get("exists", False)) for check in destination_presence_checks)

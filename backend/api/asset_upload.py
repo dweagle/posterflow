@@ -117,6 +117,7 @@ from modules.upload import (
     run_plex_webhook_background_job as run_plex_webhook_background_job_module,
     run_plex_single_manual_background_job as run_plex_single_manual_background_job_module,
 )
+from util.media_types import LIBRARY_TYPES, TITLE_TYPES
 
 router = APIRouter(prefix="/api/posterflow", tags=["asset-upload"])
 
@@ -200,8 +201,8 @@ def normalize_single_manual_payload(
     payload: "AssetUploadSingleManualRequest",
 ) -> tuple[str, str, Dict[str, Any], str]:
     media_type = payload.media_type.strip().lower()
-    if media_type not in {"movie", "series", "collection"}:
-        raise HTTPException(status_code=400, detail="media_type must be 'movie', 'series', or 'collection'.")
+    if media_type not in TITLE_TYPES:
+        raise HTTPException(status_code=400, detail="media_type must be 'movie', 'show', or 'collection'.")
 
     title = payload.title.strip()
     if not title:
@@ -285,7 +286,7 @@ def _extract_source_metadata(source_file: Path) -> Dict[str, Any]:
     season_number = extract_season_number_from_file_name(source_file.name)
 
     if season_number is not None or ids.get("tvdb"):
-        media_type = "series"
+        media_type = "show"
     elif not year_value:
         media_type = "collection"
     else:
@@ -653,12 +654,12 @@ def search_plex_items(
         mt = (media_type or "").strip().lower()
         if mt == "movie":
             libtypes = ["movie"]
-        elif mt in {"series", "show"}:
+        elif mt == "show":
             libtypes = ["show"]
         elif mt == "collection":
             libtypes = ["collection"]
         else:
-            libtypes = ["movie", "show", "collection"]
+            libtypes = list(TITLE_TYPES)
 
         items: list[Dict[str, Any]] = []
         seen_keys: set[str] = set()
@@ -691,10 +692,6 @@ def search_plex_items(
                 seen_keys.add(item_key)
 
                 item_type = str(result.item_type or "").lower()
-                if item_type == "show":
-                    mapped_type = "series"
-                else:
-                    mapped_type = item_type
 
                 # Provider ids for ID-based matching
                 tmdb_id: Optional[int] = None
@@ -709,7 +706,7 @@ def search_plex_items(
                 thumb_url = thumb_proxy_url(instance_name, result.thumb_path)
 
                 items.append({
-                    "media_type": mapped_type,
+                    "media_type": item_type,
                     "title": str(result.title or ""),
                     "year": result.year,
                     "tmdb_id": tmdb_id,
@@ -1414,8 +1411,8 @@ def clear_plex_webhook_dedupe(
         year = payload.year if payload else None
         season_number = payload.season_number if payload else None
 
-        if media_type and media_type not in {"movie", "series"}:
-            raise HTTPException(status_code=400, detail="media_type must be 'movie' or 'series'.")
+        if media_type and media_type not in LIBRARY_TYPES:
+            raise HTTPException(status_code=400, detail="media_type must be 'movie' or 'show'.")
 
         if not clear_all and not any([instance, source, event_type, media_type, title, year is not None, season_number is not None]):
             raise HTTPException(
@@ -1451,8 +1448,8 @@ def get_plex_webhook_dedupe_entries(
     """Search active webhook duplicate suppression lock entries from database cache."""
     try:
         normalized_media_type = media_type.strip().lower() if isinstance(media_type, str) and media_type.strip() else None
-        if normalized_media_type and normalized_media_type not in {"movie", "series"}:
-            raise HTTPException(status_code=400, detail="media_type must be 'movie' or 'series'.")
+        if normalized_media_type and normalized_media_type not in LIBRARY_TYPES:
+            raise HTTPException(status_code=400, detail="media_type must be 'movie' or 'show'.")
 
         return search_webhook_dedupe_entries(
             db,

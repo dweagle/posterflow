@@ -54,6 +54,7 @@ from util.image_sources import BROWSE_SOURCES
 from util.image_types import IMAGE_EXTENSIONS
 from services.notifications import send_notification, send_major_error_notification
 from util.id_providers import ID_PROVIDER_PATTERN
+from util.media_types import TMDB_LIBRARY_TYPES, TMDB_TYPES
 
 router = APIRouter(prefix="/api/maker-tools", tags=["maker-tools"])
 
@@ -1118,7 +1119,7 @@ class TmdbSearchResult(BaseModel):
 
 def _fetch_external_ids(tmdb_id: int, media_type: str, api_key: str) -> tuple[str | None, int | None]:
     """Fetch IMDB and TVDB IDs from TMDB external_ids endpoint (best-effort). Returns (imdb_id, tvdb_id)."""
-    if media_type not in ("movie", "tv"):
+    if media_type not in TMDB_LIBRARY_TYPES:
         return None, None
     url = f"https://api.themoviedb.org/3/{media_type}/{tmdb_id}/external_ids"
     try:
@@ -1346,7 +1347,7 @@ def _tmdb_result_from_detail(detail: dict[str, Any], media_type: str, api_key: s
         homepage = f"https://www.themoviedb.org/collection/{rid}"
     poster_path = str(detail.get("poster_path") or "")
     imdb_out, tvdb_out = fallback_imdb, fallback_tvdb
-    if media_type in ("movie", "tv"):
+    if media_type in TMDB_LIBRARY_TYPES:
         ext_imdb, ext_tvdb = _fetch_external_ids(rid, media_type, api_key)
         imdb_out = ext_imdb or fallback_imdb
         tvdb_out = ext_tvdb or fallback_tvdb
@@ -1372,7 +1373,7 @@ def _resolve_tmdb_by_id(filter_type: str, tmdb_id: int | None, tvdb_id: int | No
     matches on the stable numeric id, so foreign titles whose TVDB English name is
     absent from TMDB still resolve. Returns None on any failure (title search still runs).
     """
-    entity = {"movie": "movie", "tv": "tv", "collection": "collection"}.get(filter_type)
+    entity = filter_type if filter_type in TMDB_TYPES else None
     try:
         if tmdb_id and entity:
             detail = _tmdb_fetch_json(
@@ -1381,7 +1382,7 @@ def _resolve_tmdb_by_id(filter_type: str, tmdb_id: int | None, tvdb_id: int | No
             )
             return _tmdb_result_from_detail(detail, entity, api_key, imdb_id, tvdb_id)
         # /find supports movie/tv only (not collections); needs a known entity to pick a side.
-        if (tvdb_id or imdb_id) and entity in ("movie", "tv"):
+        if (tvdb_id or imdb_id) and entity in TMDB_LIBRARY_TYPES:
             source, ext_id = ("imdb_id", imdb_id) if imdb_id else ("tvdb_id", str(tvdb_id))
             find_data = _tmdb_fetch_json(
                 f"https://api.themoviedb.org/3/find/{ext_id}",
@@ -1429,7 +1430,7 @@ def _search_result_from_item(item: dict[str, Any], media_type: str) -> TmdbSearc
 
 def _enrich_external_ids(results: list[TmdbSearchResult], api_key: str) -> None:
     """Fill imdb/tvdb ids for movie and tv results in parallel (in place, best-effort)."""
-    targets = [(i, r) for i, r in enumerate(results) if r.media_type in ("movie", "tv")]
+    targets = [(i, r) for i, r in enumerate(results) if r.media_type in TMDB_LIBRARY_TYPES]
     if not targets:
         return
     with ThreadPoolExecutor(max_workers=10) as pool:
@@ -1469,7 +1470,7 @@ def tmdb_search(q: str, type: str = "all", tmdb_id: int | None = None, tvdb_id: 
         raise HTTPException(status_code=400, detail="TMDB API key not configured. Add it in Settings → General → API Keys.")
 
     filter_type = str(type or "all").strip().lower()
-    if filter_type not in ("all", "movie", "tv", "collection"):
+    if filter_type not in ("all", *TMDB_TYPES):
         filter_type = "all"
 
     # Carried *arr ids, kept for the pin step at the end.
@@ -1502,7 +1503,7 @@ def tmdb_search(q: str, type: str = "all", tmdb_id: int | None = None, tvdb_id: 
         multi_items = _fetch_page("https://api.themoviedb.org/3/search/multi", year_extra or None)
         for item in multi_items:
             mt = str(item.get("media_type") or "")
-            if mt in ("movie", "tv"):
+            if mt in TMDB_LIBRARY_TYPES:
                 raw_items.append(item)
         collection_items = _fetch_page("https://api.themoviedb.org/3/search/collection")
         for item in collection_items:
@@ -1852,7 +1853,7 @@ def tmdb_images(tmdb_id: int, media_type: str, language: str = "en", db: Session
     import re
 
     mt = str(media_type or "").strip().lower()
-    if mt not in ("movie", "tv", "collection", "person"):
+    if mt not in (*TMDB_TYPES, "person"):
         raise HTTPException(status_code=400, detail="media_type must be movie, tv, collection, or person")
 
     # Validate language: ISO 639-1/2 code (2-3 lowercase alpha) or "all"
@@ -2019,7 +2020,7 @@ def tmdb_overview(tmdb_id: int, media_type: str, response: Response, db: Session
     fetch a description for thousands of items.
     """
     mt = str(media_type or "").strip().lower()
-    if mt not in ("movie", "tv", "collection", "person"):
+    if mt not in (*TMDB_TYPES, "person"):
         raise HTTPException(status_code=400, detail="media_type must be movie, tv, collection, or person")
 
     api_key = _get_monitor_tmdb_key(db)
@@ -2124,7 +2125,7 @@ def tmdb_apple_storefront(tmdb_id: int, media_type: str, db: Session = Depends(g
     """The Apple TV storefront to open for a title: English stores that list it first (TMDB watch
     providers, data sourced from JustWatch), then its country of origin, then the US."""
     mt = str(media_type or "").strip().lower()
-    if mt in ("movie", "tv"):
+    if mt in TMDB_LIBRARY_TYPES:
         api_key = _get_monitor_tmdb_key(db)
         if not api_key:
             raise HTTPException(status_code=400, detail="TMDB API key not configured.")
@@ -2198,7 +2199,7 @@ def tvdb_images(media_type: str, tvdb_id: int = 0, imdb_id: str = "", language: 
     have none at all, and plenty of movies aren't in TVDB.
     """
     mt = str(media_type or "").strip().lower()
-    if mt not in ("movie", "tv", "collection"):
+    if mt not in TMDB_TYPES:
         raise HTTPException(status_code=400, detail="media_type must be movie, tv, or collection")
 
     empty = TmdbImagesResponse(posters=[], backdrops=[], logos=[], season_posters=[] if mt == "tv" else None)
@@ -2273,7 +2274,7 @@ def fanart_images(media_type: str, tmdb_id: int = 0, tvdb_id: int = 0, imdb_id: 
     collections have none at all.
     """
     mt = str(media_type or "").strip().lower()
-    if mt not in ("movie", "tv", "collection"):
+    if mt not in TMDB_TYPES:
         raise HTTPException(status_code=400, detail="media_type must be movie, tv, or collection")
 
     empty = TmdbImagesResponse(posters=[], backdrops=[], logos=[], season_posters=[] if mt == "tv" else None)
@@ -2340,7 +2341,7 @@ def apple_images(media_type: str, title: str, year: int = 0, tmdb_id: int = 0, l
     Apple TV entity at all.
     """
     mt = str(media_type or "").strip().lower()
-    if mt not in ("movie", "tv", "collection"):
+    if mt not in TMDB_TYPES:
         raise HTTPException(status_code=400, detail="media_type must be movie, tv, or collection")
 
     empty = TmdbImagesResponse(posters=[], backdrops=[], logos=[], season_posters=[] if mt == "tv" else None)
@@ -3674,7 +3675,7 @@ def save_gallery_artwork(request: SaveGalleryArtworkRequest, db: Session = Depen
     if not folder:
         raise HTTPException(status_code=400, detail=f"No {request.subtype} export folder configured.")
     media_type = (request.media_type or "").strip().lower()
-    if media_type not in ("movie", "tv", "collection"):
+    if media_type not in TMDB_TYPES:
         raise HTTPException(status_code=400, detail="media_type must be movie, tv, or collection")
     crop = None
     if request.crop_size is not None:
@@ -3820,7 +3821,7 @@ def gemini_image_edit(request: GeminiImageRequest, db: Session = Depends(get_db)
         media_type = (request.media_type or "").strip().lower()
         item = af.FinderItem(title=title, year=request.year, tmdb_id=request.tmdb_id, tvdb_id=request.tvdb_id,
                              imdb_id=(request.imdb_id or None),
-                             media_type=media_type if media_type in ("movie", "tv", "collection") else "movie")
+                             media_type=media_type if media_type in TMDB_TYPES else "movie")
         stem, _ = os.path.splitext(af.build_download_filename(item, name_role, season, ext))
         filename = f"{stem}{suffix}{ext}"
 

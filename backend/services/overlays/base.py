@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from services.text_logo import _resolve_font
+from util.media_types import SHOW_PART_TYPES
 
 
 MEDIA_MOVIE = "movie"
@@ -161,7 +162,7 @@ class ItemContext:
         """Context for a media-server item (MediaServerItem). Seasons and episodes take their
         ids, title and year from the parent show; an episode keeps its own ratings and dates.
         The kind comes from the server, so it is never guessed."""
-        child = item.item_type in ("season", "episode")
+        child = item.item_type in SHOW_PART_TYPES
         episode = item.item_type == "episode"
         ids_source = parent if (parent is not None and child) else item
         provider = {str(k).lower(): str(v) for k, v in (ids_source.provider_ids or {}).items() if v}

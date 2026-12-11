@@ -1,3 +1,4 @@
+import type { MediaGroup, TitleType } from '../../utils/mediaTypes'
 import { useState, useCallback } from 'react'
 import { AlertCircle, CheckCircle, Copy, Check, ExternalLink, EyeOff, FileQuestion, Loader2, ListPlus, ListChecks, Search, Star, X } from 'lucide-react'
 import { type UnmatchedAttention,
@@ -26,9 +27,9 @@ import { ID_FIELDS } from '../../utils/idProviders'
 // How many of a show's missing episodes a row spells out before it counts the rest.
 const MISSING_EPISODES_SHOWN = 24
 
-export type UnmatchedModalType = 'movies' | 'series' | 'collections' | 'seasons' | 'episodes' | 'all' | null
+export type UnmatchedModalType = MediaGroup | 'seasons' | 'episodes' | 'all' | null
 
-type TmdbSearchType = 'movie' | 'show' | 'collection'
+type TmdbSearchType = TitleType
 
 interface NormalizedItem {
   title: string
@@ -89,7 +90,7 @@ function getTmdbLink(candidate: TmdbCandidate): string {
 // when season posters exist, and artwork has no season dimension.
 function getModalTitle(modalType: UnmatchedModalType, typeNoun: string, hasSeasons: boolean): string {
   if (modalType === 'movies') return `Movies Missing ${typeNoun}`
-  if (modalType === 'series') return `Series Missing ${hasSeasons ? 'Main ' : ''}${typeNoun}`
+  if (modalType === 'shows') return `Series Missing ${hasSeasons ? 'Main ' : ''}${typeNoun}`
   if (modalType === 'seasons') return `Series Missing Season ${typeNoun}`
   if (modalType === 'episodes') return 'Shows Missing Episode Cards'
   if (modalType === 'collections') return `Collections Missing ${typeNoun}`
@@ -124,13 +125,13 @@ function buildAllItems(modalType: UnmatchedModalType, unmatchedStats: UnmatchedS
       ...srcRefs(item),
     }))
   }
-  if (modalType === 'series') {
-    return (unmatchedStats.unmatched.series ?? [])
+  if (modalType === 'shows') {
+    return (unmatchedStats.unmatched.shows ?? [])
       .filter((s) => s.missing_main_poster)
       .map((item, i) => ({ title: item.title, year: item.year ?? null, origIdx: i, type: 'show', seasonCount: 0, missingMain: true, ...srcRefs(item) }))
   }
   if (modalType === 'seasons') {
-    return (unmatchedStats.unmatched.series ?? [])
+    return (unmatchedStats.unmatched.shows ?? [])
       .filter((s) => s.missing_seasons.length > 0)
       .map((item, i) => ({
         title: item.title,
@@ -143,7 +144,7 @@ function buildAllItems(modalType: UnmatchedModalType, unmatchedStats: UnmatchedS
       }))
   }
   if (modalType === 'episodes') {
-    return (unmatchedStats.unmatched.series ?? [])
+    return (unmatchedStats.unmatched.shows ?? [])
       .filter((s) => (s.missing_episodes?.length ?? 0) > 0)
       .map((item, i) => ({ title: item.title, year: item.year ?? null, origIdx: i, type: 'show', seasonCount: 0, missingEpisodes: item.missing_episodes, ...srcRefs(item) }))
   }
@@ -162,12 +163,12 @@ function buildAllItems(modalType: UnmatchedModalType, unmatchedStats: UnmatchedS
     ;(unmatchedStats.unmatched.movies ?? []).forEach((item, i) => {
       result.push({ title: item.title, year: item.year ?? null, origIdx: i, type: 'movie', seasonCount: 0, tmdbType: 'movie', category: 'Movie', ...srcRefs(item) })
     })
-    ;(unmatchedStats.unmatched.series ?? [])
+    ;(unmatchedStats.unmatched.shows ?? [])
       .filter((s) => s.missing_main_poster)
       .forEach((item, i) => {
         result.push({ title: item.title, year: item.year ?? null, origIdx: i, type: 'show', seasonCount: 0, missingMain: true, tmdbType: 'show', category: 'Series', ...srcRefs(item) })
       })
-    ;(unmatchedStats.unmatched.series ?? [])
+    ;(unmatchedStats.unmatched.shows ?? [])
       .filter((s) => s.missing_seasons.length > 0)
       .forEach((item, i) => {
         result.push({
@@ -182,7 +183,7 @@ function buildAllItems(modalType: UnmatchedModalType, unmatchedStats: UnmatchedS
           ...srcRefs(item),
         })
       })
-    ;(unmatchedStats.unmatched.series ?? [])
+    ;(unmatchedStats.unmatched.shows ?? [])
       .filter((s) => (s.missing_episodes?.length ?? 0) > 0)
       .forEach((item, i) => {
         result.push({ title: item.title, year: item.year ?? null, origIdx: i, type: 'show', seasonCount: 0, missingEpisodes: item.missing_episodes, tmdbType: 'show', category: 'Series', ...srcRefs(item) })
@@ -221,7 +222,7 @@ function toListInput(item: NormalizedItem): ListItemInput {
 // Map an unmatched row to the match-report request (backend media_type buckets).
 function toReportItem(item: NormalizedItem, artworkType: 'logo' | 'background' | 'squareart' | null): MatchReportItem {
   return {
-    media_type: item.type === 'show' ? 'series' : item.type === 'collection' ? 'collections' : 'movies',
+    media_type: item.type === 'show' ? 'shows' : item.type === 'collection' ? 'collections' : 'movies',
     title: item.year ? item.title.replace(/\s*\(\d{4}\)\s*$/, '').trim() : item.title,
     year: item.year,
     tmdb_id: item.tmdb_id ?? null,
@@ -236,7 +237,7 @@ function toReportItem(item: NormalizedItem, artworkType: 'logo' | 'background' |
 // Map an unmatched row to an ignore-list entry (ids preferred, title+year fallback).
 function toIgnoreInput(item: NormalizedItem): UnmatchedIgnoreItem {
   return {
-    media_type: item.type === 'show' ? 'series' : item.type,
+    media_type: item.type,
     title: item.year ? item.title.replace(/\s*\(\d{4}\)\s*$/, '').trim() : item.title,
     year: item.year,
     tmdb_id: item.tmdb_id ?? null,
@@ -248,7 +249,7 @@ function toIgnoreInput(item: NormalizedItem): UnmatchedIgnoreItem {
 // Mirrors the backend matcher: any external id shared by both sides decides;
 // title+year only when no id is comparable.
 function ignoreMatches(entry: UnmatchedIgnoreItem, item: NormalizedItem): boolean {
-  if (entry.media_type !== (item.type === 'show' ? 'series' : item.type)) return false
+  if (entry.media_type !== item.type) return false
   let idsCompared = false
   for (const key of ID_FIELDS) {
     const entryId = entry[key]
@@ -490,9 +491,9 @@ function UnmatchedItemsModal({
     title: item.year ? item.title.replace(/\s*\(\d{4}\)\s*$/, '').trim() : item.title,
     year: item.year,
     badgeType: item.category
-      ? (item.category.toLowerCase() as 'movie' | 'series' | 'season' | 'collection')
+      ? (item.category.toLowerCase() as TitleType | 'season')
       : item.seasonCount > 0 ? 'season'
-      : item.type === 'show' ? 'series'
+      : item.type === 'show' ? 'show'
       : item.type === 'collection' ? 'collection'
       : 'movie',
     // Display-only fallback: media-server thumb proxy when no TMDB poster (arr-less)

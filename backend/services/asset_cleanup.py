@@ -39,8 +39,7 @@ from util.posters.match import collection_title_variants, is_match
 from util.poster_settings import get_asset_include
 from util.posters.scanner import artwork_type_of, artwork_flat_base, card_flat_base, card_key, card_numbers, poster_slot_of
 from util.id_providers import ID_FIELDS
-
-MEDIA_TYPES = ("movies", "series", "collections")
+from util.media_types import LIBRARY_GROUPS, MEDIA_GROUPS
 
 
 class AssetCleanupService:
@@ -150,7 +149,7 @@ class AssetCleanupService:
     def _is_confident_orphan(self, asset: Dict[str, Any]) -> bool:
         """Year-bearing or id-tagged movie/series → confident it was a real arr item."""
         asset_type = str(asset.get("type") or "")
-        if asset_type not in ("movies", "series"):
+        if asset_type not in LIBRARY_GROUPS:
             return False
         return bool(asset.get("year")) or self._has_id_tag(asset)
 
@@ -173,7 +172,7 @@ class AssetCleanupService:
         groups: List[Dict[str, Any]] = []
         matched_ids: set[int] = set()
 
-        for media_type in MEDIA_TYPES:
+        for media_type in MEDIA_GROUPS:
             for media in media_dict.get(media_type, []):
                 title = str(media.get("title") or "")
                 candidates: List[Dict[str, Any]] = []
@@ -280,7 +279,7 @@ class AssetCleanupService:
             )
             fetch_failed_types = rename_service.media_fetch_failed_types
 
-        total_media = sum(len(media_dict.get(t, [])) for t in MEDIA_TYPES)
+        total_media = sum(len(media_dict.get(t, [])) for t in MEDIA_GROUPS)
 
         # ── Safety gate: never delete against an empty media set ───────────
         if total_media == 0:
@@ -297,7 +296,7 @@ class AssetCleanupService:
         # Per-type guard: a type whose media list is empty is treated as unhealthy,
         # so we never remove that type's folders (e.g. Radarr down but Sonarr/Plex up).
         # A partial media-server fetch (hybrid mode, server down) is just as unsafe.
-        unsafe_types = {t for t in MEDIA_TYPES if not media_dict.get(t)} | set(fetch_failed_types or ())
+        unsafe_types = {t for t in MEDIA_GROUPS if not media_dict.get(t)} | set(fetch_failed_types or ())
         if unsafe_types:
             if unsafe_types == {"collections"} and not fetch_failed_types:
                 # Common and benign: the sources are healthy, there just are no collections
@@ -438,7 +437,7 @@ class AssetCleanupService:
         # no season marker or tvdb id, so it classifies as 'movies' and a down Sonarr would
         # delete it. Only guard against that when the destination shows the user actually has
         # series (a confidently-typed series asset), so movie-only libraries aren't affected.
-        has_series_evidence = any(str(a.get("type")) == "series" for a in assets_dict)
+        has_series_evidence = any(str(a.get("type")) == "shows" for a in assets_dict)
 
         to_remove: List[Tuple[Dict[str, Any], str]] = []  # (asset, reason)
 
@@ -507,7 +506,7 @@ class AssetCleanupService:
             if asset_type in unsafe_types:
                 continue
             # 'movies' is indistinguishable from a series whose source is down (see above).
-            if asset_type == "movies" and "series" in unsafe_types and has_series_evidence:
+            if asset_type == "movies" and "shows" in unsafe_types and has_series_evidence:
                 continue
             if self._is_confident_orphan(asset) or (delete_unknown and self._asset_folder_path(asset) is not None):
                 to_remove.append((asset, "orphan (no matching media)"))

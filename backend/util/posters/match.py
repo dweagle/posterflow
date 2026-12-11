@@ -7,6 +7,7 @@ from util.constants import folder_year_regex
 from util.posters.index import search_matches
 from util.data.normalization import normalize_titles
 from util.id_providers import ID_FIELDS, ID_PROVIDERS
+from util.media_types import MEDIA_GROUPS
 
 # is_match rejection reason: titles agree but the two sides share no id, so the id lock
 # skipped the title fallback. Reported rather than dropped — it's usually a tagging gap.
@@ -42,7 +43,7 @@ def media_source_refs(media: Dict[str, Any]) -> Dict[str, Any]:
     mtype = media.get("type")
     if mtype == "movies":
         available = bool(media.get("has_file", False))
-    elif mtype == "series":
+    elif mtype == "shows":
         available = bool(media.get("has_episodes", False))
     else:
         available = None  # collections (Plex) have no arr file concept
@@ -205,7 +206,7 @@ def is_match(
     _media_type = media.get("type") or ""
     _media_tmdb = media.get("tmdb_id") or (
         media.get("tmdb_id_ref")
-        if (_media_type == "series" or not _asset_type)
+        if (_media_type == "shows" or not _asset_type)
         else None
     )
 
@@ -236,7 +237,7 @@ def is_match(
         # A type-less side (artwork) bearing a tvdb id is TV; without one it stays unknown.
         def _series_side(d: Dict[str, Any], dtype: str) -> Optional[bool]:
             if dtype:
-                return dtype == "series"
+                return dtype == "shows"
             if d.get("tvdb_id"):
                 return True
             return None
@@ -398,8 +399,7 @@ def match_assets_to_media(
     Returns:
       Dictionary of matched assets by type.
     """
-    asset_types = ["movies", "series", "collections"]
-    matched: Dict[str, List[Dict[str, Any]]] = {atype: [] for atype in asset_types}
+    matched: Dict[str, List[Dict[str, Any]]] = {group: [] for group in MEDIA_GROUPS}
     near_misses: List[Tuple[Dict[str, Any], Dict[str, Any], str]] = []
 
     use_asset_types = [t for t in media_dict if media_dict[t] is not None]

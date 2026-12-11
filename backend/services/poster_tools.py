@@ -23,6 +23,7 @@ from services.overlays.server import ServerOverlayEngine
 from services.plex_bundles import UPLOAD_FOLDERS, _UPLOAD_NAME, is_plex_metadata_root, plex_item_bundle, plex_uploads_dir, prune_plex_uploads
 from services.server_posters import stable_poster_key, upload_sha
 from util.media_server.types import CAP_SQUAREART, IMAGE_KIND_BACKGROUND, IMAGE_KIND_CARD, IMAGE_KIND_LOGO, IMAGE_KIND_POSTER, IMAGE_KIND_SQUAREART, servers_without
+from util.media_types import LIBRARY_TYPES
 
 IMAGE_KINDS = (IMAGE_KIND_POSTER, IMAGE_KIND_BACKGROUND, IMAGE_KIND_LOGO, IMAGE_KIND_SQUAREART, IMAGE_KIND_CARD)  # every kind the tools handle, in UI order
 # What a reset covers when it names no kinds: everything but the episode cards. A cleanup covers every kind.
@@ -133,7 +134,7 @@ class PosterTools:
             if name not in names:
                 continue
             libs = [lib for lib in (cfg.get("libraries") or [])
-                    if isinstance(lib, dict) and lib.get("enabled") and str(lib.get("type")) in ("movie", "show")]
+                    if isinstance(lib, dict) and lib.get("enabled") and str(lib.get("type")) in LIBRARY_TYPES]
             if libs:
                 out[name] = libs
         return out
@@ -176,7 +177,7 @@ class PosterTools:
             for lib in libs:
                 lib_key = str(lib.get("key"))
                 try:
-                    items = [i for i in client.get_library_items(lib_key) if i.item_type in ("movie", "show")]
+                    items = [i for i in client.get_library_items(lib_key) if i.item_type in LIBRARY_TYPES]
                     shows = {i.item_id: i for i in items if i.item_type == "show"}
                     seasons = [s for s in (client.get_library_seasons(lib_key) if shows else []) if s.parent_id in shows]
                     list_collections = getattr(client, "get_collections", None) if include_collections else None

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { TMDB_TYPES } from '../utils/mediaTypes'
 import { useHiddenPosterStyles } from '../hooks/useHiddenPosterStyles'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { Bell, BookOpen, Check, CircleHelp, Info, Clapperboard, Clapperboard as MovieIcon, FolderOpen, LayoutGrid, Monitor, Paintbrush, Play, Plus, Save, Search, SlidersHorizontal, Sparkles, Trash2, Tv } from 'lucide-react'
@@ -560,7 +561,7 @@ function MakerTools() {
       // Optional pre-filter to the item's known media type so the search lands on
       // movie/tv/collection instead of "all".
       const rawType = state?.tmdbType ?? params.get('type')
-      const valid: TmdbSearchFilter[] = ['movie', 'tv', 'collection']
+      const valid: TmdbSearchFilter[] = [...TMDB_TYPES]
       const filter = valid.includes(rawType as TmdbSearchFilter) ? (rawType as TmdbSearchFilter) : null
       // Carried *arr ids (new-tab URL params) → resolve the exact match by id and pin it.
       const tmdbId = Number(params.get('tmdbId')) || undefined
@@ -955,7 +956,7 @@ function MakerTools() {
 
             <MakerScopeRow control={<IdarrScopePicker />}>
             <div className="tmdb-filter-bar pf-subtabs">
-              {(['all', 'movie', 'tv', 'collection'] as TmdbSearchFilter[]).map((f) => (
+              {(['all', ...TMDB_TYPES] as TmdbSearchFilter[]).map((f) => (
                 <button
                   key={f}
                   type="button"

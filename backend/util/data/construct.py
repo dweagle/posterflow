@@ -178,7 +178,7 @@ def create_series(
     if series_poster:
         final_files.append(series_poster)
     return {
-        "type": "series",
+        "type": "shows",
         "title": title,
         "year": year,
         "tmdb_id": tmdb_id,

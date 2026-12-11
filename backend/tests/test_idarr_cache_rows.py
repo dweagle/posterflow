@@ -47,12 +47,12 @@ def test_idarr_runner_scan_rejects_cross_type_tmdb_collision(test_db, tmp_path):
     """A movie file must NOT inherit a cached series row that merely shares the numeric
     tmdb id. TMDB ids are unique only within a media type: movie 2122 ("The Whole Ten
     Yards") and tv 2122 ("King of the Hill") are different entities. Without a type guard
-    the movie gets the series' tvdb id, flips to tv_series, and resolves to the wrong title."""
+    the movie gets the series' tvdb id, flips to show, and resolves to the wrong title."""
     runner = IdarrRunner(test_db)
     # Cached, fully-resolved King of the Hill *series* row sharing tmdb id 2122.
     test_db.add(IdarrAssetCache(
-        asset_key="tv_series::kingofthehill::1997::tmdb=2122",
-        title="King of the Hill", year=1997, asset_type="tv_series",
+        asset_key="show::kingofthehill::1997::tmdb=2122",
+        title="King of the Hill", year=1997, asset_type="show",
         tmdb_id=2122, tvdb_id=73903, imdb_id="tt0118375", matched=True, payload_json="{}",
     ))
     test_db.commit()
@@ -110,7 +110,7 @@ def test_idarr_runner_load_cache_map_rejects_cross_type_tmdb_collision(test_db):
     test_db.commit()
 
     cache_map = runner._load_cache_map([{
-        "title": "Yes, Dear", "year": 2000, "type": "tv_series",
+        "title": "Yes, Dear", "year": 2000, "type": "show",
         "tmdb_id": 4599, "tvdb_id": 72367, "imdb_id": "tt0247144",
     }])
     # The movie row must not be handed to the TV asset under any key form.
@@ -130,8 +130,8 @@ def test_idarr_runner_heal_cross_type_title_collisions(test_db):
         payload_json="{}", last_checked_at=fresh,
     ))
     test_db.add(IdarrAssetCache(
-        asset_key="tv_series::raisinghelen::2004::tmdb=4599", title="Raising Helen", year=2004,
-        asset_type="tv_series", tmdb_id=4599, tvdb_id=72367, imdb_id="tt0247144", matched=True,
+        asset_key="show::raisinghelen::2004::tmdb=4599", title="Raising Helen", year=2004,
+        asset_type="show", tmdb_id=4599, tvdb_id=72367, imdb_id="tt0247144", matched=True,
         payload_json="{}", last_checked_at=fresh,
     ))
     # Legit collision: same tmdb 2122 but different titles — must stay fresh.
@@ -141,8 +141,8 @@ def test_idarr_runner_heal_cross_type_title_collisions(test_db):
         payload_json="{}", last_checked_at=fresh,
     ))
     test_db.add(IdarrAssetCache(
-        asset_key="tv_series::kingofthehill::1997::tmdb=2122", title="King of the Hill", year=1997,
-        asset_type="tv_series", tmdb_id=2122, tvdb_id=73903, imdb_id="tt0118375", matched=True,
+        asset_key="show::kingofthehill::1997::tmdb=2122", title="King of the Hill", year=1997,
+        asset_type="show", tmdb_id=2122, tvdb_id=73903, imdb_id="tt0118375", matched=True,
         payload_json="{}", last_checked_at=fresh,
     ))
     test_db.commit()
@@ -151,9 +151,9 @@ def test_idarr_runner_heal_cross_type_title_collisions(test_db):
 
     rows = {r.asset_key: r for r in test_db.query(IdarrAssetCache).all()}
     assert rows["movie::raisinghelen::2004::tmdb=4599"].last_checked_at is None
-    assert rows["tv_series::raisinghelen::2004::tmdb=4599"].last_checked_at is None
+    assert rows["show::raisinghelen::2004::tmdb=4599"].last_checked_at is None
     assert rows["movie::wholetenyards::2004::tmdb=2122"].last_checked_at is not None
-    assert rows["tv_series::kingofthehill::1997::tmdb=2122"].last_checked_at is not None
+    assert rows["show::kingofthehill::1997::tmdb=2122"].last_checked_at is not None
 
     # Idempotent / self-limiting: a second pass clears nothing new.
     assert runner._heal_cross_type_title_collisions() == 0
@@ -402,7 +402,7 @@ def test_idarr_resolved_asset_key_is_id_only(test_db):
     k2 = runner._asset_key(asset_type="movie", title="Fight Club", year=1999, tmdb_id=550)
     assert k1 == k2 == "movie::tmdb=550::scope=t0_demo"
     # tvdb / imdb fall-through when no tmdb id is present.
-    assert runner._asset_key(asset_type="tv_series", title="x", year=2020, tvdb_id=99) == "tv_series::tvdb=99::scope=t0_demo"
+    assert runner._asset_key(asset_type="show", title="x", year=2020, tvdb_id=99) == "show::tvdb=99::scope=t0_demo"
     assert runner._asset_key(asset_type="movie", title="x", year=2020, imdb_id="tt7") == "movie::imdb=tt7::scope=t0_demo"
     # Unresolved (no id) keeps the provisional title/year form.
     assert runner._asset_key(asset_type="movie", title="Fight Club", year=1999) == "movie::fightclub::1999::scope=t0_demo"
@@ -495,10 +495,10 @@ def test_idarr_runner_store_cache_rows_collapses_idtype_transition(test_db):
     runner._scope_token = "t0_demo"
 
     older = datetime(2026, 6, 1, tzinfo=timezone.utc)
-    tvdb_key = runner._asset_key(asset_type="tv_series", title="Some Show", year=2020, tvdb_id=99)
-    assert tvdb_key == "tv_series::tvdb=99::scope=t0_demo"
+    tvdb_key = runner._asset_key(asset_type="show", title="Some Show", year=2020, tvdb_id=99)
+    assert tvdb_key == "show::tvdb=99::scope=t0_demo"
     test_db.add(IdarrAssetCache(
-        asset_key=tvdb_key, title="Some Show", year=2020, asset_type="tv_series",
+        asset_key=tvdb_key, title="Some Show", year=2020, asset_type="show",
         tmdb_id=None, tvdb_id=99, matched=True,
         payload_json=json.dumps({
             "resolved_manually": True, "canonical_title": "Some Show",
@@ -510,16 +510,16 @@ def test_idarr_runner_store_cache_rows_collapses_idtype_transition(test_db):
 
     # Re-scanned now carrying a tmdb id; no network lookup of its own this run.
     runner._store_asset_cache_rows([{
-        "title": "Some Show", "year": 2020, "type": "tv_series",
+        "title": "Some Show", "year": 2020, "type": "show",
         "tmdb_id": 12345, "tvdb_id": 99, "has_id": True, "_cache_touch": False,
         "file_path": "/plexart/logos/Some Show (2020) {tmdb-12345} {tvdb-99} - logo.png",
     }])
     test_db.commit()
 
-    rows = test_db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_type == "tv_series").all()
+    rows = test_db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_type == "show").all()
     assert len(rows) == 1
     surv = rows[0]
-    assert surv.asset_key == "tv_series::tmdb=12345::scope=t0_demo"
+    assert surv.asset_key == "show::tmdb=12345::scope=t0_demo"
     assert surv.tmdb_id == 12345 and surv.tvdb_id == 99
     assert json.loads(surv.payload_json).get("resolved_manually") is True
     assert surv.last_checked_at is not None  # inherited from the tvdb-only predecessor
@@ -530,9 +530,9 @@ def test_idarr_runner_store_cache_rows_idtype_transition_ignores_conflicting_tmd
     runner = IdarrRunner(test_db)
     runner._scope_token = "t0_demo"
 
-    other_key = runner._asset_key(asset_type="tv_series", title="Other Show", year=2019, tmdb_id=111)
+    other_key = runner._asset_key(asset_type="show", title="Other Show", year=2019, tmdb_id=111)
     test_db.add(IdarrAssetCache(
-        asset_key=other_key, title="Other Show", year=2019, asset_type="tv_series",
+        asset_key=other_key, title="Other Show", year=2019, asset_type="show",
         tmdb_id=111, tvdb_id=99, matched=True,  # shares tvdb=99 but a different tmdb
         payload_json=json.dumps({"current_filenames": ["Other Show (2019) {tmdb-111}.png"]}),
         last_checked_at=datetime(2026, 6, 1, tzinfo=timezone.utc),
@@ -540,7 +540,7 @@ def test_idarr_runner_store_cache_rows_idtype_transition_ignores_conflicting_tmd
     test_db.commit()
 
     runner._store_asset_cache_rows([{
-        "title": "Some Show", "year": 2020, "type": "tv_series",
+        "title": "Some Show", "year": 2020, "type": "show",
         "tmdb_id": 222, "tvdb_id": 99, "has_id": True, "_cache_touch": True,
         "file_path": "/plexart/logos/Some Show (2020) {tmdb-222} - logo.png",
     }])
@@ -549,9 +549,9 @@ def test_idarr_runner_store_cache_rows_idtype_transition_ignores_conflicting_tmd
     # The conflicting-tmdb row survives; a separate new row is created for the new item.
     assert test_db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_key == other_key).first() is not None
     assert test_db.query(IdarrAssetCache).filter(
-        IdarrAssetCache.asset_key == "tv_series::tmdb=222::scope=t0_demo"
+        IdarrAssetCache.asset_key == "show::tmdb=222::scope=t0_demo"
     ).first() is not None
-    assert test_db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_type == "tv_series").count() == 2
+    assert test_db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_type == "show").count() == 2
 
 
 def test_idarr_runner_store_cache_rows_uses_canonical_title_for_resolved(test_db):
@@ -854,7 +854,7 @@ def test_idarr_runner_store_asset_cache_rows_preserves_group_filenames(test_db, 
             "file_path": tmp_path / "1883 (2021) - Season 1.jpg",
             "title": "1883",
             "year": 2021,
-            "type": "tv_series",
+            "type": "show",
             "tmdb_id": 118357,
             "tvdb_id": 396390,
             "imdb_id": "tt13991232",
@@ -867,7 +867,7 @@ def test_idarr_runner_store_asset_cache_rows_preserves_group_filenames(test_db, 
             "file_path": tmp_path / "1883 (2021) - Specials.jpg",
             "title": "1883",
             "year": 2021,
-            "type": "tv_series",
+            "type": "show",
             "tmdb_id": 118357,
             "tvdb_id": 396390,
             "imdb_id": "tt13991232",
@@ -879,7 +879,7 @@ def test_idarr_runner_store_asset_cache_rows_preserves_group_filenames(test_db, 
     runner._store_asset_cache_rows(assets)
     test_db.commit()
 
-    key = runner._asset_key(asset_type="tv_series", title="1883", year=2021, tmdb_id=118357)
+    key = runner._asset_key(asset_type="show", title="1883", year=2021, tmdb_id=118357)
     row = test_db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_key == key).first()
     assert row is not None
 

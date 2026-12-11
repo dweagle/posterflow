@@ -22,6 +22,7 @@ from util.media_server.types import (
     provider_ids_match,
 )
 from util.id_providers import ID_PROVIDERS
+from util.media_types import LIBRARY_TYPES, SHOW_PART_TYPES, TITLE_TYPES
 
 logging.getLogger("requests").setLevel(logging.WARNING)
 
@@ -46,7 +47,6 @@ MEDIA_TYPE_PARAMS = {
     "movies": "movie",
     "show": "tv",
     "shows": "tv",
-    "series": "tv",
 }
 COLLECTION_TYPES = ("collection", "collections")
 
@@ -505,7 +505,7 @@ class TofaClient(MediaServerClient):
             return self._parse_collection(self._own_collection(made)) if isinstance(made, dict) and made.get("id") else None
         title = self._parse_title(detail)
         matched = str((detail.get("batch_match") or {}).get("kind") or "")
-        if matched not in ("season", "episode"):
+        if matched not in SHOW_PART_TYPES:
             return title
         for season in self._seasons_of(detail):
             if matched == "season" and str(season.get("id")) == str(item_id):
@@ -581,7 +581,7 @@ class TofaClient(MediaServerClient):
         wanted_type = KIND_MAP.get(kind or "")
         results = []
         for library in self.get_libraries():
-            if library.type != wanted_type if wanted_type else library.type not in ("movie", "show"):
+            if library.type != wanted_type if wanted_type else library.type not in LIBRARY_TYPES:
                 continue
             if library_keys and not self._library_selected(library, library_keys):
                 continue
@@ -625,7 +625,7 @@ class TofaClient(MediaServerClient):
         media_types: Optional[List[str]] = None,
         limit: int = 30,
     ) -> List[MediaServerItem]:
-        wanted = [t.lower() for t in media_types or ["movie", "show", "collection"]]
+        wanted = [t.lower() for t in media_types or TITLE_TYPES]
         kinds = {MEDIA_TYPE_PARAMS[t] for t in wanted if t in MEDIA_TYPE_PARAMS}
         results: List[MediaServerItem] = []
         if kinds:
@@ -677,7 +677,7 @@ class TofaClient(MediaServerClient):
                 return None
             return str(show_id), {"type": "still", "episode_id": item.item_id}
         image_type = IMAGE_TYPE_MAP.get(kind)
-        if not image_type or item.item_type not in ("movie", "show"):
+        if not image_type or item.item_type not in LIBRARY_TYPES:
             return None
         return str(item.item_id), {"type": image_type}
 
@@ -740,7 +740,7 @@ class TofaClient(MediaServerClient):
 
     def selected_image_key(self, item: MediaServerItem, kind: str) -> str:
         """The path of the image Tofa shows: a new path whenever the image is replaced."""
-        if item.item_type in ("movie", "show"):
+        if item.item_type in LIBRARY_TYPES:
             detail = self._detail(item.item_id) or {}
             return str(detail.get(IMAGE_FIELDS.get(kind, "")) or "")
         scope = self._artwork_scope(item, kind)
@@ -809,9 +809,9 @@ class TofaClient(MediaServerClient):
                 and self._request("DELETE", f"/api/v1/collections/{item.item_id}/artwork/{IMAGE_TYPE_MAP[kind]}") is not None
                 for kind in kinds
             }
-        if item.item_type in ("season", "episode"):
+        if item.item_type in SHOW_PART_TYPES:
             return {kind: self._reset_child(item, kind, already) for kind in kinds}
-        if item.item_type not in ("movie", "show"):
+        if item.item_type not in LIBRARY_TYPES:
             return {kind: False for kind in kinds}
         detail = self._detail(item.item_id)
         if detail is None:
@@ -921,8 +921,8 @@ class TofaClient(MediaServerClient):
         return out
 
     def item_media(self, item: MediaServerItem) -> List[Dict[str, Any]]:
-        title_id = item.item_id if item.item_type in ("movie", "show") else item.show_id or item.parent_id
-        if not title_id or item.item_type not in ("movie", "show", "season", "episode"):
+        title_id = item.item_id if item.item_type in LIBRARY_TYPES else item.show_id or item.parent_id
+        if not title_id or item.item_type not in (*LIBRARY_TYPES, *SHOW_PART_TYPES):
             return []
         detail = self._detail(str(title_id))
         return self._title_media(detail).get(str(item.item_id), []) if detail else []

@@ -239,7 +239,7 @@ def test_renamer_collections_from_jellyfin(test_db, monkeypatch):
     from services.asset_renamer import AssetRenamerService
 
     service = AssetRenamerService(test_db)
-    media_dict = {"movies": [], "series": [], "collections": []}
+    media_dict = {"movies": [], "shows": [], "collections": []}
     service._fetch_media_server_collections(
         {"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"},
         media_dict,
@@ -257,7 +257,7 @@ def test_renamer_collections_jellyfin_skipped_when_no_libraries_selected(test_db
     from services.asset_renamer import AssetRenamerService
 
     service = AssetRenamerService(test_db)
-    media_dict = {"movies": [], "series": [], "collections": []}
+    media_dict = {"movies": [], "shows": [], "collections": []}
     service._fetch_media_server_collections(
         {"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"},
         media_dict,

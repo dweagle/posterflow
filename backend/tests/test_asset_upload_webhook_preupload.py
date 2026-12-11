@@ -24,7 +24,7 @@ def test_webhook_preupload_rename_pass_uses_targeted_scope(test_db, monkeypatch)
             captured_kwargs.update(kwargs)
             return {
                 "success": True,
-                "stats": {"total_matched": 1, "movies": 1, "series": 0, "collections": 0},
+                "stats": {"total_matched": 1, "movies": 1, "shows": 0, "collections": 0},
             }
 
     monkeypatch.setattr("modules.upload.AssetRenamerService", _FakeAssetRenamerService)
@@ -88,7 +88,7 @@ def test_webhook_preupload_rename_pass_runs_border_with_tmp_when_enabled(test_db
         def rename_posters(self, **_kwargs):
             return {
                 "success": True,
-                "stats": {"total_matched": 1, "movies": 1, "series": 0, "collections": 0},
+                "stats": {"total_matched": 1, "movies": 1, "shows": 0, "collections": 0},
             }
 
     class _FakeBorderReplacerService:
@@ -155,7 +155,7 @@ def test_webhook_preupload_rename_pass_always_runs_even_when_target_exists_in_de
             rename_called["value"] = True
             return {
                 "success": True,
-                "stats": {"total_matched": 1, "movies": 1, "series": 0, "collections": 0},
+                "stats": {"total_matched": 1, "movies": 1, "shows": 0, "collections": 0},
             }
 
     monkeypatch.setattr("modules.upload.AssetRenamerService", _FakeAssetRenamerService)
@@ -204,7 +204,7 @@ def test_webhook_preupload_rename_pass_runs_for_title_only_collection_name_overl
             rename_called["value"] = True
             return {
                 "success": True,
-                "stats": {"total_matched": 1, "movies": 1, "series": 0, "collections": 0},
+                "stats": {"total_matched": 1, "movies": 1, "shows": 0, "collections": 0},
             }
 
     monkeypatch.setattr("modules.upload.AssetRenamerService", _FakeAssetRenamerService)
@@ -264,7 +264,7 @@ def test_webhook_preupload_fast_path_skips_when_exact_target_is_already_current(
 
     def _fake_rename_posters(self, **_kwargs):
         rename_called["value"] = True
-        return {"success": True, "stats": {"total_matched": 1, "movies": 1, "series": 0, "collections": 0}}
+        return {"success": True, "stats": {"total_matched": 1, "movies": 1, "shows": 0, "collections": 0}}
 
     monkeypatch.setattr("modules.upload.AssetUploadService", _FakeAssetUploadService)
     monkeypatch.setattr("modules.upload.os.path.getmtime", lambda _path: 100.0)
@@ -335,7 +335,7 @@ def test_webhook_preupload_reuses_the_placed_poster_scan_of_the_job(test_db, mon
 
     def _fake_rename_posters(self, **_kwargs):
         rename_called["value"] = True
-        return {"success": True, "stats": {"total_matched": 1, "movies": 1, "series": 0, "collections": 0}}
+        return {"success": True, "stats": {"total_matched": 1, "movies": 1, "shows": 0, "collections": 0}}
 
     monkeypatch.setattr("modules.upload.AssetUploadService", _NoSecondService)
     monkeypatch.setattr("modules.upload.os.path.getmtime", lambda _path: 100.0)
@@ -398,7 +398,7 @@ def test_webhook_preupload_fast_path_runs_when_source_changed_after_last_process
 
     def _fake_rename_posters(self, **_kwargs):
         rename_called["value"] = True
-        return {"success": True, "stats": {"total_matched": 1, "movies": 1, "series": 0, "collections": 0}}
+        return {"success": True, "stats": {"total_matched": 1, "movies": 1, "shows": 0, "collections": 0}}
 
     monkeypatch.setattr("modules.upload.AssetUploadService", _FakeAssetUploadService)
     monkeypatch.setattr("modules.upload.os.path.getmtime", lambda _path: 100.0)
@@ -472,7 +472,7 @@ def test_webhook_preupload_adopt_existing_skips_when_destination_has_target_asse
 
         def rename_posters(self, **_kwargs):
             rename_called["value"] = True
-            return {"success": True, "stats": {"total_matched": 1, "movies": 1, "series": 0, "collections": 0}}
+            return {"success": True, "stats": {"total_matched": 1, "movies": 1, "shows": 0, "collections": 0}}
 
     monkeypatch.setattr("modules.upload.AssetUploadService", _FakeAssetUploadService)
     monkeypatch.setattr("modules.upload.AssetRenamerService", _FakeAssetRenamerService)
@@ -622,7 +622,7 @@ def test_webhook_places_the_imported_seasons_cards(test_db, tmp_path):
 
     dest = _cards_setup(test_db, tmp_path)
     service = AssetUploadService(test_db, upload_delay_ms=0)
-    payload = {"media_type": "series", "title": "Andor", "year": 2022, "tvdb_id": 393189, "tmdb_id": None, "imdb_id": None, "season_number": 2}
+    payload = {"media_type": "show", "title": "Andor", "year": 2022, "tvdb_id": 393189, "tmdb_id": None, "imdb_id": None, "season_number": 2}
 
     assert asset_upload_module._place_webhook_cards(test_db, service, payload) == 1
     folder = dest / "Andor (2022) {tvdb-393189}"
@@ -635,7 +635,7 @@ def test_webhook_places_no_cards_while_the_cards_type_is_off(test_db, tmp_path):
     from services.asset_upload import AssetUploadService
 
     dest = _cards_setup(test_db, tmp_path, include=("posters", "logo"))
-    payload = {"media_type": "series", "title": "Andor", "year": 2022, "tvdb_id": 393189, "season_number": 2}
+    payload = {"media_type": "show", "title": "Andor", "year": 2022, "tvdb_id": 393189, "season_number": 2}
     assert asset_upload_module._place_webhook_cards(test_db, AssetUploadService(test_db, upload_delay_ms=0), payload) == 0
     assert [p.name for p in (dest / "Andor (2022) {tvdb-393189}").iterdir()] == ["poster.jpg"]
 
@@ -647,6 +647,6 @@ def test_webhook_uses_the_arrs_folder_for_a_show_with_nothing_placed(test_db, tm
     dest = _cards_setup(test_db, tmp_path)
     (dest / "Andor (2022) {tvdb-393189}" / "poster.jpg").unlink()
     (dest / "Andor (2022) {tvdb-393189}").rmdir()
-    payload = {"media_type": "series", "title": "Andor", "year": 2022, "tvdb_id": 393189, "season_number": 1, "series_folder": "Andor (2022) {tvdb-393189}"}
+    payload = {"media_type": "show", "title": "Andor", "year": 2022, "tvdb_id": 393189, "season_number": 1, "series_folder": "Andor (2022) {tvdb-393189}"}
     assert asset_upload_module._place_webhook_cards(test_db, AssetUploadService(test_db, upload_delay_ms=0), payload) == 1
     assert [p.name for p in (dest / "Andor (2022) {tvdb-393189}").iterdir()] == ["S01E01.jpg"]

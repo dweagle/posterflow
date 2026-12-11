@@ -1,3 +1,5 @@
+import { TITLE_TYPES } from '../../utils/mediaTypes'
+import type { TitleType, TmdbType } from '../../utils/mediaTypes'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertCircle, Clapperboard as MovieIcon, FolderOpen, Loader2, RefreshCw, Search, Tv, X } from 'lucide-react'
@@ -16,25 +18,25 @@ import { useToast } from '../Toast'
 import ArtworkFinderCard from './ArtworkFinderCard'
 import { type AssetScope } from './useArtworkScopes'
 
-type Category = 'movie' | 'series' | 'collection'
+type Category = TitleType
 export type FilterTab = 'all' | Category
 
 // Mirrors the poster tab's labels — pluralized where it reads naturally.
 export const TAB_LABEL: Record<FilterTab, string> = {
   all: 'All',
   movie: 'Movies',
-  series: 'Series',
+  show: 'Series',
   collection: 'Collections',
 }
-export const FILTER_TABS: FilterTab[] = ['all', 'movie', 'series', 'collection']
+export const FILTER_TABS: FilterTab[] = ['all', ...TITLE_TYPES]
 
 interface FlatArtworkItem {
   key: string
   title: string
   year: number | null
   category: Category
-  tmdbType: 'movie' | 'show' | 'collection'
-  mediaType: 'movie' | 'tv' | 'collection'
+  tmdbType: TitleType
+  mediaType: TmdbType
   tmdb_id: number | null
   tvdb_id: number | null
   imdb_id: string | null
@@ -109,10 +111,10 @@ function flattenArtwork(stats: UnmatchedStats): FlatArtworkItem[] {
       poster_url: m.poster_url ?? null,
     })
   })
-  ;(stats.unmatched.series ?? []).forEach((s, i) => {
+  ;(stats.unmatched.shows ?? []).forEach((s, i) => {
     out.push({
-      key: `series-${i}`, title: cleanTitle(s.title, s.year), year: s.year ?? null,
-      category: 'series', tmdbType: 'show', mediaType: 'tv',
+      key: `show-${i}`, title: cleanTitle(s.title, s.year), year: s.year ?? null,
+      category: 'show', tmdbType: 'show', mediaType: 'tv',
       tmdb_id: s.tmdb_id ?? null, tvdb_id: s.tvdb_id ?? null, imdb_id: s.imdb_id ?? null,
       poster_url: s.poster_url ?? null,
     })
@@ -230,7 +232,7 @@ export function ArtworkUnmatchedCard({ item, syncTargetIndex, scopeLabel }: {
           <div className="unmatched-maker-resolve-title">
             <span className="tmdb-result-title">{item.title}</span>
             {item.year && <span className="tmdb-result-year">{item.year}</span>}
-            <span className="badge badge-grey">{item.category === 'movie' ? 'Movie' : item.category === 'series' ? 'Series' : 'Collection'}</span>
+            <span className="badge badge-grey">{item.category === 'movie' ? 'Movie' : item.category === 'show' ? 'Series' : 'Collection'}</span>
             {item.missing.length > 0 && (
               <>
                 <span className="artwork-missing-label">Missing:</span>
@@ -275,7 +277,7 @@ export default function ArtworkUnmatchedMakerPanel({ selected }: { selected: Ass
   }) : []), [stats])
 
   const counts = useMemo(() => {
-    const c: Record<FilterTab, number> = { all: items.length, movie: 0, series: 0, collection: 0 }
+    const c: Record<FilterTab, number> = { all: items.length, movie: 0, show: 0, collection: 0 }
     items.forEach((it) => { c[it.category] += 1 })
     return c
   }, [items])

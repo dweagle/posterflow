@@ -61,6 +61,7 @@ from .metadata import MetadataProvider, describe_record
 from .registry import all_types
 from .render import draws_band, join_lines, render_badges, stand_in_mark, wants_band
 from .rules import Unavailable
+from util.media_types import LIBRARY_TYPES
 
 ProgressCallback = Callable[[str, int, int, str], None]
 MEDIA_NOTE_AFTER = 5.0   # seconds a library's file details may take before the log says how far the read is
@@ -219,7 +220,7 @@ class ServerOverlayEngine:
             for lib in cfg.get("libraries") or []:
                 if not isinstance(lib, dict) or not lib.get("enabled"):
                     continue
-                if str(lib.get("type")) not in ("movie", "show"):
+                if str(lib.get("type")) not in LIBRARY_TYPES:
                     continue
                 if all_libraries or f"{name}:{lib.get('key')}" in wanted:
                     libs.append(lib)
@@ -1423,7 +1424,7 @@ class ServerOverlayEngine:
             for lib in libs:
                 lib_key = str(lib.get("key"))
                 try:
-                    items = [i for i in client.get_library_items(lib_key) if i.item_type in ("movie", "show")]
+                    items = [i for i in client.get_library_items(lib_key) if i.item_type in LIBRARY_TYPES]
                 except Exception as exc:
                     log_warning(LogTags.OVERLAYS, f"{name} library '{lib.get('title')}': could not list items: {exc}")
                     continue

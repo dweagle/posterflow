@@ -86,15 +86,20 @@ def test_streaming_settings_saved_before_overlays_were_named_follow_the_server(t
     assert [o["options"]["fallback"] for o in normalize_config(after)["types"]["streaming"]["overlays"]] == ["server"]
 
 
-def _database_before_one_name_per_job(tmp_path, monkeypatch):
-    """An engine on a database from before each job had one name, with its logs folder beside it."""
+def _database_at(revision, tmp_path, monkeypatch):
+    """An engine on a database at `revision`, with its logs folder beside it."""
     db_path = tmp_path / "posterflow.db"
     monkeypatch.setattr(settings, "database_url", f"sqlite:///{db_path}")
     monkeypatch.setattr(settings, "log_file", str(tmp_path / "logs" / "posterflow.log"))
     config = Config(str(BACKEND / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND / "alembic"))
-    command.upgrade(config, "0027_streaming_server_logo")
+    command.upgrade(config, revision)
     return sa.create_engine(f"sqlite:///{db_path}")
+
+
+def _database_before_one_name_per_job(tmp_path, monkeypatch):
+    """An engine on a database from before each job had one name."""
+    return _database_at("0027_streaming_server_logo", tmp_path, monkeypatch)
 
 
 def _save_settings(engine, saved):
@@ -333,3 +338,146 @@ def test_job_logs_already_in_the_new_folder_are_left_alone(tmp_path, monkeypatch
 
     assert (logs / "plex_upload" / "plex_upload.log").read_text() == "plex_upload"
     assert (logs / "asset_upload" / "asset_upload.log").read_text() == "asset_upload"
+
+
+def _database_before_one_name_per_title_kind(tmp_path, monkeypatch):
+    """An engine on a database from before the app named a show as the media server does."""
+    return _database_at("0028_one_name_per_job", tmp_path, monkeypatch)
+
+
+def _save_idarr_record(conn, key, asset_type, title, payload=None):
+    conn.execute(
+        sa.text("insert into idarr_asset_cache (asset_key, title, asset_type, matched, payload_json) values (:key, :title, :type, 1, :payload)"),
+        {"key": key, "title": title, "type": asset_type, "payload": json.dumps(payload) if payload is not None else None},
+    )
+
+
+def test_idarr_records_saved_under_its_old_name_for_a_show_move_to_the_servers(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_title_kind(tmp_path, monkeypatch)
+    payload = {"type": "tv_series", "title": "Andor", "source_filenames": ["Andor tv_series.jpg"], "candidate_results": [{"media_type": "show"}]}
+    with engine.begin() as conn:
+        _save_idarr_record(conn, "tv_series::tmdb=83867::scope=t0_demo", "tv_series", "Andor", payload)
+        _save_idarr_record(conn, "tv_series::andor::2022", "tv_series", "Andor")
+        _save_idarr_record(conn, "movie::tmdb=603", "movie", "The Matrix", {"type": "movie"})
+        conn.execute(sa.text("insert into idarr_pending_matches (asset_key, title, asset_type) values ('tv_series::lost::2004::conflict=abc', 'Lost', 'tv_series')"))
+
+    main.run_database_migrations()
+
+    with engine.connect() as conn:
+        records = conn.execute(sa.text("select asset_key, asset_type, payload_json from idarr_asset_cache order by asset_key")).fetchall()
+        pending = conn.execute(sa.text("select asset_key, asset_type from idarr_pending_matches")).fetchall()
+    engine.dispose()
+    assert [(key, asset_type, saved and json.loads(saved)) for key, asset_type, saved in records] == [
+        ("movie::tmdb=603", "movie", {"type": "movie"}),
+        ("show::andor::2022", "show", None),
+        ("show::tmdb=83867::scope=t0_demo", "show", {**payload, "type": "show"}),
+    ]
+    assert [tuple(row) for row in pending] == [("show::lost::2004::conflict=abc", "show")]
+
+
+def test_an_idarr_record_already_under_the_new_key_gives_way_to_the_renamed_one(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_title_kind(tmp_path, monkeypatch)
+    with engine.begin() as conn:
+        _save_idarr_record(conn, "show::tmdb=1", "show", "Stale")
+        _save_idarr_record(conn, "tv_series::tmdb=1", "tv_series", "Kept")
+
+    main.run_database_migrations()
+
+    with engine.connect() as conn:
+        records = conn.execute(sa.text("select asset_key, asset_type, title from idarr_asset_cache")).fetchall()
+    engine.dispose()
+    assert [tuple(row) for row in records] == [("show::tmdb=1", "show", "Kept")]
+
+
+def test_idarrs_ignore_list_and_run_history_move_to_the_servers_name_for_a_show(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_title_kind(tmp_path, monkeypatch)
+    movie = {"asset_key": "movie::heat::1995", "title": "Heat", "year": 1995, "type": "movie"}
+    show = {"asset_key": "tv_series::ghoststories::2000", "alias_keys": ["tv_series::tmdb=35466"], "title": "Ghost Stories", "year": 2000, "type": "tv_series"}
+    untouched = {
+        "maker_tools_idarr_config": {"source_dir": "/posters/tv_series"},
+        "maker_tools_idarr_last_dir": "/posters/tv_series",
+        "asset_renamer_last_output": {"type": "tv_series"},
+    }
+    _save_settings(engine, {"maker_tools_idarr_ignored_titles": [movie, show], **untouched})
+    run = {
+        "stats": {"by_type": {"tv_series": 2}, "by_key": {"tv_series::tmdb=5": 1}},
+        "details": {"enriched_items": [{"type": "tv_series", "asset_key": "tv_series::tmdb=5", "filename": "tv_series.jpg"}]},
+        "warnings": ["tv_series::tmdb=5", "no tv_series found"],
+    }
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("insert into idarr_runs (success, unmatched_count, stats_json, details_json, warnings_json) values (1, 0, :stats, :details, :warnings)"),
+            {name: json.dumps(saved) for name, saved in run.items()},
+        )
+
+    main.run_database_migrations()
+
+    with engine.connect() as conn:
+        after = dict(conn.execute(sa.text("select key, value from settings")).fetchall())
+        stats, details, warnings = conn.execute(sa.text("select stats_json, details_json, warnings_json from idarr_runs")).one()
+    engine.dispose()
+    assert json.loads(after["maker_tools_idarr_ignored_titles"]) == [
+        movie, {**show, "asset_key": "show::ghoststories::2000", "alias_keys": ["show::tmdb=35466"], "type": "show"}]
+    assert {key: after[key] for key in untouched} == {key: value if isinstance(value, str) else json.dumps(value) for key, value in untouched.items()}
+    assert json.loads(stats) == {"by_type": {"show": 2}, "by_key": {"show::tmdb=5": 1}}
+    assert json.loads(details) == {"enriched_items": [{"type": "show", "asset_key": "show::tmdb=5", "filename": "tv_series.jpg"}]}
+    assert json.loads(warnings) == ["show::tmdb=5", "no tv_series found"]
+
+
+def _unmatched_result(group):
+    """An unmatched result as it is saved, with shows under `group`. One library is itself named "series"."""
+    counts = {"total": 2, "unmatched": 1}
+    return {
+        "summary": {"movies": counts, group: counts, "seasons": counts, "by_library": {"series": {"movies": counts, group: counts}}},
+        "unmatched": {"movies": [], group: [{"title": "series", "year": 2020}], "collections": []},
+    }
+
+
+def test_saved_results_keep_shows_under_the_new_group_name(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_title_kind(tmp_path, monkeypatch)
+    stats = {"total_matched": 3, "movies": 1, "series": 2, "collections": 0, "artwork_by_media": {"movies": 0, "series": 4}, "style_counts": {"series": 1}}
+    _save_settings(engine, {
+        "poster_unmatched_stats": _unmatched_result("series"),
+        "artwork_unmatched_stats": {"logo": _unmatched_result("series"), "card": _unmatched_result("series")},
+        "asset_renamer_stats": stats,
+        "asset_renamer_last_output": {"movies": [], "series": [{"title": "Andor"}], "collections": []},
+        "overlays_config": {"rules": [{"field": "finale", "value": "series"}]},
+    })
+
+    after = {key: json.loads(value) for key, value in _settings_after_upgrade(engine).items()}
+
+    assert after["poster_unmatched_stats"] == _unmatched_result("shows")
+    assert after["artwork_unmatched_stats"] == {"logo": _unmatched_result("shows"), "card": _unmatched_result("shows")}
+    assert after["asset_renamer_stats"] == {**{key: value for key, value in stats.items() if key != "series"}, "shows": 2,
+                                            "artwork_by_media": {"movies": 0, "shows": 4}}
+    assert list(after["asset_renamer_stats"])[:4] == ["total_matched", "movies", "shows", "collections"]
+    assert after["asset_renamer_last_output"] == {"movies": [], "shows": [{"title": "Andor"}], "collections": []}
+    assert after["overlays_config"] == {"rules": [{"field": "finale", "value": "series"}]}
+
+
+def test_a_result_saved_under_both_group_names_is_left_alone(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_title_kind(tmp_path, monkeypatch)
+    both = {"movies": [], "series": [{"title": "Old"}], "shows": [{"title": "New"}], "collections": []}
+    _save_settings(engine, {"asset_renamer_last_output": both})
+
+    assert json.loads(_settings_after_upgrade(engine)["asset_renamer_last_output"]) == both
+
+
+def test_the_ignore_list_and_manual_entries_name_a_show_as_the_server_does(tmp_path, monkeypatch):
+    engine = _database_before_one_name_per_title_kind(tmp_path, monkeypatch)
+    movie = {"media_type": "movie", "title": "series", "year": 1995, "tmdb_id": 949}
+    show = {"media_type": "series", "title": "Andor", "year": 2022, "tvdb_id": 393189}
+    _save_settings(engine, {"unmatched_ignore_items": [movie, show], "plex_webhook_dedupe_cache": {"_|sonarr|Download|series|id|tvdb-1|2": {"media": "series", "ts": 1}}})
+    with engine.begin() as conn:
+        for title, media_type in (("Heat", "movie"), ("Andor", "series")):
+            conn.execute(sa.text("insert into manual_media_entries (title, media_type) values (:title, :media_type)"), {"title": title, "media_type": media_type})
+
+    main.run_database_migrations()
+
+    with engine.connect() as conn:
+        after = dict(conn.execute(sa.text("select key, value from settings")).fetchall())
+        entries = conn.execute(sa.text("select title, media_type from manual_media_entries order by id")).fetchall()
+    engine.dispose()
+    assert json.loads(after["unmatched_ignore_items"]) == [movie, {**show, "media_type": "show"}]
+    assert "plex_webhook_dedupe_cache" not in after
+    assert [tuple(row) for row in entries] == [("Heat", "movie"), ("Andor", "show")]

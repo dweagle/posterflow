@@ -205,7 +205,7 @@ def test_items_from_scope_keeps_both_sides_of_a_tmdb_namespace_clash(tmp_path):
 def test_idarr_cached_identity_fixes_a_namespace_the_filename_cannot_express(tmp_path):
     """A series TheTVDB doesn't list gets no {tvdb-…} tag, so its file reads as a movie and takes on
     whatever movie owns its tmdb number — here it inherited that movie's background as "already
-    have". IDarr resolved the file to tv_series and cached that, so the scan must use it."""
+    have". IDarr resolved the file to show and cached that, so the scan must use it."""
     (tmp_path / "logos").mkdir()
     (tmp_path / "backgrounds").mkdir()
     (tmp_path / "logos" / "Cunk on... (2018) {tmdb-79063} - logo.png").write_bytes(_png())
@@ -221,7 +221,7 @@ def test_idarr_cached_identity_fixes_a_namespace_the_filename_cannot_express(tmp
     assert af.scope_has_artwork(af.build_scope_artwork_index(tmp_path), plain, "background") is True
 
     identity = {"cunk on... (2018) {tmdb-79063} - logo.png":
-                {"asset_type": "tv_series", "tmdb_id": 79063, "tvdb_id": None, "imdb_id": None}}
+                {"asset_type": "show", "tmdb_id": 79063, "tvdb_id": None, "imdb_id": None}}
     fixed = cunk(ap._items_from_scope(tmp_path, identity))
     assert fixed.media_type == "tv"
     index = af.build_scope_artwork_index(tmp_path, identity)
@@ -259,7 +259,7 @@ def test_items_from_libraries_carry_status(monkeypatch):
 
         def get_media_from_instances(self, log_tag=None, setting_key=None):
             return {"movies": [{"title": "Avatar 4", "year": 2029, "tmdb_id": 5, "status": "announced"}],
-                    "series": [], "collections": []}
+                    "shows": [], "collections": []}
 
     monkeypatch.setattr("services.asset_renamer.AssetRenamerService", FakeSvc)
     items = ap._items_from_libraries(None)

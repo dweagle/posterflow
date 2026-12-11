@@ -65,6 +65,7 @@ from services.border_replacer import (
     _rounded_box_mask,
     _hex_to_rgb,
 )
+from util.media_types import LIBRARY_TYPES, MEDIA_GROUPS, TITLE_TYPES
 
 router = APIRouter(prefix="/api/posterflow", tags=["asset-manager"])
 
@@ -552,7 +553,7 @@ def get_poster_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
                 matched_posters = stored_stats.get("total_matched", 0)
                 collections = stored_stats.get("collections", 0)
                 movies = stored_stats.get("movies", 0)
-                series = stored_stats.get("series", 0)
+                series = stored_stats.get("shows", 0)
                 style_counts = stored_stats.get("style_counts", {})
                 drive_usage = stored_stats.get("drive_usage", [])
                 artwork_drive_usage = stored_stats.get("artwork_drive_usage", [])
@@ -597,7 +598,7 @@ def get_poster_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "unmatched_posters": unmatched_posters,
             "collections": collections,
             "movies": movies,
-            "series": series,
+            "shows": series,
             "last_scan": last_scan.isoformat() if last_scan else None,
             "style_counts": style_counts,
             "drive_usage": drive_usage,
@@ -719,7 +720,7 @@ def upsert_poster_override(payload: PosterOverrideInput, db: Session = Depends(g
     roots = _override_drive_roots(db)
     if payload.scope not in ("slot", "set"):
         raise HTTPException(status_code=400, detail="scope must be 'slot' or 'set'")
-    if payload.media_type not in ("movie", "show", "collection"):
+    if payload.media_type not in TITLE_TYPES:
         raise HTTPException(status_code=400, detail="media_type must be movie, show or collection")
     if payload.domain not in ("poster", "artwork"):
         raise HTTPException(status_code=400, detail="domain must be 'poster' or 'artwork'")
@@ -972,7 +973,7 @@ def get_unmatched_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
 class UnmatchedIgnoreItem(BaseModel):
     """One entry on the unmatched ignore list, identified by ids (preferred) or title+year."""
-    media_type: str = Field(pattern="^(movie|show|series|collection)$")
+    media_type: str = Field(pattern=f"^({'|'.join(TITLE_TYPES)})$")
     title: str
     year: Optional[int] = None
     tmdb_id: Optional[int] = None
@@ -1012,7 +1013,7 @@ def remove_unmatched_ignore_item(item: UnmatchedIgnoreItem, db: Session = Depend
 
 class MatchReportRequest(BaseModel):
     """One unmatched row, as shown in the modal, to diagnose."""
-    media_type: str = Field(pattern="^(movies|series|collections)$")
+    media_type: str = Field(pattern=f"^({'|'.join(MEDIA_GROUPS)})$")
     title: str
     year: Optional[int] = None
     tmdb_id: Optional[int] = None
@@ -1319,7 +1320,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
 
     if not title:
         raise HTTPException(status_code=400, detail="title is required")
-    if media_type not in {"movie", "show", "collection", "person"}:
+    if media_type not in {*TITLE_TYPES, "person"}:
         raise HTTPException(status_code=400, detail="type must be one of: movie, show, collection, person")
 
     # Strip trailing (YYYY) from title if year is already provided separately,
@@ -1572,7 +1573,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
 class ManualMediaCreateRequest(BaseModel):
     title: str
     year: Optional[int] = None
-    media_type: str  # 'movie' or 'series'
+    media_type: str  # 'movie' or 'show'
     seasons_count: Optional[int] = None  # for series: generates seasons [1..N]
     include_specials: Optional[bool] = False  # prepend season 0 to the list
     tmdb_id: Optional[int] = None
@@ -1617,16 +1618,16 @@ def add_manual_media(
         raise HTTPException(status_code=400, detail="title is required")
 
     media_type = (payload.media_type or "").strip().lower()
-    if media_type not in {"movie", "series"}:
-        raise HTTPException(status_code=400, detail="media_type must be 'movie' or 'series'")
+    if media_type not in LIBRARY_TYPES:
+        raise HTTPException(status_code=400, detail="media_type must be 'movie' or 'show'")
 
     seasons_json: Optional[str] = None
-    if media_type == "series" and payload.seasons_count and payload.seasons_count > 0:
+    if media_type == "show" and payload.seasons_count and payload.seasons_count > 0:
         season_numbers = list(range(1, payload.seasons_count + 1))
         if payload.include_specials:
             season_numbers = [0] + season_numbers
         seasons_json = json.dumps(season_numbers)
-    elif media_type == "series" and payload.include_specials:
+    elif media_type == "show" and payload.include_specials:
         # Specials only, no regular seasons
         seasons_json = json.dumps([0])
 

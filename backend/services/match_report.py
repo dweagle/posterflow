@@ -46,6 +46,7 @@ from util.posters.scanner import (
     parse_folder_group,
 )
 from util.id_providers import ID_FIELDS, ID_PROVIDERS, ID_PROVIDER_PATTERN, NUMERIC_ID_PROVIDERS
+from util.media_types import GROUP_TMDB_TYPES, LIBRARY_TYPES, MEDIA_GROUPS
 
 # Human labels for artwork types in verdict text.
 ARTWORK_LABELS = {"logo": "logo", "background": "background", "squareart": "square art"}
@@ -205,7 +206,7 @@ def _ids_mismatch(asset: Dict[str, Any], media: Dict[str, Any]) -> bool:
         return False
     # Same ref-key rule as is_match: series and type-less assets may use the lifted tmdb.
     media_tmdb = media.get("tmdb_id") or (
-        media.get("tmdb_id_ref") if (media.get("type") == "series" or not asset.get("type")) else None
+        media.get("tmdb_id_ref") if (media.get("type") == "shows" or not asset.get("type")) else None
     )
     shared = [
         (asset_value, media_value)
@@ -258,7 +259,7 @@ def _fetch_library_records(db: Session, item: Dict[str, Any]) -> List[Dict[str, 
 
     media_type = item["media_type"]
     service = AssetRenamerService(db)
-    media_dict: Dict[str, List[Dict[str, Any]]] = {"movies": [], "series": [], "collections": []}
+    media_dict: Dict[str, List[Dict[str, Any]]] = {group: [] for group in MEDIA_GROUPS}
 
     if media_type == "collections":
         instances_setting = get_setting(db, "plex_instances")
@@ -320,8 +321,8 @@ def _fetch_library_records(db: Session, item: Dict[str, Any]) -> List[Dict[str, 
     # Merge duplicates the same way the pipeline does before diagnosing
     if media_type == "movies":
         media_dict["movies"] = service._merge_duplicate_movies(media_dict["movies"], LogTags.UNMATCHED)
-    elif media_type == "series":
-        media_dict["series"] = service._merge_duplicate_series(media_dict["series"], LogTags.UNMATCHED)
+    elif media_type == "shows":
+        media_dict["shows"] = service._merge_duplicate_series(media_dict["shows"], LogTags.UNMATCHED)
     else:
         media_dict["collections"] = service._merge_duplicate_collections(media_dict["collections"], LogTags.UNMATCHED)
 
@@ -329,7 +330,7 @@ def _fetch_library_records(db: Session, item: Dict[str, Any]) -> List[Dict[str, 
 
 
 def _manual_entry_for(db: Session, item: Dict[str, Any]) -> Optional[ManualMediaEntry]:
-    wanted = "movie" if item["media_type"] == "movies" else "series"
+    wanted = "movie" if item["media_type"] == "movies" else "show"
     if item["media_type"] == "collections":
         return None
     for entry in db.query(ManualMediaEntry).filter(ManualMediaEntry.media_type == wanted).all():
@@ -357,7 +358,7 @@ def _synth_media(item: Dict[str, Any]) -> Dict[str, Any]:
         media["tmdb_id"] = item.get("tmdb_id")
     else:
         media["tmdb_id_ref"] = item.get("tmdb_id")
-    if media_type == "series":
+    if media_type == "shows":
         media["tvdb_id"] = item.get("tvdb_id")
     if media_type == "collections":
         # Real Plex collection records carry "X"/"X Collection" variants; mirror that.
@@ -552,7 +553,7 @@ def _tmdb_reference(db: Session, item: Dict[str, Any]) -> Dict[str, Any]:
         return {"skipped": "no ids on the library record to check"}
 
     media_type = item["media_type"]
-    entity = {"movies": "movie", "series": "tv", "collections": "collection"}[media_type]
+    entity = GROUP_TMDB_TYPES[media_type]
     tmdb_id = item.get("tmdb_id")
 
     try:
@@ -624,7 +625,7 @@ def _tmdb_reference(db: Session, item: Dict[str, Any]) -> Dict[str, Any]:
 
 def _tvdb_reference(db: Session, item: Dict[str, Any]) -> Dict[str, Any]:
     """TVDB's view of a series' identity (name/year + imdb/tmdb remote ids)."""
-    if item["media_type"] != "series":
+    if item["media_type"] != "shows":
         return {"skipped": "TVDB check applies to series"}
     if not item.get("tvdb_id"):
         return {"skipped": "no tvdb id on the library record"}
@@ -704,7 +705,7 @@ def _plex_reference(db: Session, item: Dict[str, Any], ids: Dict[str, Any]) -> D
         return {"skipped": "no media server instance configured"}
 
     media_type = item["media_type"]
-    section_types = {"movies": {"movie"}, "series": {"show"}, "collections": {"movie", "show"}}[media_type]
+    section_types = {"movies": {"movie"}, "shows": {"show"}, "collections": set(LIBRARY_TYPES)}[media_type]
     provider_ids: Dict[str, str] = {}
     if ids.get("tmdb_id"):
         provider_ids["tmdb"] = str(ids["tmdb_id"])
@@ -971,7 +972,7 @@ def build_match_report(
     progress: Optional[Callable[[str, int], None]] = None,
 ) -> Dict[str, Any]:
     """Assemble the full single-item report. ``item`` is the unmatched row: media_type
-    ('movies'|'series'|'collections'), title, year, tmdb_id, tvdb_id, imdb_id,
+    ('movies'|'shows'|'collections'), title, year, tmdb_id, tvdb_id, imdb_id,
     missing_seasons (optional list). ``progress(message, percent)`` is the job's status line."""
     media_type = item["media_type"]
     log_info(LogTags.UNMATCHED, f"Building match report for {item.get('title')} ({item.get('year')})",
@@ -1022,7 +1023,7 @@ def build_match_report(
             "status": record.get("status") or None,
             "available": (
                 bool(record.get("has_file")) if media_type == "movies"
-                else bool(record.get("has_episodes")) if media_type == "series"
+                else bool(record.get("has_episodes")) if media_type == "shows"
                 else None
             ),
             "alternate_titles": (record.get("alternate_titles") or [])[:8],
@@ -1294,7 +1295,7 @@ def _build_verdicts(report: Dict[str, Any]) -> List[Dict[str, str]]:
                 f"{_id_tags(record_ids)}, so unmatched detection treats them as different items. "
                 f"Rename the folder in {source_name} so its tag matches, then run the Asset Renamer.")
         elif placed.get("matched") and placed.get("retrievable") is False:
-            want = "tvdb" if item["media_type"] == "series" else "tmdb"
+            want = "tvdb" if item["media_type"] == "shows" else "tmdb"
             want_id = record_ids.get(f"{want}_id")
             existing = " ".join(re.findall(r"\{[^}]+\}", placed["name"]))
             suggested = (
@@ -1355,7 +1356,7 @@ def _build_verdicts(report: Dict[str, Any]) -> List[Dict[str, str]]:
             add("info", "not_released",
                 f"Radarr lists this movie as '{status}' — it has no home release yet, so a "
                 "community poster may simply not exist.")
-        elif item["media_type"] == "series" and status == "upcoming":
+        elif item["media_type"] == "shows" and status == "upcoming":
             add("info", "not_released",
                 "Sonarr lists this series as upcoming — it has not aired yet, so a community "
                 "poster may simply not exist.")
@@ -1628,7 +1629,7 @@ def render_match_report_text(report: Dict[str, Any]) -> str:
             state_bits.append(f"status={record['status']}")
         if record.get("available") is not None:
             state_bits.append("downloaded" if record["available"] else "not downloaded")
-        if report["item"]["media_type"] == "series":
+        if report["item"]["media_type"] == "shows":
             state_bits.append(f"{len(seasons)} season(s) with episodes")
         if state_bits:
             lines.append(f"    state    {', '.join(state_bits)}")

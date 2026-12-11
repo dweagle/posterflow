@@ -38,6 +38,7 @@ from util.posters.index import build_search_index, create_new_empty_index
 from util.posters.match import match_assets_to_media, match_tmdb_collection
 from util.posters.scanner import card_numbers
 from util.id_providers import ID_FIELDS
+from util.media_types import GROUP_TITLE_TYPES, LIBRARY_GROUPS, LIBRARY_TYPES, MEDIA_GROUPS
 
 MediaItem = Dict[str, Any]
 MediaDict = Dict[str, List[MediaItem]]
@@ -417,7 +418,6 @@ def apply_poster_overrides(
             media=ov.title, drive=drive_name, file=ov.file, source="override",
         )
 
-    type_map = {"movies": "movie", "series": "show", "collections": "collection"}
     applied = 0
     outcomes: Dict[int, Dict[str, int]] = {}  # ov.id -> counts per swap status
 
@@ -430,7 +430,7 @@ def apply_poster_overrides(
         return matches or by_title.get((media_type, (title or "").strip().lower(), year), [])
 
     for asset_type, items in (matched_assets or {}).items():
-        media_type = type_map.get(asset_type, asset_type)
+        media_type = GROUP_TITLE_TYPES.get(asset_type, asset_type)
         for item in items:
             box = item.get("asset_ref") or {}
             slots = box.get("slots")
@@ -448,11 +448,11 @@ def apply_poster_overrides(
                 if _domain(ov) == "artwork":
                     if ov.scope == "set":
                         targets = [("art", s) for s in art_slots if slots.get(s)]
-                        if asset_type == "series":
+                        if asset_type == "shows":
                             targets.append(("cards", None))
                     elif ov.file and _card_season(ov.slot) is not None:
                         # One exact card for one episode of a show, when the show has that season.
-                        targets = [("card", ov.slot)] if asset_type == "series" and _media_has_season(item.get("media_ref"), _card_season(ov.slot)) else []
+                        targets = [("card", ov.slot)] if asset_type == "shows" and _media_has_season(item.get("media_ref"), _card_season(ov.slot)) else []
                     elif ov.file:
                         # A file pick may fill a piece no drive offered.
                         targets = [("art", ov.slot)] if ov.slot in art_slots else []
@@ -522,7 +522,7 @@ def apply_poster_overrides(
             for item in items
             if item.get("media_ref") is not None
         }
-        for asset_type, media_type in type_map.items():
+        for asset_type, media_type in GROUP_TITLE_TYPES.items():
             for media in media_dict.get(asset_type) or []:
                 if id(media) in matched_media_ids:
                     continue
@@ -553,7 +553,7 @@ def apply_poster_overrides(
                         continue
                     is_art = _domain(ov) == "artwork"
                     if is_art and _card_season(ov.slot) is not None:
-                        if asset_type != "series" or not _media_has_season(media, _card_season(ov.slot)):
+                        if asset_type != "shows" or not _media_has_season(media, _card_season(ov.slot)):
                             continue
                         card_files[ov.slot] = chosen_file
                     elif is_art:
@@ -655,7 +655,7 @@ class AssetRenamerService:
 
     @property
     def media_fetch_failed_types(self) -> set[str]:
-        """Media types ("movies"/"series"/"collections") whose media-server or arr fetch failed
+        """Media types ("movies"/"shows"/"collections") whose media-server or arr fetch failed
         in the last get_media_from_instances call; cleanup treats them as unsafe to prune."""
         return set(self._media_fetch_failed_types)
 
@@ -675,7 +675,7 @@ class AssetRenamerService:
 
         if target_media_type == "movie" and asset_type != "movies":
             return False
-        if target_media_type == "series" and asset_type != "series":
+        if target_media_type == "show" and asset_type != "shows":
             return False
 
         asset_tmdb_raw = asset.get("tmdb_id")
@@ -692,7 +692,7 @@ class AssetRenamerService:
         asset_imdb = str(asset_imdb_raw).strip().lower() if asset_imdb_raw else None
 
         if target_tmdb_id is not None and asset_tmdb == target_tmdb_id:
-            if target_media_type != "series":
+            if target_media_type != "show":
                 return True
         if target_tvdb_id is not None and asset_tvdb == target_tvdb_id:
             return True
@@ -724,7 +724,7 @@ class AssetRenamerService:
             else:
                 return False
 
-        if target_media_type == "series" and target_season_number is not None:
+        if target_media_type == "show" and target_season_number is not None:
             season_numbers = asset.get("season_numbers")
             if isinstance(season_numbers, list) and season_numbers:
                 if target_season_number not in {int(number) for number in season_numbers if isinstance(number, int)}:
@@ -849,7 +849,7 @@ class AssetRenamerService:
 
             if client.supports(CAP_PER_LIBRARY_COLLECTIONS):
                 for library in client.get_libraries():
-                    if library.type in ['movie', 'show']:
+                    if library.type in LIBRARY_TYPES:
                         # Check if this library is selected
                         library_key = f"{instance_name}:{library.key}"
                         if selected_libraries is not None and library_key not in selected_libraries:
@@ -932,7 +932,7 @@ class AssetRenamerService:
             log_tag: Tag to use for logging (LogTags constant)
             selected_libraries: List of library keys to include (format: "instance_name:library_key")
             client: Already-connected client to reuse (None = connect here)
-            media_types: Only fetch these types ("movies"/"series"); None = both
+            media_types: Only fetch these types ("movies"/"shows"); None = both
         """
         instance_name = str(instance.get("name") or "Plex")
         try:
@@ -941,17 +941,17 @@ class AssetRenamerService:
             if client is None:
                 client = self._connect_media_server(instance, log_tag, "movies/shows")
                 if client is None:
-                    self._media_fetch_failed_types.update(("movies", "series"))
+                    self._media_fetch_failed_types.update(LIBRARY_GROUPS)
                     return
 
             for library in client.get_libraries():
-                if library.type not in ("movie", "show"):
+                if library.type not in LIBRARY_TYPES:
                     continue
                 library_key = f"{instance_name}:{library.key}"
                 if selected_libraries is not None and library_key not in selected_libraries:
                     log_debug(log_tag, f"Skipping library '{library.title}' (not selected)")
                     continue
-                media_type = "movies" if library.type == "movie" else "series"
+                media_type = "movies" if library.type == "movie" else "shows"
                 if media_types is not None and media_type not in media_types:
                     continue
                 try:
@@ -964,7 +964,7 @@ class AssetRenamerService:
                     log_error(log_tag, f"Error fetching {media_type} from {server_label} library '{library.title}': {e}")
 
         except Exception as e:
-            self._media_fetch_failed_types.update(("movies", "series"))
+            self._media_fetch_failed_types.update(LIBRARY_GROUPS)
             log_error(log_tag, f"Error connecting to {instance_name}: {e}")
 
     def _add_media_server_library(
@@ -984,10 +984,10 @@ class AssetRenamerService:
         items = client.get_library_items(
             library.key, item_types=["Movie"] if media_type == "movies" else ["Series"]
         )
-        items = [i for i in items if i.item_type in ("movie", "show")]
+        items = [i for i in items if i.item_type in LIBRARY_TYPES]
 
         seasons_by_show: Dict[str, List[Dict[str, Any]]] = {}
-        if media_type == "series":
+        if media_type == "shows":
             for season in client.get_library_seasons(library.key):
                 if season.parent_id is None or season.index is None:
                     continue
@@ -1371,7 +1371,7 @@ class AssetRenamerService:
         # plus by artwork type, so the summary can show more than a bare total.
         artwork_renamed: Dict[str, Any] = {
             "total": 0,
-            "by_media": {"movies": 0, "series": 0, "collections": 0},
+            "by_media": {group: 0 for group in MEDIA_GROUPS},
             "by_type": {"logo": 0, "background": 0, "squareart": 0, "card": 0},
             # Winner/loser tracking for the artwork drive-usage report, same shapes as the
             # poster winning_source_files / outranked_source_files (season slot holds the
@@ -1394,7 +1394,7 @@ class AssetRenamerService:
         winning_source_files: Dict[str, tuple] = {}
         outranked_source_files: List[tuple] = []  # (dest_path, source_file) — matched but a higher-priority source won
         
-        asset_types: List[str] = ["collections", "movies", "series"]
+        asset_types: List[str] = ["collections", "movies", "shows"]
         log_info(LogTags.RENAMER, "Renaming assets, please wait...")
 
         # Artwork with no poster needs no special case: an artwork box lives in the same asset
@@ -1451,7 +1451,7 @@ class AssetRenamerService:
                             if (box_slots or {}).get(s)
                         }
                         # A show's cards, for the seasons the library has.
-                        cards = (box_slots or {}).get("episodes") if asset_type == "series" else None
+                        cards = (box_slots or {}).get("episodes") if asset_type == "shows" else None
                         if cards:
                             listed = {int(s["season_number"]) for s in ((item.get("media_ref") or {}).get("seasons") or []) if s.get("season_number") is not None}
                             cards = {key: path for key, path in cards.items() if not listed or int(key[1:].split("E", 1)[0]) in listed}
@@ -1739,8 +1739,8 @@ class AssetRenamerService:
                     })
                     injected_movies += 1
 
-                elif entry.media_type == "series":
-                    covered = _covering_entry(media_dict["series"], entry, normalized)
+                elif entry.media_type == "show":
+                    covered = _covering_entry(media_dict["shows"], entry, normalized)
                     if covered is not None:
                         skipped_covered += 1
                         log_debug(log_tag, f"Manual entry '{title}' already sourced from {covered.get('instance')} — skipped duplicate")
@@ -1757,8 +1757,8 @@ class AssetRenamerService:
                         for s in season_numbers
                     ]
 
-                    media_dict["series"].append({
-                        "type": "series",
+                    media_dict["shows"].append({
+                        "type": "shows",
                         "title": title,
                         "year": entry.year,
                         "folder": folder,
@@ -1800,11 +1800,7 @@ class AssetRenamerService:
         Returns:
             Dictionary of media by type (movies, series, collections).
         """
-        media_dict: MediaDict = {
-            "movies": [],
-            "series": [],
-            "collections": [],
-        }
+        media_dict: MediaDict = {group: [] for group in MEDIA_GROUPS}
         self._media_fetch_failed_types = set()
 
         # Load selected libraries setting
@@ -1849,7 +1845,7 @@ class AssetRenamerService:
             client = self._connect_media_server(instance, log_tag, purpose)
             if client is None:
                 if fetch_media_from_servers:
-                    self._media_fetch_failed_types.update(("movies", "series"))
+                    self._media_fetch_failed_types.update(LIBRARY_GROUPS)
                 self._collections_unanswered(instance, log_tag)
                 continue
             media_server_clients.append((instance, client))
@@ -1862,7 +1858,7 @@ class AssetRenamerService:
             )
 
         self._fetch_arr_media("radarr_instances", "radarr", "movies", media_dict, log_tag)
-        self._fetch_arr_media("sonarr_instances", "sonarr", "series", media_dict, log_tag)
+        self._fetch_arr_media("sonarr_instances", "sonarr", "shows", media_dict, log_tag)
 
         # Media-server movies/shows (arr-less installs, or hybrid via the toggle).
         # Fetched after the arrs so arr entries win the first-wins duplicate merge.
@@ -1880,7 +1876,7 @@ class AssetRenamerService:
         # Deduplicate and merge media from multiple instances
         # This matches DAPS behavior: combine season lists from multiple Sonarr instances
         media_dict["movies"] = self._merge_duplicate_movies(media_dict["movies"], log_tag)
-        media_dict["series"] = self._merge_duplicate_series(media_dict["series"], log_tag)
+        media_dict["shows"] = self._merge_duplicate_series(media_dict["shows"], log_tag)
         media_dict["collections"] = self._merge_duplicate_collections(media_dict["collections"], log_tag)
 
         # Plex collections carry no TMDB id (unlike Radarr movies / Sonarr series).
@@ -2231,7 +2227,7 @@ class AssetRenamerService:
             log_info(
                 LogTags.RENAMER,
                 f"Matching {total_assets} assets against {total_media} media items "
-                f"(movies: {media_counts.get('movies', 0)}, series: {media_counts.get('series', 0)}, "
+                f"(movies: {media_counts.get('movies', 0)}, series: {media_counts.get('shows', 0)}, "
                 f"collections: {media_counts.get('collections', 0)})"
             )
             
@@ -2261,7 +2257,7 @@ class AssetRenamerService:
                         f"tmdb: {sample_asset.get('tmdb_id', 'N/A')})"
                     )
                 
-                for media_type in ['movies', 'series', 'collections']:
+                for media_type in MEDIA_GROUPS:
                     if media_dict.get(media_type) and len(media_dict[media_type]) > 0:
                         sample_media = media_dict[media_type][0]
                         log_error(
@@ -2330,7 +2326,7 @@ class AssetRenamerService:
                 "total_matched": total_renamed,
                 "already_placed": files_skipped,
                 "movies": len(output.get("movies", [])),
-                "series": len(output.get("series", [])),
+                "shows": len(output.get("shows", [])),
                 "collections": len(output.get("collections", [])),
                 "artwork": artwork_renamed["total"],
                 "artwork_by_media": artwork_renamed["by_media"],
@@ -2499,9 +2495,9 @@ class AssetRenamerService:
             log_success(
                 LogTags.RENAMER,
                 f"Completed: {stats['total_matched']} poster(s) placed this run, {stats['already_placed']:,} already in place "
-                f"(new — Movies: {stats['movies']}, Series: {stats['series']}, Collections: {stats['collections']}) - Mode: {mode}",
+                f"(new — Movies: {stats['movies']}, Series: {stats['shows']}, Collections: {stats['collections']}) - Mode: {mode}",
                 matched=stats['total_matched'], movies=stats['movies'], 
-                series=stats['series'], collections=stats['collections'], mode=mode
+                series=stats['shows'], collections=stats['collections'], mode=mode
             )
             
             log_section_end(LogTags.RENAMER, "Asset Renamer Complete")

@@ -41,7 +41,7 @@ def _renamer(staged: dict):
         def rename_posters(self, **kwargs):
             tmp = Path(kwargs["destination_dir"]) / "tmp"
             written = [str(_file(tmp / name, data)) for name, data in staged.items()]
-            return {"success": True, "renamed_files": written, "stats": {"total_matched": len(written), "movies": len(written), "series": 0, "collections": 0}}
+            return {"success": True, "renamed_files": written, "stats": {"total_matched": len(written), "movies": len(written), "shows": 0, "collections": 0}}
 
     return _Renamer
 

@@ -341,7 +341,7 @@ def test_webhook_promotion_drops_the_note_of_a_poster_it_replaces(test_db, tmp_p
         def rename_posters(self, **_kwargs):
             staged = dest / "tmp" / "Elf (2003)" / "poster.jpg"
             staged.write_bytes(b"new")
-            return {"success": True, "renamed_files": [str(staged)], "stats": {"total_matched": 1, "movies": 1, "series": 0, "collections": 0}}
+            return {"success": True, "renamed_files": [str(staged)], "stats": {"total_matched": 1, "movies": 1, "shows": 0, "collections": 0}}
 
     monkeypatch.setattr("modules.upload.AssetRenamerService", _Renamer)
     for folder in ("Elf (2003)", "Heat (1995)"):

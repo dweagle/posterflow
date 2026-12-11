@@ -1,4 +1,5 @@
 import client, { API_URL, deleteData, getData, postData, putData } from './http'
+import type { TmdbType } from '../utils/mediaTypes'
 // Inlined as a data URI (Vite ?inline) so Photopea renders it without a network fetch.
 // A remote-URL icon at our origin is passive mixed content on an http LAN instance — Chrome
 // auto-upgrades it to https, the upgrade fails (no TLS), and the button shows with no image.
@@ -111,7 +112,7 @@ export const runMakerMonitor = async (payload: MakerMonitorRunRequest): Promise<
 
 export interface TmdbSearchResult {
   tmdb_id: number
-  media_type: 'movie' | 'tv' | 'collection'
+  media_type: TmdbType
   title: string
   year: string
   overview: string
@@ -130,7 +131,7 @@ export interface TmdbSearchResult {
 export type PersonCardItem = Omit<TmdbSearchResult, 'media_type'> & { media_type: 'person' }
 export type MakerCardItem = TmdbSearchResult | PersonCardItem
 
-export type TmdbSearchFilter = 'all' | 'movie' | 'tv' | 'collection'
+export type TmdbSearchFilter = 'all' | TmdbType
 
 export interface TmdbSearchIds {
   tmdb_id?: number | null
@@ -145,7 +146,6 @@ export function mediaTypeToTmdbFilter(t: string | null | undefined): TmdbSearchF
   switch ((t || '').toLowerCase()) {
     case 'movie': return 'movie'
     case 'show':
-    case 'series':
     case 'tv':
     case 'season': return 'tv'
     case 'collection': return 'collection'
@@ -352,7 +352,7 @@ export interface ArtworkCandidatesResponse {
 
 export interface ArtworkItemRef {
   tmdb_id: number
-  media_type: 'movie' | 'tv' | 'collection'
+  media_type: TmdbType
   title: string
   year?: string | number | null
   tvdb_id?: number | null
@@ -490,7 +490,7 @@ export const startArtworkPull = async (req: ArtworkPullRequest): Promise<{ job_i
 export interface ArtworkScopeItem {
   title: string
   year: number | null
-  media_type: 'movie' | 'tv' | 'collection'
+  media_type: TmdbType
   tmdb_id: number | null
   tvdb_id: number | null
   imdb_id: string | null
@@ -1115,7 +1115,7 @@ export type ReminderKind = 'poster' | 'artwork'
 export interface PosterReminder {
   id: number
   kind: ReminderKind
-  media_type: 'movie' | 'tv' | 'collection'
+  media_type: TmdbType
   tmdb_id: number | null
   tvdb_id: number | null
   imdb_id: string | null
@@ -1134,7 +1134,7 @@ export type ReminderItem = Pick<TmdbSearchResult, 'tmdb_id' | 'media_type' | 'ti
 
 export interface PosterReminderInput {
   kind: ReminderKind
-  media_type: 'movie' | 'tv' | 'collection'
+  media_type: TmdbType
   tmdb_id?: number | null
   tvdb_id?: number | null
   imdb_id?: string | null

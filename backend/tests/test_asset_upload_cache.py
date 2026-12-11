@@ -1755,13 +1755,13 @@ def test_readded_season_under_unchanged_show_is_reuploaded_once_its_id_is_known(
     _seed_season_record(test_db, file_path, rating_keys=["rk-SHOW"])  # legacy record: show id only
 
     record = lambda: json.loads(test_db.query(AssetUploadRecord).filter(AssetUploadRecord.file_path == str(file_path)).one().uploaded_to_rating_keys)  # noqa: E731
-    uploaded, matched, *_rest = AssetUploadService(test_db)._upload_asset(asset, _season_index("rk-SHOW", "s-OLD"), dry_run=False, media_type_filter="series")
+    uploaded, matched, *_rest = AssetUploadService(test_db)._upload_asset(asset, _season_index("rk-SHOW", "s-OLD"), dry_run=False, media_type_filter="show")
     assert (uploaded, matched) == (0, True) and record() == ["rk-SHOW", "season:rk-SHOW:s-OLD"]  # baseline: backfilled, not re-sent
 
-    uploaded, matched, *_rest = AssetUploadService(test_db)._upload_asset(asset, _season_index("rk-SHOW", "s-NEW"), dry_run=False, media_type_filter="series")
+    uploaded, matched, *_rest = AssetUploadService(test_db)._upload_asset(asset, _season_index("rk-SHOW", "s-NEW"), dry_run=False, media_type_filter="show")
     assert (uploaded, matched) == (1, True) and "season:rk-SHOW:s-NEW" in record()  # same show, new season id: re-applied
 
-    assert AssetUploadService(test_db)._upload_asset(asset, _season_index("rk-SHOW", "s-NEW"), dry_run=False, media_type_filter="series")[0] == 0
+    assert AssetUploadService(test_db)._upload_asset(asset, _season_index("rk-SHOW", "s-NEW"), dry_run=False, media_type_filter="show")[0] == 0
 
 
 def test_webhook_cache_gate_sees_a_readded_season(test_db, tmp_path):
@@ -1773,10 +1773,10 @@ def test_webhook_cache_gate_sees_a_readded_season(test_db, tmp_path):
     availability = {"movies": {}, "shows": {}}
 
     service = AssetUploadService(test_db)
-    assert service._is_asset_fully_cached_for_targets(asset, index=_season_index("rk-SHOW", "s-NEW"), media_type_filter="series", arr_availability=availability) is False
+    assert service._is_asset_fully_cached_for_targets(asset, index=_season_index("rk-SHOW", "s-NEW"), media_type_filter="show", arr_availability=availability) is False
     assert service._single_target_reason == "season_re_added"
     # A fresh service (one per webhook job) with the known season id: cached.
-    assert AssetUploadService(test_db)._is_asset_fully_cached_for_targets(asset, index=_season_index("rk-SHOW", "s-OLD"), media_type_filter="series", arr_availability=availability) is True
+    assert AssetUploadService(test_db)._is_asset_fully_cached_for_targets(asset, index=_season_index("rk-SHOW", "s-OLD"), media_type_filter="show", arr_availability=availability) is True
 
 
 def test_webhook_cache_gate_needs_no_baseline_for_a_readded_season(test_db, tmp_path):
@@ -1791,13 +1791,13 @@ def test_webhook_cache_gate_needs_no_baseline_for_a_readded_season(test_db, tmp_
     availability = {"movies": {}, "shows": {}}
 
     service = AssetUploadService(test_db)
-    assert service._is_asset_fully_cached_for_targets(asset, index=_season_index("rk-SHOW", "s-NEW"), media_type_filter="series", arr_availability=availability) is False
+    assert service._is_asset_fully_cached_for_targets(asset, index=_season_index("rk-SHOW", "s-NEW"), media_type_filter="show", arr_availability=availability) is False
     assert service._single_target_reason == "season_re_added"
     # The job then clears that season's record and the upload pass re-sends it.
     service._get_destination_dir = lambda: tmp_path
     service._get_local_assets = lambda *a, **k: [asset]
-    assert service.clear_upload_cache_for_target(media_type="series", title="Chicago Fire", year=2012, season_number=1) == 1
-    assert AssetUploadService(test_db)._upload_asset(asset, _season_index("rk-SHOW", "s-NEW"), dry_run=False, media_type_filter="series")[0] == 1
+    assert service.clear_upload_cache_for_target(media_type="show", title="Chicago Fire", year=2012, season_number=1) == 1
+    assert AssetUploadService(test_db)._upload_asset(asset, _season_index("rk-SHOW", "s-NEW"), dry_run=False, media_type_filter="show")[0] == 1
     keys = json.loads(test_db.query(AssetUploadRecord).filter(AssetUploadRecord.file_path == str(file_path)).one().uploaded_to_rating_keys)
     assert keys == ["rk-SHOW", "season:rk-SHOW:s-NEW"]
 

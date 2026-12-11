@@ -1,3 +1,5 @@
+import { TITLE_TYPES } from '../utils/mediaTypes'
+import type { TitleType } from '../utils/mediaTypes'
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { Eye, Play, UploadCloud, Plus, Trash2, FolderOpen, Search, RotateCw, Info, ChevronDown, ChevronRight, AlertTriangle, FileImage } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
@@ -284,7 +286,7 @@ function IDarr() {
   const [resolverItem, setResolverItem] = useState<MakerIdarrPendingItem | null>(null)
   const [resolverIndex, setResolverIndex] = useState(0)
   const [resolverTmdbId, setResolverTmdbId] = useState('')
-  const [resolverTmdbType, setResolverTmdbType] = useState<'movie' | 'tv_series' | 'collection' | ''>('')
+  const [resolverTmdbType, setResolverTmdbType] = useState<TitleType | ''>('')
   const [resolverManualSearch, setResolverManualSearch] = useState('')
   const [resolverTvdbId, setResolverTvdbId] = useState('')
   const [resolverImdbId, setResolverImdbId] = useState('')
@@ -358,7 +360,7 @@ function IDarr() {
     if (index >= 0 && index !== selectedSyncTargetIndex) setSelectedSyncTargetIndex(index)
   }, [sharedSyncTargetValue])
 
-  const getCandidateTmdbUrl = (tmdbId: number, mediaType: 'movie' | 'show' | 'collection'): string => {
+  const getCandidateTmdbUrl = (tmdbId: number, mediaType: TitleType): string => {
     const tmdbPath = mediaType === 'show' ? 'tv' : mediaType
     return `https://www.themoviedb.org/${tmdbPath}/${tmdbId}`
   }
@@ -2082,7 +2084,7 @@ const {
                             ? { label: 'Collection', className: 'chip-collection' }
                             : normalizedType === 'movie'
                               ? { label: 'Movie', className: 'chip-movie' }
-                              : normalizedType === 'tv_series' || normalizedType === 'series' || normalizedType === 'show'
+                              : normalizedType === 'show'
                                 ? { label: 'Show', className: 'chip-show' }
                                 : { label: 'Movie/Show', className: 'chip-show' }
                           return <span className={`pending-type-chip ${chip.className}`}>{chip.label}</span>
@@ -2239,7 +2241,7 @@ const {
               type="text"
               value={pruneAssetKeyValue}
               onChange={(event) => setPruneAssetKeyValue(event.target.value)}
-              placeholder="e.g. tv_series::izombie::2015"
+              placeholder="e.g. show::izombie::2015"
             />
           </div>
           <div className="resolver-id-row">
@@ -2447,14 +2449,14 @@ const {
               <label className="field-label">Media Type</label>
               <small className="resolver-type-hint">Required when entering a TMDB ID manually — movie and TV IDs share the same number space.</small>
               <div className="resolver-type-buttons">
-                {(['movie', 'tv_series', 'collection'] as const).map((t) => (
+                {TITLE_TYPES.map((t) => (
                   <button
                     key={t}
                     type="button"
                     className={`resolver-type-btn${resolverTmdbType === t ? ' active' : ''}`}
                     onClick={() => setResolverTmdbType(resolverTmdbType === t ? '' : t)}
                   >
-                    {t === 'movie' ? 'Movie' : t === 'tv_series' ? 'TV Show' : 'Collection'}
+                    {t === 'movie' ? 'Movie' : t === 'show' ? 'TV Show' : 'Collection'}
                   </button>
                 ))}
               </div>

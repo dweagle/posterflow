@@ -22,6 +22,7 @@ from util.posters.match import (
 from models.artwork_drive import ITEM_ARTWORK_TYPES
 from services.artwork_scan import scan_destination_artwork, build_artwork_index, assets_from_names
 from util.id_providers import ID_FIELDS
+from util.media_types import LIBRARY_GROUPS, MEDIA_GROUPS, TITLE_GROUPS
 
 
 # Episode cards are checked per episode, apart from the per-title artwork types.
@@ -76,8 +77,6 @@ class UnmatchedAssetsService:
 
     SETTING_IGNORE_ITEMS = "unmatched_ignore_items"
 
-    _IGNORE_BUCKETS = {"movie": "movies", "show": "series", "series": "series", "collection": "collections"}
-
     def get_ignore_items(self) -> List[Dict[str, Any]]:
         """Load the per-item ignore list (empty on missing/invalid setting)."""
         setting = get_setting(self.db, self.SETTING_IGNORE_ITEMS)
@@ -98,11 +97,8 @@ class UnmatchedAssetsService:
 
     @staticmethod
     def _normalize_ignore_item(item: Dict[str, Any]) -> Dict[str, Any]:
-        media_type = str(item.get("media_type") or "").strip().lower()
-        if media_type == "show":
-            media_type = "series"
         return {
-            "media_type": media_type,
+            "media_type": str(item.get("media_type") or "").strip().lower(),
             "title": str(item.get("title") or "").strip(),
             "year": item.get("year"),
             "tmdb_id": item.get("tmdb_id"),
@@ -179,9 +175,9 @@ class UnmatchedAssetsService:
 
     @classmethod
     def _ignore_entries_by_bucket(cls, entries: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, Any]]]:
-        by_bucket: Dict[str, List[Dict[str, Any]]] = {"movies": [], "series": [], "collections": []}
+        by_bucket: Dict[str, List[Dict[str, Any]]] = {group: [] for group in MEDIA_GROUPS}
         for entry in entries:
-            bucket = cls._IGNORE_BUCKETS.get(str(entry.get("media_type") or "").strip().lower())
+            bucket = TITLE_GROUPS.get(str(entry.get("media_type") or "").strip().lower())
             if bucket:
                 by_bucket[bucket].append(entry)
         return by_bucket
@@ -207,11 +203,7 @@ class UnmatchedAssetsService:
         ignore_items: List[Dict[str, Any]] | None = None,
     ) -> Dict[str, List[Dict[str, Any]]]:
         """Apply unmatched-assets-specific ignore filters to media payload."""
-        filtered_media: Dict[str, List[Dict[str, Any]]] = {
-            "movies": [],
-            "series": [],
-            "collections": [],
-        }
+        filtered_media: Dict[str, List[Dict[str, Any]]] = {group: [] for group in MEDIA_GROUPS}
 
         ignore_entries = self._ignore_entries_by_bucket(ignore_items or [])
 
@@ -261,8 +253,8 @@ class UnmatchedAssetsService:
                 continue
             filtered_media["movies"].append(movie)
 
-        for series in media_dict.get("series", []):
-            if is_ignored_item(series, "series"):
+        for series in media_dict.get("shows", []):
+            if is_ignored_item(series, "shows"):
                 filtered_ignored_items += 1
                 ignored_by_reason["ignored_items"].append(build_item_label(series))
                 continue
@@ -286,9 +278,9 @@ class UnmatchedAssetsService:
                 filtered_series["season_numbers"] = [
                     season.get("season_number") for season in monitored_seasons
                 ]
-                filtered_media["series"].append(filtered_series)
+                filtered_media["shows"].append(filtered_series)
             else:
-                filtered_media["series"].append(series)
+                filtered_media["shows"].append(series)
 
         for collection in media_dict.get("collections", []):
             if is_ignored_item(collection, "collections"):
@@ -364,9 +356,9 @@ class UnmatchedAssetsService:
             ),
             (
                 "Series",
-                stats["series"]["total"],
-                stats["series"]["unmatched"],
-                self._format_percent(stats["series"]["percent_complete"]),
+                stats["shows"]["total"],
+                stats["shows"]["unmatched"],
+                self._format_percent(stats["shows"]["percent_complete"]),
             ),
             (
                 "Seasons",
@@ -546,7 +538,7 @@ class UnmatchedAssetsService:
                 match_method = f"ID ({tmdb_id or tvdb_id})"
 
                 # For series, check for missing seasons or main poster
-                if media_type == "series":
+                if media_type == "shows":
                     media_seasons = [
                         s["season_number"]
                         for s in media.get("seasons", [])
@@ -630,7 +622,7 @@ class UnmatchedAssetsService:
                         )
 
                         # For series, check seasons (following DAPS logic: only add if missing seasons)
-                        if media_type == "series":
+                        if media_type == "shows":
                             media_seasons = [
                                 s["season_number"]
                                 for s in media.get("seasons", [])
@@ -679,7 +671,7 @@ class UnmatchedAssetsService:
                 year=media.get('year'),
                 instance=media.get('instance')
             )
-            if media_type == "series":
+            if media_type == "shows":
                 unmatched[media_type].append({
                     "title": media.get("title"),
                     "year": media.get("year"),
@@ -719,7 +711,7 @@ class UnmatchedAssetsService:
             "instance": media.get("instance", "Unknown"),
             **media_source_refs(media),
         }
-        if media_type == "series":
+        if media_type == "shows":
             # No season concept for artwork: the whole show is the "main".
             entry["missing_seasons"] = []
             entry["missing_main_poster"] = True
@@ -747,7 +739,7 @@ class UnmatchedAssetsService:
         columns = list(summaries.keys())
         has_poster = "Poster" in columns
         any_collections = any(s.get("collections", {}).get("total", 0) > 0 for s in summaries.values())
-        row_defs = [("movies", "Movies"), ("series", "Series"), ("seasons", "Seasons"),
+        row_defs = [("movies", "Movies"), ("shows", "Series"), ("seasons", "Seasons"),
                     ("collections", "Collections"), ("grand_total", "Grand Total")]
 
         def cell(col: str, key: str) -> str:
@@ -797,7 +789,7 @@ class UnmatchedAssetsService:
             return
         log_info(LogTags.UNMATCHED, "Statistics by library instance:")
         for inst, inst_stats in order.items():
-            for media_type in ["movies", "series", "collections"]:
+            for media_type in MEDIA_GROUPS:
                 if media_type not in inst_stats:
                     continue
                 segs = []
@@ -916,8 +908,8 @@ class UnmatchedAssetsService:
                         if it.get("media_ref") is not None
                         and t in ((it.get("asset_ref") or {}).get("_placed_types") or set())
                     }
-                    artwork_unmatched[t] = {"movies": [], "series": [], "collections": []}
-                    artwork_log_stats[t] = {mt: {"matched": 0, "unmatched": 0, "skipped": 0} for mt in ["movies", "series", "collections"]}
+                    artwork_unmatched[t] = {group: [] for group in MEDIA_GROUPS}
+                    artwork_log_stats[t] = {mt: {"matched": 0, "unmatched": 0, "skipped": 0} for mt in MEDIA_GROUPS}
 
             if check_posters:
                 if poster_assets:
@@ -933,10 +925,10 @@ class UnmatchedAssetsService:
                 total_art = sum(len(artwork_by_type.get(t, [])) for t in enabled_art)
                 log_success(LogTags.UNMATCHED, f"Found {total_art:,} artwork asset(s) on disk across {len(enabled_art)} type(s)", count=total_art)
 
-            unmatched: Dict[str, List[Dict[str, Any]]] = {"movies": [], "series": [], "collections": []}
+            unmatched: Dict[str, List[Dict[str, Any]]] = {group: [] for group in MEDIA_GROUPS}
             match_stats = {
                 "movies": {"processed": 0, "matched": 0, "unmatched": 0, "skipped": 0},
-                "series": {"processed": 0, "matched": 0, "unmatched": 0, "partial": 0, "skipped": 0},
+                "shows": {"processed": 0, "matched": 0, "unmatched": 0, "partial": 0, "skipped": 0},
                 "collections": {"processed": 0, "matched": 0, "unmatched": 0, "skipped": 0},
             }
 
@@ -946,9 +938,9 @@ class UnmatchedAssetsService:
                 if progress_callback:
                     progress_callback("matching", 20, 100, "Comparing media to destination assets...")
                 log_step(LogTags.UNMATCHED, 2, 2, "Comparing media to destination assets...")
-                total_media_items = sum(len(media_dict.get(mt, [])) for mt in ["movies", "series", "collections"])
+                total_media_items = sum(len(media_dict.get(mt, [])) for mt in MEDIA_GROUPS)
                 processed_count = 0
-                for media_type in ["movies", "series", "collections"]:
+                for media_type in MEDIA_GROUPS:
                     type_start = time.time()
                     # Process/log items alphabetically by title (matches the scanner's ordering).
                     media_list = sorted(media_dict.get(media_type, []), key=lambda m: (m.get("title") or "").lower())
@@ -970,7 +962,7 @@ class UnmatchedAssetsService:
                                 artwork_log_stats[t][media_type]["skipped"] += 1
                             continue
 
-                        if media_type in ["series", "movies"] and not self._should_have_poster(media, media_type):
+                        if media_type in LIBRARY_GROUPS and not self._should_have_poster(media, media_type):
                             if poster_match_active:
                                 match_stats[media_type]["skipped"] += 1
                             for t in enabled_art:
@@ -1003,7 +995,7 @@ class UnmatchedAssetsService:
                     if poster_match_active:
                         stats = match_stats[media_type]
                         type_time = time.time() - type_start
-                        partial_str = f", {stats['partial']:,} partial" if media_type == 'series' else ''
+                        partial_str = f", {stats['partial']:,} partial" if media_type == 'shows' else ''
                         log_success(
                             LogTags.UNMATCHED,
                             f"  {media_type.title()} complete: {stats['matched']:,} matched, {stats['unmatched']:,} unmatched{partial_str}, {stats['skipped']:,} skipped | {type_time:.2f}s",
@@ -1041,7 +1033,7 @@ class UnmatchedAssetsService:
                     cards = self._detect_missing_cards(media_dict)
                     episodes = cards["summary"]["episodes"]
                     log_success(LogTags.UNMATCHED, f"  Episode cards complete: {episodes['total'] - episodes['unmatched']:,} of {episodes['total']:,} episodes have a card, "
-                                                   f"{cards['summary']['series']['unmatched']:,} show(s) miss at least one")
+                                                   f"{cards['summary']['shows']['unmatched']:,} show(s) miss at least one")
                 except Exception as e:
                     log_warning(LogTags.UNMATCHED, f"Episode cards were not checked: {e}")
             if enabled_art or cards is not None:
@@ -1059,7 +1051,7 @@ class UnmatchedAssetsService:
                 except Exception as e:
                     log_error(LogTags.UNMATCHED, f"Failed to save artwork results to database: {e}", error=str(e))
                 for t in enabled_art:
-                    for media_type in ["movies", "series", "collections"]:
+                    for media_type in MEDIA_GROUPS:
                         st = artwork_log_stats[t][media_type]
                         log_success(LogTags.UNMATCHED, f"  {media_type.title()} complete ({t}): {st['matched']:,} matched, {st['unmatched']:,} missing, {st['skipped']:,} skipped")
 
@@ -1075,7 +1067,7 @@ class UnmatchedAssetsService:
                 if poster_summary.get("by_library"):
                     log_info(LogTags.UNMATCHED, "Statistics by library instance:")
                     for instance_name, instance_stats in poster_summary["by_library"].items():
-                        for media_type in ["movies", "series", "collections"]:
+                        for media_type in MEDIA_GROUPS:
                             if media_type in instance_stats:
                                 ts = instance_stats[media_type]
                                 log_info(
@@ -1143,7 +1135,7 @@ class UnmatchedAssetsService:
         status = (media.get("status") or "").lower()
         if media_type == "movies":
             return status in {"released", "physicalrelease"} or bool(media.get("has_file", False))
-        if media_type == "series":
+        if media_type == "shows":
             return status in {"ended", "continuing"} or bool(media.get("has_episodes", False))
         return True
 
@@ -1159,7 +1151,7 @@ class UnmatchedAssetsService:
         # Only count items a poster is expected for (released or in library), so the
         # totals/percentages match exactly what detection evaluated.
         eligible_movies = [m for m in media_dict.get("movies", []) if self._should_have_poster(m, "movies")]
-        eligible_series = [s for s in media_dict.get("series", []) if self._should_have_poster(s, "series")]
+        eligible_series = [s for s in media_dict.get("shows", []) if self._should_have_poster(s, "shows")]
 
         # Calculate overall stats (existing logic)
         # Movies
@@ -1183,7 +1175,7 @@ class UnmatchedAssetsService:
 
         # Series (main posters only)
         unmatched_series = sum(
-            1 for item in unmatched.get("series", [])
+            1 for item in unmatched.get("shows", [])
             if item.get("missing_main_poster", False)
         )
         total_series = len(eligible_series)
@@ -1195,18 +1187,18 @@ class UnmatchedAssetsService:
 
         # Calculate series by status (continuing/ended vs upcoming)
         series_continuing = sum(
-            1 for show in media_dict.get("series", [])
+            1 for show in media_dict.get("shows", [])
             if show.get("status", "").lower() in ["continuing", "ended"]
         )
         series_upcoming = sum(
-            1 for show in media_dict.get("series", [])
+            1 for show in media_dict.get("shows", [])
             if show.get("status", "").lower() in ["upcoming"]
         )
 
         # Seasons
         unmatched_seasons = sum(
             len(item.get("missing_seasons", []))
-            for item in unmatched.get("series", [])
+            for item in unmatched.get("shows", [])
         )
         total_seasons = sum(
             len([
@@ -1246,7 +1238,7 @@ class UnmatchedAssetsService:
 
         # Unmatched rows that have a placed folder anyway: the folder name is the problem.
         attention_movies = sum(1 for m in unmatched.get("movies", []) if m.get("attention"))
-        attention_series = sum(1 for s in unmatched.get("series", []) if s.get("attention"))
+        attention_series = sum(1 for s in unmatched.get("shows", []) if s.get("attention"))
         attention_collections = sum(1 for c in unmatched.get("collections", []) if c.get("attention"))
 
         return {
@@ -1258,7 +1250,7 @@ class UnmatchedAssetsService:
                 "unreleased": movies_unreleased,
                 "attention": attention_movies,
             },
-            "series": {
+            "shows": {
                 "total": total_series,
                 "unmatched": unmatched_series,
                 "percent_complete": percent_series,
@@ -1295,7 +1287,7 @@ class UnmatchedAssetsService:
         by_library = {}
         
         # Process each media type
-        for media_type in ["movies", "series", "collections"]:
+        for media_type in MEDIA_GROUPS:
             media_list = media_dict.get(media_type, [])
             unmatched_list = unmatched.get(media_type, [])
             
@@ -1304,7 +1296,7 @@ class UnmatchedAssetsService:
             instance_library_types = {}  # Track library_type for collections
             for media in media_list:
                 # Match the overall totals: only count items a poster is expected for.
-                if media_type in ("movies", "series") and not self._should_have_poster(media, media_type):
+                if media_type in LIBRARY_GROUPS and not self._should_have_poster(media, media_type):
                     continue
                 instance = media.get("instance", "Unknown")
                 if instance not in instance_totals:
@@ -1323,7 +1315,7 @@ class UnmatchedAssetsService:
                     instance_unmatched[instance] = 0
                 
                 # For series, count based on type (main poster vs just seasons)
-                if media_type == "series":
+                if media_type == "shows":
                     if item.get("missing_main_poster", False):
                         instance_unmatched[instance] += 1
                 else:
@@ -1433,7 +1425,7 @@ class UnmatchedAssetsService:
             total = section["total"]
             section["percent_complete"] = ((total - section["unmatched"]) / total * 100) if total else 100.0
 
-        for bucket in ("movies", "series", "collections"):
+        for bucket in MEDIA_GROUPS:
             bucket_entries = by_bucket[bucket]
             items = unmatched.get(bucket)
             if not bucket_entries or not isinstance(items, list):
@@ -1444,10 +1436,10 @@ class UnmatchedAssetsService:
                     kept.append(item)
                     continue
                 instance_stats = by_library.get(item.get("instance") or "", {}).get(bucket)
-                if bucket == "series":
+                if bucket == "shows":
                     main = 1 if item.get("missing_main_poster") else 0
                     n_seasons = len(item.get("missing_seasons") or [])
-                    dec(summary.get("series"), 1, main)
+                    dec(summary.get("shows"), 1, main)
                     dec(summary.get("seasons"), n_seasons, n_seasons)
                     dec(summary.get("grand_total"), 1 + n_seasons, main + n_seasons)
                     dec(instance_stats, 1, main)
@@ -1472,8 +1464,8 @@ class UnmatchedAssetsService:
     def _filter_ignored_cards(self, result: Dict[str, Any], entries: List[Dict[str, Any]]) -> None:
         """An ignored show leaves the card numbers by what it was missing (its full episode
         count is kept on the entry, so the totals stay exact)."""
-        wanted = self._ignore_entries_by_bucket(entries)["series"]
-        shows = (result.get("unmatched") or {}).get("series")
+        wanted = self._ignore_entries_by_bucket(entries)["shows"]
+        shows = (result.get("unmatched") or {}).get("shows")
         if not wanted or not isinstance(shows, list):
             return
         summary = result.get("summary") or {}
@@ -1492,10 +1484,10 @@ class UnmatchedAssetsService:
             missing, total = len(show.get("missing_episodes") or []), int(show.get("episode_count") or 0)
             library = (summary.get("by_library") or {}).get(show.get("instance") or "", {})
             for section in (summary, library):
-                dec(section.get("series"), 1, 1)
+                dec(section.get("shows"), 1, 1)
                 dec(section.get("episodes"), total, missing)
             dec(summary.get("grand_total"), total, missing)
-        result["unmatched"]["series"] = kept
+        result["unmatched"]["shows"] = kept
 
     # ── Episode cards: episodes with no card file ───────────────────────────────
     def _detect_missing_cards(self, media_dict: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
@@ -1516,9 +1508,9 @@ class UnmatchedAssetsService:
 
         shows: List[Dict[str, Any]] = []
         libraries: Dict[str, Dict[str, List[int]]] = {}
-        totals = {"series": [0, 0], "episodes": [0, 0]}
-        for media in media_dict.get("series", []):
-            if not self._should_have_poster(media, "series"):
+        totals = {"shows": [0, 0], "episodes": [0, 0]}
+        for media in media_dict.get("shows", []):
+            if not self._should_have_poster(media, "shows"):
                 continue
             ids = (("tvdb", media.get("tvdb_id")), ("imdb", media.get("imdb_id")), ("tmdb", media.get("tmdb_id") or media.get("tmdb_id_ref")))
             rows = [row for source, value in ids if value for row in by_id.get((source, str(value)), [])]
@@ -1529,11 +1521,11 @@ class UnmatchedAssetsService:
                 continue
             carded = set().union(*(row["carded"] for row in rows))
             missing = sorted(episodes - carded)
-            per_library = libraries.setdefault(str(media.get("instance") or ""), {"series": [0, 0], "episodes": [0, 0]})
+            per_library = libraries.setdefault(str(media.get("instance") or ""), {"shows": [0, 0], "episodes": [0, 0]})
             for tally in (totals, per_library):
-                tally["series"][0] += 1
+                tally["shows"][0] += 1
                 tally["episodes"][0] += len(episodes)
-                tally["series"][1] += 1 if missing else 0
+                tally["shows"][1] += 1 if missing else 0
                 tally["episodes"][1] += len(missing)
             if missing:
                 shows.append({
@@ -1544,31 +1536,27 @@ class UnmatchedAssetsService:
         zero = bucket(0, 0)
         summary = {
             "movies": {**zero, "released": 0, "unreleased": 0},
-            "series": {**bucket(*totals["series"]), "continuing": 0, "upcoming": 0},
+            "shows": {**bucket(*totals["shows"]), "continuing": 0, "upcoming": 0},
             "seasons": dict(zero),
             "collections": dict(zero),
             "episodes": bucket(*totals["episodes"]),
             "grand_total": bucket(*totals["episodes"]),
-            "by_library": {name: {"series": bucket(*tally["series"]), "episodes": bucket(*tally["episodes"])} for name, tally in libraries.items() if name},
+            "by_library": {name: {"shows": bucket(*tally["shows"]), "episodes": bucket(*tally["episodes"])} for name, tally in libraries.items() if name},
         }
-        return {"summary": summary, "unmatched": {"movies": [], "series": shows, "collections": []}}
+        return {"summary": summary, "unmatched": {"movies": [], "shows": shows, "collections": []}}
 
     def _empty_result(self) -> Dict[str, Any]:
         """Return empty result structure."""
         return {
             "summary": {
                 "movies": {"total": 0, "unmatched": 0, "percent_complete": 100.0, "released": 0, "unreleased": 0},
-                "series": {"total": 0, "unmatched": 0, "percent_complete": 100.0, "continuing": 0, "upcoming": 0},
+                "shows": {"total": 0, "unmatched": 0, "percent_complete": 100.0, "continuing": 0, "upcoming": 0},
                 "seasons": {"total": 0, "unmatched": 0, "percent_complete": 100.0},
                 "collections": {"total": 0, "unmatched": 0, "percent_complete": 100.0},
                 "grand_total": {"total": 0, "unmatched": 0, "percent_complete": 100.0},
                 "by_library": {},
             },
-            "unmatched": {
-                "movies": [],
-                "series": [],
-                "collections": []
-            },
+            "unmatched": {group: [] for group in MEDIA_GROUPS},
             "last_run": None
         }
 
@@ -1581,7 +1569,7 @@ class UnmatchedAssetsService:
 
     def _calculate_artwork_stats(self, unmatched: Dict[str, List[Dict[str, Any]]], media_dict: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Any]:
         eligible_movies = [m for m in media_dict.get("movies", []) if self._should_have_poster(m, "movies")]
-        eligible_series = [s for s in media_dict.get("series", []) if self._should_have_poster(s, "series")]
+        eligible_series = [s for s in media_dict.get("shows", []) if self._should_have_poster(s, "shows")]
 
         unmatched_movies = len(unmatched.get("movies", []))
         total_movies = len(eligible_movies)
@@ -1589,11 +1577,11 @@ class UnmatchedAssetsService:
         movies_released = sum(1 for m in media_dict.get("movies", []) if (m.get("status") or "").lower() in ("released", "physicalrelease", "incinemas"))
         movies_unreleased = sum(1 for m in media_dict.get("movies", []) if (m.get("status") or "").lower() in ("announced", "upcoming", "tba"))
 
-        unmatched_series = sum(1 for s in unmatched.get("series", []) if s.get("missing_main_poster", False))
+        unmatched_series = sum(1 for s in unmatched.get("shows", []) if s.get("missing_main_poster", False))
         total_series = len(eligible_series)
         percent_series = ((total_series - unmatched_series) / total_series * 100) if total_series else 100.0
-        series_continuing = sum(1 for s in media_dict.get("series", []) if (s.get("status") or "").lower() in ("continuing", "ended"))
-        series_upcoming = sum(1 for s in media_dict.get("series", []) if (s.get("status") or "").lower() in ("upcoming",))
+        series_continuing = sum(1 for s in media_dict.get("shows", []) if (s.get("status") or "").lower() in ("continuing", "ended"))
+        series_upcoming = sum(1 for s in media_dict.get("shows", []) if (s.get("status") or "").lower() in ("upcoming",))
 
         unmatched_collections = len(unmatched.get("collections", []))
         total_collections = len(media_dict.get("collections", []))
@@ -1605,7 +1593,7 @@ class UnmatchedAssetsService:
 
         return {
             "movies": {"total": total_movies, "unmatched": unmatched_movies, "percent_complete": percent_movies, "released": movies_released, "unreleased": movies_unreleased},
-            "series": {"total": total_series, "unmatched": unmatched_series, "percent_complete": percent_series, "continuing": series_continuing, "upcoming": series_upcoming},
+            "shows": {"total": total_series, "unmatched": unmatched_series, "percent_complete": percent_series, "continuing": series_continuing, "upcoming": series_upcoming},
             # Artwork has no season dimension — zeroed so the shared UI hides the Seasons card.
             "seasons": {"total": 0, "unmatched": 0, "percent_complete": 100.0},
             "collections": {"total": total_collections, "unmatched": unmatched_collections, "percent_complete": percent_collections},
@@ -1619,13 +1607,13 @@ class UnmatchedAssetsService:
         return {
             "summary": {
                 "movies": {**empty_bucket, "released": 0, "unreleased": 0},
-                "series": {**empty_bucket, "continuing": 0, "upcoming": 0},
+                "shows": {**empty_bucket, "continuing": 0, "upcoming": 0},
                 "seasons": dict(empty_bucket),
                 "collections": dict(empty_bucket),
                 "grand_total": dict(empty_bucket),
                 "by_library": {},
             },
-            "unmatched": {"movies": [], "series": [], "collections": []},
+            "unmatched": {group: [] for group in MEDIA_GROUPS},
             "last_run": None,
         }
 

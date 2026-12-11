@@ -1,4 +1,4 @@
-"""Server types, artwork types, image file types, image sources and id providers are named in many files. These fail when one copy drifts from the master lists."""
+"""Server types, artwork types, image file types, image sources, id providers and media types (under the server's, a run's and TMDB's names) are named in many files. These fail when one copy drifts from the master lists."""
 
 import ast
 import functools
@@ -9,13 +9,17 @@ from pathlib import Path
 import pytest
 
 from models.artwork_drive import ARTWORK_TYPES, ITEM_ARTWORK_TYPES
+from models.idarr import normalize_idarr_asset_type
+from services import community_reconcile
 from services.match_report import REFERENCE_SOURCES
+from services.overlays import base as overlay_base
 from util.id_providers import ID_PROVIDER_PATTERN, ID_PROVIDERS, NUMERIC_ID_PROVIDERS
 from util.image_sources import BROWSE_SOURCES, CANDIDATE_SOURCES, CARD_SOURCES, SQUAREART_SOURCES
 from util.image_types import IMAGE_CONTENT_TYPES, IMAGE_EXTENSIONS, SOURCE_EXTENSIONS
-from util.media_server import types as server_types
+from util.media_server import jellyfin, plex, tofa, types as server_types
 from util.media_server.client import MediaServerClient, create_media_server_client
 from util.media_server.types import CAP_SQUAREART, SERVER_CAPABILITIES, SERVER_TYPES
+from util.media_types import LIBRARY_KINDS, LIBRARY_TYPES, MEDIA_GROUPS, SHOW_PART_TYPES, TITLE_KINDS, TITLE_TYPES, TMDB_TYPES
 from util.poster_settings import ASSET_TYPES
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -102,6 +106,86 @@ KNOWN_ID_PROVIDER_PATTERNS = {
     "util/media_server/plex.py": 1,
 }
 
+# Lists in backend code that name a media server's types by hand. A new one should read the lists in MEDIA_TYPES_MASTER.
+MEDIA_TYPES_MASTER = "util/media_types.py"
+SERVER_TYPE_NAMES = {*TITLE_TYPES, *SHOW_PART_TYPES}
+# Words from the app's other names for these kinds: run groups and TMDB. A list holding one is not a list of server types
+OTHER_MEDIA_WORDS = {"movies", "shows", "collections", "seasons", "episodes", "tv"}
+KNOWN_SERVER_TYPE_LISTS = {
+    # what a community request can be for, which a season and a person are too
+    "api/community.py": [("collection", "movie", "season", "show"), ("collection", "movie", "season", "show")],
+    "api/community_maker.py": [("collection", "movie", "season", "show"), ("season", "show")],
+    # a title's export, as against a person's
+    "api/maker_tools.py": [("movie", "season", "show")],
+    # titles with no seasons or episodes of their own, and a filter where the title found can be of another kind
+    "services/asset_upload.py": [("collection", "movie"), ("collection", "movie"), ("collection", "show")],
+    # TheTVDB's own record types
+    "services/tvdb.py": [("episode", "season")],
+    # items that hold a video file, and items that hold episodes
+    "util/media_server/jellyfin.py": [("episode", "movie"), ("season", "show")],
+}
+# Lists and maps in backend code that name the run groups by hand. A new one should read the lists in MEDIA_TYPES_MASTER.
+KNOWN_GROUP_LISTS = {
+    # the upload report's counts, which count seasons as well
+    "modules/upload.py": [("collections", "movies", "shows"), ("collections", "movies", "shows")],
+    # the order a rename goes through the groups: collections first
+    "services/asset_renamer.py": [("collections", "movies", "shows")],
+    # upload counts with seasons, what Radarr and Sonarr hold, and where a collection poster must not have gone
+    "services/asset_upload.py": [("collections", "movies", "shows"), ("movies", "shows"), ("movies", "shows")],
+    # the library types a group's titles sit in
+    "services/match_report.py": [("collections", "movies", "shows")],
+    # counters that differ by group, and a result that holds shows alone
+    "services/unmatched_assets.py": [("collections", "movies", "shows"), ("collections", "movies", "shows")],
+}
+# Lists and maps in backend code that name TMDB's types by hand. A new one should read the lists in MEDIA_TYPES_MASTER.
+KNOWN_TMDB_TYPE_LISTS = {
+    # Apple's names for a movie and a show
+    "services/apple_tv.py": [("movie", "tv")],
+    # the two rating tables, their labels and their unrated keys
+    "services/overlays/types/content_rating.py": [("movie", "tv"), ("movie", "tv"), ("movie", "tv")],
+    # Tofa's own names for the kind a library is
+    "util/media_server/tofa.py": [("movie", "tv")],
+}
+# Lines that spell TMDB's types out as a choice (a|b): one docstring
+KNOWN_TMDB_TYPE_PATTERNS = {"services/artwork_finder.py": 1}
+# How many lists and maps in each backend file name one kind of title under two of its names, to read any spelling of it
+KNOWN_SPELLING_LISTS = {
+    "models/idarr.py": 3,
+    "services/community_reconcile.py": 3,
+    "services/idarr_runner.py": 6,
+    "services/overlays/lookups.py": 1,
+    "util/media_server/jellyfin.py": 1,
+    "util/media_server/plex.py": 2,
+    "util/media_server/tofa.py": 2,
+}
+# How many lines of each backend file write "series" in quotes. The app calls a show "show" and its group "shows";
+# "series" is another service's word for one, or a kind of finale.
+KNOWN_SERIES_WORDS = {
+    # Sonarr's webhook payload, and Jellyfin's item type
+    "modules/upload.py": 5,
+    # what Sonarr holds, in the tools' wording and settings
+    "services/arr_renamer.py": 4,
+    "services/arr_upgrader.py": 5,
+    # the log's name for a fanart.tv lookup
+    "services/fanart.py": 1,
+    # a series finale
+    "services/overlays/finales.py": 4,
+    "services/overlays/lookups.py": 1,
+    "services/overlays/rules.py": 1,
+    "services/overlays/types/status.py": 1,
+    # TheTVDB's search type
+    "services/tvdb.py": 1,
+}
+# How many maps in each backend file turn one name of a kind of title into another of its names. A new one should read the maps in MEDIA_TYPES_MASTER.
+KNOWN_NAME_MAPS = {
+    # the label of the movie rating table
+    "services/overlays/types/content_rating.py": 1,
+    # a server's own names for a library, and the spellings its client reads
+    "util/media_server/jellyfin.py": 1,
+    "util/media_server/plex.py": 1,
+    "util/media_server/tofa.py": 2,
+}
+
 
 def _named(node: ast.AST | None) -> str | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -168,15 +252,83 @@ def _id_provider_lists() -> dict[str, list[tuple[str, ...]]]:
     return {path: sorted(lists) for path, lists in found.items()}
 
 
+def _server_type_lists() -> dict[str, list[tuple[str, ...]]]:
+    """Every list or set in backend code that names two or more media server types and none of the app's other names for a media kind."""
+    found: dict[str, list[tuple[str, ...]]] = {}
+    for path, members in _backend_lists(maps=False):
+        words = {_named(member) for member in members}
+        named = words & SERVER_TYPE_NAMES
+        if len(named) >= 2 and not words & OTHER_MEDIA_WORDS and path != MEDIA_TYPES_MASTER:
+            found.setdefault(path, []).append(tuple(sorted(named)))
+    return {path: sorted(lists) for path, lists in found.items()}
+
+
+def _group_lists() -> dict[str, list[tuple[str, ...]]]:
+    """Every list, set or map in backend code made up of two or more run groups, with or without the parts of a show. One with other members is a record."""
+    found: dict[str, list[tuple[str, ...]]] = {}
+    for path, members in _backend_lists():
+        words = {_named(member) for member in members}
+        groups = words & set(MEDIA_GROUPS)
+        if len(groups) >= 2 and words <= {*MEDIA_GROUPS, "seasons", "episodes"} and path != MEDIA_TYPES_MASTER:
+            found.setdefault(path, []).append(tuple(sorted(groups)))
+    return {path: sorted(lists) for path, lists in found.items()}
+
+
+def _reads_spellings(words: set[str | None]) -> bool:
+    return any(len(words & set(kind)) >= 2 for kind in TITLE_KINDS)
+
+
+def _spelling_lists() -> dict[str, int]:
+    """How many lists, sets and maps in each backend file name one kind of title under two of its names."""
+    found: dict[str, int] = {}
+    for path, members in _backend_lists():
+        if path != MEDIA_TYPES_MASTER and _reads_spellings({_named(member) for member in members}):
+            found[path] = found.get(path, 0) + 1
+    return found
+
+
+def _name_maps() -> dict[str, int]:
+    """How many maps in each backend file turn one name of a kind of title into another of its names."""
+    found: dict[str, int] = {}
+    for path in sorted(BACKEND.rglob("*.py")):
+        relative = path.relative_to(BACKEND)
+        if relative.parts[0] in ("tests", "alembic") or relative.as_posix() == MEDIA_TYPES_MASTER:
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Dict) and any(_reads_spellings({_named(key), _named(value)}) for key, value in zip(node.keys, node.values)):
+                found[relative.as_posix()] = found.get(relative.as_posix(), 0) + 1
+    return found
+
+
+def _tmdb_type_lists() -> dict[str, list[tuple[str, ...]]]:
+    """Every list, set or map in backend code that names a show as TMDB does, beside another of TMDB's types. A list of spellings is counted on its own."""
+    found: dict[str, list[tuple[str, ...]]] = {}
+    for path, members in _backend_lists():
+        words = {_named(member) for member in members}
+        named = words & set(TMDB_TYPES)
+        if len(named) >= 2 and "tv" in named and not _reads_spellings(words) and path != MEDIA_TYPES_MASTER:
+            found.setdefault(path, []).append(tuple(sorted(named)))
+    return {path: sorted(lists) for path, lists in found.items()}
+
+
 def _id_provider_patterns() -> dict[str, int]:
     """How many lines of each backend file spell two id providers out as a choice (a|b)."""
-    choice = re.compile(rf"(?:{ID_PROVIDER_PATTERN})\|(?:{ID_PROVIDER_PATTERN})", re.IGNORECASE)
+    return _choice_patterns(ID_PROVIDER_PATTERN)
+
+
+def _choice_patterns(names: str) -> dict[str, int]:
+    """How many lines of each backend file spell two of the names out as a choice (a|b)."""
+    return _lines_with(re.compile(rf"(?:{names})\|(?:{names})", re.IGNORECASE))
+
+
+def _lines_with(pattern: re.Pattern[str]) -> dict[str, int]:
+    """How many lines of each backend file the pattern is found in."""
     found: dict[str, int] = {}
     for path in sorted(BACKEND.rglob("*.py")):
         relative = path.relative_to(BACKEND)
         if relative.parts[0] in ("tests", "alembic"):
             continue
-        lines = sum(1 for line in path.read_text().splitlines() if choice.search(line))
+        lines = sum(1 for line in path.read_text().splitlines() if pattern.search(line))
         if lines:
             found[relative.as_posix()] = lines
     return found
@@ -382,4 +534,131 @@ def test_a_pattern_naming_id_providers_is_a_known_one():
     assert not changed, (
         f"Patterns spelling id providers out changed. A new one should read ID_PROVIDER_PATTERN in {ID_PROVIDERS_MASTER}, "
         f"or be counted in KNOWN_ID_PROVIDER_PATTERNS if it is meant to stand alone; lower a count whose pattern is gone: {changed}"
+    )
+
+
+def test_overlay_media_types_are_the_title_types():
+    assert (overlay_base.MEDIA_MOVIE, overlay_base.MEDIA_SHOW, overlay_base.MEDIA_COLLECTION) == TITLE_TYPES
+
+
+def test_plex_knows_every_server_type():
+    assert set(plex.PLEX_TYPE_DIRS) == SERVER_TYPE_NAMES
+    assert set(plex.PlexClient._TYPE_NUMBERS) == SERVER_TYPE_NAMES
+
+
+def test_jellyfin_and_tofa_name_their_libraries_by_the_library_types():
+    assert set(jellyfin.LIBRARY_TYPE_MAP.values()) == set(LIBRARY_TYPES)
+    assert set(tofa.KIND_MAP.values()) == set(LIBRARY_TYPES)
+
+
+def test_frontend_title_types_are_the_backend_title_types():
+    assert _frontend_list("utils/mediaTypes.ts", "TITLE_TYPES") == sorted(TITLE_TYPES)
+
+
+def test_a_list_of_server_types_is_a_known_one():
+    found = _server_type_lists()
+    known = {path: sorted(lists) for path, lists in KNOWN_SERVER_TYPE_LISTS.items()}
+    changed = {
+        path: {"found": found.get(path, []), "known": known.get(path, [])}
+        for path in sorted(set(found) | set(known))
+        if found.get(path, []) != known.get(path, [])
+    }
+
+    assert not changed, (
+        f"Lists naming media server types changed. A new one should read the lists in {MEDIA_TYPES_MASTER}, "
+        f"or be added to KNOWN_SERVER_TYPE_LISTS if it is meant to stand alone; drop an entry whose list is gone: {changed}"
+    )
+
+
+@pytest.mark.parametrize("aliases", [plex.MEDIA_TYPE_TO_SECTION_TYPE, jellyfin.MEDIA_TYPE_TO_ITEM_KINDS, tofa.MEDIA_TYPE_PARAMS])
+def test_a_server_client_reads_a_kinds_other_names_as_its_title_type(aliases):
+    for kind in LIBRARY_KINDS:
+        assert aliases[kind.group] == aliases[kind.title_type]
+
+
+def test_community_reads_every_name_of_a_kind_as_its_title_type():
+    for kind in TITLE_KINDS:
+        assert {community_reconcile._norm_group(name) for name in kind} == {kind.title_type}
+
+
+def test_frontend_media_groups_are_the_backend_media_groups():
+    assert _frontend_union("utils/mediaTypes.ts", "MediaGroup") == sorted(MEDIA_GROUPS)
+
+
+def test_no_pattern_spells_the_groups_out():
+    assert not _choice_patterns("|".join(MEDIA_GROUPS)), f"A pattern of run groups should be built from MEDIA_GROUPS in {MEDIA_TYPES_MASTER}"
+
+
+def test_a_list_of_groups_is_a_known_one():
+    found = _group_lists()
+    known = {path: sorted(lists) for path, lists in KNOWN_GROUP_LISTS.items()}
+    changed = {
+        path: {"found": found.get(path, []), "known": known.get(path, [])}
+        for path in sorted(set(found) | set(known))
+        if found.get(path, []) != known.get(path, [])
+    }
+
+    assert not changed, (
+        f"Lists naming run groups changed. A new one should read the lists in {MEDIA_TYPES_MASTER}, "
+        f"or be added to KNOWN_GROUP_LISTS if it is meant to stand alone; drop an entry whose list is gone: {changed}"
+    )
+
+
+def test_idarr_reads_every_name_of_a_kind_as_its_title_type():
+    for kind in TITLE_KINDS:
+        assert {normalize_idarr_asset_type(name) for name in kind} == {kind.title_type}
+
+
+def test_a_quoted_series_is_a_known_one():
+    found = _lines_with(re.compile(r"""["']series["']"""))
+    assert found == KNOWN_SERIES_WORDS, (
+        f'The app names a show "show" and its group "shows" ({MEDIA_TYPES_MASTER}). Count a new "series" in KNOWN_SERIES_WORDS '
+        f"only where it is another service's word or a finale; lower a count whose line is gone: {found}"
+    )
+
+
+def test_no_code_names_a_show_by_idarrs_old_name():
+    """IDarr's saved data names a show as the media server does, so nothing reads the old name."""
+    sources = [path for path in BACKEND.rglob("*.py") if path.relative_to(BACKEND).parts[0] not in ("tests", "alembic")]
+    sources += [path for path in FRONTEND.rglob("*.ts*")]
+    assert [path for path in sources if "tv_series" in path.read_text()] == []
+
+
+def test_frontend_tmdb_types_are_the_backend_ones():
+    assert _frontend_list("utils/mediaTypes.ts", "TMDB_TYPES") == sorted(TMDB_TYPES)
+
+
+def test_a_pattern_naming_tmdb_types_is_a_known_one():
+    found = _choice_patterns("|".join(TMDB_TYPES))
+    assert found == KNOWN_TMDB_TYPE_PATTERNS, f"A pattern of TMDB types should be built from TMDB_TYPES in {MEDIA_TYPES_MASTER}: {found}"
+
+
+def test_a_list_of_spellings_is_a_known_one():
+    found = _spelling_lists()
+    assert found == KNOWN_SPELLING_LISTS, (
+        "Lists naming one kind of title under two of its names changed. Count a new one in KNOWN_SPELLING_LISTS, "
+        f"and lower a count whose list is gone: {found}"
+    )
+
+
+def test_a_map_between_names_of_a_kind_is_a_known_one():
+    found = _name_maps()
+    assert found == KNOWN_NAME_MAPS, (
+        f"Maps from one name of a kind of title to another changed. A new one should read the maps in {MEDIA_TYPES_MASTER}, "
+        f"or be counted in KNOWN_NAME_MAPS if it is meant to stand alone; lower a count whose map is gone: {found}"
+    )
+
+
+def test_a_list_of_tmdb_types_is_a_known_one():
+    found = _tmdb_type_lists()
+    known = {path: sorted(lists) for path, lists in KNOWN_TMDB_TYPE_LISTS.items()}
+    changed = {
+        path: {"found": found.get(path, []), "known": known.get(path, [])}
+        for path in sorted(set(found) | set(known))
+        if found.get(path, []) != known.get(path, [])
+    }
+
+    assert not changed, (
+        f"Lists naming TMDB's types changed. A new one should read the lists in {MEDIA_TYPES_MASTER}, "
+        f"or be added to KNOWN_TMDB_TYPE_LISTS if it is meant to stand alone; drop an entry whose list is gone: {changed}"
     )

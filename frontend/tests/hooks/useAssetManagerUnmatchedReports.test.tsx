@@ -52,7 +52,7 @@ globalThis.Blob = TextBlob as unknown as typeof Blob
 const posterStats = (): UnmatchedStats => ({
   summary: {
     movies: { total: 10, unmatched: 2, percent_complete: 80 },
-    series: { total: 5, unmatched: 1, percent_complete: 80 },
+    shows: { total: 5, unmatched: 1, percent_complete: 80 },
     seasons: { total: 8, unmatched: 3, percent_complete: 62.5 },
     collections: { total: 4, unmatched: 1, percent_complete: 75 },
     grand_total: { total: 19, unmatched: 4, percent_complete: 78.9 },
@@ -60,7 +60,7 @@ const posterStats = (): UnmatchedStats => ({
   },
   unmatched: {
     movies: [{ title: 'Inception', year: 2010, instance: 'Radarr' }],
-    series: [{ title: 'Breaking Bad', year: 2008, missing_seasons: [1, 2], missing_main_poster: true, instance: 'Sonarr' }],
+    shows: [{ title: 'Breaking Bad', year: 2008, missing_seasons: [1, 2], missing_main_poster: true, instance: 'Sonarr' }],
     collections: [{ title: 'Marvel Collection', year: 0, instance: 'Plex' }],
   },
   last_run: '2026-07-15T00:00:00Z',
@@ -70,7 +70,7 @@ const posterStats = (): UnmatchedStats => ({
 const artworkStats = (): UnmatchedStats => {
   const stats = posterStats()
   stats.summary.seasons = { total: 0, unmatched: 0, percent_complete: 100 }
-  stats.unmatched.series = [
+  stats.unmatched.shows = [
     { title: 'Breaking Bad', year: 2008, missing_seasons: [], missing_main_poster: true, instance: 'Sonarr' },
   ]
   return stats

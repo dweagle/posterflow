@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from models.setting import get_setting_value
 from core.logging import LogTags, log_info, log_user_action, log_error
 from util.id_providers import NUMERIC_ID_PROVIDERS
+from util.media_types import MEDIA_GROUPS, TITLE_TYPES
 
 # Same public Supabase project as api/community.py (read-only publishable key).
 SUPABASE_URL = "https://qwudwkxfqowjtisdlplv.supabase.co"
@@ -61,7 +62,7 @@ COMMUNITY_STYLES = {"MM2K", "CL2K"}
 # Only these media types are reconciled. Season items use a partial
 # "Seasons: 1,2,3" encoding that absence-matching can't resolve safely, so we
 # leave them alone for now.
-_RECONCILABLE_TYPES = {"movie", "show", "collection"}
+_RECONCILABLE_TYPES = set(TITLE_TYPES)
 
 # Edge function caps ids per call; chunk to match.
 _CHUNK = 500
@@ -73,8 +74,8 @@ def _norm_group(media_type: str) -> str:
     t = (media_type or "").strip().lower()
     if t in ("movie", "movies"):
         return "movie"
-    if t in ("show", "series", "tv"):
-        return "series"
+    if t in ("show", "shows", "tv"):
+        return "show"
     if t in ("collection", "collections"):
         return "collection"
     return t
@@ -133,7 +134,7 @@ def _unmatched_keys(db: Session) -> Optional[tuple[set, set]]:
     if not isinstance(unmatched, dict):
         return None
     keys: set = set()
-    for bucket in ("movies", "series", "collections"):
+    for bucket in MEDIA_GROUPS:
         for it in unmatched.get(bucket) or []:
             # Both ids go in: a list item compares by whichever it carries.
             for provider in NUMERIC_ID_PROVIDERS:
@@ -141,7 +142,7 @@ def _unmatched_keys(db: Session) -> Optional[tuple[set, set]]:
                     keys.add((_norm_group(bucket), provider, int(it[f"{provider}_id"])))
     summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
     scanned: set = set()
-    for bucket in ("movies", "series", "collections"):
+    for bucket in MEDIA_GROUPS:
         b = summary.get(bucket) if isinstance(summary.get(bucket), dict) else {}
         if int(b.get("total") or 0) > 0:
             scanned.add(_norm_group(bucket))

@@ -174,7 +174,7 @@ def test_availability_build_records_arr_folders_per_instance(test_db, monkeypatc
                      "imdb_id": "tt13622776", "has_episodes": True, "seasons": [{"season_number": 1, "season_has_episodes": True}]}]
 
     monkeypatch.setattr(asset_upload_module, "create_arr_client", lambda url, key, kind, logger=None: _FakeClient(url))
-    service._build_arr_availability_index(media_type_filter="series")
+    service._build_arr_availability_index(media_type_filter="show")
     assert service._arr_folder_instances == {HD_FOLDER.lower(): {"Sonarr"}, UHD_FOLDER.lower(): {"Sonarr 4k"}}
 
 
@@ -196,7 +196,7 @@ def test_upload_asset_targets_only_the_mirrored_instances_library(test_db):
 
 # ── a webhook job, which asks only the instance that sent it ─────────────────
 
-AHSOKA = dict(media_type="series", title="Ahsoka", year=2023, tvdb_id=393187, imdb_id="tt13622776")
+AHSOKA = dict(media_type="show", title="Ahsoka", year=2023, tvdb_id=393187, imdb_id="tt13622776")
 
 
 def _sent_by(test_db, monkeypatch, sender, uhd_folder=UHD_FOLDER):

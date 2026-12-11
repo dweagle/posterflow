@@ -309,7 +309,7 @@ def merge_assets(
                 or new.get("season_numbers")
             ):
                 if new.get("season_numbers") or final.get("season_numbers"):
-                    final["type"] = "series"
+                    final["type"] = "shows"
                 
                 # Track files before merge for logging
                 pre_files = list(final["files"])

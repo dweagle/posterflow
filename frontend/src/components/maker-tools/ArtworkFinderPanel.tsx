@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
+import { TMDB_TYPES } from '../../utils/mediaTypes'
 import { useNavigate } from 'react-router-dom'
 import { Clapperboard as MovieIcon, FolderOpen, HardDrive, Play, RefreshCw, Search, Tv } from 'lucide-react'
 import {
@@ -180,7 +181,7 @@ export default function ArtworkFinderPanel() {
         </div>
 
         <div className="tmdb-filter-bar pf-subtabs">
-          {(['all', 'movie', 'tv', 'collection'] as TmdbSearchFilter[]).map((f) => (
+          {(['all', ...TMDB_TYPES] as TmdbSearchFilter[]).map((f) => (
             <button
               key={f}
               type="button"

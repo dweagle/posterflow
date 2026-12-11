@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import type { TmdbType } from '../../utils/mediaTypes'
 import { useHiddenPosterStyles } from '../../hooks/useHiddenPosterStyles'
 import { RefreshCw, Globe, Loader2, Check, Info, Trash2, ChevronDown, Send, Upload, CalendarArrowDown, CalendarArrowUp, Undo2 } from 'lucide-react'
 import { getCommunityListItems, getCommunityListOwners, submitCommunityRequest, type CommunityListItem, type CommunityListOwner, type SubmitRequestPayload } from '../../api/community'
@@ -281,7 +282,7 @@ export default function ListsView() {
   // (claim/release/upload) add no new ids, so they never trigger a re-check or
   // flash the ✓/✗ indicators.
   useEffect(() => {
-    const lookups: { key: string; tmdb_id: number | null; tvdb_id: number | null; title: string; year: string; media_type: 'movie' | 'collection' | 'tv' }[] = []
+    const lookups: { key: string; tmdb_id: number | null; tvdb_id: number | null; title: string; year: string; media_type: TmdbType }[] = []
     const batch = new Set<string>()
     for (const i of items) {
       const key = posterCheckKey(i)

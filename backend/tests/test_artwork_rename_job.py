@@ -28,7 +28,7 @@ def _make_drive(db, name, drive_id, path):
 FOLDER = "Inception (2010) {tmdb-27205}"
 MEDIA = {
     "movies": [{"title": "Inception", "year": 2010, "tmdb_id": 27205, "folder": FOLDER, "instance": "plex"}],
-    "series": [],
+    "shows": [],
     "collections": [],
 }
 

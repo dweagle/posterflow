@@ -46,7 +46,7 @@ type DriveUsageModalProps = {
 }
 
 const typeBadge = (type: string) => (
-  <span className={`unmatched-cat-badge unmatched-cat-badge--${type === 'movie' ? 'movie' : type === 'collection' ? 'collection' : 'series'}`}>
+  <span className={`unmatched-cat-badge unmatched-cat-badge--${type === 'movie' ? 'movie' : type === 'collection' ? 'collection' : 'show'}`}>
     {type === 'movie' ? 'Movie' : type === 'collection' ? 'Collection' : 'Show'}
   </span>
 )
@@ -451,7 +451,7 @@ export default function DriveUsageModal({
   const renderedRows = useMemo(() => (
     sortedItems.slice(0, visibleCount).map((item) => {
               const cleanTitle = item.year ? item.title.replace(/\s*\(\d{4}\)\s*$/, '').trim() : item.title
-              const badgeClass = item.type === 'movie' ? 'movie' : item.type === 'collection' ? 'collection' : 'series'
+              const badgeClass = item.type === 'movie' ? 'movie' : item.type === 'collection' ? 'collection' : 'show'
               const badgeLabel = item.type === 'movie' ? 'Movie' : item.type === 'collection' ? 'Collection' : 'Show'
               // Card button covers the whole set (shows/artwork) or the single poster.
               const isPosterRow = item.mainFile != null || item.seasonFiles.length > 0

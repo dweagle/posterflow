@@ -979,7 +979,7 @@ def test_match_report_start_queues_a_job(client, test_db, monkeypatch):
 
     response = client.post(
         "/api/posterflow/unmatched-match-report",
-        json={"media_type": "series", "title": "Wonder Man", "year": 2026, "tvdb_id": 428629},
+        json={"media_type": "shows", "title": "Wonder Man", "year": 2026, "tvdb_id": 428629},
     )
     assert response.status_code == 200
     body = response.json()

@@ -458,7 +458,7 @@
   border: 1px solid rgba(var(--rgb-accent), 0.3);
 }
 
-.plex-single-upload-card .plex-type-badge.plex-type-series {
+.plex-single-upload-card .plex-type-badge.plex-type-show {
   background: rgba(var(--rgb-success), 0.15);
   color: var(--color-success);
   border: 1px solid rgba(var(--rgb-success), 0.3);

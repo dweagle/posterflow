@@ -34,7 +34,7 @@ const FILTERS: { key: TypeFilter; label: string }[] = [
 const SEARCH_DEBOUNCE_MS = 250
 
 const typeBadge = (t: LibraryItem['media_type']) => (
-  <span className={`unmatched-cat-badge unmatched-cat-badge--${t === 'movie' ? 'movie' : t === 'collection' ? 'collection' : 'series'}`}>
+  <span className={`unmatched-cat-badge unmatched-cat-badge--${t === 'movie' ? 'movie' : t === 'collection' ? 'collection' : 'show'}`}>
     {t === 'movie' ? 'Movie' : t === 'collection' ? 'Collection' : 'Show'}
   </span>
 )

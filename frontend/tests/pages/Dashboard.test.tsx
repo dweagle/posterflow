@@ -30,7 +30,7 @@ vi.mock('../../src/contexts/AppEventsContext', () => ({
     unmatchedStats: {
       summary: {
         movies: { total: 10, unmatched: 2, percent_complete: 80 },
-        series: { total: 5, unmatched: 1, percent_complete: 80 },
+        shows: { total: 5, unmatched: 1, percent_complete: 80 },
         seasons: { total: 0, unmatched: 0, percent_complete: 0 },
         collections: { total: 0, unmatched: 0, percent_complete: 0 },
         grand_total: { total: 15, unmatched: 3, percent_complete: 80, attention: 2 },

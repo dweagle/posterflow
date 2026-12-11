@@ -239,7 +239,7 @@ class ARRClient:
                             })
                 
                 parsed_series.append({
-                    "type": "series",
+                    "type": "shows",
                     "title": title,
                     "year": year,
                     "folder": folder,

@@ -30,6 +30,7 @@ from services.overlays.render import join_lines, render_badges
 from services.overlays.types.custom import KEY as CUSTOM_KEY, badge_file, prune_badges, store_badge
 from services.poster_borders import HOLIDAY, NO_SHAPE, RULE, border_choices, match_key
 from services.text_logo import list_fonts
+from util.media_types import LIBRARY_TYPES
 
 router = APIRouter(prefix="/api/overlays", tags=["overlays"])
 
@@ -77,7 +78,7 @@ def get_overlays_config(db: Session = Depends(get_db)) -> Dict[str, Any]:
         # Every enabled movie/show library the page can offer, grouped per media server.
         "library_configs": [
             {"instance_name": cfg.get("instance_name"),
-             "libraries": [lib for lib in (cfg.get("libraries") or []) if isinstance(lib, dict) and lib.get("enabled") and str(lib.get("type")) in ("movie", "show")]}
+             "libraries": [lib for lib in (cfg.get("libraries") or []) if isinstance(lib, dict) and lib.get("enabled") and str(lib.get("type")) in LIBRARY_TYPES]}
             for cfg in configured_libraries(db)
             if cfg.get("instance_name") in names
         ],

@@ -1,3 +1,4 @@
+import type { TitleType, TmdbType } from '../../utils/mediaTypes'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertCircle, Clapperboard as MovieIcon, FolderOpen, HardDrive, Loader2, RefreshCw, Search, Tv, X } from 'lucide-react'
@@ -19,7 +20,7 @@ import { useArtworkScopes } from './useArtworkScopes'
 import IdarrScopePicker from './IdarrScopePicker'
 import MakerScopeRow from './MakerScopeRow'
 
-type Category = 'movie' | 'series' | 'season' | 'collection'
+type Category = TitleType | 'season'
 type FilterTab = 'all' | Category
 
 interface FlatItem {
@@ -27,8 +28,8 @@ interface FlatItem {
   title: string                                  // cleaned title (no trailing "(year)")
   year: number | null
   category: Category
-  tmdbType: 'movie' | 'show' | 'collection'      // for searchUnmatchedTmdb
-  mediaType: 'movie' | 'tv' | 'collection'       // for TmdbItemCard / poster-check
+  tmdbType: TitleType      // for searchUnmatchedTmdb
+  mediaType: TmdbType       // for TmdbItemCard / poster-check
   tmdb_id: number | null
   tvdb_id: number | null
   imdb_id: string | null
@@ -40,7 +41,7 @@ interface FlatItem {
 
 const CATEGORY_LABEL: Record<Category, string> = {
   movie: 'Movie',
-  series: 'Series',
+  show: 'Series',
   season: 'Season',
   collection: 'Collection',
 }
@@ -49,7 +50,7 @@ const CATEGORY_LABEL: Record<Category, string> = {
 const TAB_LABEL: Record<FilterTab, string> = {
   all: 'All',
   movie: 'Movies',
-  series: 'Series',
+  show: 'Series',
   season: 'Seasons',
   collection: 'Collections',
 }
@@ -77,7 +78,7 @@ const buildResult = (item: FlatItem, tmdbId: number, posterUrl: string | null, i
 })
 
 // Flatten the unmatched detection result into one card per piece of missing work.
-// A series can yield both a "series" row (missing main poster) and a "season" row
+// A series can yield both a "show" row (missing main poster) and a "season" row
 // (missing season posters), matching how the Asset Manager modal splits them.
 function flatten(stats: UnmatchedStats): FlatItem[] {
   const out: FlatItem[] = []
@@ -100,13 +101,13 @@ function flatten(stats: UnmatchedStats): FlatItem[] {
     })
   })
 
-  ;(stats.unmatched.series ?? []).forEach((s, i) => {
+  ;(stats.unmatched.shows ?? []).forEach((s, i) => {
     if (s.missing_main_poster) {
       out.push({
-        key: `series-${i}`,
+        key: `show-${i}`,
         title: cleanTitle(s.title, s.year),
         year: s.year ?? null,
-        category: 'series',
+        category: 'show',
         tmdbType: 'show',
         mediaType: 'tv',
         tmdb_id: s.tmdb_id ?? null,
@@ -301,7 +302,7 @@ export default function UnmatchedMakerTab({ unmatchedStats, psdConfig }: Unmatch
   const items = useMemo(() => (unmatchedStats ? flatten(unmatchedStats) : []), [unmatchedStats])
 
   const counts = useMemo(() => {
-    const c: Record<FilterTab, number> = { all: items.length, movie: 0, series: 0, season: 0, collection: 0 }
+    const c: Record<FilterTab, number> = { all: items.length, movie: 0, show: 0, season: 0, collection: 0 }
     items.forEach((it) => { c[it.category] += 1 })
     return c
   }, [items])
@@ -351,7 +352,7 @@ export default function UnmatchedMakerTab({ unmatchedStats, psdConfig }: Unmatch
     navigate('/asset-manager')
   }
 
-  const filterTabs: FilterTab[] = ['all', 'movie', 'series', 'season', 'collection']
+  const filterTabs: FilterTab[] = ['all', 'movie', 'show', 'season', 'collection']
 
   const scopeControl = scope === 'posters' ? <IdarrScopePicker /> : (
     scopes.length > 0 ? (

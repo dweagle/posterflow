@@ -1,3 +1,4 @@
+import type { TitleType } from '../../utils/mediaTypes'
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { AlertCircle, Check, ExternalLink, Loader2, Search, Star, LogOut, User, X } from 'lucide-react'
 import { type TmdbCandidate, searchUnmatchedTmdb, tmdbCandidateKey, tmdbCandidateLink } from '../../api/client'
@@ -7,7 +8,7 @@ import { useDiscordAuth } from '../../hooks/useDiscordAuth'
 import { useVisiblePosterStyles, EXTRA_TAGS, isValidDiscordUsername, getStoredPosterStyle, setStoredPosterStyle, useAlreadyMadeWarning, withRequestFlags } from '../community/posterStyles'
 import Modal from '../../components/Modal'
 
-type TmdbSearchType = 'movie' | 'show' | 'collection' | 'person'
+type TmdbSearchType = TitleType | 'person'
 
 const SEARCH_TYPE_OPTIONS: { value: TmdbSearchType; label: string }[] = [
   { value: 'movie', label: 'Movie' },

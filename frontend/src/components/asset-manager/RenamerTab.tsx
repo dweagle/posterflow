@@ -1,4 +1,5 @@
 import { Eye, Play, X } from 'lucide-react'
+import type { LibraryType } from '../../utils/mediaTypes'
 import { useNavigate } from 'react-router-dom'
 import { PlexLibraryConfig } from '../../api/client'
 import { ManualMediaEntry } from '../../api/assetManager'
@@ -26,7 +27,7 @@ type RenamerTabProps = {
   manualEntries: ManualMediaEntry[]
   formTitle: string
   formYear: string
-  formType: 'movie' | 'series'
+  formType: LibraryType
   formSeasonCount: string
   formSpecials: boolean
   formTmdbId: string
@@ -42,7 +43,7 @@ type RenamerTabProps = {
   onToggleLibrarySelection: (instanceName: string, libraryKey: string) => void
   onFormTitleChange: (v: string) => void
   onFormYearChange: (v: string) => void
-  onFormTypeChange: (type: 'movie' | 'series') => void
+  onFormTypeChange: (type: LibraryType) => void
   onFormSeasonCountChange: (v: string) => void
   onFormSpecialsChange: (v: boolean) => void
   onFormTmdbIdChange: (v: string) => void
@@ -264,10 +265,10 @@ function RenamerTab({
             <select
               className="manual-media-type-select"
               value={formType}
-              onChange={(e) => onFormTypeChange(e.target.value as 'movie' | 'series')}
+              onChange={(e) => onFormTypeChange(e.target.value as LibraryType)}
             >
               <option value="movie">Movie</option>
-              <option value="series">TV Show</option>
+              <option value="show">TV Show</option>
             </select>
             <input
               type="text"
@@ -284,7 +285,7 @@ function RenamerTab({
               onChange={(e) => onFormYearChange(e.target.value)}
               className="manual-media-year-input"
             />
-            {formType === 'series' && (
+            {formType === 'show' && (
               <>
                 <input
                   type="text"
@@ -360,10 +361,10 @@ function RenamerTab({
                   <div className="manual-media-entry-info">
                     <span className="manual-media-entry-title">{entry.title}</span>
                     {entry.year && <span className="manual-media-entry-year">{entry.year}</span>}
-                    <span className={`library-badge ${entry.media_type === 'movie' ? 'badge-movie' : 'badge-series'}`}>
+                    <span className={`library-badge ${entry.media_type === 'movie' ? 'badge-movie' : 'badge-show'}`}>
                       {entry.media_type === 'movie' ? 'Movie' : 'TV Show'}
                     </span>
-                    {entry.media_type === 'series' && entry.seasons.length > 0 && (
+                    {entry.media_type === 'show' && entry.seasons.length > 0 && (
                       <span className="manual-media-entry-meta">{entry.seasons.length} season{entry.seasons.length !== 1 ? 's' : ''}</span>
                     )}
                     {entry.tmdb_id && <span className="manual-media-entry-meta">TMDB: {entry.tmdb_id}</span>}

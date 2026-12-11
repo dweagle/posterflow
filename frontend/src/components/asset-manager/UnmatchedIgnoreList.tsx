@@ -5,7 +5,7 @@ import { useToast } from '../Toast'
 
 const TYPE_LABEL: Record<UnmatchedIgnoreItem['media_type'], string> = {
   movie: 'Movie',
-  series: 'Series',
+  show: 'Series',
   collection: 'Collection',
 }
 
@@ -117,7 +117,7 @@ function UnmatchedIgnoreList({ onChanged }: { onChanged?: () => void }) {
           aria-label="Item type"
         >
           <option value="movie">Movie</option>
-          <option value="series">Series</option>
+          <option value="show">Series</option>
           <option value="collection">Collection</option>
         </select>
         <input

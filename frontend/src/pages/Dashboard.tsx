@@ -507,7 +507,7 @@ function Dashboard() {
   const coverageRows = activeCoverage?.summary
     ? [
         { label: 'Movies', s: activeCoverage.summary.movies },
-        { label: 'Series', s: activeCoverage.summary.series },
+        { label: 'Series', s: activeCoverage.summary.shows },
         { label: 'Seasons', s: activeCoverage.summary.seasons },
         { label: 'Collections', s: activeCoverage.summary.collections },
         { label: 'Episodes', s: activeCoverage.summary.episodes },
