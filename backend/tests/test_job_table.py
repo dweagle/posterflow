@@ -61,13 +61,8 @@ KNOWN_QUOTED_STATUSES = {
 }
 # Frontend lines that name two job statuses in quotes
 KNOWN_FRONTEND_STATUS_LINES = {
-    # a finished job read as completed or failed
-    "components/ArtworkDrivesPanel.tsx": 1,
-    "hooks/useArtworkUnmatched.ts": 1,
-    "pages/GDrives.tsx": 1,
-    "pages/IDarr.tsx": 1,
-    # the same, and a CSS class named "running"
-    "pages/Dashboard.tsx": 2,
+    # a CSS class named "running", beside the pending status
+    "pages/Dashboard.tsx": 1,
 }
 
 

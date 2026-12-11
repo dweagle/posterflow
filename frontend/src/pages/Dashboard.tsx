@@ -8,6 +8,7 @@ import { useToast } from '../components/Toast'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { useAppEvents } from '../contexts/AppEventsContext'
 import { formatDateTime, formatNextRun } from '../utils/datetime'
+import { jobHasEnded } from '../utils/jobStatuses'
 import { POSTER_STYLES, styleKey, type DriveStyleKey } from '../utils/posterStyles'
 import './Dashboard.css'
 
@@ -99,7 +100,7 @@ function Dashboard() {
     jobs.forEach(job => {
       const key = `${job.job_type}_${job.id}`
       const previousStatus = lastSyncJobStatusRef.current[key]
-      const isTerminal = job.status === 'completed' || job.status === 'failed'
+      const isTerminal = jobHasEnded(job.status)
       if (isTerminal && previousStatus && previousStatus !== job.status) {
         if (job.job_type === 'workflow' || isDriveSyncJobType(job.job_type)) {
           shouldRefresh = true

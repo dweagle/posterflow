@@ -52,6 +52,7 @@ import {
 import Modal from '../components/Modal'
 import SaveActions from '../components/SaveActions'
 import { ID_PROVIDER_PATTERN } from '../utils/idProviders'
+import { jobHasEnded } from '../utils/jobStatuses'
 
 const IDARR_TAB_STORAGE_KEY = 'posterflow.idarr.activeTab'
 // Pending matches are paginated
@@ -661,14 +662,14 @@ function IDarr() {
     void loadIDarrTabData()
   }, [])
 
-  // Auto-refresh pending matches when an IDarr job completes
+  // Auto-refresh pending matches when an IDarr job ends
   const lastIdarrJobStatusRef = useRef<{ [key: number]: string }>({})
   useEffect(() => {
     wsJobs.forEach((job) => {
       if (job.job_type !== 'idarr') return
       const prev = lastIdarrJobStatusRef.current[job.id]
       const isObservedTransition = prev !== undefined && prev !== job.status
-      if ((job.status === 'completed' || job.status === 'failed') && isObservedTransition) {
+      if (jobHasEnded(job.status) && isObservedTransition) {
         void (async () => {
           const [items, lastRunData] = await Promise.all([
             loadPendingMatches({ silent: true }),

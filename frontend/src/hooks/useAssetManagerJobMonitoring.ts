@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useAppEvents } from '../contexts/AppEventsContext'
+import { jobHasEnded } from '../utils/jobStatuses'
 
 interface UseAssetManagerJobMonitoringOptions {
   trackedWorkflowJobRef: React.MutableRefObject<number | null>
@@ -34,47 +35,32 @@ export function useAssetManagerJobMonitoring({
   useEffect(() => {
     jobs.forEach((job) => {
       const jobKey = `${job.job_type}_${job.id}`
-      const previousStatus = lastJobStatusRef.current[jobKey]
+      // Over, however it went: completed, failed or stopped
+      const justEnded = jobHasEnded(job.status) && lastJobStatusRef.current[jobKey] !== job.status
 
-      if (
-        trackedWorkflowJobRef.current === job.id &&
-        job.job_type === 'workflow' &&
-        job.status === 'completed' &&
-        previousStatus !== 'completed'
-      ) {
+      if (justEnded && trackedWorkflowJobRef.current === job.id && job.job_type === 'workflow') {
         setFlowRunning(false)
         trackedWorkflowJobRef.current = null
-        showToastRef.current('Workflow completed successfully', 'success')
-      } else if (
-        trackedWorkflowJobRef.current === job.id &&
-        job.job_type === 'workflow' &&
-        job.status === 'failed' &&
-        previousStatus !== 'failed'
-      ) {
-        setFlowRunning(false)
-        trackedWorkflowJobRef.current = null
-        showToastRef.current('Workflow failed. Check Job Logs for details.', 'error')
+        if (job.status === 'completed') {
+          showToastRef.current('Workflow completed successfully', 'success')
+        } else if (job.status === 'failed') {
+          showToastRef.current('Workflow failed. Check Job Logs for details.', 'error')
+        } else {
+          showToastRef.current('Workflow stopped', 'info')
+        }
       }
 
-      if (
-        trackedUnmatchedJobRef.current === job.id &&
-        job.job_type === 'unmatched_assets' &&
-        job.status === 'completed' &&
-        previousStatus !== 'completed'
-      ) {
+      if (justEnded && trackedUnmatchedJobRef.current === job.id && job.job_type === 'unmatched_assets') {
         setDetectingUnmatched(false)
         trackedUnmatchedJobRef.current = null
-        refreshStatsRef.current()
-        showToastRef.current('Unmatched detection completed!', 'success')
-      } else if (
-        trackedUnmatchedJobRef.current === job.id &&
-        job.job_type === 'unmatched_assets' &&
-        job.status === 'failed' &&
-        previousStatus !== 'failed'
-      ) {
-        setDetectingUnmatched(false)
-        trackedUnmatchedJobRef.current = null
-        showToastRef.current('Unmatched detection failed. Check logs for details.', 'error')
+        if (job.status === 'completed') {
+          refreshStatsRef.current()
+          showToastRef.current('Unmatched detection completed!', 'success')
+        } else if (job.status === 'failed') {
+          showToastRef.current('Unmatched detection failed. Check logs for details.', 'error')
+        } else {
+          showToastRef.current('Unmatched detection stopped', 'info')
+        }
       }
 
       lastJobStatusRef.current[jobKey] = job.status

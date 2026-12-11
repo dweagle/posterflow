@@ -13,6 +13,7 @@ import {
   updateWorkflow,
 } from '../api/client'
 import { getMakerIdarrConfig, MakerIdarrSyncTarget } from '../api/client'
+import { jobIsActive } from '../utils/jobStatuses'
 
 type ToastType = 'success' | 'error' | 'info'
 
@@ -109,7 +110,7 @@ export const useAssetManagerFlow = ({
     try {
       const jobs = await getJobs()
       const activeWorkflow = jobs.find(
-        job => job.job_type === 'workflow' && job.status === 'running'
+        job => job.job_type === 'workflow' && jobIsActive(job.status)
       )
 
       if (activeWorkflow) {

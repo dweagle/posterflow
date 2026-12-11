@@ -17,6 +17,7 @@ import { useAppEvents } from '../contexts/AppEventsContext'
 import Toolbar from './Toolbar'
 import { getAddToPriorityPref, setAddToPriorityPref } from '../utils/priorityPrompt'
 import { formatDateShortTime } from '../utils/datetime'
+import { jobHasEnded } from '../utils/jobStatuses'
 
 // Build a Google Drive folder URL, skipping placeholder IDs for custom drives without a real ID
 const driveFolderUrl = (driveId: string): string | null =>
@@ -102,7 +103,7 @@ function ArtworkDrivesPanel() {
     for (const job of jobs) {
       const affects = job.job_type === 'artwork_sync'
       const prev = prevJobStatusRef.current[job.id]
-      if (jobsInitializedRef.current && affects && (job.status === 'completed' || job.status === 'failed') && prev !== job.status) {
+      if (jobsInitializedRef.current && affects && jobHasEnded(job.status) && prev !== job.status) {
         shouldRefresh = true
       }
       prevJobStatusRef.current[job.id] = job.status

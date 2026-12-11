@@ -31,6 +31,7 @@ type NewDriveEntry = {
 }
 const EMPTY_NEW_DRIVES = { poster: [] as NewDriveEntry[], artwork: [] as NewDriveEntry[], unseen_count: 0 }
 let mockNewDrives = EMPTY_NEW_DRIVES
+let mockJobs: Array<{ id: number; job_type: string; status: string }> = []
 const buildNewDrive = (overrides?: Partial<NewDriveEntry>): NewDriveEntry => ({
   id: 7,
   drive_id: 'new-drive',
@@ -47,7 +48,7 @@ vi.mock('../../src/components/Toast', () => ({
 }))
 
 vi.mock('../../src/contexts/AppEventsContext', () => ({
-  useAppEvents: () => ({ jobs: [], newDrives: mockNewDrives, refreshNewDrives: mockRefreshNewDrives }),
+  useAppEvents: () => ({ jobs: mockJobs, newDrives: mockNewDrives, refreshNewDrives: mockRefreshNewDrives }),
 }))
 
 vi.mock('../../src/api/client', () => ({
@@ -131,6 +132,7 @@ describe('GDrives', () => {
     vi.clearAllMocks()
     localStorage.clear()
     mockNewDrives = EMPTY_NEW_DRIVES
+    mockJobs = []
   })
 
   it('shows no new-drive notice when nothing is new', async () => {
@@ -366,5 +368,20 @@ describe('GDrives', () => {
     await user.click(unsubscribeAllButtons[0])
 
     expect(mockShowToast).toHaveBeenCalledWith('No CL2K drives are subscribed', 'info')
+  })
+
+  it.each(['completed', 'failed', 'cancelled'])('reads the drives again when a sync is %s', async (status) => {
+    mockGetDrives.mockResolvedValue([buildDrive()])
+    const { rerender } = renderWithRouter(<GDrives />)
+    await screen.findByText('Test Drive')
+    const reads = mockGetDrives.mock.calls.length
+
+    mockJobs = [{ id: 5, job_type: 'sync_all', status: 'running' }]
+    rerender(<MemoryRouter><GDrives /></MemoryRouter>)
+    expect(mockGetDrives).toHaveBeenCalledTimes(reads)
+    mockJobs = [{ id: 5, job_type: 'sync_all', status }]
+    rerender(<MemoryRouter><GDrives /></MemoryRouter>)
+
+    await waitFor(() => expect(mockGetDrives).toHaveBeenCalledTimes(reads + 1))
   })
 })

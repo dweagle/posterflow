@@ -15,6 +15,7 @@ import './GDrives.css'
 import Toolbar from '../components/Toolbar'
 import { getAddToPriorityPref, setAddToPriorityPref } from '../utils/priorityPrompt'
 import { formatDateShortTime } from '../utils/datetime'
+import { jobHasEnded } from '../utils/jobStatuses'
 import Tabs from '../components/Tabs'
 
 // Build a Google Drive folder URL, skipping placeholder IDs for custom drives without a real ID
@@ -136,7 +137,7 @@ function GDrives() {
       if (
         jobsInitializedRef.current &&
         affectsDrives &&
-        (job.status === 'completed' || job.status === 'failed') &&
+        jobHasEnded(job.status) &&
         prev !== job.status
       ) {
         shouldRefresh = true
