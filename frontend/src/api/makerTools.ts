@@ -1,4 +1,6 @@
 import client, { API_URL, deleteData, getData, postData, putData } from './http'
+import type { ReminderInput, ReminderOut } from './generated/apiTypes'
+import { api } from './typedApi'
 import type { TmdbType } from '../utils/mediaTypes'
 import type { PosterStyleKey } from '../utils/posterStyles'
 // Inlined as a data URI (Vite ?inline) so Photopea renders it without a network fetch.
@@ -1111,55 +1113,29 @@ export const uploadPsdToExportFolder = async (file: File, filename: string): Pro
 // Poster reminders — items flagged on a maker / artwork card to come back to later
 // ---------------------------------------------------------------------------
 
-export type ReminderKind = 'poster' | 'artwork'
-
-export interface PosterReminder {
-  id: number
-  kind: ReminderKind
-  media_type: TmdbType
-  tmdb_id: number | null
-  tvdb_id: number | null
-  imdb_id: string | null
-  title: string
-  year: string
-  poster_url: string | null
-  homepage: string | null
-  note: string
-  created_at: string | null
-  updated_at: string | null
-}
+// The reminder types are the backend's own, read from the generated file
+export type PosterReminder = ReminderOut
+export type ReminderKind = PosterReminder['kind']
+export type PosterReminderInput = ReminderInput
 
 /** The slice of a card item a reminder is keyed and displayed by. */
 export type ReminderItem = Pick<TmdbSearchResult, 'tmdb_id' | 'media_type' | 'title' | 'year'>
   & Partial<Pick<TmdbSearchResult, 'tvdb_id' | 'imdb_id' | 'poster_url' | 'homepage'>>
 
-export interface PosterReminderInput {
-  kind: ReminderKind
-  media_type: TmdbType
-  tmdb_id?: number | null
-  tvdb_id?: number | null
-  imdb_id?: string | null
-  title: string
-  year?: string | null
-  poster_url?: string | null
-  homepage?: string | null
-  note: string
-}
-
 export const getPosterReminders = async (): Promise<PosterReminder[]> => {
-  return getData<PosterReminder[]>('/api/maker-tools/reminders')
+  return api('GET /api/maker-tools/reminders')
 }
 
 export const savePosterReminder = async (input: PosterReminderInput): Promise<PosterReminder> => {
-  return postData<PosterReminder>('/api/maker-tools/reminders', input)
+  return api('POST /api/maker-tools/reminders', { body: input })
 }
 
 export const updatePosterReminderNote = async (id: number, note: string): Promise<PosterReminder> => {
-  return putData<PosterReminder>(`/api/maker-tools/reminders/${id}`, { note })
+  return api('PUT /api/maker-tools/reminders/{reminder_id}', { path: { reminder_id: id }, body: { note } })
 }
 
 export const deletePosterReminder = async (id: number): Promise<void> => {
-  await deleteData<{ success: boolean }>(`/api/maker-tools/reminders/${id}`)
+  await api('DELETE /api/maker-tools/reminders/{reminder_id}', { path: { reminder_id: id } })
 }
 
 /** Same identity rule as the backend upsert: TMDB id when either side has one, else title + year. */

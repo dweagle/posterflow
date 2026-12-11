@@ -1,0 +1,132 @@
+"""The frontend calls the typed routes by the backend's own models. These fail when the generated types fall behind, or a typed route is called around them."""
+
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Literal, Optional
+
+import pytest
+from fastapi import APIRouter, Header, UploadFile
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel
+
+from util.api_contract import OUTPUT, Unsupported, render, typed_routes
+
+FRONTEND = Path(__file__).resolve().parent.parent.parent / "frontend" / "src"
+# An address written in frontend code, with or without the method that makes it a typed route's name
+WRITTEN_ADDRESS = re.compile(r"""(['"`])((?:[A-Z]+ )?/api/[^'"`]*)\1""")
+
+
+class Part(BaseModel):
+    name: str
+    size: Optional[float] = None
+
+
+class Thing(BaseModel):
+    id: int
+    state: Literal["on", "off"]
+    parts: List[Part]
+    counts: Dict[str, int]
+    extra: Dict[str, Any]
+    spare: Optional[Part]
+
+
+def _things() -> APIRouter:
+    router = APIRouter(prefix="/api/things")
+
+    @router.get("/{thing_id}/parts")
+    def parts(thing_id: int, limit: int = 10, name: Optional[str] = None) -> List[Part]: ...
+
+    @router.patch("/{thing_id}")
+    def change(thing_id: str, part: Part, force: bool) -> Thing: ...
+
+    @router.delete("/{thing_id}", status_code=204)
+    def remove(thing_id: int) -> None: ...
+
+    return router
+
+
+def _no_return_type(router: APIRouter) -> None:
+    @router.get("")
+    def route(): ...
+
+
+def _dict_of_anything(router: APIRouter) -> None:
+    @router.get("")
+    def route() -> Dict[str, Any]: ...
+
+
+def _list_of_dicts_of_anything(router: APIRouter) -> None:
+    @router.get("")
+    def route() -> List[Dict[str, Any]]: ...
+
+
+def _text_answer(router: APIRouter) -> None:
+    @router.get("", response_class=PlainTextResponse)
+    def route() -> str: ...
+
+
+def _header(router: APIRouter) -> None:
+    @router.get("")
+    def route(x_token: str = Header()) -> Part: ...
+
+
+def _file_upload(router: APIRouter) -> None:
+    @router.post("")
+    def route(file: UploadFile) -> Part: ...
+
+
+def _hand_written_addresses() -> list[str]:
+    """Frontend lines that write a typed route's address without the route's name."""
+    shapes = {re.sub(r"\{\w+\}", "{}", route.split(" ", 1)[1]) for route in typed_routes()}
+    found = []
+    for path in sorted(FRONTEND.rglob("*.ts*")):
+        if OUTPUT.parent in path.parents:
+            continue
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            for _, written in WRITTEN_ADDRESS.findall(line):
+                if re.sub(r"\$\{[^}]*\}", "{}", written.split("?")[0]) in shapes:
+                    found.append(f"{path.relative_to(FRONTEND).as_posix()}:{number}")
+    return found
+
+
+def test_the_frontend_types_are_the_ones_the_backend_writes_now():
+    assert OUTPUT.read_text() == render(), "a typed route changed: run `python -m util.api_contract` from backend/"
+
+
+def test_the_frontend_calls_a_typed_route_only_by_its_name():
+    assert _hand_written_addresses() == []
+
+
+def test_models_become_types():
+    text = render([_things()])
+    assert "export interface Part {\n  name: string\n  size?: number | null\n}\n" in text
+    assert (
+        "export interface Thing {\n  id: number\n  state: 'on' | 'off'\n  parts: Part[]\n  counts: Record<string, number>\n"
+        "  extra: Record<string, unknown>\n  spare: Part | null\n}\n"
+    ) in text
+
+
+def test_a_route_lists_its_path_query_body_and_answer():
+    text = render([_things()])
+    assert "  'GET /api/things/{thing_id}/parts': { path: { thing_id: number }; query?: { limit?: number; name?: string | null }; response: Part[] }\n" in text
+    assert "  'PATCH /api/things/{thing_id}': { path: { thing_id: string }; query: { force: boolean }; body: Part; response: Thing }\n" in text
+    assert "  'DELETE /api/things/{thing_id}': { path: { thing_id: number }; response: void }\n" in text
+    assert typed_routes([_things()]) == ["PATCH /api/things/{thing_id}", "DELETE /api/things/{thing_id}", "GET /api/things/{thing_id}/parts"]
+
+
+@pytest.mark.parametrize(
+    ("build", "reason"),
+    [
+        (_no_return_type, "does not say what it answers"),
+        (_dict_of_anything, "does not say what it answers"),
+        (_list_of_dicts_of_anything, "does not say what it answers"),
+        (_text_answer, "only JSON answers are typed"),
+        (_header, "only path and query parameters are typed"),
+        (_file_upload, "only JSON bodies are typed"),
+    ],
+)
+def test_a_route_that_cannot_be_typed_is_refused(build, reason):
+    router = APIRouter(prefix="/api/refused")
+    build(router)
+    with pytest.raises(Unsupported, match=reason):
+        render([router])

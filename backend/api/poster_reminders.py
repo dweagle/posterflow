@@ -1,7 +1,7 @@
 """Poster reminders — items flagged on a maker / artwork card to come back to later, with a note.
 Backs the bell checkbox on the cards and the Reminders tab in Maker Tools.
 """
-from typing import Any, Dict, List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -35,6 +35,27 @@ class ReminderNoteInput(BaseModel):
     note: str = ""
 
 
+class ReminderOut(BaseModel):
+    """A reminder as the routes answer it."""
+    id: int
+    kind: Literal[*KINDS]
+    media_type: Literal[*TMDB_TYPES]
+    tmdb_id: Optional[int]
+    tvdb_id: Optional[int]
+    imdb_id: Optional[str]
+    title: str
+    year: str
+    poster_url: Optional[str]
+    homepage: Optional[str]
+    note: str
+    created_at: Optional[str]
+    updated_at: Optional[str]
+
+
+class ReminderDeleted(BaseModel):
+    success: bool
+
+
 def _clean_note(note: Optional[str]) -> str:
     text = (note or "").strip()
     if len(text) > NOTE_MAX_CHARS:
@@ -42,22 +63,22 @@ def _clean_note(note: Optional[str]) -> str:
     return text
 
 
-def _reminder_dict(r: PosterReminder) -> Dict[str, Any]:
-    return {
-        "id": r.id,
-        "kind": r.kind,
-        "media_type": r.media_type,
-        "tmdb_id": r.tmdb_id,
-        "tvdb_id": r.tvdb_id,
-        "imdb_id": r.imdb_id,
-        "title": r.title,
-        "year": r.year or "",
-        "poster_url": r.poster_url,
-        "homepage": r.homepage,
-        "note": r.note or "",
-        "created_at": r.created_at.isoformat() if r.created_at else None,
-        "updated_at": r.updated_at.isoformat() if r.updated_at else None,
-    }
+def _reminder_out(r: PosterReminder) -> ReminderOut:
+    return ReminderOut(
+        id=r.id,
+        kind=r.kind,
+        media_type=r.media_type,
+        tmdb_id=r.tmdb_id,
+        tvdb_id=r.tvdb_id,
+        imdb_id=r.imdb_id,
+        title=r.title,
+        year=r.year or "",
+        poster_url=r.poster_url,
+        homepage=r.homepage,
+        note=r.note or "",
+        created_at=r.created_at.isoformat() if r.created_at else None,
+        updated_at=r.updated_at.isoformat() if r.updated_at else None,
+    )
 
 
 def _same_item(r: PosterReminder, payload: ReminderInput) -> bool:
@@ -69,13 +90,13 @@ def _same_item(r: PosterReminder, payload: ReminderInput) -> bool:
 
 
 @router.get("")
-def list_reminders(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+def list_reminders(db: Session = Depends(get_db)) -> List[ReminderOut]:
     rows = db.query(PosterReminder).order_by(PosterReminder.created_at.desc(), PosterReminder.id.desc()).all()
-    return [_reminder_dict(r) for r in rows]
+    return [_reminder_out(r) for r in rows]
 
 
 @router.post("")
-def upsert_reminder(payload: ReminderInput, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def upsert_reminder(payload: ReminderInput, db: Session = Depends(get_db)) -> ReminderOut:
     """Create a reminder, or update the note on the existing one for the same item + kind."""
     if payload.kind not in KINDS:
         raise HTTPException(status_code=400, detail="kind must be 'poster' or 'artwork'")
@@ -121,11 +142,11 @@ def upsert_reminder(payload: ReminderInput, db: Session = Depends(get_db)) -> Di
     db.commit()
     db.refresh(reminder)
     log_user_action(f"{action} ({payload.kind}): {title}" + (f" ({reminder.year})" if reminder.year else ""))
-    return _reminder_dict(reminder)
+    return _reminder_out(reminder)
 
 
 @router.put("/{reminder_id}")
-def update_reminder_note(reminder_id: int, payload: ReminderNoteInput, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def update_reminder_note(reminder_id: int, payload: ReminderNoteInput, db: Session = Depends(get_db)) -> ReminderOut:
     reminder = db.query(PosterReminder).filter(PosterReminder.id == reminder_id).first()
     if not reminder:
         raise HTTPException(status_code=404, detail="Reminder not found")
@@ -133,15 +154,15 @@ def update_reminder_note(reminder_id: int, payload: ReminderNoteInput, db: Sessi
     db.commit()
     db.refresh(reminder)
     log_user_action(f"Updated reminder ({reminder.kind}): {reminder.title}")
-    return _reminder_dict(reminder)
+    return _reminder_out(reminder)
 
 
 @router.delete("/{reminder_id}")
-def delete_reminder(reminder_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def delete_reminder(reminder_id: int, db: Session = Depends(get_db)) -> ReminderDeleted:
     reminder = db.query(PosterReminder).filter(PosterReminder.id == reminder_id).first()
     if not reminder:
         raise HTTPException(status_code=404, detail="Reminder not found")
     db.delete(reminder)
     db.commit()
     log_user_action(f"Removed reminder ({reminder.kind}): {reminder.title}")
-    return {"success": True}
+    return ReminderDeleted(success=True)

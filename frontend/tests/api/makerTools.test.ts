@@ -138,3 +138,32 @@ describe('PSD calls on a password-protected instance', () => {
     }
   })
 })
+
+describe('poster reminder calls', () => {
+  it('send the method, address and body each route takes', async () => {
+    const http = await import('../../src/api/http')
+    const client = http.default
+    const originalAdapter = client.defaults.adapter
+    const sent: Array<{ call: string; data: unknown; params: unknown }> = []
+    client.defaults.adapter = async (config) => {
+      sent.push({ call: `${config.method} ${config.url}`, data: config.data, params: config.params })
+      return { data: config.method === 'get' ? [] : { id: 7 }, status: 200, statusText: 'OK', headers: {}, config }
+    }
+    try {
+      const api = await import('../../src/api/makerTools')
+      const input = api.reminderInput('artwork', { tmdb_id: 10, media_type: 'tv', title: 'Some Show', year: '2022' }, 'a note')
+      expect(await api.getPosterReminders()).toEqual([])
+      expect(await api.savePosterReminder(input)).toEqual({ id: 7 })
+      expect(await api.updatePosterReminderNote(7, 'new note')).toEqual({ id: 7 })
+      expect(await api.deletePosterReminder(7)).toBeUndefined()
+      expect(sent).toEqual([
+        { call: 'get /api/maker-tools/reminders', data: undefined, params: undefined },
+        { call: 'post /api/maker-tools/reminders', data: JSON.stringify(input), params: undefined },
+        { call: 'put /api/maker-tools/reminders/7', data: JSON.stringify({ note: 'new note' }), params: undefined },
+        { call: 'delete /api/maker-tools/reminders/7', data: undefined, params: undefined },
+      ])
+    } finally {
+      client.defaults.adapter = originalAdapter
+    }
+  })
+})
