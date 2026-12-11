@@ -2,6 +2,7 @@ import type { LibraryType, MediaGroup, TitleType } from '../utils/mediaTypes'
 import type { DriveStyleKey } from '../utils/posterStyles'
 import axios from 'axios'
 import client, { API_URL, getData, postData, putData, deleteData } from './http'
+import type { JobStatus } from '../utils/jobStatuses'
 
 // Poster types and functions
 // Display fallback for the blank-destination default until GET /config reports the
@@ -472,7 +473,7 @@ export interface MatchReportRequest {
 export interface MatchReportJobStatus {
   job_id: number
   // Job statuses plus "expired": the job finished but its report left the server's store.
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'expired' | string
+  status: JobStatus | 'expired'
   progress: number
   message: string | null
   error: string | null

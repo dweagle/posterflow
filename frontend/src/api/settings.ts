@@ -1,3 +1,4 @@
+import type { JobStatus } from '../utils/jobStatuses'
 import type { TitleType } from '../utils/mediaTypes'
 import { getData, postData } from './http'
 
@@ -442,7 +443,8 @@ export interface MakerIdarrRunOutcome {
 
 export interface MakerIdarrRunResult {
   job_id: number
-  status: string
+  // The job's status, or "unknown" once the job is gone
+  status: JobStatus | 'unknown'
   finished: boolean
   outcomes: MakerIdarrRunOutcome[]
   // The upload runs as its own job; `finished` already waits on it.

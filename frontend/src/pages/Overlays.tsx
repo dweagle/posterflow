@@ -36,6 +36,7 @@ import { optionsMatch } from '../utils/optionsMatch'
 import { useToast } from '../components/Toast'
 import './Overlays.css'
 import SaveActions from '../components/SaveActions'
+import { jobHasEnded } from '../utils/jobStatuses'
 
 const SELECTED_TYPE_KEY = 'posterflow.overlays.selectedType'
 const FIRST_ROW_CARDS = 3  // the settings grid is three cards wide
@@ -270,7 +271,7 @@ function Overlays() {
       try {
         const job = await getJob(jobId)
         if (!mounted.current) return  // the page is gone: nothing to update, no more polling
-        if (['completed', 'failed', 'cancelled'].includes(job.status)) {
+        if (jobHasEnded(job.status)) {
           delete watchTimers.current[jobId]
           setWatchedJobs((prev) => prev.filter((id) => id !== jobId))
           await refreshCounts()

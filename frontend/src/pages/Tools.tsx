@@ -11,6 +11,7 @@ import ArrPickModal, { type ArrPickKind } from '../components/tools/ArrPickModal
 import TitleFilterModal from '../components/tools/TitleFilterModal'
 import { useToast } from '../components/Toast'
 import { getApiErrorMessage, getJob } from '../api/client'
+import { jobHasEnded } from '../utils/jobStatuses'
 import {
   checkPlexMetadataPath, createToolProfile, deleteToolProfile, getPlexMetadataPaths, getTools, runTool, savePlexMetadataPaths, updateToolProfile,
   KIND_LABELS, profilesOf, type ArrRenameScope, type ArrRenameSettings, type ArrUpgradeMode, type ArrUpgradeMonitored, type ArrUpgradeSettings, type ArrUpgradeUnit, type ToolGroup, type ToolInfo, type ToolProfile, type ToolSettings,
@@ -411,7 +412,7 @@ function Tools() {
       try {
         const job = await getJob(jobId)
         if (!mounted.current) return  // the page is gone: nothing to update, no more polling
-        if (['completed', 'failed', 'cancelled'].includes(job.status)) {
+        if (jobHasEnded(job.status)) {
           watched.current.delete(jobId)
           setRunningJobs((prev) => {
             const next = { ...prev }

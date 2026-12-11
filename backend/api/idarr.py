@@ -22,7 +22,7 @@ from core.logging import LogTags, log_debug, log_error, log_info, log_user_actio
 from database import get_db
 from models.idarr import IdarrAssetCache, IdarrPendingMatch, IdarrRun, upsert_idarr_asset_cache, upsert_idarr_pending_match, make_pending_entry_payload, resolve_idarr_scope_token, normalize_idarr_asset_type, build_idarr_asset_key, strip_idarr_conflict_token, is_id_keyed_idarr_key, idarr_ignore_identity, normalize_idarr_ignored_entry
 from core.job_queue import job_queue
-from models.job import Job, JOB_STATUS_FAILED, JOB_STATUSES_RECENT_TERMINAL, JOB_TYPE_IDARR
+from models.job import Job, JOB_STATUS_FAILED, JOB_STATUS_PENDING, JOB_STATUSES_RECENT_TERMINAL, JOB_TYPE_IDARR
 from modules.idarr import run_idarr_file_upload_job
 from models.setting import Setting, get_setting, upsert_setting
 from services.artwork_sync import card_episode
@@ -2126,7 +2126,7 @@ def ignore_and_upload_maker_idarr_pending_match(
     if upload_config:
         job = Job(
             job_type=JOB_TYPE_IDARR,
-            status="pending",
+            status=JOB_STATUS_PENDING,
             progress=0,
             message=f"Queued upload of ignored file '{Path(upload_config['relative_paths'][0]).name}'",
         )

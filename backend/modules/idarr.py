@@ -23,6 +23,7 @@ from core.logging import (
 from models.job import (
     Job,
     JOB_STATUS_COMPLETED,
+    JOB_STATUS_PENDING,
     JOB_STATUS_RUNNING,
     format_complete_message,
     format_start_message,
@@ -240,7 +241,7 @@ def _queue_idarr_sync_after_run(db: Any, config_data: dict[str, Any], triggered_
         from models.job import Job
         new_job = Job(
             job_type=JOB_TYPE_IDARR,
-            status="pending",
+            status=JOB_STATUS_PENDING,
             progress=0,
             message=f"Queued personal sync (after IDarr job {triggered_by_job_id})",
         )
@@ -314,7 +315,7 @@ def _queue_idarr_targeted_upload(
     try:
         upload_job = Job(
             job_type=JOB_TYPE_IDARR,
-            status="pending",
+            status=JOB_STATUS_PENDING,
             progress=0,
             message=f"Queued single-item upload (after IDarr job {triggered_by_job_id})",
         )

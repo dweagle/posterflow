@@ -109,7 +109,7 @@ export const useAssetManagerFlow = ({
     try {
       const jobs = await getJobs()
       const activeWorkflow = jobs.find(
-        job => job.job_type === 'workflow' && (job.status === 'running' || job.status === 'queued')
+        job => job.job_type === 'workflow' && job.status === 'running'
       )
 
       if (activeWorkflow) {

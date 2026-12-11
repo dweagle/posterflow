@@ -1,11 +1,12 @@
 import { downloadFile, getData, postData } from './http'
 import { openSocket } from './socket'
+import type { JobStatus } from '../utils/jobStatuses'
 
 export interface Job {
   id: number
   job_type: string
   target?: string | null
-  status: string
+  status: JobStatus
   progress: number
   message: string | null
   error: string | null

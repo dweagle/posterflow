@@ -14,6 +14,7 @@ import { useToast } from '../Toast'
 import { formatDateShortTime } from '../../utils/datetime'
 import Modal from '../../components/Modal'
 import { ID_PROVIDERS } from '../../utils/idProviders'
+import { ENDED_JOB_STATUSES } from '../../utils/jobStatuses'
 import type { MediaGroup } from '../../utils/mediaTypes'
 
 export interface MatchReportItem {
@@ -33,7 +34,7 @@ const ARTWORK_SCOPE_LABEL: Record<string, string> = {
   logo: 'Logo', background: 'Background', squareart: 'Square Art',
 }
 
-const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'expired'])
+const TERMINAL_STATUSES = new Set<string>([...ENDED_JOB_STATUSES, 'expired'])
 
 type MatchReportModalProps = {
   item: MatchReportItem

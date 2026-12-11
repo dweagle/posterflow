@@ -44,6 +44,7 @@ import MakerScopeRow from '../components/maker-tools/MakerScopeRow'
 import { publishUploadPreferences, readUploadPreferences, type UploadPreferences } from '../components/community/useIdarrQuickAdd'
 import Modal from '../components/Modal'
 import Tabs from '../components/Tabs'
+import { jobIsActive } from '../utils/jobStatuses'
 
 type ResultTab = string
 type DiscoveryTab = 'series' | 'movies'
@@ -197,7 +198,7 @@ function MakerTools() {
       if (job.job_type !== 'maker_monitor') {
         return false
       }
-      return job.status === 'pending' || job.status === 'running'
+      return jobIsActive(job.status)
     })
   }, [jobs])
 

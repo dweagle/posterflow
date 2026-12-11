@@ -1,11 +1,12 @@
 import { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react'
 import { openSocket, WS_UNAUTHORIZED } from '../api/socket'
+import { jobHasEnded, type JobStatus } from '../utils/jobStatuses'
 import { getUnmatchedStats, getMakerIdarrPendingCount, getMakerMonitorNeededCount, getCommunityRequestCount, getNewDrives, getWebSocketUrl, EMPTY_NEW_DRIVES, Job, NewDrives, UnmatchedStats } from '../api/client'
 
 interface JobUpdate {
   id: number
   job_type: string
-  status: string
+  status: JobStatus
 }
 
 interface JobMessage {
@@ -126,7 +127,7 @@ export function AppEventsProvider({ children }: { children: ReactNode }) {
             
             // Detect transition to a terminal status
             // A workflow can detect unmatched items too, so both kinds of run refresh the count
-            const isTerminal = job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled'
+            const isTerminal = jobHasEnded(job.status)
             if ((job.job_type === 'unmatched_assets' || job.job_type === 'workflow') &&
                 isTerminal &&
                 previousStatus !== job.status) {

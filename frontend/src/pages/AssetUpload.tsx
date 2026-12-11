@@ -41,6 +41,7 @@ import Toolbar from '../components/Toolbar'
 import './AssetUpload.css'
 import Modal from '../components/Modal'
 import SaveActions from '../components/SaveActions'
+import { jobIsActive } from '../utils/jobStatuses'
 
 // 'webhook' names what that tab actually configures; manual run options stay beside the
 // run buttons. 'activity' holds monitoring (stats + cache), which isn't configuration.
@@ -264,7 +265,7 @@ function AssetUpload() {
     if (!lastJob) {
       return false
     }
-    return lastJob.status === 'pending' || lastJob.status === 'running'
+    return jobIsActive(lastJob.status)
   }, [lastJob])
 
   const webhookPath = '/api/posterflow/asset-upload/webhook'

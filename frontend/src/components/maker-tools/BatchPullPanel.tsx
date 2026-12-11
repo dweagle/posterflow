@@ -8,6 +8,7 @@ import {
   type Drive,
 } from '../../api/client'
 import { useAppEvents } from '../../contexts/AppEventsContext'
+import { jobIsActive } from '../../utils/jobStatuses'
 import { useToast } from '../Toast'
 
 export type BatchState = { running: boolean; busy: boolean; canRun: boolean }
@@ -58,7 +59,7 @@ export default function BatchPullPanel({ syncTargetIndex, scopeLabel, runRef, on
     const mine = (jobs ?? []).filter((j) => j.job_type === 'artwork_pull')
     return mine.sort((a, b) => b.id - a.id)[0] || null
   }, [jobs])
-  const running = job?.status === 'pending' || job?.status === 'running'
+  const running = jobIsActive(job?.status)
 
   const toggleType = (t: ArtworkSubtype) =>
     setTypes((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]))

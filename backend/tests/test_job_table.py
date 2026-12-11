@@ -1,4 +1,4 @@
-"""A job goes by a saved name, a schedule name, a log name, a notification name and a script hook name. These fail when one copy drifts from the jobs table."""
+"""A job goes by a saved name, a schedule name, a log name, a notification name and a script hook name. These fail when one copy drifts from the jobs table, or a job status is written out apart from its list."""
 
 import ast
 import functools
@@ -11,6 +11,7 @@ from core import hooks
 from core.job_table import HOOK_LABELS, JOBS, LOG_TYPES, NOTIFICATION_FEATURES, SCHEDULE_TYPES, SYNC_SCHEDULE
 from core.logging import JOB_LOG_LINE_TAGS, JOB_LOG_TAGS
 from models import job as job_model
+from models.job import JOB_STATUSES, JOB_STATUSES_ACTIVE, JOB_STATUSES_RECENT_TERMINAL
 from services.discord_notifications import DISCORD_NOTIFICATION_FEATURES
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -44,6 +45,29 @@ KNOWN_JOB_LISTS = {
     # workflow steps, which are not jobs
     "models/workflow.py": 1,
     "modules/flow.py": 1,
+}
+
+STATUS_MASTER = "utils/jobStatuses.ts"
+STATUS_CONSTANTS = {name: value for name, value in vars(job_model).items() if name.startswith("JOB_STATUS_")}
+# Backend lines that quote a word a job status also uses, for a status that is not a job's
+KNOWN_QUOTED_STATUSES = {
+    # the app's own state at the root address
+    "main.py": 1,
+    # the status of a command sent to Sonarr or Radarr
+    "services/arr_renamer.py": 1,
+    "services/arr_upgrader.py": 3,
+    # a file still waiting on its match
+    "services/idarr_runner.py": 2,
+}
+# Frontend lines that name two job statuses in quotes
+KNOWN_FRONTEND_STATUS_LINES = {
+    # a finished job read as completed or failed
+    "components/ArtworkDrivesPanel.tsx": 1,
+    "hooks/useArtworkUnmatched.ts": 1,
+    "pages/GDrives.tsx": 1,
+    "pages/IDarr.tsx": 1,
+    # the same, and a CSS class named "running"
+    "pages/Dashboard.tsx": 2,
 }
 
 
@@ -85,6 +109,50 @@ def _frontend_labels(path: str, name: str) -> dict[str, str]:
     match = re.search(rf"const {name}\b[^=]*= \{{\n(.*?)\n\}}", (FRONTEND / path).read_text(), re.S)
     assert match, f"{name} not found in frontend/src/{path}"
     return dict(re.findall(r"^  (\w+): '([^']*)',$", match.group(1), re.M))
+
+
+def _quoted_statuses() -> dict[str, int]:
+    """How often each backend file sets a status to a quoted job status word, or tests one against it."""
+
+    def status(node: ast.AST) -> bool:
+        return (isinstance(node, ast.Name) and node.id == "status") or (isinstance(node, ast.Attribute) and node.attr == "status")
+
+    def quoted(node: ast.AST | None) -> bool:
+        members = node.elts if isinstance(node, (ast.Tuple, ast.List, ast.Set)) else [node]
+        return any(_text(member) in JOB_STATUSES for member in members)
+
+    found: dict[str, int] = {}
+    for path, tree in _backend_trees():
+        for node in ast.walk(tree):
+            if (
+                (isinstance(node, ast.keyword) and node.arg == "status" and quoted(node.value))
+                or (isinstance(node, ast.Compare) and status(node.left) and any(quoted(other) for other in node.comparators))
+                or (isinstance(node, ast.Assign) and any(status(target) for target in node.targets) and quoted(node.value))
+                or (isinstance(node, ast.Dict) and any(_text(key) == "status" and quoted(value) for key, value in zip(node.keys, node.values)))
+            ):
+                found[path] = found.get(path, 0) + 1
+    return found
+
+
+def _frontend_status_list(name: str) -> list[str]:
+    match = re.search(rf"export const {name} = \[(.*?)\] as const", (FRONTEND / STATUS_MASTER).read_text())
+    assert match, f"{name} not found in frontend/src/{STATUS_MASTER}"
+    return re.findall(r"'(\w+)'", match.group(1))
+
+
+def _frontend_status_lines() -> dict[str, int]:
+    """How many lines of each frontend file name two job statuses in quotes. Comments are left out."""
+    quoted = re.compile(r"""['"`](%s)['"`]""" % "|".join(JOB_STATUSES))
+    found: dict[str, int] = {}
+    for path in sorted(FRONTEND.rglob("*.ts*")):
+        relative = path.relative_to(FRONTEND).as_posix()
+        if relative == STATUS_MASTER:
+            continue
+        code = (re.split(r"(?:^|\s)//", line, maxsplit=1)[0] for line in path.read_text().splitlines())
+        lines = sum(1 for line in code if len(set(quoted.findall(line))) >= 2)
+        if lines:
+            found[relative] = lines
+    return found
 
 
 def test_the_old_job_words_stay_gone():
@@ -204,3 +272,27 @@ def test_frontend_notification_choices_are_the_backend_notification_choices():
     assert order == set(NOTIFICATION_FEATURES)
     assert _frontend_keys("pages/Settings.tsx", "NOTIFICATION_FEATURE_EVENTS") == set(NOTIFICATION_FEATURES)
     assert _frontend_keys("pages/Settings.tsx", "NOTIFICATION_FEATURE_LABELS") == set(NOTIFICATION_FEATURES)
+
+
+def test_every_job_status_is_listed_and_is_active_or_ended():
+    assert sorted(JOB_STATUSES) == sorted(STATUS_CONSTANTS.values())
+    assert sorted([*JOB_STATUSES_ACTIVE, *JOB_STATUSES_RECENT_TERMINAL]) == sorted(JOB_STATUSES)
+
+
+def test_a_quoted_job_status_is_a_known_one():
+    assert _quoted_statuses() == KNOWN_QUOTED_STATUSES
+
+
+def test_frontend_job_statuses_are_the_backend_job_statuses():
+    assert _frontend_status_list("JOB_STATUSES") == list(JOB_STATUSES)
+    assert _frontend_status_list("ACTIVE_JOB_STATUSES") == JOB_STATUSES_ACTIVE
+    assert _frontend_status_list("ENDED_JOB_STATUSES") == JOB_STATUSES_RECENT_TERMINAL
+
+
+def test_frontend_jobs_take_their_status_from_the_list():
+    for path, name in (("api/jobs.ts", "Job"), ("contexts/AppEventsContext.tsx", "JobUpdate")):
+        assert _frontend(path, rf"interface {name} \{{\n(.*?)\n\}}", r"^  status: (.+)$") == {"JobStatus"}
+
+
+def test_no_frontend_line_names_two_job_statuses_by_hand():
+    assert _frontend_status_lines() == KNOWN_FRONTEND_STATUS_LINES
