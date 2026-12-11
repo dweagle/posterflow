@@ -30,7 +30,7 @@ from models.artwork import Artwork
 from models.artwork_drive import ArtworkDrive, ARTWORK_TYPES, ITEM_ARTWORK_TYPES
 from models.job import Job
 from util.id_providers import ID_PROVIDER_PATTERN
-from util.poster_styles import CUSTOM_STYLE, DRIVE_STYLES
+from util.poster_styles import DRIVE_STYLES, drive_style
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
 
@@ -157,7 +157,7 @@ def search_posters(
 
         drives_map = grouped[group_key]["drives"]
         if drive.drive_id not in drives_map:
-            drive_type = "custom" if drive.is_custom else drive.style_type.lower()
+            drive_type = drive_style(drive).lower()
             drives_map[drive.drive_id] = {
                 "drive_id": drive.drive_id,
                 "drive_name": drive.name,
@@ -271,21 +271,17 @@ def get_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
     synced_drives = [d for d in all_drives if d.subscribed and d.last_synced is not None]
 
     def drives_by_style(drives: List[Drive]) -> Dict[str, int]:
-        return {style.lower(): len([d for d in drives if (d.is_custom if style == CUSTOM_STYLE else d.style_type == style)]) for style in DRIVE_STYLES}
+        return {style.lower(): len([d for d in drives if drive_style(d) == style]) for style in DRIVE_STYLES}
 
     # Get poster counts (source drives only - excludes destination/tmp/processed artifacts)
     total_posters = db.query(func.count(Poster.id)).join(
         Drive, Poster.drive_id == Drive.drive_id
     ).scalar() or 0
 
-    # Posters on subscribed drives, by the drive's style. A user's own drive counts as Custom
+    # Posters on subscribed drives, by the style each drive is counted under
+    posters_on_drive = dict(db.query(Poster.drive_id, func.count(Poster.id)).group_by(Poster.drive_id).all())
     posters_by_style = {
-        style.lower(): db.query(func.count(Poster.id)).join(
-            Drive, Poster.drive_id == Drive.drive_id
-        ).filter(
-            Drive.is_custom == True if style == CUSTOM_STYLE else Drive.style_type == style,
-            Drive.subscribed == True
-        ).scalar() or 0
+        style.lower(): sum(posters_on_drive.get(d.drive_id, 0) for d in subscribed_drives if drive_style(d) == style)
         for style in DRIVE_STYLES
     }
 

@@ -7,6 +7,11 @@ CUSTOM_STYLE = "Custom"
 DRIVE_STYLES = (*POSTER_STYLES, CUSTOM_STYLE)
 
 
+def drive_style(drive) -> str:
+    """The style a drive is counted under. A user's own drive is Custom, whatever style it was given."""
+    return CUSTOM_STYLE if drive.is_custom else drive.style_type
+
+
 def style_tag(style: str) -> str:
     """The tag a community request carries for a style."""
     return f"{style} Style"

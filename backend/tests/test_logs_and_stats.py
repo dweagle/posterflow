@@ -207,6 +207,25 @@ def test_stats_returns_expected_counts(client, test_db):
     assert data["subscribed_drives_by_type"]["custom"] == 1
 
 
+def test_stats_count_a_users_own_drive_as_custom_whatever_its_style(client, test_db):
+    preset = Drive(name="CL2K Preset", drive_id="stats-own-preset", style_type="CL2K", subscribed=True, is_custom=False)
+    own = Drive(name="Own CL2K", drive_id="stats-own-cl2k", style_type="CL2K", subscribed=True, is_custom=True)
+    test_db.add_all([preset, own])
+    test_db.add_all([
+        Poster(drive_id=preset.drive_id, file_name="a.jpg", file_path=str(Path("/tmp") / "a.jpg")),
+        Poster(drive_id=own.drive_id, file_name="b.jpg", file_path=str(Path("/tmp") / "b.jpg")),
+        Poster(drive_id=own.drive_id, file_name="c.jpg", file_path=str(Path("/tmp") / "c.jpg")),
+    ])
+    test_db.commit()
+
+    data = client.get("/api/stats/").json()
+
+    assert data["subscribed_posters"] == 3
+    assert data["posters_by_type"] == {"cl2k": 1, "mm2k": 0, "custom": 2}
+    assert data["drives"]["by_type"] == {"cl2k": 1, "mm2k": 0, "custom": 1}
+    assert data["subscribed_drives_by_type"] == {"cl2k": 1, "mm2k": 0, "custom": 1}
+
+
 def test_recent_posters_only_from_subscribed_drives(client, test_db):
     subscribed_drive = Drive(
         name="Subscribed Drive",

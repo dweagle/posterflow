@@ -55,7 +55,7 @@ from util.image_types import IMAGE_EXTENSIONS
 from services.notifications import send_notification, send_major_error_notification
 from util.id_providers import ID_PROVIDER_PATTERN
 from util.media_types import TMDB_LIBRARY_TYPES, TMDB_TYPES
-from util.poster_styles import CUSTOM_STYLE
+from util.poster_styles import drive_style
 
 router = APIRouter(prefix="/api/maker-tools", tags=["maker-tools"])
 
@@ -1654,7 +1654,7 @@ def _collect_style_seasons(
             m = TVDB_REGEX.search(poster.file_name)
             if m and int(m.group(1)) != expected_tvdb_id:
                 continue
-        style = CUSTOM_STYLE if drive.is_custom else drive.style_type
+        style = drive_style(drive)
         if style not in style_seasons:
             style_seasons[style] = set()
         if media_type == "tv":
