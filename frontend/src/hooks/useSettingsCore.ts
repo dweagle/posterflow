@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { HIDEABLE_POSTER_STYLES, parseHiddenPosterStyles, setHiddenPosterStylesCache } from './useHiddenPosterStyles'
+import { parseHiddenPosterStyles, setHiddenPosterStylesCache } from './useHiddenPosterStyles'
+import { POSTER_STYLES } from '../utils/posterStyles'
 import {
   getDebugStatus,
   getSettings,
@@ -421,7 +422,7 @@ export const useSettingsCore = ({
     const next = hidden
       ? [...new Set([...hiddenPosterStyles, style])]
       : hiddenPosterStyles.filter((s) => s !== style)
-    if (hidden && HIDEABLE_POSTER_STYLES.every((s) => next.includes(s))) {
+    if (hidden && POSTER_STYLES.every((s) => next.includes(s))) {
       showToast('One poster style has to stay visible', 'error')
       return
     }

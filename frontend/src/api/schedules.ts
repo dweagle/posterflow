@@ -1,30 +1,19 @@
 import { getData, postData, putData, deleteData } from './http'
 import type { ArtworkUnmatchedScope } from './artwork_unmatched'
+import type { DriveStyleKey } from '../utils/posterStyles'
 
 // Stats functions
 export interface Stats {
   total_posters: number
   subscribed_posters: number
-  posters_by_type: {
-    cl2k: number
-    mm2k: number
-    custom: number
-  }
+  posters_by_type: Record<DriveStyleKey, number>
   drives: {
     total: number
     subscribed: number
     synced: number
-    by_type: {
-      cl2k: number
-      mm2k: number
-      custom: number
-    }
+    by_type: Record<DriveStyleKey, number>
   }
-  subscribed_drives_by_type: {
-    cl2k: number
-    mm2k: number
-    custom: number
-  }
+  subscribed_drives_by_type: Record<DriveStyleKey, number>
 }
 
 export const getStats = async (): Promise<Stats> => {

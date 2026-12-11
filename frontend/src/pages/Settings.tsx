@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { HIDEABLE_POSTER_STYLES } from '../hooks/useHiddenPosterStyles'
+import { POSTER_STYLES } from '../utils/posterStyles'
 import { useNavigate } from 'react-router-dom'
 import { 
   getSchedules, 
@@ -1377,9 +1377,9 @@ function Settings() {
                 </p>
               </div>
               <div className="setting-control hidden-styles-control">
-                {HIDEABLE_POSTER_STYLES.map((style) => {
+                {POSTER_STYLES.map((style) => {
                   const hidden = hiddenPosterStyles.includes(style)
-                  const lastVisible = !hidden && HIDEABLE_POSTER_STYLES.filter((s) => !hiddenPosterStyles.includes(s)).length === 1
+                  const lastVisible = !hidden && POSTER_STYLES.filter((s) => !hiddenPosterStyles.includes(s)).length === 1
                   const disabled = saving || lastVisible
                   return (
                     <label

@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react'
 import { AlertCircle, Loader2, Send } from 'lucide-react'
 import { type CommunityListItem } from '../../api/community'
-import { POSTER_STYLES, useVisiblePosterStyles, EXTRA_TAGS, isValidDiscordUsername, getStoredPosterStyle, useAlreadyMadeWarning, withRequestFlags } from './posterStyles'
+import { POSTER_STYLE_OPTIONS, useVisiblePosterStyles, EXTRA_TAGS, isValidDiscordUsername, getStoredPosterStyle, useAlreadyMadeWarning, withRequestFlags } from './posterStyles'
 import Modal from '../../components/Modal'
 
 export type MoveToRequestValues = {
@@ -26,7 +26,7 @@ function splitSeasonNotes(item: CommunityListItem): { seasonLine: string | null;
 function initialStyle(styleTag: string | null): { primary: string | null; extras: string[] } {
   const fallback = getStoredPosterStyle()
   if (!styleTag) return { primary: fallback, extras: [] }
-  const primary = POSTER_STYLES.find((s) => s.value === styleTag || s.label === styleTag)
+  const primary = POSTER_STYLE_OPTIONS.find((s) => s.value === styleTag || s.label === styleTag)
   if (primary) return { primary: primary.value, extras: [] }
   return { primary: fallback, extras: EXTRA_TAGS.includes(styleTag) ? [styleTag] : [] }
 }

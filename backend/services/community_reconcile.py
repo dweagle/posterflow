@@ -27,6 +27,7 @@ from models.setting import get_setting_value
 from core.logging import LogTags, log_info, log_user_action, log_error
 from util.id_providers import NUMERIC_ID_PROVIDERS
 from util.media_types import MEDIA_GROUPS, TITLE_TYPES
+from util.poster_styles import POSTER_STYLES
 
 # Same public Supabase project as api/community.py (read-only publishable key).
 SUPABASE_URL = "https://qwudwkxfqowjtisdlplv.supabase.co"
@@ -54,10 +55,6 @@ SETTING_RENAMER_STATS = "asset_renamer_stats"
 SETTING_DRIVE_PRIORITY = "poster_drive_priority"
 
 VALID_SOURCES = ("unmatched", "style_fallback")
-
-# Community poster styles a style_fallback item can ask for (matches the Priority
-# tab's COMMUNITY_STYLES). Used to pick the instance's preferred style.
-COMMUNITY_STYLES = {"MM2K", "CL2K"}
 
 # Only these media types are reconciled. Season items use a partial
 # "Seasons: 1,2,3" encoding that absence-matching can't resolve safely, so we
@@ -169,7 +166,7 @@ def _preferred_style(db: Session, style_counts: dict) -> Optional[str]:
             if style and style not in priority_styles:
                 priority_styles.append(style)
     for style in priority_styles:
-        if style in COMMUNITY_STYLES and style in counts:
+        if style in POSTER_STYLES and style in counts:
             return style
     for style in priority_styles:
         if style in counts:

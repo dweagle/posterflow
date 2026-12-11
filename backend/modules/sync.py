@@ -18,6 +18,7 @@ from models.job import (
 )
 from core.job_cancel import JobCancelled, check_cancelled
 from models.drive import Drive
+from util.poster_styles import CUSTOM_STYLE
 from services.poster_sync import PosterSyncService
 from core.logging import (
     LogTags,
@@ -370,7 +371,7 @@ def run_sync_group_job(drive_group: str, job_id: Optional[int] = None, triggered
     try:
         log_debug(LogTags.SCHEDULER, f"Starting scheduled sync for {drive_group} drives")
 
-        if drive_group == "Custom":
+        if drive_group == CUSTOM_STYLE:
             drives = db.query(Drive).filter(
                 Drive.is_custom == True,
             ).all()

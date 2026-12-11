@@ -13,6 +13,7 @@ import httpx
 from database import get_db
 from models.setting import upsert_setting
 from core.logging import LogTags, log_info, log_error, log_user_action
+from util.poster_styles import POSTER_STYLES, style_tag
 
 # Supabase project configuration.
 # The publishable key is intentionally public — it is scoped to read-only access
@@ -78,14 +79,9 @@ def _cache_clear() -> None:
 
 
 def _request_style(tags: Optional[list]) -> str:
-    """The community poster style (CL2K/MM2K) in a request's style tags.
-    Mirrors the poster_request_style() SQL helper — CL2K wins if both appear."""
+    """The poster style in a request's style tags. With both, the first style listed wins, as in the poster_request_style() SQL helper."""
     t = set(tags or [])
-    if t & {"CL2K Style", "CL2K"}:
-        return "CL2K"
-    if t & {"MM2K Style", "MM2K"}:
-        return "MM2K"
-    return ""
+    return next((style for style in POSTER_STYLES if t & {style_tag(style), style}), "")
 
 
 class DiscordIdentityPayload(BaseModel):

@@ -4,8 +4,6 @@ import { getSettings } from '../api/settings'
 // General settings → "Hide MM2K". A JSON list of community styles hidden across the UI; hiding is
 // presentation only (drives keep syncing, priority and renamer are untouched).
 export const HIDDEN_POSTER_STYLES_KEY = 'hidden_poster_styles'
-// Styles the Settings page offers to hide; the save handler keeps at least one visible.
-export const HIDEABLE_POSTER_STYLES = ['CL2K', 'MM2K'] as const
 
 type Listener = (hidden: Set<string>) => void
 

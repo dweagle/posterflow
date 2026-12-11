@@ -30,6 +30,7 @@ from models.artwork import Artwork
 from models.artwork_drive import ArtworkDrive, ARTWORK_TYPES, ITEM_ARTWORK_TYPES
 from models.job import Job
 from util.id_providers import ID_PROVIDER_PATTERN
+from util.poster_styles import CUSTOM_STYLE, DRIVE_STYLES
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
 
@@ -268,69 +269,37 @@ def get_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
     all_drives = db.query(Drive).all()
     subscribed_drives = [d for d in all_drives if d.subscribed]
     synced_drives = [d for d in all_drives if d.subscribed and d.last_synced is not None]
-    
-    # Count by type for all drives
-    all_cl2k = len([d for d in all_drives if d.style_type == 'CL2K'])
-    all_mm2k = len([d for d in all_drives if d.style_type == 'MM2K'])
-    all_custom = len([d for d in all_drives if d.is_custom])
-    
-    # Count by type for subscribed drives
-    sub_cl2k = len([d for d in subscribed_drives if d.style_type == 'CL2K'])
-    sub_mm2k = len([d for d in subscribed_drives if d.style_type == 'MM2K'])
-    sub_custom = len([d for d in subscribed_drives if d.is_custom])
-    
+
+    def drives_by_style(drives: List[Drive]) -> Dict[str, int]:
+        return {style.lower(): len([d for d in drives if (d.is_custom if style == CUSTOM_STYLE else d.style_type == style)]) for style in DRIVE_STYLES}
+
     # Get poster counts (source drives only - excludes destination/tmp/processed artifacts)
     total_posters = db.query(func.count(Poster.id)).join(
         Drive, Poster.drive_id == Drive.drive_id
     ).scalar() or 0
-    
-    # Get posters by drive type for subscribed drives
-    posters_cl2k = db.query(func.count(Poster.id)).join(
-        Drive, Poster.drive_id == Drive.drive_id
-    ).filter(
-        Drive.style_type == 'CL2K',
-        Drive.subscribed == True
-    ).scalar() or 0
-    
-    posters_mm2k = db.query(func.count(Poster.id)).join(
-        Drive, Poster.drive_id == Drive.drive_id
-    ).filter(
-        Drive.style_type == 'MM2K',
-        Drive.subscribed == True
-    ).scalar() or 0
-    
-    posters_custom = db.query(func.count(Poster.id)).join(
-        Drive, Poster.drive_id == Drive.drive_id
-    ).filter(
-        Drive.is_custom == True,
-        Drive.subscribed == True
-    ).scalar() or 0
-    
-    subscribed_posters = posters_cl2k + posters_mm2k + posters_custom
-    
+
+    # Posters on subscribed drives, by the drive's style. A user's own drive counts as Custom
+    posters_by_style = {
+        style.lower(): db.query(func.count(Poster.id)).join(
+            Drive, Poster.drive_id == Drive.drive_id
+        ).filter(
+            Drive.is_custom == True if style == CUSTOM_STYLE else Drive.style_type == style,
+            Drive.subscribed == True
+        ).scalar() or 0
+        for style in DRIVE_STYLES
+    }
+
     return {
         "total_posters": total_posters,
-        "subscribed_posters": subscribed_posters,
-        "posters_by_type": {
-            "cl2k": posters_cl2k,
-            "mm2k": posters_mm2k,
-            "custom": posters_custom
-        },
+        "subscribed_posters": sum(posters_by_style.values()),
+        "posters_by_type": posters_by_style,
         "drives": {
             "total": len(all_drives),
             "subscribed": len(subscribed_drives),
             "synced": len(synced_drives),
-            "by_type": {
-                "cl2k": all_cl2k,
-                "mm2k": all_mm2k,
-                "custom": all_custom
-            }
+            "by_type": drives_by_style(all_drives)
         },
-        "subscribed_drives_by_type": {
-            "cl2k": sub_cl2k,
-            "mm2k": sub_mm2k,
-            "custom": sub_custom
-        }
+        "subscribed_drives_by_type": drives_by_style(subscribed_drives)
     }
 
 

@@ -8,6 +8,7 @@ import { useToast } from '../components/Toast'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { useAppEvents } from '../contexts/AppEventsContext'
 import { formatDateTime, formatNextRun } from '../utils/datetime'
+import { POSTER_STYLES, styleKey, type DriveStyleKey } from '../utils/posterStyles'
 import './Dashboard.css'
 
 // Coverage card scopes — posters stays the default; the rest are the artwork types.
@@ -548,14 +549,8 @@ function Dashboard() {
 
   const driveCountsByType = drives.reduce(
     (acc, drive) => {
-      const normalizedStyleType = String(drive.style_type || '').toUpperCase()
-      const driveType = drive.is_custom
-        ? 'custom'
-        : normalizedStyleType === 'CL2K'
-          ? 'cl2k'
-          : normalizedStyleType === 'MM2K'
-            ? 'mm2k'
-            : 'custom'
+      const namedStyle = POSTER_STYLES.find((style) => style === String(drive.style_type || '').toUpperCase())
+      const driveType: DriveStyleKey = drive.is_custom || !namedStyle ? 'custom' : styleKey(namedStyle)
 
       acc.all[driveType] += 1
       if (drive.subscribed) {

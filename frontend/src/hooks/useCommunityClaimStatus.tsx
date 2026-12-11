@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { getClaimIndex, type ClaimIndexRow } from '../api/community'
 import { getStyleLabel } from '../components/community/posterStyles'
+import { POSTER_STYLES, type PosterStyle } from '../utils/posterStyles'
 
 // Whether an item is currently being worked (claimed) or already done somewhere
 // in the community (a request or a published list item).
@@ -8,7 +9,7 @@ export type ClaimStatus = 'in_progress' | 'fulfilled'
 
 // The poster styles a claim/fulfillment can be tagged with; '' = a legacy row
 // without style tags.
-export type ClaimStyle = 'CL2K' | 'MM2K' | ''
+export type ClaimStyle = PosterStyle | ''
 
 // Community status per poster style, e.g. { CL2K: 'fulfilled', MM2K: 'in_progress' }.
 // The badge shows every style so the user sees exactly what exists — no
@@ -46,7 +47,7 @@ function keysFor(item: LookupItem): string[] {
 const styleOf = (row: ClaimIndexRow): ClaimStyle =>
   getStyleLabel(row.style_tags ?? (row.style_tag ? [row.style_tag] : null)) ?? ''
 
-const ALL_STYLES: ClaimStyle[] = ['CL2K', 'MM2K', '']
+const ALL_STYLES: ClaimStyle[] = [...POSTER_STYLES, '']
 
 // Whether an item also has an active counterpart elsewhere in the community:
 // onList = a matching open/in_progress list item; requested = a matching

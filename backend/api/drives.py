@@ -29,6 +29,7 @@ from services.new_drives import (
 )
 from util.drive_priority import restore_drive_position, stash_drive_position
 from util.image_types import IMAGE_EXTENSIONS
+from util.poster_styles import CUSTOM_STYLE, DRIVE_STYLES
 
 router = APIRouter(prefix="/api/drives", tags=["drives"])
 
@@ -90,7 +91,7 @@ def _prune_drive_from_priority(db: Session, drive_id: int) -> bool:
 
     priority_data["drive_ids"] = new_ids
     if "enabled_styles" not in priority_data or not isinstance(priority_data.get("enabled_styles"), list):
-        priority_data["enabled_styles"] = ["MM2K", "CL2K", "Custom"]
+        priority_data["enabled_styles"] = list(DRIVE_STYLES)
 
     upsert_setting(db, SETTING_POSTER_DRIVE_PRIORITY, json.dumps(priority_data))
     _save_removed_priority_map(db, new_map)
@@ -120,7 +121,7 @@ def _restore_drive_to_priority(db: Session, drive_id: int) -> bool:
     if restored:
         priority_data["drive_ids"] = new_ids
         if "enabled_styles" not in priority_data or not isinstance(priority_data.get("enabled_styles"), list):
-            priority_data["enabled_styles"] = ["MM2K", "CL2K", "Custom"]
+            priority_data["enabled_styles"] = list(DRIVE_STYLES)
         upsert_setting(db, SETTING_POSTER_DRIVE_PRIORITY, json.dumps(priority_data))
     if new_map != removed_map:
         _save_removed_priority_map(db, new_map)
@@ -144,12 +145,12 @@ def _append_drive_to_priority(db: Session, drive_id: int) -> bool:
     drive_ids.append(drive_id)
     priority_data["drive_ids"] = drive_ids
     if "enabled_styles" not in priority_data or not isinstance(priority_data.get("enabled_styles"), list):
-        priority_data["enabled_styles"] = ["MM2K", "CL2K", "Custom"]
+        priority_data["enabled_styles"] = list(DRIVE_STYLES)
     upsert_setting(db, SETTING_POSTER_DRIVE_PRIORITY, json.dumps(priority_data))
     return True
 
 
-DriveStyle = Literal["CL2K", "MM2K", "Custom"]
+DriveStyle = Literal[*DRIVE_STYLES]
 
 class DriveSchema(BaseModel):
     id: int
@@ -184,7 +185,7 @@ class DriveUpdateRequest(BaseModel):
 class CustomDriveRequest(BaseModel):
     name: str
     drive_id: str | None = None
-    style_type: DriveStyle = "Custom"
+    style_type: DriveStyle = CUSTOM_STYLE
     custom_path: str | None = None
     priority: int = 0
     subscribed: bool = True
@@ -474,7 +475,7 @@ def update_drive(drive_id: int, request: DriveUpdateRequest, db: Session = Depen
 @router.post("/custom", response_model=DriveSchema)
 def create_custom_drive(request: CustomDriveRequest, db: Session = Depends(get_db)) -> DriveSchema:
     """Create a custom user drive"""
-    if request.style_type != "Custom":
+    if request.style_type != CUSTOM_STYLE:
         raise HTTPException(status_code=400, detail="Custom drives must use Custom style")
 
     drive_id = (request.drive_id or "").strip()
@@ -491,7 +492,7 @@ def create_custom_drive(request: CustomDriveRequest, db: Session = Depends(get_d
     drive = Drive(
         name=request.name,
         drive_id=drive_id,
-        style_type="Custom",
+        style_type=CUSTOM_STYLE,
         custom_path=request.custom_path,
         priority=request.priority,
         is_custom=True,

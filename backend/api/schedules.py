@@ -11,6 +11,7 @@ import traceback
 from core.scheduler import update_schedules, get_schedule_next_run, scheduler
 from core.logging import LogTags, log_info, log_warning, log_error
 from core.job_table import SCHEDULE_TYPES, SYNC_SCHEDULE
+from util.poster_styles import DRIVE_STYLES
 
 router = APIRouter(prefix="/api/schedules", tags=["schedules"])
 
@@ -134,10 +135,9 @@ def create_schedule(schedule_data: ScheduleCreate, db: Session = Depends(get_db)
 
     if schedule_data.drive_group is not None:
         if is_sync_job:
-            valid_groups = ['CL2K', 'MM2K', 'Custom']
-            if schedule_data.drive_group not in valid_groups:
+            if schedule_data.drive_group not in DRIVE_STYLES:
                 log_error(LogTags.SCHEDULER, f"Cannot create schedule: Invalid drive_group '{schedule_data.drive_group}'", drive_group=schedule_data.drive_group)
-                raise HTTPException(status_code=400, detail=f"Invalid drive_group. Must be one of: {', '.join(valid_groups)}")
+                raise HTTPException(status_code=400, detail=f"Invalid drive_group. Must be one of: {', '.join(DRIVE_STYLES)}")
         elif schedule_job_type == 'idarr':
             if not IDARR_SCOPE_PATTERN.match(schedule_data.drive_group):
                 log_error(LogTags.SCHEDULER, f"Cannot create schedule: Invalid idarr scope '{schedule_data.drive_group}'", drive_group=schedule_data.drive_group)
@@ -257,10 +257,9 @@ def update_schedule(
 
     if "drive_group" in fields_set and schedule_update.drive_group is not None:
         if is_sync_job:
-            valid_groups = ['CL2K', 'MM2K', 'Custom']
-            if schedule_update.drive_group not in valid_groups:
+            if schedule_update.drive_group not in DRIVE_STYLES:
                 log_error(LogTags.SCHEDULER, f"Cannot update schedule {schedule_id}: Invalid drive_group '{schedule_update.drive_group}'", schedule_id=schedule_id, drive_group=schedule_update.drive_group)
-                raise HTTPException(status_code=400, detail=f"Invalid drive_group. Must be one of: {', '.join(valid_groups)}")
+                raise HTTPException(status_code=400, detail=f"Invalid drive_group. Must be one of: {', '.join(DRIVE_STYLES)}")
         elif effective_job_type == 'idarr':
             if not IDARR_SCOPE_PATTERN.match(schedule_update.drive_group):
                 log_error(LogTags.SCHEDULER, f"Cannot update schedule {schedule_id}: Invalid idarr scope '{schedule_update.drive_group}'", schedule_id=schedule_id, drive_group=schedule_update.drive_group)

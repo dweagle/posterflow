@@ -8,10 +8,11 @@ import { useFloatTip } from './FloatTip'
 import { useToast } from './Toast'
 import '../pages/AssetSearch.css'
 import Tabs from './Tabs'
+import type { DriveStyleKey } from '../utils/posterStyles'
 
 export type AssetKind = 'posters' | 'artwork'
 
-type DriveFilter = 'cl2k' | 'mm2k' | 'custom'
+type DriveFilter = DriveStyleKey
 type DriveType = DriveFilter | 'artwork'
 
 // One search hit, whichever index it came from: a poster name, or an artwork name + type.

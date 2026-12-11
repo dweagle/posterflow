@@ -7,6 +7,7 @@ import { Drive } from '../../api/client'
 import { FallbackItem, PosterStyleStats, getPosterStatsItems } from '../../api/assetManager'
 import PosterStyleModal from './PosterStyleModal'
 import { downloadText } from './DriveUsagePanel'
+import { isPosterStyle, type DriveStyle } from '../../utils/posterStyles'
 
 type PriorityTabProps = {
   scope: PriorityScope
@@ -16,7 +17,7 @@ type PriorityTabProps = {
   onSavePriority: () => void
   onCancelPriority: () => void
   enabledStyles: Set<string>
-  onToggleStyle: (style: 'MM2K' | 'CL2K' | 'Custom') => void
+  onToggleStyle: (style: DriveStyle) => void
   drives: Drive[]
   priorityList: Drive[]
   draggedDrive: Drive | null
@@ -32,8 +33,8 @@ type PriorityTabProps = {
   onDragLeave: (e: DragEvent) => void
   onDriveTouchStart: (e: ReactTouchEvent<HTMLElement>, drive: Drive) => void
   onRemoveFromPriority: (driveId: number) => void
-  onAddAllStyle: (style: 'MM2K' | 'CL2K' | 'Custom') => void
-  onRemoveAllStyle: (style: 'MM2K' | 'CL2K' | 'Custom') => void
+  onAddAllStyle: (style: DriveStyle) => void
+  onRemoveAllStyle: (style: DriveStyle) => void
   styleStats: PosterStyleStats | null
   tmdbApiKeyConfigured: boolean
 }
@@ -87,10 +88,9 @@ function PriorityTab({
   // Compute style usage data outside JSX for clean modal access
   const styleCounts = styleStats?.style_counts ?? {}
   const styleTotal = Object.values(styleCounts).reduce((a, b) => a + b, 0)
-  const COMMUNITY_STYLES = ['MM2K', 'CL2K']
   const priorityStyles = [...new Set(priorityList.map(d => d.style_type).filter(Boolean))]
   const preferredStyle =
-    priorityStyles.find(s => COMMUNITY_STYLES.includes(s ?? '') && styleCounts[s ?? ''] !== undefined) ??
+    priorityStyles.find(s => isPosterStyle(s) && styleCounts[s] !== undefined) ??
     priorityStyles.find(s => s && styleCounts[s] !== undefined) ??
     Object.keys(styleCounts)[0] ??
     ''
@@ -99,7 +99,7 @@ function PriorityTab({
     if (b === preferredStyle) return 1
     return (styleCounts[b] ?? 0) - (styleCounts[a] ?? 0)
   })
-  const fallbackEntries = styleEntries.slice(1).filter(([style, n]) => n > 0 && COMMUNITY_STYLES.includes(style))
+  const fallbackEntries = styleEntries.slice(1).filter(([style, n]) => n > 0 && isPosterStyle(style))
   const openFallbackItems: FallbackItem[] = openFallbackStyle ? (styleFallbacks?.[openFallbackStyle] ?? []) : []
 
   const handleDownload = (style: string, items: FallbackItem[]) => {

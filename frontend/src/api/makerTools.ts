@@ -1,5 +1,6 @@
 import client, { API_URL, deleteData, getData, postData, putData } from './http'
 import type { TmdbType } from '../utils/mediaTypes'
+import type { PosterStyleKey } from '../utils/posterStyles'
 // Inlined as a data URI (Vite ?inline) so Photopea renders it without a network fetch.
 // A remote-URL icon at our origin is passive mixed content on an http LAN instance — Chrome
 // auto-upgrades it to https, the upgrade fails (no TLS), and the button shows with no image.
@@ -1203,7 +1204,7 @@ export function reminderToSearchResult(r: PosterReminder): TmdbSearchResult {
 // Export picker (Community Requests upload): finished exports already on the server
 // ---------------------------------------------------------------------------
 
-export type PosterExportSource = 'poster' | 'cl2k' | 'mm2k'
+export type PosterExportSource = 'poster' | PosterStyleKey
 
 export interface PosterExportFile {
   name: string

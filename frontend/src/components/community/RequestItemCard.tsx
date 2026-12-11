@@ -5,6 +5,7 @@ import { type MakerCardItem, type PosterAvailability } from '../../api/makerTool
 import { useOriginalLanguage } from '../../hooks/useCardOverview'
 import { formatMediumDateTime } from '../../utils/datetime'
 import { languageName } from '../../utils/language'
+import type { PosterStyle } from '../../utils/posterStyles'
 
 export type CardMediaType = 'movie' | 'show' | 'season' | 'collection' | 'person'
 
@@ -45,7 +46,7 @@ type RequestItemCardProps = {
   /** Request also asks for an original-language poster/logo. */
   originalLanguage?: boolean
   mediaType: CardMediaType
-  styleLabel: 'CL2K' | 'MM2K' | null
+  styleLabel: PosterStyle | null
   status: string
   /** Small badges shown in the title row after the status badge (overlap chips). */
   titleExtras?: ReactNode

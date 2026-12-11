@@ -1,13 +1,12 @@
 import { getData, postData, patchData, deleteData } from './http'
-
-export type DriveStyleType = 'CL2K' | 'MM2K' | 'Custom'
+import type { DriveStyle } from '../utils/posterStyles'
 
 export interface Drive {
   id: number
   name: string
   display_name: string | null
   drive_id: string
-  style_type: DriveStyleType
+  style_type: DriveStyle
   description: string | null
   subscribed: boolean
   sync_enabled: boolean
@@ -43,14 +42,14 @@ export const unsubscribeDrive = async (driveId: number, deleteFiles: boolean = f
   return postData(`/api/drives/${driveId}/unsubscribe?delete_files=${deleteFiles}`)
 }
 
-export const updateDrive = async (driveId: number, updates: { priority?: number; custom_path?: string | null; style_type?: DriveStyleType; subscribed?: boolean; sync_enabled?: boolean; drive_id?: string }) => {
+export const updateDrive = async (driveId: number, updates: { priority?: number; custom_path?: string | null; style_type?: DriveStyle; subscribed?: boolean; sync_enabled?: boolean; drive_id?: string }) => {
   return patchData(`/api/drives/${driveId}`, updates)
 }
 
 export const createCustomDrive = async (drive: {
   name: string
   drive_id?: string
-  style_type?: DriveStyleType
+  style_type?: DriveStyle
   custom_path?: string
   priority?: number
   subscribed?: boolean
@@ -81,7 +80,7 @@ export interface NewDriveEntry {
   drive_id: string
   name: string
   display_name: string | null
-  style_type: DriveStyleType | null
+  style_type: DriveStyle | null
   added_at: string
   seen: boolean
 }

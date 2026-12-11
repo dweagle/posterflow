@@ -11,6 +11,7 @@ import PosterStyleTmdbSearch from './PosterStyleTmdbSearch'
 import SortControls from './SortControls'
 import { sortItems, useSortPrefs } from './itemSort'
 import Modal from '../../components/Modal'
+import { POSTER_STYLES } from '../../utils/posterStyles'
 
 type PosterStyleModalProps = {
   preferredStyle: string
@@ -47,7 +48,7 @@ export default function PosterStyleModal({
   // missing seasons → one season card encoding "Seasons: …". Shared by "Add to
   // Lists" (all) and "Create List" (a chosen subset).
   const buildInputs = useCallback((source: FallbackItem[]): ListItemInput[] => {
-    const styleTag = preferredStyle.toUpperCase().includes('CL2K') ? 'CL2K' : preferredStyle.toUpperCase().includes('MM2K') ? 'MM2K' : preferredStyle
+    const styleTag = POSTER_STYLES.find((style) => preferredStyle.toUpperCase().includes(style)) ?? preferredStyle
     const clean = (t: string, y: number | null) => (y ? t.replace(/\s*\(\d{4}\)\s*$/, '').trim() : t)
     const refs = (it: FallbackItem) => ({
       tmdb_id: it.tmdb_id ?? null,

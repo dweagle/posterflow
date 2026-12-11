@@ -4,18 +4,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getFulfilledRequestStyles } from '../../api/community'
 import { isPosterStyleHidden, useHiddenPosterStyles } from '../../hooks/useHiddenPosterStyles'
+import { POSTER_STYLES, styleTag, type PosterStyle } from '../../utils/posterStyles'
 
 // Required, single-select style. The stored tag values keep the "… Style" suffix
 // for consistency with existing requests; cards derive the badge from them.
-export const POSTER_STYLES: { value: string; label: string }[] = [
-  { value: 'CL2K Style', label: 'CL2K' },
-  { value: 'MM2K Style', label: 'MM2K' },
-]
+export const POSTER_STYLE_OPTIONS: { value: string; label: string }[] = POSTER_STYLES.map((style) => ({ value: styleTag(style), label: style }))
 
-// POSTER_STYLES minus the ones hidden in General settings; every style picker renders this.
+// POSTER_STYLE_OPTIONS minus the ones hidden in General settings; every style picker renders this.
 export function useVisiblePosterStyles(): { value: string; label: string }[] {
   const hidden = useHiddenPosterStyles()
-  return POSTER_STYLES.filter((s) => !hidden.has(s.label))
+  return POSTER_STYLE_OPTIONS.filter((s) => !hidden.has(s.label))
 }
 
 // Optional extra style preferences (multi-select).
@@ -24,11 +22,9 @@ export const EXTRA_TAGS = ['Anime Movie', 'Anime TV']
 // Community poster style (CL2K/MM2K) from a request's style_tags or a list
 // item's style_tag (tags carry either "CL2K Style" or bare "CL2K"). CL2K wins
 // if both appear — mirrors the backend's _request_style().
-export function getStyleLabel(tags: string[] | null | undefined): 'CL2K' | 'MM2K' | null {
+export function getStyleLabel(tags: string[] | null | undefined): PosterStyle | null {
   const t = tags ?? []
-  if (t.includes('CL2K Style') || t.includes('CL2K')) return 'CL2K'
-  if (t.includes('MM2K Style') || t.includes('MM2K')) return 'MM2K'
-  return null
+  return POSTER_STYLES.find((style) => t.includes(styleTag(style)) || t.includes(style)) ?? null
 }
 
 export function isValidDiscordUsername(value: string): boolean {
@@ -80,7 +76,7 @@ export function hasCollectionMoviesNote(mediaType: string | null | undefined, no
 const POSTER_STYLE_STORAGE_KEY = 'posterflow.posterStyle'
 
 function isKnownPosterStyle(value: unknown): value is string {
-  return typeof value === 'string' && POSTER_STYLES.some((s) => s.value === value)
+  return typeof value === 'string' && POSTER_STYLE_OPTIONS.some((s) => s.value === value)
 }
 
 export function getStoredPosterStyle(): string | null {
@@ -88,7 +84,7 @@ export function getStoredPosterStyle(): string | null {
     const raw = localStorage.getItem(POSTER_STYLE_STORAGE_KEY)
     if (!isKnownPosterStyle(raw)) return null
     // a remembered style the user has since hidden must not preselect itself
-    const label = POSTER_STYLES.find((s) => s.value === raw)?.label ?? raw
+    const label = POSTER_STYLE_OPTIONS.find((s) => s.value === raw)?.label ?? raw
     return isPosterStyleHidden(label) ? null : raw
   } catch {
     return null
@@ -146,7 +142,7 @@ export function useAlreadyMadeWarning(
   }, [tmdbId, mediaType, seasonNumber, title])
 
   if (!fulfilled || !styleValue) return null
-  const label = POSTER_STYLES.find((s) => s.value === styleValue)?.label ?? styleValue
+  const label = POSTER_STYLE_OPTIONS.find((s) => s.value === styleValue)?.label ?? styleValue
   if (fulfilled.includes(label)) {
     return `This poster was already made in ${label} style. Only request it again if you need something different — and say what in the notes.`
   }

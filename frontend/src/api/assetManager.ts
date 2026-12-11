@@ -1,4 +1,5 @@
 import type { LibraryType, MediaGroup, TitleType } from '../utils/mediaTypes'
+import type { DriveStyleKey } from '../utils/posterStyles'
 import axios from 'axios'
 import client, { API_URL, getData, postData, putData, deleteData } from './http'
 
@@ -60,7 +61,7 @@ export interface UnmatchedStats {
 export interface PosterSearchDrive {
   drive_id: string
   drive_name: string
-  drive_type: 'cl2k' | 'mm2k' | 'custom'
+  drive_type: DriveStyleKey
   style_type: string
   is_custom: boolean
   poster_id: number

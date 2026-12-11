@@ -9,11 +9,12 @@ import {
   type TmdbSearchResult,
 } from '../../api/makerTools'
 import TmdbItemCard, { type PsdConfig } from '../maker-tools/TmdbItemCard'
+import type { PosterStyle } from '../../utils/posterStyles'
 
 type Props = {
   tmdbId: number
   psdConfig?: PsdConfig
-  posterStyle?: 'CL2K' | 'MM2K'
+  posterStyle?: PosterStyle
   /** Bump to fold the panel (e.g. when the request is completed). */
   collapseSignal?: number
   /** Element id the toggle button portals into (the request card's footer slot); inline when unset. */

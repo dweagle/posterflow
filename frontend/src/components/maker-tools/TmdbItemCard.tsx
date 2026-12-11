@@ -71,6 +71,7 @@ import { useIdarrDrop } from '../../hooks/useIdarrDrop'
 import { useCardOverview } from '../../hooks/useCardOverview'
 import { IMAGE_SOURCES, SOURCE_ICON, SOURCE_LABEL, unhandledSource } from '../../utils/imageSources'
 import { MATCHED_BY_ID_GENERIC } from '../../utils/mediaServer'
+import { POSTER_STYLES, type PosterStyle } from '../../utils/posterStyles'
 import Modal from '../../components/Modal'
 
 // ---------------------------------------------------------------------------
@@ -210,7 +211,7 @@ export type TmdbItemCardProps = {
   posterAvailabilityChecked?: boolean
   psdConfig?: PsdConfig
   /** Poster style from the request's tag — picks the template + export/image folder. Undefined → CL2K. */
-  posterStyle?: 'CL2K' | 'MM2K'
+  posterStyle?: PosterStyle
   hidePoster?: boolean
   hideTitle?: boolean
   /** Off when a host card handles drops itself (the community request card). */
@@ -287,11 +288,11 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
   // Export style: defaults to the request's style, but the toolbar toggle can override it so an
   // MM2K request can also be built in CL2K (and vice-versa). Each style has its own template +
   // export/image folder, so the two versions coexist as separate files. Re-syncs if the prop changes.
-  const [exportStyle, setExportStyle] = useState<'CL2K' | 'MM2K'>(posterStyle ?? 'CL2K')
+  const [exportStyle, setExportStyle] = useState<PosterStyle>(posterStyle ?? 'CL2K')
   useEffect(() => { setExportStyle(posterStyle ?? 'CL2K') }, [posterStyle])
   useEffect(() => {
     if (!hiddenStyles.has(exportStyle)) return
-    const fallback = (['CL2K', 'MM2K'] as const).find((s) => !hiddenStyles.has(s))
+    const fallback = POSTER_STYLES.find((s) => !hiddenStyles.has(s))
     if (fallback) setExportStyle(fallback)
   }, [hiddenStyles, exportStyle])
 
@@ -1007,7 +1008,7 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
   const psdExportControls = (
   <>
       <div className="tmdb-psd-style-toggle" role="group" aria-label="Export poster style">
-        {(['CL2K', 'MM2K'] as const).filter((s) => !hiddenStyles.has(s)).map((s) => (
+        {POSTER_STYLES.filter((s) => !hiddenStyles.has(s)).map((s) => (
           <button
             key={s}
             type="button"

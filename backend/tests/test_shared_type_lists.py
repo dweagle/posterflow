@@ -3,11 +3,14 @@
 import ast
 import functools
 import importlib
+import json
 import re
+import typing
 from pathlib import Path
 
 import pytest
 
+from api import community as community_api, drives as drives_api
 from models.artwork_drive import ARTWORK_TYPES, ITEM_ARTWORK_TYPES
 from models.idarr import normalize_idarr_asset_type
 from services import community_reconcile
@@ -21,9 +24,11 @@ from util.media_server.client import MediaServerClient, create_media_server_clie
 from util.media_server.types import CAP_SQUAREART, SERVER_CAPABILITIES, SERVER_TYPES
 from util.media_types import LIBRARY_KINDS, LIBRARY_TYPES, MEDIA_GROUPS, SHOW_PART_TYPES, TITLE_KINDS, TITLE_TYPES, TMDB_TYPES
 from util.poster_settings import ASSET_TYPES
+from util.poster_styles import CUSTOM_STYLE, DRIVE_STYLES, POSTER_STYLES, style_tag
 
 BACKEND = Path(__file__).resolve().parent.parent
 FRONTEND = BACKEND.parent / "frontend" / "src"
+SUPABASE_FUNCTIONS = BACKEND.parent / "supabase" / "functions"
 
 IMAGE_KINDS = {name: value for name, value in vars(server_types).items() if name.startswith("IMAGE_KIND_")}
 FAMILIES = {"server": SERVER_TYPES, "artwork": ARTWORK_TYPES}
@@ -186,6 +191,13 @@ KNOWN_NAME_MAPS = {
     "util/media_server/tofa.py": 2,
 }
 
+POSTER_STYLES_MASTER = "util/poster_styles.py"
+FRONTEND_POSTER_STYLES_MASTER = "utils/posterStyles.ts"
+# Lists, sets or maps in backend code that name two or more poster styles by hand. None is meant to
+KNOWN_STYLE_LISTS: dict[str, list[tuple[str, ...]]] = {}
+# How many lines of each frontend file name two poster styles in quotes. None is meant to
+KNOWN_FRONTEND_STYLE_LINES: dict[str, int] = {}
+
 
 def _named(node: ast.AST | None) -> str | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -332,6 +344,44 @@ def _lines_with(pattern: re.Pattern[str]) -> dict[str, int]:
         if lines:
             found[relative.as_posix()] = lines
     return found
+
+
+def _style_name(text: str | None) -> str | None:
+    """The poster style a word names: its name in any case, or its request tag."""
+    word = str(text or "").strip().lower().removesuffix(" style")
+    return word if word in {style.lower() for style in DRIVE_STYLES} else None
+
+
+def _style_lists() -> dict[str, list[tuple[str, ...]]]:
+    """Every list, set or map in backend code that names two or more poster styles."""
+    found: dict[str, list[tuple[str, ...]]] = {}
+    for path, members in _backend_lists():
+        named = {_style_name(_named(member)) for member in members} - {None}
+        if len(named) >= 2 and path != POSTER_STYLES_MASTER:
+            found.setdefault(path, []).append(tuple(sorted(named)))
+    return {path: sorted(lists) for path, lists in found.items()}
+
+
+def _frontend_style_lines() -> dict[str, int]:
+    """How many lines of each frontend file name two poster styles in quotes. Comments are left out."""
+    quoted = re.compile(r"""['"`]((?:%s)(?: Style)?)['"`]""" % "|".join(DRIVE_STYLES), re.IGNORECASE)
+    found: dict[str, int] = {}
+    for path in sorted(FRONTEND.rglob("*.ts*")):
+        relative = path.relative_to(FRONTEND).as_posix()
+        if relative == FRONTEND_POSTER_STYLES_MASTER:
+            continue
+        code = (re.split(r"(?:^|\s)//", line, maxsplit=1)[0] for line in path.read_text().splitlines())
+        lines = sum(1 for line in code if len({_style_name(word) for word in quoted.findall(line)}) >= 2)
+        if lines:
+            found[relative] = lines
+    return found
+
+
+def _function_tags(function: str) -> set[str]:
+    """The style tags a Supabase function takes."""
+    match = re.search(r"const STYLE_TAGS = new Set\(\[([^\]]*)\]\)", (SUPABASE_FUNCTIONS / function / "index.ts").read_text())
+    assert match, f"STYLE_TAGS not found in supabase/functions/{function}/index.ts"
+    return set(re.findall(r"'([^']+)'", match.group(1)))
 
 
 def _frontend(path: str, pattern: str) -> list[str]:
@@ -662,3 +712,54 @@ def test_a_list_of_tmdb_types_is_a_known_one():
         f"Lists naming TMDB's types changed. A new one should read the lists in {MEDIA_TYPES_MASTER}, "
         f"or be added to KNOWN_TMDB_TYPE_LISTS if it is meant to stand alone; drop an entry whose list is gone: {changed}"
     )
+
+
+def test_drive_styles_are_the_poster_styles_and_custom():
+    assert DRIVE_STYLES == (*POSTER_STYLES, CUSTOM_STYLE)
+    assert typing.get_args(drives_api.DriveStyle) == DRIVE_STYLES
+
+
+def test_frontend_poster_styles_are_the_backend_ones_in_the_same_order():
+    """The order counts: the first style is the default, and wins when a request names both."""
+    master = (FRONTEND / FRONTEND_POSTER_STYLES_MASTER).read_text()
+    styles = re.search(r"export const POSTER_STYLES = \[([^\]]*)\]", master)
+    assert styles and tuple(re.findall(r"'([^']+)'", styles.group(1))) == POSTER_STYLES
+    assert f"export const DRIVE_STYLES = [...POSTER_STYLES, '{CUSTOM_STYLE}'] as const" in master
+    assert "`${style} Style`" in master and style_tag("X") == "X Style"
+
+
+def test_a_list_of_poster_styles_is_a_known_one():
+    found = _style_lists()
+    assert found == KNOWN_STYLE_LISTS, (
+        f"Lists naming poster styles changed. A new one should read the lists in {POSTER_STYLES_MASTER}, "
+        f"or be added to KNOWN_STYLE_LISTS if it is meant to stand alone: {found}"
+    )
+
+
+def test_no_frontend_line_lists_the_poster_styles():
+    found = _frontend_style_lines()
+    assert found == KNOWN_FRONTEND_STYLE_LINES, (
+        f"Frontend lines naming two poster styles changed. A new one should read frontend/src/{FRONTEND_POSTER_STYLES_MASTER}, "
+        f"or be counted in KNOWN_FRONTEND_STYLE_LINES if it is meant to stand alone: {found}"
+    )
+
+
+@pytest.mark.parametrize("style", POSTER_STYLES)
+def test_a_request_is_read_by_its_style_name_or_its_tag(style):
+    assert community_api._request_style([style]) == style
+    assert community_api._request_style([style_tag(style)]) == style
+
+
+def test_every_preset_drive_has_a_poster_style():
+    drives = json.loads((BACKEND / "assets" / "drives.json").read_text())["drives"]
+    assert {drive["style_type"] for drive in drives} <= set(POSTER_STYLES)
+
+
+def test_the_community_functions_take_every_poster_style():
+    """The Supabase functions are deployed apart from the app and keep their own lists."""
+    names, tags = set(POSTER_STYLES), {style_tag(style) for style in POSTER_STYLES}
+    requests, list_items = _function_tags("submit-request"), _function_tags("submit-list-items")
+    assert names | tags <= requests and {tag for tag in requests if tag.endswith(" Style")} == tags
+    assert names <= list_items
+    forum_tags = (SUPABASE_FUNCTIONS / "notify-discord" / "index.ts").read_text()
+    assert all(f"'{style_tag(style)}': 'DISCORD_TAG_{style}'" in forum_tags for style in POSTER_STYLES)

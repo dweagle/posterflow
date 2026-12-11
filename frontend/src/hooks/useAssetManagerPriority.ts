@@ -1,5 +1,6 @@
 import { MutableRefObject, useEffect, useRef, useState } from 'react'
 import { Drive, getDrivePriority, saveDrivePriority } from '../api/client'
+import { DRIVE_STYLES, type DriveStyle } from '../utils/posterStyles'
 import {
   TOUCH_DRAG_THRESHOLD,
   TOUCH_EDGE_SPEED,
@@ -43,10 +44,10 @@ export const useAssetManagerPriority = ({
       try {
         return new Set(JSON.parse(saved))
       } catch {
-        return new Set(['MM2K', 'CL2K', 'Custom'])
+        return new Set<string>(DRIVE_STYLES)
       }
     }
-    return new Set(['MM2K', 'CL2K', 'Custom'])
+    return new Set<string>(DRIVE_STYLES)
   })
 
   const [priorityList, setPriorityList] = useState<Drive[]>([])
@@ -68,7 +69,7 @@ export const useAssetManagerPriority = ({
       const normalizedEnabledStyles =
         Array.isArray(priority.enabled_styles) && priority.enabled_styles.length > 0
           ? priority.enabled_styles
-          : ['MM2K', 'CL2K', 'Custom']
+          : [...DRIVE_STYLES]
 
       const configuredDriveIds = Array.isArray(priority.drive_ids) ? priority.drive_ids : []
       const orderedDrives: Drive[] = []
@@ -225,7 +226,7 @@ export const useAssetManagerPriority = ({
     setPriorityList(prev => prev.filter(d => d.id !== driveId))
   }
 
-  const handleAddAllStyle = (style: 'MM2K' | 'CL2K' | 'Custom') => {
+  const handleAddAllStyle = (style: DriveStyle) => {
     const toAdd = drives.filter(d => {
       const matchesStyle = style === 'Custom' ? d.is_custom : d.style_type === style
       return matchesStyle && !priorityList.find(p => p.id === d.id)
@@ -234,7 +235,7 @@ export const useAssetManagerPriority = ({
     setPriorityList(prev => [...prev, ...toAdd])
   }
 
-  const handleRemoveAllStyle = (style: 'MM2K' | 'CL2K' | 'Custom') => {
+  const handleRemoveAllStyle = (style: DriveStyle) => {
     setPriorityList(prev => prev.filter(d => {
       const matchesStyle = style === 'Custom' ? d.is_custom : d.style_type === style
       return !matchesStyle

@@ -66,6 +66,7 @@ from services.border_replacer import (
     _hex_to_rgb,
 )
 from util.media_types import LIBRARY_TYPES, MEDIA_GROUPS, TITLE_TYPES
+from util.poster_styles import DRIVE_STYLES
 
 router = APIRouter(prefix="/api/posterflow", tags=["asset-manager"])
 
@@ -823,12 +824,12 @@ def get_drive_priority(db: Session = Depends(get_db)) -> Dict[str, Any]:
             priority_data = json.loads(priority_setting.value)
             return {
                 "drive_ids": priority_data.get("drive_ids", []),
-                "enabled_styles": priority_data.get("enabled_styles", ["MM2K", "CL2K", "Custom"])
+                "enabled_styles": priority_data.get("enabled_styles", list(DRIVE_STYLES))
             }
 
         return {
             "drive_ids": [],
-            "enabled_styles": ["MM2K", "CL2K", "Custom"]
+            "enabled_styles": list(DRIVE_STYLES)
         }
 
     except Exception as e:

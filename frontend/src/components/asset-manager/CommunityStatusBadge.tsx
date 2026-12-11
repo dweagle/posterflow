@@ -1,8 +1,9 @@
 import { Check } from 'lucide-react'
 import { useHiddenPosterStyles } from '../../hooks/useHiddenPosterStyles'
 import { type ClaimStyle, type StyleClaimStatus } from '../../hooks/useCommunityClaimStatus'
+import { POSTER_STYLES } from '../../utils/posterStyles'
 
-const STYLE_ORDER: ClaimStyle[] = ['CL2K', 'MM2K', '']
+const STYLE_ORDER: ClaimStyle[] = [...POSTER_STYLES, '']
 
 /**
  * Community status checks, one per poster style. Color carries the meaning:
