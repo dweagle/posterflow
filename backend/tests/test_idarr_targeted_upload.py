@@ -534,3 +534,31 @@ def test_file_upload_job_fails_the_job_when_rclone_fails(run_file_upload):
 
     assert job.status == "failed"
     assert "bad.jpg" in str(job.error)
+
+
+def test_the_workflow_step_runs_each_scope_with_the_saved_tmdb_key(test_db, monkeypatch, tmp_path):
+    from models.setting import Setting
+
+    seen = []
+
+    class FakeRunner:
+        def __init__(self, _db):
+            pass
+
+        def run(self, scope_config, progress_callback=None):
+            seen.append(scope_config["tmdb_api_key"])
+            return SimpleNamespace(success=True, message="", stats={})
+
+    monkeypatch.setattr(idarr_module, "IdarrRunner", FakeRunner)
+    monkeypatch.setattr(idarr_module, "SessionLocal", lambda: test_db)
+    monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
+    test_db.add(Setting(key="tmdb_api_key", value="  step-key\n"))
+    job = Job(job_type="idarr", status="pending", progress=0, message="Queued")
+    test_db.add(job)
+    test_db.commit()
+    test_db.refresh(job)
+
+    scopes = [{"label": "One", "source_dir": str(tmp_path)}, {"label": "Two", "source_dir": str(tmp_path)}]
+    idarr_module.run_idarr_workflow_step(job.id, {"idarr_config": {"sync_targets": scopes}, "dry_run": True})
+
+    assert seen == ["step-key", "step-key"]

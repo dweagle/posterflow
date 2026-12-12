@@ -336,6 +336,7 @@ def test_start_idarr_accepts_scoped_source_filenames(client, test_db, monkeypatc
     assert queued_payloads
     queued_config = queued_payloads[0]
     assert queued_config.get("source_filenames") == ["poster-one.jpg", "poster-two.png"]
+    assert queued_config.get("tmdb_api_key") == "tmdb-test-key"  # the saved key goes with the job
 
 
 def test_start_idarr_targeted_queues_behind_active_job_but_full_run_blocked(client, test_db, monkeypatch, tmp_path):

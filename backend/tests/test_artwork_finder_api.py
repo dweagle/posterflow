@@ -734,6 +734,21 @@ def test_candidates_apple_lists_without_a_tmdb_key(client, test_db, monkeypatch)
     assert resp.json()["logos"][0]["source"] == "apple"
 
 
+def test_candidates_apple_hands_the_finder_the_saved_tmdb_key(client, test_db, monkeypatch):
+    _set_tmdb_key(test_db)
+    seen = {}
+
+    def fake_list(item, wanted, **kwargs):
+        seen.update(kwargs)
+        return {"logos": [], "backgrounds": [], "squareart": [], "posters": [], "plex_available": False}
+
+    monkeypatch.setattr("services.artwork_finder.list_candidates", fake_list)
+    resp = client.get("/api/artwork-finder/candidates", params={
+        "tmdb_id": 0, "media_type": "tv", "title": "Deca-Dence", "source": "apple"})
+    assert resp.status_code == 200, resp.text
+    assert seen["tmdb_api_key"] == "test-key"
+
+
 def test_add_accepts_an_apple_candidate(client, test_db, tmp_path, monkeypatch):
     _set_asset_scope(test_db, str(tmp_path))
     seen = {}

@@ -3754,7 +3754,7 @@ def test_tv_details_falls_back_to_tvdb_when_tmdb_id_is_not_a_tv_entry(client):
     # TheTVDB's remote id for P90X2 points at a TMDB *movie*; /tv/<id> is a 404 there.
     from api.maker_tools import TmdbUpstreamError
 
-    with patch("api.maker_tools._get_monitor_tmdb_key", return_value="key"), \
+    with patch("api.maker_tools.tmdb.saved_key", return_value="key"), \
          patch("api.maker_tools._tmdb_fetch_json", side_effect=TmdbUpstreamError("not found", status=404)), \
          patch("api.maker_tools._tvdb_season_list", return_value=[_season(1), _season(2), _season(3)]):
         response = client.get("/api/maker-tools/tv-details", params={"tmdb_id": 498801, "tvdb_id": 394871})
@@ -3770,7 +3770,7 @@ def test_tv_details_falls_back_to_tvdb_when_tmdb_id_is_not_a_tv_entry(client):
 def test_tv_details_dead_tmdb_id_without_tvdb_still_errors(client):
     from api.maker_tools import TmdbUpstreamError
 
-    with patch("api.maker_tools._get_monitor_tmdb_key", return_value="key"), \
+    with patch("api.maker_tools.tmdb.saved_key", return_value="key"), \
          patch("api.maker_tools._tmdb_fetch_json", side_effect=TmdbUpstreamError("not found", status=404)):
         response = client.get("/api/maker-tools/tv-details", params={"tmdb_id": 498801})
 
@@ -4396,3 +4396,32 @@ def test_tmdb_fetch_json_does_not_ask_again_for_anything_else_and_says_what_went
             _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status")
         assert (caught.value.reason, caught.value.status) == (reason, status)
         assert len(sends) == 1 and pauses == [] and logged == lines
+
+
+def test_the_apple_storefronts_are_planned_with_the_saved_tmdb_key(test_db, monkeypatch):
+    _seed_tmdb_key(test_db, "  apple-key\n")
+    seen = []
+
+    def hints(tmdb_id, media_type, key):
+        seen.append((tmdb_id, media_type, key))
+        return ["JP"], ["US"]
+
+    monkeypatch.setattr(apple_tv, "storefront_hints", hints)
+    monkeypatch.setattr(apple_tv, "plan_storefronts", lambda store, origin: (store, origin))
+
+    assert maker_tools_module._apple_plan(test_db, "tv", 92588) == (["US"], ["JP"])
+    assert seen == [(92588, "tv", "apple-key")]
+
+
+def test_a_monitor_run_needs_the_saved_tmdb_key(test_db):
+    from fastapi import HTTPException
+
+    def refused():
+        with pytest.raises(HTTPException) as caught:
+            maker_tools_module.run_maker_monitor_scan_internal(
+                test_db, resolved_config=MakerMonitorConfig(), persist_config=False, notify_discord=False)
+        return caught.value.status_code, caught.value.detail
+
+    assert refused() == (400, "TMDB API key is not configured. Add it in Settings → General → API Keys.")
+    _seed_tmdb_key(test_db)
+    assert refused() == (400, "At least one monitor drive is required")

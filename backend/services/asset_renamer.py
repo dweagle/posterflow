@@ -1946,8 +1946,7 @@ class AssetRenamerService:
         if not pending:
             return
 
-        api_key_setting = get_setting(self.db, "tmdb_api_key")
-        api_key = api_key_setting.value.strip() if api_key_setting and api_key_setting.value else ""
+        api_key = tmdb.saved_key(self.db)
         if not api_key:
             log_info(
                 log_tag,

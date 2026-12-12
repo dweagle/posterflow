@@ -368,3 +368,22 @@ def test_batch_pull_requires_types(client, test_db, tmp_path):
     resp = client.post("/api/artwork-finder/batch-pull",
                        json={"sync_target_index": 0, "source": "scope", "types": []})
     assert resp.status_code == 400
+
+
+def test_the_job_falls_back_to_the_saved_tmdb_key_when_it_is_given_none(test_db, monkeypatch):
+    monkeypatch.setattr(ap, "SessionLocal", lambda: test_db)
+    monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
+    failures = []
+    monkeypatch.setattr(ap, "mark_job_failed", lambda _db, _job_id, exc: failures.append(str(exc)))
+
+    def failure(config):
+        job = create_job(test_db, JOB_TYPE_ARTWORK_PULL, "queued")
+        test_db.commit()
+        ap.run_artwork_pull_background_job(job.id, {"is_asset_drive": False, **config})
+        return failures[-1]
+
+    assert failure({}) == "TMDB API key is not configured."
+    assert failure({"tmdb_api_key": "from-the-job"}).startswith("Invalid artwork scope")
+    upsert_setting(test_db, "tmdb_api_key", "  saved\n")
+    test_db.commit()
+    assert failure({}).startswith("Invalid artwork scope")

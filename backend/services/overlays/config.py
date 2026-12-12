@@ -29,7 +29,6 @@ from .base import CANVAS_CARD, CANVAS_POSTER, normalize_placement
 from .registry import all_types
 
 SETTING_OVERLAYS_CONFIG = "overlays_config"
-SETTING_TMDB_API_KEY = "tmdb_api_key"
 
 
 def default_config() -> Dict[str, Any]:

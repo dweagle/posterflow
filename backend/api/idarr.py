@@ -847,11 +847,6 @@ def _merge_ignored_items(existing_items: list[dict[str, Any]], incoming_items: l
     return merged, added
 
 
-def _get_maker_idarr_tmdb_key(db: Session) -> str:
-    setting = get_setting(db, "tmdb_api_key")
-    return str(setting.value or "").strip() if setting else ""
-
-
 def load_runtime_config(db: Session) -> MakerIdarrConfig:
     setting = get_setting(db, SETTING_MAKER_IDARR_CONFIG)
     if not setting or not setting.value:
@@ -900,7 +895,7 @@ def save_maker_idarr_config(config: MakerIdarrConfig, db: Session = Depends(get_
         # and strip it from the per-config JSON so the canonical location is Settings → General.
         incoming_key = sanitized_config.tmdb_api_key.strip()
         if incoming_key:
-            upsert_setting(db, "tmdb_api_key", incoming_key)
+            upsert_setting(db, tmdb.KEY_SETTING, incoming_key)
         sanitized_config = sanitized_config.model_copy(update={"tmdb_api_key": ""})
 
         upsert_setting(db, SETTING_MAKER_IDARR_CONFIG, sanitized_config.model_dump_json())
@@ -1829,7 +1824,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
                 canonical_year_for_resolve = raw_year
         elif isinstance(resolved_tmdb_id, int):
             # Manual TMDB ID not matched to a cached candidate — fetch from TMDB directly.
-            tmdb_api_key_for_resolve = _get_maker_idarr_tmdb_key(db)
+            tmdb_api_key_for_resolve = tmdb.saved_key(db)
             if tmdb_api_key_for_resolve:
                 explicit_type = _normalize_idarr_asset_type(payload.tmdb_type) if isinstance(payload.tmdb_type, str) and payload.tmdb_type.strip() else None
                 base_type = row.asset_type if row.asset_type not in (None, "pending") else None
@@ -1851,7 +1846,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
             # Resolved by IMDB/TVDB id only (no TMDB id and no cached candidate). Look the
             # canonical title/year up via TMDB's /find endpoint so the rename uses the official
             # title instead of the dirty parsed filename title.
-            tmdb_api_key_for_resolve = _get_maker_idarr_tmdb_key(db)
+            tmdb_api_key_for_resolve = tmdb.saved_key(db)
             if tmdb_api_key_for_resolve:
                 explicit_type = _normalize_idarr_asset_type(payload.tmdb_type) if isinstance(payload.tmdb_type, str) and payload.tmdb_type.strip() else None
                 base_type = row.asset_type if row.asset_type not in (None, "pending") else None
@@ -2142,7 +2137,7 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
     if normalized_media_type not in {*TITLE_TYPES, "pending"}:
         raise HTTPException(status_code=400, detail="type must be one of: movie, show, season, collection, pending")
 
-    tmdb_api_key = _get_maker_idarr_tmdb_key(db)
+    tmdb_api_key = tmdb.saved_key(db)
     if not tmdb_api_key:
         log_warning(LogTags.MODULE, "idarr TMDB search blocked: TMDB API key is not configured")
         raise HTTPException(status_code=400, detail="TMDB API key is not configured. Add it in Settings → General → API Keys.")

@@ -11,8 +11,10 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 import requests
+from sqlalchemy.orm import Session
 
 from core.rate_limiter import tmdb_bucket
+from models.setting import get_setting
 from services.rejected_keys import note_tmdb_response
 from util.media_types import TMDB_LIBRARY_TYPES
 
@@ -30,6 +32,16 @@ _KEY_IN_ADDRESS = re.compile(r"api_key=[^&\s]+")
 
 def _without_key(text: str) -> str:
     return _KEY_IN_ADDRESS.sub("api_key=***", text)
+
+
+# The setting the TMDB API key is saved under
+KEY_SETTING = "tmdb_api_key"
+
+
+def saved_key(db: Session) -> str:
+    """The TMDB API key saved in Settings, trimmed; empty when none is saved."""
+    setting = get_setting(db, KEY_SETTING)
+    return str((setting.value if setting else "") or "").strip()
 
 
 def get(path: str, params: dict[str, Any], *, timeout: float, session: Optional[requests.Session] = None) -> requests.Response:

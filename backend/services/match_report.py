@@ -544,8 +544,7 @@ def _newest_mtime(files: List[str]) -> Optional[str]:
 
 def _tmdb_reference(db: Session, item: Dict[str, Any]) -> Dict[str, Any]:
     """Resolve the item on TMDB by its strongest id and return TMDB's view of the ids."""
-    key_setting = get_setting(db, "tmdb_api_key")
-    api_key = str(key_setting.value or "").strip() if key_setting else ""
+    api_key = tmdb.saved_key(db)
     if not api_key:
         return {"skipped": "no TMDB API key configured"}
     if not (item.get("tmdb_id") or item.get("tvdb_id") or item.get("imdb_id")):

@@ -18,11 +18,11 @@ from core.job_queue import job_queue
 from core.logging import LogTags, log_error, log_user_action
 from core.version import get_app_version
 from models.job import JOB_TYPE_OVERLAYS, create_job, format_start_message
-from models.setting import get_setting_value
 from modules.overlays import run_overlays_background_job
+from services import tmdb
 from services.overlays import images as overlay_images, sharing
 from services.overlays.base import CANVAS_CARD, CANVAS_POSTER, CANVAS_SIZES, normalize_placement
-from services.overlays.config import SETTING_TMDB_API_KEY, load_config, save_config
+from services.overlays.config import load_config, save_config
 from services.overlays.lookups import rule_values
 from services.overlays.registry import describe_types, get_type
 from services.overlays.server import ServerOverlayEngine, badged_count, configured_instances, configured_libraries
@@ -74,7 +74,7 @@ def get_overlays_config(db: Session = Depends(get_db)) -> Dict[str, Any]:
     names = {inst["name"] for inst in instances}
     return {
         "config": config,
-        "has_tmdb_key": bool((get_setting_value(db, SETTING_TMDB_API_KEY, "") or "").strip()),
+        "has_tmdb_key": bool(tmdb.saved_key(db)),
         # Every enabled movie/show library the page can offer, grouped per media server.
         "library_configs": [
             {"instance_name": cfg.get("instance_name"),

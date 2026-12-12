@@ -427,12 +427,6 @@ def _sanitize_monitor_config(payload: Any) -> MakerMonitorConfig:
     return MakerMonitorConfig(**{**defaults.model_dump(), **data})
 
 
-def _get_monitor_tmdb_key(db: Session) -> str:
-    """Return the TMDB API key from the global setting (Settings → General → API Keys)."""
-    setting = get_setting(db, "tmdb_api_key")
-    return str(setting.value or "").strip() if setting else ""
-
-
 def _get_monitor_config(db: Session) -> MakerMonitorConfig:
     setting = get_setting(db, SETTING_MAKER_MONITOR_CONFIG)
     if not setting or not setting.value:
@@ -1439,7 +1433,7 @@ def tmdb_search(q: str, type: str = "all", tmdb_id: int | None = None, tvdb_id: 
     if not query:
         return []
 
-    api_key = _get_monitor_tmdb_key(db)
+    api_key = tmdb.saved_key(db)
     if not api_key:
         raise HTTPException(status_code=400, detail="TMDB API key not configured. Add it in Settings → General → API Keys.")
 
@@ -1524,7 +1518,7 @@ def tmdb_collection_movies(tmdb_id: int, db: Session = Depends(get_db)) -> list[
     """The movies in a TMDB collection, oldest release first, as maker-card items."""
     if tmdb_id <= 0:
         raise HTTPException(status_code=400, detail="tmdb_id is required")
-    api_key = _get_monitor_tmdb_key(db)
+    api_key = tmdb.saved_key(db)
     if not api_key:
         raise HTTPException(status_code=400, detail="TMDB API key not configured. Add it in Settings → General → API Keys.")
     detail = _tmdb_get_json(f"/collection/{tmdb_id}",
@@ -1831,7 +1825,7 @@ def tmdb_images(tmdb_id: int, media_type: str, language: str = "en", db: Session
     if lang not in ("all", "en+textless") and not re.fullmatch(r"[a-z]{2,3}", lang):
         lang = "en+textless"
 
-    api_key = _get_monitor_tmdb_key(db)
+    api_key = tmdb.saved_key(db)
     if not api_key:
         raise HTTPException(status_code=400, detail="TMDB API key not configured.")
 
@@ -1885,7 +1879,7 @@ def tmdb_image_proxy(path: str, db: Session = Depends(get_db)):
     if not path.startswith("/"):
         raise HTTPException(status_code=400, detail="Invalid image path")
 
-    api_key = _get_monitor_tmdb_key(db)
+    api_key = tmdb.saved_key(db)
     if not api_key:
         raise HTTPException(status_code=400, detail="TMDB API key not configured.")
 
@@ -1993,7 +1987,7 @@ def tmdb_overview(tmdb_id: int, media_type: str, response: Response, db: Session
     if mt not in (*TMDB_TYPES, "person"):
         raise HTTPException(status_code=400, detail="media_type must be movie, tv, collection, or person")
 
-    api_key = _get_monitor_tmdb_key(db)
+    api_key = tmdb.saved_key(db)
     if not api_key:
         raise HTTPException(status_code=400, detail="TMDB API key not configured.")
 
@@ -2026,7 +2020,7 @@ def tv_details(tmdb_id: int = 0, tvdb_id: int = 0, db: Session = Depends(get_db)
 
     data: dict[str, Any] = {}
     if tmdb_id > 0:
-        api_key = _get_monitor_tmdb_key(db)
+        api_key = tmdb.saved_key(db)
         if not api_key:
             raise HTTPException(status_code=400, detail="TMDB API key not configured.")
         path = f"/tv/{tmdb_id}"
@@ -2096,7 +2090,7 @@ def tmdb_apple_storefront(tmdb_id: int, media_type: str, db: Session = Depends(g
     providers, data sourced from JustWatch), then its country of origin, then the US."""
     mt = str(media_type or "").strip().lower()
     if mt in TMDB_LIBRARY_TYPES:
-        api_key = _get_monitor_tmdb_key(db)
+        api_key = tmdb.saved_key(db)
         if not api_key:
             raise HTTPException(status_code=400, detail="TMDB API key not configured.")
         try:
@@ -2112,7 +2106,7 @@ def tmdb_apple_storefront(tmdb_id: int, media_type: str, db: Session = Depends(g
 @router.get("/tmdb/season-images", response_model=TmdbImagesResponse)
 def tmdb_season_images(tmdb_id: int, season_number: int, language: str = "en+textless", db: Session = Depends(get_db)) -> TmdbImagesResponse:
     """Fetch poster images for a specific TV season."""
-    api_key = _get_monitor_tmdb_key(db)
+    api_key = tmdb.saved_key(db)
     if not api_key:
         raise HTTPException(status_code=400, detail="TMDB API key not configured.")
 
@@ -2287,7 +2281,7 @@ def fanart_season_images(tvdb_id: int, season_number: int, language: str = "en+t
 
 def _apple_plan(db: Session, media_type: str, tmdb_id: int) -> apple_tv.StorefrontPlan:
     """Storefronts to search, from TMDB's watch providers when a TMDB id and key are at hand."""
-    origin, store = apple_tv.storefront_hints(tmdb_id or None, media_type, _get_monitor_tmdb_key(db))
+    origin, store = apple_tv.storefront_hints(tmdb_id or None, media_type, tmdb.saved_key(db))
     return apple_tv.plan_storefronts(store, origin)
 
 
@@ -3085,7 +3079,7 @@ def _tmdb_psd_export_impl(payload: PsdExportRequest, db: Session) -> Response:
         template_path = _resolve_new_export_template(db, style)
 
     # ── Commit: require the TMDB key only when images need fetching, then fetch them ──
-    api_key = _get_monitor_tmdb_key(db)
+    api_key = tmdb.saved_key(db)
     if all_paths and not api_key:
         raise HTTPException(status_code=400, detail="TMDB API key not configured.")
     poster_bytes_list, backdrop_bytes_list, logo_bytes_list = _fetch_export_images(payload, api_key)
@@ -3990,7 +3984,7 @@ def save_maker_monitor_config(config: MakerMonitorConfig, db: Session = Depends(
         # and strip it from the per-config JSON so the canonical location is Settings → General.
         incoming_key = normalized.tmdb_api_key.strip()
         if incoming_key:
-            upsert_setting(db, "tmdb_api_key", incoming_key)
+            upsert_setting(db, tmdb.KEY_SETTING, incoming_key)
         normalized = normalized.model_copy(update={"tmdb_api_key": ""})
 
         upsert_setting(db, SETTING_MAKER_MONITOR_CONFIG, normalized.model_dump_json())
@@ -4091,7 +4085,7 @@ def run_maker_monitor_scan_internal(
     notify_discord: bool,
     progress_callback: Callable[[int, str], None] | None = None,
 ) -> MakerMonitorRunResponse:
-    effective_tmdb_key = _get_monitor_tmdb_key(db)
+    effective_tmdb_key = tmdb.saved_key(db)
     if not effective_tmdb_key:
         log_warning(LogTags.API, "Maker Tools monitor blocked: TMDB API key is not configured")
         raise HTTPException(status_code=400, detail="TMDB API key is not configured. Add it in Settings → General → API Keys.")

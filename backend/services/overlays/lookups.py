@@ -24,7 +24,6 @@ import requests
 from sqlalchemy.orm import Session
 
 from core.logging import LogTags, log_debug, log_warning
-from models.setting import get_setting_value
 from services import tmdb
 from util.media_server.types import CAP_PER_LIBRARY_COLLECTIONS, servers_without
 
@@ -261,9 +260,7 @@ def server_values(db: Session, field: str, libraries: List[str], connect: Option
 
 
 def _tmdb_get(db: Session, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
-    from .config import SETTING_TMDB_API_KEY
-
-    key = (get_setting_value(db, SETTING_TMDB_API_KEY, "") or "").strip()
+    key = tmdb.saved_key(db)
     if not key:
         raise LookupError("no TMDB API key is set")
     return tmdb.read(path, {**(params or {}), "api_key": key}, timeout=15)

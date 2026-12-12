@@ -23,6 +23,7 @@ from models.job import (
     finalize_job_cancelled, mark_job_failed, update_job_state,
 )
 from models.setting import get_setting
+from services import tmdb
 from services import artwork_finder as af
 from util.data.extract import extract_ids, extract_year
 from util.data.normalization import normalize_titles
@@ -250,8 +251,7 @@ def run_artwork_pull_background_job(job_id: int, config_data: dict[str, Any]) ->
         is_asset_drive = bool(config_data.get("is_asset_drive", True))
         tmdb_key = str(config_data.get("tmdb_api_key") or "").strip()
         if not tmdb_key:
-            s = get_setting(db, "tmdb_api_key")
-            tmdb_key = str((s.value if s else "") or "").strip()
+            tmdb_key = tmdb.saved_key(db)
         types = [t for t in (config_data.get("types") or _ALL_TYPES) if t in af.SUBTYPE_EXT]
         min_w = int(config_data.get("min_backdrop_width") or 1920)
         make_white = bool(config_data.get("make_white_logos"))

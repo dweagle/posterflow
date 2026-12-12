@@ -12,6 +12,7 @@ import requests
 
 import services.rejected_keys as rejected_keys
 from core import rate_limiter
+from models.setting import Setting
 from services import tmdb
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -46,6 +47,14 @@ def _watch(monkeypatch, status: int = 200) -> list:
     monkeypatch.setattr(rejected_keys, "warn_rejected_key", lambda source, key, **kwargs: events.append(("rejected", source, key)))
     monkeypatch.setattr(requests, "get", fake_get)
     return events
+
+
+@pytest.mark.parametrize("saved, key", [(None, ""), ("", ""), ("   ", ""), ("abc123", "abc123"), ("  abc123 \n", "abc123")])
+def test_the_saved_key_is_read_trimmed_and_is_empty_when_none_is_saved(test_db, saved, key):
+    assert tmdb.saved_key(test_db) == ""  # nothing saved yet
+    test_db.add(Setting(key="tmdb_api_key", value=saved))
+    test_db.commit()
+    assert tmdb.saved_key(test_db) == key
 
 
 def test_a_request_waits_its_turn_goes_to_the_api_and_comes_back_as_it_is(monkeypatch):
@@ -518,6 +527,11 @@ def test_no_other_file_spells_out_a_search_or_the_year_it_is_kept_to():
     kinds = "|".join(SEARCHED_KINDS)
     found = _lines_with(rf"""["']/search/(?:\{{|{kinds})|\bfirst_air_date_year\b|\bprimary_release_year\b""")
     assert not found, f"Use tmdb.search_request, or tmdb.search_requests to search again without the year, from {CLIENT}"
+
+
+def test_no_other_file_reads_or_saves_the_tmdb_key_itself():
+    found = _lines_with(r"""(?:get_setting(?:_value)?|upsert_setting)\([^)]*["']tmdb_api_key["']|\bSETTING_TMDB_API_KEY\b""")
+    assert not found, f"Read the saved key with tmdb.saved_key, and save it under tmdb.KEY_SETTING, from {CLIENT}"
 
 
 def test_no_other_file_blanks_the_tmdb_key_itself():

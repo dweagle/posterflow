@@ -34,6 +34,7 @@ from models.job import (
 from core.job_cancel import JobCancelled, check_cancelled
 from models.idarr import IdarrRun, create_idarr_run, prune_idarr_run_history, compact_idarr_run_details_history
 from models.setting import get_setting, upsert_setting
+from services import tmdb
 from services.rclone import RcloneService
 from services.sync_base import STEP_INDENT
 from services.idarr_runner import IdarrRunner
@@ -1199,9 +1200,7 @@ def run_idarr_workflow_step(job_id: int, run_config: dict[str, Any]) -> None:
             update_job_state(db, job, progress=scope_start_progress,
                              message=f"IDarr ({run_num + 1}/{total_scopes}): {scope_label}...")
 
-            # Read the TMDB API key from its canonical settings location
-            tmdb_setting = get_setting(db, "tmdb_api_key")
-            tmdb_api_key = str(tmdb_setting.value or "").strip() if tmdb_setting else ""
+            tmdb_api_key = tmdb.saved_key(db)
 
             scope_config: dict[str, Any] = {
                 **idarr_config,

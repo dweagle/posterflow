@@ -452,3 +452,27 @@ def test_scheduled_poster_syncs_are_saved_with_what_they_run_on(test_db, monkeyp
 
     saved = [(job.job_type, job.target) for job in test_db.query(Job).filter(Job.id.in_(submitted)).order_by(Job.id)]
     assert saved == [("sync_one", "MakerA"), ("sync_all", "all 2 drives"), ("sync_all", "all MM2K drives")]
+
+
+def test_a_scheduled_idarr_run_carries_the_saved_tmdb_key_and_is_skipped_without_one(test_db, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    import core.scheduler as scheduler_module
+    from models.setting import Setting
+
+    queued = []
+    monkeypatch.setattr(scheduler_module, "_run_scheduled_operation", lambda _failure, submit: submit(test_db))
+    monkeypatch.setattr(
+        scheduler_module, "_queue_pending_job",
+        lambda _db, _job_type, _runner, args_builder: queued.append(args_builder(SimpleNamespace(id=7))[1]),
+    )
+    test_db.add(Setting(key="maker_tools_idarr_config", value=json.dumps({"sync_targets": [{"source_dir": str(tmp_path)}]})))
+    test_db.commit()
+
+    scheduler_module.run_idarr_for_schedule()
+    assert queued == []
+
+    test_db.add(Setting(key="tmdb_api_key", value="  sched-key\n"))
+    test_db.commit()
+    scheduler_module.run_idarr_for_schedule()
+    assert [config["tmdb_api_key"] for config in queued] == ["sched-key"]

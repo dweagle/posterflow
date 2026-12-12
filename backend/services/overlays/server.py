@@ -43,6 +43,7 @@ from core.logging import LogTags, log_debug, log_info, log_warning
 from models.overlay import OverlayItem
 from models.asset_upload import AssetUploadRecord
 from models.setting import get_setting_value
+from services import tmdb
 from services.poster_borders import border_note, match_key
 from services.plex_bundles import is_plex_metadata_root, load_plex_metadata_paths, prune_plex_uploads, upload_gone
 from services.server_posters import PLEX_NO_POSTER, is_image_tag, poster_key, stable_poster_key, upload_sha
@@ -54,7 +55,7 @@ from util.posters.scanner import card_numbers, is_side_image
 from util.side_by_side import WORKERS, SideBySide
 
 from .base import CANVAS_CARD, CANVAS_POSTER, CANVAS_SIZES, TARGET_EPISODE, ItemContext, OverlayBadge, OverlayType, canvas_of, cjk_face, is_wide
-from .config import SETTING_TMDB_API_KEY, overlay_signature
+from .config import overlay_signature
 from .finales import FinaleLookup
 from .lookups import Lookups
 from .metadata import MetadataProvider, describe_record
@@ -161,7 +162,7 @@ class ServerOverlayEngine:
         # (instance, library key) → (its media files by item id, whether the listing was cut short): libraries read up front (see preload_media)
         self._listed: Dict[Tuple[str, str], Tuple[Dict[str, List[Dict[str, Any]]], bool]] = {}
         self._media_warned: Set[str] = set()  # servers already warned about for an item's media read
-        self.metadata = metadata or MetadataProvider(get_setting_value(db, SETTING_TMDB_API_KEY, "") if self._needs_tmdb else "", db=db,
+        self.metadata = metadata or MetadataProvider(tmdb.saved_key(db) if self._needs_tmdb else "", db=db,
                                                      finales=FinaleLookup.from_db(db) if self._needs_tmdb else None,
                                                      providers=any("providers" in n for n in needs),
                                                      keywords=any("keywords" in n for n in needs),

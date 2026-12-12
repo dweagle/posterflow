@@ -78,7 +78,6 @@ SETTING_AUTO_RUN_CLEANUP = "auto_run_cleanup"
 SETTING_CLEANUP_DELETE_UNKNOWN = "cleanup_delete_unknown"
 SETTING_BORDER_REPLACER_MODE = "border_replacer_mode"
 SETTING_POSTER_FLOW_CONFIG = "poster_flow_config"
-SETTING_TMDB_API_KEY = "tmdb_api_key"
 
 # Global lock to prevent multiple flow executions
 _flow_lock = threading.Lock()
@@ -1204,14 +1203,6 @@ def _tvdb_show_candidates(db: Session, title: str, year: Optional[int], tvdb_id:
         return []
 
 
-def _get_unmatched_tmdb_key(db: Session) -> str:
-    """Get global TMDB API key."""
-    setting = get_setting(db, SETTING_TMDB_API_KEY)
-    if not setting or not setting.value:
-        return ""
-    return setting.value.strip()
-
-
 _TMDB_TITLE_ALIASES: Dict[str, str] = {
     "&": "and", "and": "and",
     "vs.": "versus", "vs": "versus",
@@ -1334,7 +1325,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
     # stripping legitimate mid-title parentheticals like Roman numerals "(IV)".
     title = _re.sub(r'\s*\([A-Z]{2,3}\)\s*$', '', title).strip()
 
-    tmdb_api_key = _get_unmatched_tmdb_key(db)
+    tmdb_api_key = tmdb.saved_key(db)
     if not tmdb_api_key:
         log_warning(LogTags.UNMATCHED, "Unmatched TMDB search blocked: TMDB API key is not configured")
         raise HTTPException(status_code=400, detail="TMDB API key is not configured. Add it in Settings → General → API Keys.")

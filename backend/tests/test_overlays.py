@@ -3934,3 +3934,27 @@ def test_the_metadata_reader_counts_only_failures_in_a_row_and_keeps_the_key_out
     assert got == [None] * 4 + [{"_missing": True}] + [None] * 4 + [{"name": "Live"}] + [None] * 4 + [{}, None]
     assert not provider.paused and not answers
     assert said[-1] == "TMDB request failed (/tv/1): 500 Error for url: https://api.themoviedb.org/3/tv/1?api_key=***"
+
+
+def test_the_engine_reads_the_saved_tmdb_key_only_when_an_overlay_needs_tmdb(test_db):
+    test_db.add(Setting(key="tmdb_api_key", value="  ov-key\n"))
+    test_db.commit()
+
+    def engine(config):
+        return ServerOverlayEngine(test_db, config, instances=[INSTANCE], library_configs=LIBRARIES, client_factory=lambda inst: FakeClient())
+
+    status = engine(_enabled_config())
+    assert status._needs_tmdb and status.metadata.api_key == "ov-key"
+    resolution = engine(normalize_config({"enabled": True, "types": {"resolution": {"enabled": True}}}))
+    assert not resolution._needs_tmdb and resolution.metadata.api_key == ""
+
+
+def test_the_overlays_page_is_told_whether_a_tmdb_key_is_saved(client, test_db, isolated_overlay_files):
+    assert client.get("/api/overlays/config").json()["has_tmdb_key"] is False
+    saved = Setting(key="tmdb_api_key", value="   ")
+    test_db.add(saved)
+    test_db.commit()
+    assert client.get("/api/overlays/config").json()["has_tmdb_key"] is False
+    saved.value = "k"
+    test_db.commit()
+    assert client.get("/api/overlays/config").json()["has_tmdb_key"] is True

@@ -25,6 +25,7 @@ from models.drive import Drive
 from models.artwork_drive import ArtworkDrive
 from models.idarr import resolve_idarr_scope_token
 from models.setting import get_setting_value
+from services import tmdb
 from util.poster_settings import get_poster_destination
 from models.workflow import get_workflow_config
 from core.config import settings
@@ -324,8 +325,7 @@ def run_idarr_for_schedule(idarr_scope: Optional[str] = None, sync_after_run: bo
             log_warning(LogTags.SCHEDULER, "Skipping scheduled IDarr run: maker_tools_idarr_config payload is invalid")
             return
 
-        tmdb_setting = get_setting_value(db, "tmdb_api_key", "")
-        tmdb_api_key = str(tmdb_setting or "").strip()
+        tmdb_api_key = tmdb.saved_key(db)
         if not tmdb_api_key:
             log_warning(LogTags.SCHEDULER, "Skipping scheduled IDarr run: tmdb_api_key is missing")
             return

@@ -33,6 +33,7 @@ from models.job import (
 )
 from models.drive import Drive
 from models.setting import get_setting
+from services import tmdb
 from modules.sync import run_sync_one_job, run_sync_all_job
 from modules.idarr import run_idarr_background_job, run_idarr_sync_background_job
 from models.idarr import resolve_idarr_scope_token
@@ -520,8 +521,7 @@ def start_idarr_job(request: StartIdarrRequest, db: Session = Depends(get_db)) -
     if not isinstance(config_data, dict):
         raise HTTPException(status_code=400, detail="idarr configuration payload is invalid.")
 
-    _tmdb_setting = get_setting(db, "tmdb_api_key")
-    global_tmdb_key = str(_tmdb_setting.value or "").strip() if _tmdb_setting else ""
+    global_tmdb_key = tmdb.saved_key(db)
     if not global_tmdb_key:
         log_warning(LogTags.JOB, "idarr job blocked: TMDB API key is not configured")
         raise HTTPException(

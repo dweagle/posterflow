@@ -147,13 +147,8 @@ class AddResponse(BaseModel):
 
 # ------------------------------------------------------------------ helpers
 
-def _tmdb_key(db: Session) -> str:
-    setting = get_setting(db, "tmdb_api_key")
-    return str((setting.value if setting else "") or "").strip()
-
-
 def _require_tmdb_key(db: Session) -> str:
-    key = _tmdb_key(db)
+    key = tmdb.saved_key(db)
     if not key:
         raise HTTPException(status_code=400,
                             detail="TMDB API key not configured. Set it in Settings → General → API Keys.")
@@ -248,7 +243,7 @@ def get_candidates(
     wanted = [t.strip() for t in types.split(",") if t.strip() in LISTABLE_TYPES]
 
     # Apple TV searches by title; a TMDB key only sharpens which storefronts it tries.
-    key = _require_tmdb_key(db) if src == "tmdb" else _tmdb_key(db) if src == "apple" else ""
+    key = _require_tmdb_key(db) if src == "tmdb" else tmdb.saved_key(db) if src == "apple" else ""
     tvdb_creds: Optional[tuple[str, str]] = None
     fanart_key = ""
     if src == "apple" and not apple_tv.is_enabled(db):
