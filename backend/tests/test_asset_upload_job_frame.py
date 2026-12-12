@@ -110,7 +110,7 @@ def test_a_failure_is_logged_sent_and_recorded_on_the_job(test_db, monkeypatch, 
     assert [message.split("\n")[0] for message in stage.errors] == [f"{job.failure}: server gone"]
     failed = stage.job()
     assert (failed.status, failed.error, failed.progress) == ("failed", "server gone", 100)
-    assert failed.message.startswith(job.failed) and failed.message.endswith("server gone")
+    assert failed.message == f"{job.failed}: server gone"
     if job.source:
         assert [(sent["title"], sent["event_type"], sent["description"]) for sent in stage.sent] == [("Asset Upload Failed", "error", "server gone")]
         assert [field["name"] for field in stage.sent[0]["fields"]] == job.fields

@@ -217,7 +217,7 @@ def _mark_job_failed(
                 job,
                 status=JOB_STATUS_FAILED,
                 progress=100,
-                message=format_complete_message(completion_label, error_message),
+                message=f"{completion_label}: {error_message}" if error_message else completion_label,
                 error=error_message,
                 completed_at=datetime.now(timezone.utc),
             )
