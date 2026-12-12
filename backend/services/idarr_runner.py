@@ -1898,7 +1898,7 @@ class IdarrRunner:
         endpoint = TITLE_TMDB_TYPES[asset_type]
 
         payload = IdarrRunner._tmdb_get_json(
-            path=f"/{endpoint}/{tmdb_id}/external_ids",
+            path=tmdb.other_ids_path(endpoint, tmdb_id),
             api_key=api_key,
             params={},
         ) or {}

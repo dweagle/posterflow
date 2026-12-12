@@ -779,7 +779,7 @@ def _check_show_status(
     # Raises TmdbUpstreamError on failure so the run's circuit breaker can count it (vs. a legit no-premiere None).
     payload = _tmdb_fetch_json(
         path,
-        {"api_key": tmdb_api_key, "language": "en-US", "append_to_response": "external_ids"},
+        {"api_key": tmdb_api_key, "language": "en-US", "append_to_response": tmdb.OTHER_IDS},
         "show status",
     )
 
@@ -788,7 +788,7 @@ def _check_show_status(
         status_cache.record("tmdb", tmdb_id, payload.get("status"),
                             next_episode.get("air_date") if isinstance(next_episode, dict) else None, today)
 
-    ext_ids = payload.get("external_ids") if isinstance(payload.get("external_ids"), dict) else {}
+    ext_ids = payload.get(tmdb.OTHER_IDS) if isinstance(payload.get(tmdb.OTHER_IDS), dict) else {}
     imdb_id = str(ext_ids.get("imdb_id") or "").strip()
     tvdb_raw = ext_ids.get("tvdb_id")
     ext_tvdb_id = int(tvdb_raw) if isinstance(tvdb_raw, int) and tvdb_raw > 0 else None
@@ -1121,9 +1121,8 @@ def _fetch_external_ids(tmdb_id: int, media_type: str, api_key: str) -> tuple[st
     """Fetch IMDB and TVDB IDs from TMDB external_ids endpoint (best-effort). Returns (imdb_id, tvdb_id)."""
     if media_type not in TMDB_LIBRARY_TYPES:
         return None, None
-    path = f"/{media_type}/{tmdb_id}/external_ids"
     try:
-        data = _tmdb_fetch_json(path, {"api_key": api_key}, "external IDs", timeout=8)
+        data = _tmdb_fetch_json(tmdb.other_ids_path(media_type, tmdb_id), {"api_key": api_key}, "external IDs", timeout=8)
     except TmdbUpstreamError:
         return None, None
     imdb_id = str(data.get("imdb_id") or "").strip() or None

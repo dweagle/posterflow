@@ -396,6 +396,13 @@ def test_an_answer_that_is_no_find_answer_has_nothing_found(answer):
     assert tmdb.first_found(answer, "movie") is None and tmdb.first_found_of_any_kind(answer, "movie") == (None, None)
 
 
+def test_a_titles_other_ids_are_asked_for_under_the_kind_tmdb_has_it_as():
+    assert tmdb.other_ids_path("movie", 603) == "/movie/603/external_ids"
+    assert tmdb.other_ids_path("tv", "1399") == "/tv/1399/external_ids"
+    # The same name adds them to a title's own answer
+    assert tmdb.OTHER_IDS == "external_ids"
+
+
 def test_image_and_page_addresses():
     assert tmdb.image_url("/abc.jpg") == "https://image.tmdb.org/t/p/original/abc.jpg"
     assert tmdb.image_url("/abc.jpg", "w185") == "https://image.tmdb.org/t/p/w185/abc.jpg"
@@ -443,6 +450,11 @@ def test_no_other_file_reads_a_tmdb_answer_itself():
 def test_no_other_file_asks_a_find_or_reads_its_answer_itself():
     found = _lines_with(r"/find/|\bexternal_source\b|\b(?:movie|tv)_results\b")
     assert not found, f"Use tmdb.find_request, tmdb.id_to_find_by and tmdb.first_found from {CLIENT}"
+
+
+def test_no_other_file_spells_out_where_a_titles_other_ids_are():
+    found = _lines_with(r"""/external_ids\b|["']external_ids\b""")
+    assert not found, f"Use tmdb.other_ids_path and tmdb.OTHER_IDS from {CLIENT}"
 
 
 def test_no_other_file_blanks_the_tmdb_key_itself():

@@ -685,6 +685,30 @@ def test_idarr_runner_sends_a_tmdb_read_with_the_key_and_its_timeout(monkeypatch
     assert asked == [("https://api.themoviedb.org/3/movie/603", {"language": "en-US", "api_key": "fake-key"}, 20)]
 
 
+def test_idarr_runner_asks_for_a_titles_other_ids_under_the_kind_tmdb_has_it_as(monkeypatch):
+    asked = []
+
+    class _Answer:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"imdb_id": "tt0944947", "tvdb_id": 121361}
+
+    monkeypatch.setattr("services.idarr_runner.requests.get", lambda url, params=None, timeout=None: asked.append((url, params, timeout)) or _Answer())
+
+    assert IdarrRunner._tmdb_external_ids(api_key="k", tmdb_id=1399, asset_type="show") == {"imdb_id": "tt0944947", "tvdb_id": 121361}
+    assert IdarrRunner._tmdb_external_ids(api_key="k", tmdb_id=603, asset_type="movie") == {"imdb_id": "tt0944947", "tvdb_id": 121361}
+    # A collection has none, and TMDB is not asked
+    assert IdarrRunner._tmdb_external_ids(api_key="k", tmdb_id=10, asset_type="collection") == {}
+    assert asked == [
+        ("https://api.themoviedb.org/3/tv/1399/external_ids", {"api_key": "k"}, 20),
+        ("https://api.themoviedb.org/3/movie/603/external_ids", {"api_key": "k"}, 20),
+    ]
+
+
 # ---------------------------------------------------------------- how a run asks TMDB again
 
 class _TmdbReply:

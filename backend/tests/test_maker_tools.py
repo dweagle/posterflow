@@ -2938,6 +2938,19 @@ def _shark_week_payload():
     }
 
 
+def test_check_show_status_reads_the_shows_other_ids_in_the_one_request_for_the_show():
+    with patch("api.maker_tools.requests.get", return_value=_tmdb_resp(_shark_week_payload())) as get, \
+         patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
+         patch("services.tvdb.fetch_series_outline", return_value=None), \
+         patch("services.tvdb.fetch_series_seasons", return_value=_tvdb_year_rows(1988, 1989, 2025, 2026)):
+        result = _check_show_status("3959", {1988}, "tmdb-key", 21, ("tvdb-key", ""))
+
+    assert get.call_count == 1
+    assert get.call_args[0] == ("https://api.themoviedb.org/3/tv/3959",)
+    assert get.call_args[1]["params"] == {"api_key": "tmdb-key", "language": "en-US", "append_to_response": "external_ids"}
+    assert (result.imdb_id, result.tvdb_id) == ("tt0000001", 81189)
+
+
 def test_check_show_status_matches_year_numbered_drive_files():
     existing = {1988, 1989, 2025, 2026}
     with patch("api.maker_tools._tmdb_fetch_json", return_value=_shark_week_payload()), \

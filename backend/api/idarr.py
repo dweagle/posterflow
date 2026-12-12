@@ -2170,7 +2170,7 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
 
         tmdb_entity = "tv" if lookup_type == "show" else "movie"
         try:
-            external_payload = tmdb.read(f"/{tmdb_entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12)
+            external_payload = tmdb.read(tmdb.other_ids_path(tmdb_entity, tmdb_id), {"api_key": tmdb_api_key}, timeout=12)
             if isinstance(external_payload, dict):
                 tmdb_external_ids_cache[cache_key] = external_payload
                 return external_payload

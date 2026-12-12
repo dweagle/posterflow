@@ -1413,7 +1413,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
             tmdb_ext_cache[(entity, tmdb_id)] = {}
             return {}
         try:
-            ext_data = tmdb.read(f"/{entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12)
+            ext_data = tmdb.read(tmdb.other_ids_path(entity, tmdb_id), {"api_key": tmdb_api_key}, timeout=12)
             if isinstance(ext_data, dict):
                 tmdb_ext_cache[(entity, tmdb_id)] = ext_data
                 return ext_data

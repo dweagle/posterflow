@@ -133,6 +133,15 @@ def read(path: str, params: dict[str, Any], *, timeout: float, session: Optional
             time.sleep(retry.wait(tries - 1, error))
 
 
+# TMDB's name for the ids a title has at other services, in an address and as a part added to a title's own answer
+OTHER_IDS = "external_ids"
+
+
+def other_ids_path(kind: str, tmdb_id: Any) -> str:
+    """The path that asks for the ids a movie or show ("movie" or "tv") has at other services, IMDb and TheTVDB among them."""
+    return f"/{kind}/{tmdb_id}/{OTHER_IDS}"
+
+
 def find_request(source: str, value: Any) -> tuple[str, dict[str, str]]:
     """The path and the parameters that ask which titles carry another service's id, "imdb" or "tvdb"."""
     return f"/find/{value}", {"external_source": f"{source}_id"}
