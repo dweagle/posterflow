@@ -195,6 +195,7 @@ class ServerOverlayEngine:
             "server_sourced": 0,
             "plex_pruned": 0, "plex_freed_bytes": 0, "plex_shared": 0, "reuploaded": 0,
         }
+        self._looked_at: Set[Tuple[str, str]] = set()  # badge_on_server: the items this job has looked at
         self._plex_path_warned: Set[str] = set()
         self.plex_metadata_paths: Dict[str, str] = load_plex_metadata_paths(db)
         self._plex_prune_roots: Dict[str, Optional[str]] = {}  # per server: the Metadata folder to prune under, None = leave bundles alone this run
@@ -269,6 +270,7 @@ class ServerOverlayEngine:
         log_debug(LogTags.OVERLAYS, message)
 
     _COUNTED = ("applied", "refreshed", "restored", "current", "no_badge", "no_data", "no_poster", "failed", "unanswered")
+    _WORK = ("applied", "refreshed", "restored", "failed")  # the counts of a look that did something
 
     def _snapshot(self) -> Dict[str, int]:
         return {k: self.stats[k] for k in self._COUNTED}
@@ -1388,6 +1390,8 @@ class ServerOverlayEngine:
                 continue
             if not self._library_selected(name, item, parent) or self.source_for(client, item, parent) is not None:
                 continue
+            looked = (name, str(item.item_id))
+            earlier = (self._snapshot(), dict(self.stats["by_state"])) if looked in self._looked_at else None
             sent, failed = reached(), self.stats["failed"]
             try:
                 self._process(name, client, item, library=self._library_of(item) or (self._library_of(parent) if parent is not None else ""),
@@ -1397,6 +1401,10 @@ class ServerOverlayEngine:
                 log_warning(LogTags.OVERLAYS, f"Overlay failed for {item.title}: {exc}")
             counts["cards" if episode else "posters"] += reached() - sent
             counts["failed"] += self.stats["failed"] - failed
+            if earlier and not any(self.stats[count] != earlier[0][count] for count in self._WORK):
+                # A later look of the same job (it waited for a server) found the item as the first left it: counted once
+                self.stats.update(earlier[0], by_state=earlier[1])
+            self._looked_at.add(looked)
         if not dry_run:
             self._commit_state()
         return counts

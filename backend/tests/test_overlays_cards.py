@@ -1389,6 +1389,69 @@ def test_a_dry_look_at_a_title_is_summed_up_as_a_dry_run(test_db, isolated_overl
     ]
 
 
+def test_a_second_look_at_a_title_in_one_job_counts_each_item_once(test_db, isolated_overlay_files, monkeypatch):
+    """A webhook job that waited for a server looks at its title again. What the first look badged is found
+    as it was left, so it is not counted a second time; what is new in the second look is counted."""
+    client = CardClient()
+    client.instance_name = "srv"
+    client.own["20"] = {"prov://pick": _card_bytes(size=(1000, 1500))}
+    show = _of(client, client.items["2"][0])
+    episodes = [(_of(client, e), show) for e in client.episodes["2"]]
+    cfg = _config({"episode_info": [_card("episode_info")], "rating": [{"name": "Posters", "options": {"fallback_tmdb": False}}]}, badge_server_posters=True)
+    client.items["2"][0].ratings = show.ratings = {"audience": 9.5}
+    said = []
+    monkeypatch.setattr("services.overlays.server.log_info", lambda _tag, message, **_kwargs: said.append(message))
+    engine = _engine(test_db, client, FakeMetadata({}), cfg)
+
+    assert engine.badge_on_server([(show, None), *episodes[:2]]) == {"posters": 1, "cards": 2, "failed": 0}
+    states = dict(engine.stats["by_state"])
+    assert engine.badge_on_server([(show, None), *episodes]) == {"posters": 0, "cards": 1, "failed": 0}
+    engine.log_summary()
+
+    assert len(client.uploads) == 4
+    assert (engine.stats["applied"], engine.stats["current"]) == (4, 0)
+    assert sum(engine.stats["by_state"].values()) == sum(states.values()) + 1  # the third episode's one badge
+    assert [line for line in said if line.startswith("Overlays")] == [
+        "Overlays: 4 applied, 0 refreshed, 0 restored to the clean poster, 0 already current; "
+        "0 item(s) with no badge by rule, 0 without TMDB data, 0 without a poster to badge or a card to badge, 0 failed"
+    ]
+
+
+def test_what_a_job_finds_already_badged_is_counted_once_however_often_it_looks(test_db, isolated_overlay_files):
+    client = CardClient()
+    client.instance_name = "srv"
+    client.own["20"] = {"prov://pick": _card_bytes(size=(1000, 1500))}
+    show = _of(client, client.items["2"][0])
+    show.ratings = {"audience": 9.5}
+    cfg = _config({"rating": [{"name": "Posters", "options": {"fallback_tmdb": False}}]}, badge_server_posters=True)
+    _engine(test_db, client, FakeMetadata({}), cfg).badge_on_server([(show, None)])  # an earlier job badged it
+
+    engine = _engine(test_db, client, FakeMetadata({}), cfg)
+    engine.badge_on_server([(show, None)])
+    states = dict(engine.stats["by_state"])
+    engine.badge_on_server([(show, None)])
+
+    assert (engine.stats["applied"], engine.stats["current"]) == (0, 1)
+    assert engine.stats["by_state"] == states and sum(states.values()) == 1
+
+
+def test_a_second_look_that_can_now_badge_an_item_counts_that(test_db, isolated_overlay_files):
+    """The first look found no poster on the server to badge; by the second the server has one."""
+    client = CardClient()
+    client.instance_name = "srv"
+    show = _of(client, client.items["2"][0])
+    show.ratings = {"audience": 9.5}
+    cfg = _config({"rating": [{"name": "Posters", "options": {"fallback_tmdb": False}}]}, badge_server_posters=True)
+    engine = _engine(test_db, client, FakeMetadata({}), cfg)
+
+    assert engine.badge_on_server([(show, None)]) == {"posters": 0, "cards": 0, "failed": 0}
+    client.own["20"] = {"prov://pick": _card_bytes(size=(1000, 1500))}
+    assert engine.badge_on_server([(show, None)]) == {"posters": 1, "cards": 0, "failed": 0}
+
+    assert (engine.stats["applied"], engine.stats["no_poster"]) == (1, 1)
+    assert sum(engine.stats["by_state"].values()) == 1
+
+
 def test_wants_server_cards_follows_the_option_and_the_card_overlays_libraries(test_db, isolated_overlay_files):
     client = CardClient()
     client.instance_name = "srv"
