@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import filecmp
 from datetime import datetime, timezone
 import itertools
@@ -9,7 +10,7 @@ import shutil
 import threading
 import time
 import traceback
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
@@ -2562,6 +2563,175 @@ def _asset_upload_description(
     return f"Nothing uploaded ({mode})"
 
 
+class _UploadPath(NamedTuple):
+    """One way into an upload, and what it is called."""
+
+    log_name: str  # the job's own log
+    section: str  # the log section: "<section> Job 7", then "<section> Complete" or "<section> Stopped"
+    job_name: str  # "<job_name> 7 not found in database"
+    failure: str  # the log line of a failure
+    error_source: Optional[str]  # names the path in a failure notification; None sends none
+
+
+_FULL_UPLOAD = _UploadPath("Asset Upload", "Asset Upload", "Asset upload job", "Asset upload job failed", "asset_upload.full")
+_WEBHOOK_UPLOAD = _UploadPath("Asset Upload Webhook", "Webhook Upload", "Webhook job", "Webhook upload failed", "asset_upload.webhook")
+_SINGLE_UPLOAD = _UploadPath("Asset Upload Single", "Single Upload", "Single upload job", "Single upload failed", None)
+
+
+class _UploadRun:
+    """What an upload job's body works with: its session, its job row and its upload service."""
+
+    def __init__(self, db: Session, job_id: int, path: _UploadPath) -> None:
+        self.db = db
+        self.job_id = job_id
+        self.path = path
+        self.job: Optional[Job] = None
+        self.service: Any = None  # the body leaves its AssetUploadService here for the cleanup
+
+    def find_job(self) -> Optional[Job]:
+        """The job's row. None, with a log line, when it is gone: the body returns then."""
+        self.job = self.db.query(Job).filter(Job.id == self.job_id).first()
+        if not self.job:
+            log_error(LogTags.UPLOADER, f"{self.path.job_name} {self.job_id} not found in database")
+        return self.job
+
+    def start(self, message: str, *, progress: int) -> None:
+        """Marks the job running and opens its log section."""
+        update_job_state(self.db, self.job, status=JOB_STATUS_RUNNING, message=message, progress=progress)
+        log_section_start(LogTags.UPLOADER, f"{self.path.section} Job {self.job_id}")
+
+
+@contextmanager
+def _upload_job(
+    job_id: int,
+    path: _UploadPath,
+    *,
+    notify: bool = True,
+    failure_fields: Callable[[], List[Dict[str, Any]]] = list,
+    at_end: Optional[Callable[[Session, bool, bool], None]] = None,
+) -> Iterator[_UploadRun]:
+    """The start and the end every upload job shares. Opens the job's session and log and leaves
+    the work to the body. A stop is recorded and passed on. A failure is logged, sent out (unless
+    `notify` is off or the path sends none) and recorded on the job. Either way the service lets
+    go of what it kept, `at_end` hears how the job went (settled, stopped), and the log and the
+    session are closed."""
+    db = SessionLocal()
+    handler_id = add_job_log_handler("asset_upload", job_id, path.log_name)
+    run = _UploadRun(db, job_id, path)
+    success = False
+    stopped = False
+
+    try:
+        yield run
+        success = bool(run.job)
+    except JobCancelled:
+        stopped = True
+        db.rollback()
+        finalize_job_cancelled(db, job_id)
+        log_section_end(LogTags.UPLOADER, f"{path.section} Stopped")
+        raise
+    except Exception as e:
+        log_error(LogTags.UPLOADER, f"{path.failure}: {e}\n{traceback.format_exc()}")
+        if notify and path.error_source:
+            send_notification(
+                db,
+                feature_key="asset_upload",
+                event_type="error",
+                title="Asset Upload Failed",
+                description=str(e),
+                fields=[*failure_fields(), {"name": "Job ID", "value": str(job_id), "inline": True}],
+                color=0xF44336,
+            )
+            send_major_error_notification(
+                db,
+                source=path.error_source,
+                message=str(e),
+                job_id=job_id,
+            )
+        _mark_job_failed(
+            db,
+            job_id=job_id,
+            completion_label=f"{path.section.capitalize()} failed",
+            error_message=str(e),
+            failure_context=path.section.lower(),
+        )
+    finally:
+        service = run.service
+        if service is not None:
+            try:
+                service.finish_overlays()  # what the overlay engine learned (TMDB records, badge state) outlives the job
+            except Exception:  # nosec B110
+                pass
+            try:
+                service.invalidate_preflight_cache()
+                service.invalidate_local_assets_cache()
+                service.invalidate_arr_availability_cache()
+                service.invalidate_record_cache()
+            except Exception:  # nosec B110
+                pass
+        if at_end:
+            at_end(db, success, stopped)
+        remove_job_log_handler(handler_id, "asset_upload", success=success)
+        db.close()
+
+
+def _upload_progress(
+    db: Session,
+    job: Job,
+    job_id: int,
+    label: str,
+    *,
+    start: int,
+    end: int,
+    about: str = "",
+    dry_run: bool = False,
+    relay: bool = False,
+) -> Callable[[int, int, Dict[str, int], str], None]:
+    """What an upload job gives the service to hear how far it is. Moves the job's bar between
+    `start` and `end` whenever it rises, with an "N/M processed" message. With `relay` (the full
+    run) the service's own line is shown when it sends one, and the job is written at least every
+    1.25 seconds. Each report is also where a stop request is noticed."""
+    last_progress = int(job.progress or 0)
+    last_emit_time = 0.0
+    upload_label = "would_upload" if dry_run else "uploaded"
+
+    def report(processed: int, total: int, stats: Dict[str, int], message: str) -> None:
+        nonlocal last_progress, last_emit_time
+        check_cancelled(job_id)
+        normalized_total, next_progress = _calculate_scaled_progress(
+            processed=processed,
+            total=total,
+            progress_start=start,
+            progress_end=end,
+            last_progress=last_progress,
+        )
+        now = time.monotonic() if relay else 0.0
+        due = relay and (now - last_emit_time) >= 1.25
+        if next_progress == last_progress and processed < normalized_total and not due:
+            return
+
+        state_message = (
+            f"{label}: {processed}/{normalized_total} processed{f' for {about}' if about else ''} | "
+            f"matched={int(stats.get('matched', 0))}, "
+            f"{upload_label}={int(stats.get(upload_label, 0))}, "
+            f"skipped={int(stats.get('skipped', 0))}, "
+            f"errors={int(stats.get('errors', 0))}"
+        )
+        if relay and message:
+            state_message = message
+
+        update_job_state(
+            db,
+            job,
+            progress=next_progress,
+            message=state_message,
+        )
+        last_progress = next_progress
+        last_emit_time = now
+
+    return report
+
+
 def run_asset_upload_background_job(
     job_id: int,
     dry_run: bool = False,
@@ -2569,21 +2739,14 @@ def run_asset_upload_background_job(
     remove_overlay_label: bool = False,
     skip_discord: bool = False,
 ) -> None:
-    db = SessionLocal()
-    handler_id = add_job_log_handler("asset_upload", job_id, "Asset Upload")
-    success = False
-
-    try:
-        job = db.query(Job).filter(Job.id == job_id).first()
+    with _upload_job(job_id, _FULL_UPLOAD, notify=not skip_discord) as run:
+        db = run.db
+        job = run.find_job()
         if not job:
-            log_error(LogTags.UPLOADER, f"Asset upload job {job_id} not found in database")
             return
 
-        update_job_state(
-            db,
-            job,
-            status=JOB_STATUS_RUNNING,
-            message=format_start_message(
+        run.start(
+            format_start_message(
                 "Asset upload",
                 dry_run=dry_run,
                 qualifier="(reapply)" if reapply else None,
@@ -2591,55 +2754,12 @@ def run_asset_upload_background_job(
             progress=5,
         )
 
-        log_section_start(LogTags.UPLOADER, f"Asset Upload Job {job_id}")
+        service = run.service = AssetUploadService(db, upload_delay_ms=_get_manual_upload_delay_ms(db))
 
-        service = AssetUploadService(db, upload_delay_ms=_get_manual_upload_delay_ms(db))
-
-        callback_label = "Asset upload dry run" if dry_run else "Asset upload"
-        callback_start = 10
-        callback_end = 95
-        last_progress = int(job.progress or 0)
-        last_emit_time = 0.0
-
-        def progress_callback(processed: int, total: int, stats: Dict[str, int], message: str) -> None:
-            nonlocal last_progress, last_emit_time
-            check_cancelled(job_id)
-            normalized_total, next_progress = _calculate_scaled_progress(
-                processed=processed,
-                total=total,
-                progress_start=callback_start,
-                progress_end=callback_end,
-                last_progress=last_progress,
-            )
-            now = time.monotonic()
-            should_emit = (
-                processed == normalized_total
-                or next_progress > last_progress
-                or (now - last_emit_time) >= 1.25
-            )
-            if not should_emit:
-                return
-
-            upload_label = "would_upload" if dry_run else "uploaded"
-            upload_count = int(stats.get(upload_label, 0))
-            state_message = (
-                f"{callback_label}: {processed}/{normalized_total} processed | "
-                f"matched={int(stats.get('matched', 0))}, "
-                f"{upload_label}={upload_count}, "
-                f"skipped={int(stats.get('skipped', 0))}, "
-                f"errors={int(stats.get('errors', 0))}"
-            )
-            if message:
-                state_message = message
-
-            update_job_state(
-                db,
-                job,
-                progress=next_progress,
-                message=state_message,
-            )
-            last_progress = next_progress
-            last_emit_time = now
+        progress_callback = _upload_progress(
+            db, job, job_id, "Asset upload dry run" if dry_run else "Asset upload",
+            start=10, end=95, dry_run=dry_run, relay=True,
+        )
 
         result = service.run_full_upload(
             dry_run=dry_run,
@@ -2802,52 +2922,6 @@ def run_asset_upload_background_job(
 
         _finish_overlays(service)  # the overlay summary reads inside the section, before its end line
         log_section_end(LogTags.UPLOADER, "Asset Upload Complete")
-        success = True
-
-    except JobCancelled:
-        db.rollback()
-        finalize_job_cancelled(db, job_id)
-        log_section_end(LogTags.UPLOADER, "Asset Upload Stopped")
-        raise
-    except Exception as e:
-        log_error(LogTags.UPLOADER, f"Asset upload job failed: {e}\n{traceback.format_exc()}")
-        if not skip_discord:
-            send_notification(
-                db,
-                feature_key="asset_upload",
-                event_type="error",
-                title="Asset Upload Failed",
-                description=str(e),
-                fields=[{"name": "Job ID", "value": str(job_id), "inline": True}],
-                color=0xF44336,
-            )
-            send_major_error_notification(
-                db,
-                source="asset_upload.full",
-                message=str(e),
-                job_id=job_id,
-            )
-        _mark_job_failed(
-            db,
-            job_id=job_id,
-            completion_label="Asset upload failed",
-            error_message=str(e),
-            failure_context="asset upload",
-        )
-    finally:
-        try:
-            service.finish_overlays()  # what the overlay engine learned (TMDB records, badge state) outlives the job
-        except Exception:  # nosec B110
-            pass
-        try:
-            service.invalidate_preflight_cache()
-            service.invalidate_local_assets_cache()
-            service.invalidate_arr_availability_cache()
-            service.invalidate_record_cache()
-        except Exception:  # nosec B110
-            pass
-        remove_job_log_handler(handler_id, "asset_upload", success=success)
-        db.close()
 
 def _finish_overlays(service: Any) -> None:
     """Log the overlay engine's summary and keep what it learned. Never fails the job."""
@@ -3625,18 +3699,25 @@ def run_plex_webhook_background_job(
     retry_attempts: int = PLEX_WEBHOOK_RETRY_ATTEMPTS,
     retry_delay_seconds: int = PLEX_WEBHOOK_RETRY_DELAY_SECONDS,
 ) -> None:
-    db = SessionLocal()
-    handler_id = add_job_log_handler("asset_upload", job_id, "Asset Upload Webhook")
-    success = False
-    stopped = False
     title: str | None = None
     media_type: str | None = None
     season_number: int | None = None
 
-    try:
-        job = db.query(Job).filter(Job.id == job_id).first()
+    with _upload_job(
+        job_id,
+        _WEBHOOK_UPLOAD,
+        failure_fields=lambda: [
+            {"name": "Media", "value": str(media_type or "unknown"), "inline": True},
+            {"name": "Title", "value": str(title or "unknown"), "inline": True},
+        ],
+        at_end=lambda db, settled, stopped: _queue_late_episodes(
+            db, parsed_payload, settled=settled, stopped=stopped,
+            job_args=(remove_overlay_label, rename_then_upload, retry_attempts, retry_delay_seconds),
+        ),
+    ) as run:
+        db = run.db
+        job = run.find_job()
         if not job:
-            log_error(LogTags.UPLOADER, f"Webhook job {job_id} not found in database")
             return
 
         title = parsed_payload.get("title")
@@ -3647,15 +3728,7 @@ def run_plex_webhook_background_job(
         season_text = f" Season {int(season_number):02d}" if isinstance(season_number, int) else ""
         item_label = f"{title}{year_label}{season_text}"
 
-        update_job_state(
-            db,
-            job,
-            status=JOB_STATUS_RUNNING,
-            message=format_start_message("webhook upload", qualifier=f"for {media_type}: {title}{year_label}"),
-            progress=5,
-        )
-
-        log_section_start(LogTags.UPLOADER, f"Webhook Upload Job {job_id}")
+        run.start(format_start_message("webhook upload", qualifier=f"for {media_type}: {title}{year_label}"), progress=5)
         source_name = {"radarr": "Radarr", "sonarr": "Sonarr", "plex": "Plex", "jellyfin": "Jellyfin", "tofa": "Tofa"}.get(
             str(parsed_payload.get("source") or "").lower(), str(parsed_payload.get("source") or "Webhook").title()
         )
@@ -3695,7 +3768,7 @@ def run_plex_webhook_background_job(
             + (f", replaced {_quoted_file_names(replaced)}" if replaced else ""),
         )
 
-        service = AssetUploadService(db, upload_delay_ms=_get_webhook_upload_delay_ms(db))
+        service = run.service = AssetUploadService(db, upload_delay_ms=_get_webhook_upload_delay_ms(db))
         service.quiet_scan_logging = True  # the placed-folder scan matters for full runs, not one item
         service.set_arr_instance_scope(parsed_payload.get("arr_instance"))
         # Jellyfin recreates a movie item when the file is renamed; an item on the old file is not a target
@@ -3733,7 +3806,6 @@ def run_plex_webhook_background_job(
                 title=title,
             )
             log_section_end(LogTags.UPLOADER, "Webhook Upload Complete")
-            success = True
             return
         if resolve_error:
             raise Exception(resolve_error)
@@ -3807,7 +3879,6 @@ def run_plex_webhook_background_job(
                 item=f"{title}{year_label}", attempts=attempts, delay_seconds=delay_seconds,
                 remove_overlay_label=remove_overlay_label, rename_then_upload=rename_then_upload, include_cards=webhook_include_cards,
             )
-            success = True
             return
 
         # Before the cache check: a card placed now makes this import's episode a pending upload.
@@ -3963,7 +4034,6 @@ def run_plex_webhook_background_job(
             )
             _finish_overlays(service)  # the overlay summary reads inside the section, before its end line
             log_section_end(LogTags.UPLOADER, "Webhook Upload Complete")
-            success = True
             return
 
         destination_presence_checks = _build_destination_presence_checks(webhook_targets, service, media_type, title, parsed_payload)
@@ -4007,7 +4077,6 @@ def run_plex_webhook_background_job(
                     rename_matched=rename_matched,
                 )
                 complete_without_assets(_no_poster_reason(item_label, rename_summary), attempts)
-                success = True
                 return
 
             destination_presence_checks = _build_destination_presence_checks(webhook_targets, service, media_type, title, parsed_payload)
@@ -4026,7 +4095,6 @@ def run_plex_webhook_background_job(
                     rename_matched=int(rename_summary.get("rename", {}).get("matched", 0)),
                 )
                 complete_without_assets(_no_poster_reason(item_label, rename_summary), attempts)
-                success = True
                 return
 
             if missing_targets:
@@ -4049,7 +4117,6 @@ def run_plex_webhook_background_job(
                 season_number=season_number,
             )
             complete_without_assets(_no_poster_reason(item_label, drives_searched=False), attempts)
-            success = True
             return
 
         if missing_targets and not rename_then_upload:
@@ -4135,36 +4202,10 @@ def run_plex_webhook_background_job(
                         error=retry_context_error,
                     )
 
-            callback_start = max(45, int(job.progress or 0))
-            callback_end = 90
-            last_progress = int(job.progress or 0)
-
-            def progress_callback(processed: int, total: int, stats: Dict[str, int], _message: str) -> None:
-                nonlocal last_progress
-                check_cancelled(job_id)
-                normalized_total, next_progress = _calculate_scaled_progress(
-                    processed=processed,
-                    total=total,
-                    progress_start=callback_start,
-                    progress_end=callback_end,
-                    last_progress=last_progress,
-                )
-                if next_progress == last_progress and processed < normalized_total:
-                    return
-
-                update_job_state(
-                    db,
-                    job,
-                    progress=next_progress,
-                    message=(
-                        f"Webhook upload: {processed}/{normalized_total} processed for {media_type}: {title}{year_label} | "
-                        f"matched={int(stats.get('matched', 0))}, "
-                        f"uploaded={int(stats.get('uploaded', 0))}, "
-                        f"skipped={int(stats.get('skipped', 0))}, "
-                        f"errors={int(stats.get('errors', 0))}"
-                    ),
-                )
-                last_progress = next_progress
+            progress_callback = _upload_progress(
+                db, job, job_id, "Webhook upload",
+                start=max(45, int(job.progress or 0)), end=90, about=f"{media_type}: {title}{year_label}",
+            )
 
             aggregated_stats: Dict[str, int] = {
                 "scanned": 0,
@@ -4321,7 +4362,6 @@ def run_plex_webhook_background_job(
                     season_number=season_number,
                 )
                 complete_without_assets(f"No placed poster for {item_label} was found, so nothing was uploaded.", attempts - attempt + 1)
-                success = True
                 return
 
             # One server done is not the job done: keep retrying while a scoped server
@@ -4657,74 +4697,16 @@ def run_plex_webhook_background_job(
             )
 
         log_section_end(LogTags.UPLOADER, "Webhook Upload Complete")
-        success = True
-
-    except JobCancelled:
-        stopped = True
-        db.rollback()
-        finalize_job_cancelled(db, job_id)
-        log_section_end(LogTags.UPLOADER, "Webhook Upload Stopped")
-        raise
-    except Exception as e:
-        log_error(LogTags.UPLOADER, f"Webhook upload failed: {e}\n{traceback.format_exc()}")
-        send_notification(
-            db,
-            feature_key="asset_upload",
-            event_type="error",
-            title="Asset Upload Failed",
-            description=str(e),
-            fields=[
-                {"name": "Media", "value": str(media_type or "unknown"), "inline": True},
-                {"name": "Title", "value": str(title or "unknown"), "inline": True},
-                {"name": "Job ID", "value": str(job_id), "inline": True},
-            ],
-            color=0xF44336,
-        )
-        send_major_error_notification(
-            db,
-            source="asset_upload.webhook",
-            message=str(e),
-            job_id=job_id,
-        )
-        _mark_job_failed(
-            db,
-            job_id=job_id,
-            completion_label="Webhook upload failed",
-            error_message=str(e),
-            failure_context="webhook upload",
-        )
-    finally:
-        try:
-            service.finish_overlays()  # what the overlay engine learned (TMDB records, badge state) outlives the job
-        except Exception:  # nosec B110
-            pass
-        try:
-            service.invalidate_preflight_cache()
-            service.invalidate_local_assets_cache()
-            service.invalidate_arr_availability_cache()
-            service.invalidate_record_cache()
-        except Exception:  # nosec B110
-            pass
-        _queue_late_episodes(
-            db, parsed_payload, settled=success, stopped=stopped,
-            job_args=(remove_overlay_label, rename_then_upload, retry_attempts, retry_delay_seconds),
-        )
-        remove_job_log_handler(handler_id, "asset_upload", success=success)
-        db.close()
 
 
 def run_plex_single_manual_background_job(
     job_id: int,
     payload: Dict[str, Any],
 ) -> None:
-    db = SessionLocal()
-    handler_id = add_job_log_handler("asset_upload", job_id, "Asset Upload Single")
-    success = False
-
-    try:
-        job = db.query(Job).filter(Job.id == job_id).first()
+    with _upload_job(job_id, _SINGLE_UPLOAD) as run:
+        db = run.db
+        job = run.find_job()
         if not job:
-            log_error(LogTags.UPLOADER, f"Single upload job {job_id} not found in database")
             return
 
         title = str(payload.get("title") or "").strip()
@@ -4735,15 +4717,7 @@ def run_plex_single_manual_background_job(
         remove_overlay_label = bool(payload.get("remove_overlay_label", False))
         rename_before_upload = bool(payload.get("rename_before_upload", True))
 
-        update_job_state(
-            db,
-            job,
-            status=JOB_STATUS_RUNNING,
-            message=format_start_message("manual single upload", qualifier=f"for {media_type}: {title}"),
-            progress=8,
-        )
-
-        log_section_start(LogTags.UPLOADER, f"Single Upload Job {job_id}")
+        run.start(format_start_message("manual single upload", qualifier=f"for {media_type}: {title}"), progress=8)
 
         preupload_payload = {
             "media_type": media_type,
@@ -4762,7 +4736,7 @@ def run_plex_single_manual_background_job(
         else:
             log_info(LogTags.UPLOADER, "Skipping rename pass before upload (rename_before_upload=False)")
 
-        service = AssetUploadService(db, upload_delay_ms=_get_manual_upload_delay_ms(db))
+        service = run.service = AssetUploadService(db, upload_delay_ms=_get_manual_upload_delay_ms(db))
 
         # Build a targeted Plex index scoped to just this item
         targeted_context_error = service.prepare_webhook_context(
@@ -4785,37 +4759,10 @@ def run_plex_single_manual_background_job(
                 error=targeted_context_error,
             )
 
-        callback_start = max(35, int(job.progress or 0))
-        callback_end = 95
-        last_progress = int(job.progress or 0)
-
-        def progress_callback(processed: int, total: int, stats: Dict[str, int], _message: str) -> None:
-            nonlocal last_progress
-            check_cancelled(job_id)
-            normalized_total, next_progress = _calculate_scaled_progress(
-                processed=processed,
-                total=total,
-                progress_start=callback_start,
-                progress_end=callback_end,
-                last_progress=last_progress,
-            )
-            if next_progress == last_progress and processed < normalized_total:
-                return
-
-            upload_label = "would_upload" if dry_run else "uploaded"
-            update_job_state(
-                db,
-                job,
-                progress=next_progress,
-                message=(
-                    f"Manual single upload: {processed}/{normalized_total} processed for {media_type}: {title} | "
-                    f"matched={int(stats.get('matched', 0))}, "
-                    f"{upload_label}={int(stats.get(upload_label, 0))}, "
-                    f"skipped={int(stats.get('skipped', 0))}, "
-                    f"errors={int(stats.get('errors', 0))}"
-                ),
-            )
-            last_progress = next_progress
+        progress_callback = _upload_progress(
+            db, job, job_id, "Manual single upload",
+            start=max(35, int(job.progress or 0)), end=95, about=f"{media_type}: {title}", dry_run=dry_run,
+        )
 
         result = service.run_single_upload(
             media_type=media_type,
@@ -4891,36 +4838,6 @@ def run_plex_single_manual_background_job(
         )
         _finish_overlays(service)  # the overlay summary reads inside the section, before its end line
         log_section_end(LogTags.UPLOADER, "Single Upload Complete")
-        success = True
-
-    except JobCancelled:
-        db.rollback()
-        finalize_job_cancelled(db, job_id)
-        log_section_end(LogTags.UPLOADER, "Single Upload Stopped")
-        raise
-    except Exception as e:
-        log_error(LogTags.UPLOADER, f"Single upload failed: {e}\n{traceback.format_exc()}")
-        _mark_job_failed(
-            db,
-            job_id=job_id,
-            completion_label="Single upload failed",
-            error_message=str(e),
-            failure_context="single upload",
-        )
-    finally:
-        try:
-            service.finish_overlays()  # what the overlay engine learned (TMDB records, badge state) outlives the job
-        except Exception:  # nosec B110
-            pass
-        try:
-            service.invalidate_preflight_cache()
-            service.invalidate_local_assets_cache()
-            service.invalidate_arr_availability_cache()
-            service.invalidate_record_cache()
-        except Exception:  # nosec B110
-            pass
-        remove_job_log_handler(handler_id, "asset_upload", success=success)
-        db.close()
 
 __all__ = [
     "run_asset_upload_background_job",
