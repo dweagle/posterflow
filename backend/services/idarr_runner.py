@@ -1689,17 +1689,8 @@ class IdarrRunner:
         best_meta: dict[str, Any] | None = None
 
         def _fetch_variant(query_title: str) -> dict[str, Any]:
-            params: dict[str, Any] = {
-                "api_key": api_key,
-                "query": query_title,
-                "include_adult": False,
-            }
-            if isinstance(year, int):
-                if endpoint == "movie":
-                    params["year"] = year
-                elif endpoint == "tv":
-                    params["first_air_date_year"] = year
-            return IdarrRunner._tmdb_get_json(path=f"/search/{endpoint}", api_key=api_key, params=params) or {}
+            path, asked = tmdb.search_request(endpoint, query_title, year if isinstance(year, int) else None, include_adult=False)
+            return IdarrRunner._tmdb_get_json(path=path, api_key=api_key, params={"api_key": api_key, **asked}) or {}
 
         variants = IdarrRunner._query_transformations(title)
         # Most titles resolve on the first variant, so fetch that one alone — no threads, no

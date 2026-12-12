@@ -1463,41 +1463,36 @@ def tmdb_search(q: str, type: str = "all", tmdb_id: int | None = None, tvdb_id: 
 
     raw_items: list[dict[str, Any]] = []
 
-    def _fetch_page(path: str, extra_params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        params: dict[str, Any] = {"api_key": api_key, "query": query, "language": "en-US", "page": 1}
-        results = _tmdb_get_json(path, {**params, **(extra_params or {})}, "search results").get("results", [])
-        # A search narrowed to a year that finds nothing is asked again without the year
-        if extra_params and not results:
-            results = _tmdb_get_json(path, params, "search results").get("results", [])
+    def _fetch_page(kind: str) -> list[dict[str, Any]]:
+        results: Any = []
+        for path, asked in tmdb.search_requests(kind, query, year_param, language="en-US", page=1):
+            results = _tmdb_get_json(path, {"api_key": api_key, **asked}, "search results").get("results", [])
+            if results:
+                break
         return results if isinstance(results, list) else []
 
     if filter_type == "all":
-        year_extra: dict[str, Any] = {}
-        if year_param:
-            year_extra["year"] = year_param  # TMDB multi-search accepts 'year' loosely
-        multi_items = _fetch_page("/search/multi", year_extra or None)
+        multi_items = _fetch_page("multi")
         for item in multi_items:
             mt = str(item.get("media_type") or "")
             if mt in TMDB_LIBRARY_TYPES:
                 raw_items.append(item)
-        collection_items = _fetch_page("/search/collection")
+        collection_items = _fetch_page("collection")
         for item in collection_items:
             item["media_type"] = "collection"
             raw_items.append(item)
     elif filter_type == "movie":
-        movie_extra: dict[str, Any] = {"year": year_param} if year_param else {}
-        items = _fetch_page("/search/movie", movie_extra or None)
+        items = _fetch_page("movie")
         for item in items:
             item["media_type"] = "movie"
             raw_items.extend([item])
     elif filter_type == "tv":
-        tv_extra: dict[str, Any] = {"first_air_date_year": year_param} if year_param else {}
-        items = _fetch_page("/search/tv", tv_extra or None)
+        items = _fetch_page("tv")
         for item in items:
             item["media_type"] = "tv"
             raw_items.extend([item])
     elif filter_type == "collection":
-        items = _fetch_page("/search/collection")
+        items = _fetch_page("collection")
         for item in items:
             item["media_type"] = "collection"
             raw_items.extend([item])

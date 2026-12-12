@@ -309,10 +309,8 @@ class MetadataProvider:
         entry = self._fresh(key, FIND_TTL_SECONDS)
         if entry is not None:
             return entry.get("tmdb_id")
-        params: Dict[str, Any] = {"query": ctx.title}
-        if ctx.year:
-            params["first_air_date_year" if media == MEDIA_SHOW else "year"] = ctx.year
-        data = self._get(f"/search/{'tv' if media == MEDIA_SHOW else 'movie'}", params)
+        path, params = tmdb.search_request("tv" if media == MEDIA_SHOW else "movie", ctx.title, ctx.year)
+        data = self._get(path, params)
         if data is None:
             return None
         tmdb_id = None

@@ -594,6 +594,20 @@ def test_metadata_searches_idless_items_by_title_and_year(test_db, isolated_over
     assert provider.for_item(_ctx("movie", "Totally Made Up", 1999, tmdb=None, tvdb=None)) == {}
 
 
+def test_metadata_search_asks_for_the_items_kind_and_narrows_it_to_the_year(test_db, isolated_overlay_files, monkeypatch):
+    asked = []
+    provider = MetadataProvider("key")
+    monkeypatch.setattr(provider._session, "get", lambda url, params=None, timeout=None: asked.append((url.rsplit("/3", 1)[1], params)) or _Resp({"results": []}))
+    for kind, title, year in (("movie", "Heat", 1995), ("show", "Andor", 2022), ("movie", "Dune", None), ("show", "Lost", None)):
+        assert provider.for_item(_ctx(kind, title, year, tmdb=None, tvdb=None)) == {}
+    assert asked == [
+        ("/search/movie", {"query": "Heat", "year": 1995, "api_key": "key"}),
+        ("/search/tv", {"query": "Andor", "first_air_date_year": 2022, "api_key": "key"}),
+        ("/search/movie", {"query": "Dune", "api_key": "key"}),
+        ("/search/tv", {"query": "Lost", "api_key": "key"}),
+    ]
+
+
 # ── server engine ────────────────────────────────────────────────────────────
 
 def _enabled_config(**opts):

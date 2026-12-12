@@ -51,7 +51,7 @@ _CHART_PAGE = 20
 _ID_LIST_MAX_BYTES = 5 * 1024 * 1024
 # What the page lists TMDB's languages for, and which fields are searched as the user types.
 LANGUAGE_FIELDS = ("original_language", "audio_language", "subtitle_language")
-TMDB_SEARCHES = {"tmdb_keyword": "/search/keyword", "tmdb_company": "/search/company", "tmdb_collection": "/search/collection"}
+TMDB_SEARCHES = {"tmdb_keyword": "keyword", "tmdb_company": "company", "tmdb_collection": "collection"}
 # An id in a list of ids: tt0113277, tmdb:949, movie:tmdb:949, show:tmdb:1399, tvdb:121361.
 _ID = re.compile(r"(?i)(?:\b(movie|show|tv)[:/ -])?\b(tmdb|tvdb)[:/ -]?(\d+)\b|\b(tt\d{5,})\b")
 _LIST_PAGE = 1000
@@ -285,7 +285,7 @@ def tmdb_values(db: Session, field: str, query: str = "") -> Dict[str, Any]:
         rows = [row for row in rows if row[code] != "xx"]  # "No Language"
         rows.sort(key=lambda row: str(row["english_name"]).casefold())
         return {"values": [{"value": str(row[code]), "label": str(row["english_name"]), "note": str(row[code])} for row in rows], "unreachable": []}
-    found = _tmdb_get(db, TMDB_SEARCHES[field], {"query": query}).get("results") or []
+    found = _tmdb_get(db, *tmdb.search_request(TMDB_SEARCHES[field], query)).get("results") or []
     return {"values": [{"value": str(row["name"]), "label": str(row["name"])} for row in found if isinstance(row, dict) and row.get("name")], "unreachable": []}
 
 

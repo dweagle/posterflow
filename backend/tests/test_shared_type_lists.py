@@ -148,6 +148,8 @@ KNOWN_TMDB_TYPE_LISTS = {
     "services/apple_tv.py": [("movie", "tv")],
     # the two rating tables, their labels and their unrated keys
     "services/overlays/types/content_rating.py": [("movie", "tv"), ("movie", "tv"), ("movie", "tv")],
+    # TMDB's parameter that keeps a search for each kind to a year
+    "services/tmdb.py": [("movie", "tv")],
     # Tofa's own names for the kind a library is
     "util/media_server/tofa.py": [("movie", "tv")],
 }

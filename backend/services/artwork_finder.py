@@ -1034,7 +1034,8 @@ def resolve_tmdb_identity(item: FinderItem, tmdb_api_key: str, *, known_identity
     if item.is_collection:
         if item.tmdb_id:
             return item
-        d = _tmdb_get("/search/collection", tmdb_api_key, query=item.title)
+        path, asked = tmdb_service.search_request("collection", item.title)
+        d = _tmdb_get(path, tmdb_api_key, **asked)
         want = normalize_titles(item.title)
         for hit in (d or {}).get("results", []):
             if normalize_titles(hit.get("name") or hit.get("original_name") or "") == want:
@@ -1084,10 +1085,8 @@ def resolve_tmdb_identity(item: FinderItem, tmdb_api_key: str, *, known_identity
         want = normalize_titles(item.title)
         best = None
         for mt in TMDB_LIBRARY_TYPES:
-            params = {"query": item.title}
-            if item.year:
-                params["year" if mt == "movie" else "first_air_date_year"] = item.year
-            d = _tmdb_get(f"/search/{mt}", tmdb_api_key, **params)
+            path, asked = tmdb_service.search_request(mt, item.title, item.year)
+            d = _tmdb_get(path, tmdb_api_key, **asked)
             for hit in ((d or {}).get("results") or [])[:5]:
                 if normalize_titles(hit.get("title") or hit.get("name") or "") == want:
                     pop = hit.get("popularity") or 0

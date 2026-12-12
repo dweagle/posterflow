@@ -420,6 +420,41 @@ def test_a_titles_other_ids_are_read_by_one_rule(answer, ids):
     assert tmdb.other_ids(answer) == ids
 
 
+SEARCHED_KINDS = ("movie", "tv", "multi", "collection", "person", "keyword", "company")
+
+
+@pytest.mark.parametrize("kind", SEARCHED_KINDS)
+def test_a_search_asks_the_kinds_own_address_for_a_name(kind):
+    assert tmdb.search_request(kind, "Heat") == (f"/search/{kind}", {"query": "Heat"})
+
+
+@pytest.mark.parametrize("kind, year_param", [("movie", "year"), ("tv", "first_air_date_year"), ("multi", "year")])
+def test_a_search_for_movies_or_shows_is_kept_to_the_year_it_is_given(kind, year_param):
+    assert tmdb.search_request(kind, "Heat", 1995) == (f"/search/{kind}", {"query": "Heat", year_param: 1995})
+    assert tmdb.search_request(kind, "Heat", "1995") == (f"/search/{kind}", {"query": "Heat", year_param: "1995"})  # sent as it came
+    for no_year in (None, 0, ""):
+        assert tmdb.search_request(kind, "Heat", no_year) == (f"/search/{kind}", {"query": "Heat"})
+
+
+@pytest.mark.parametrize("kind", ["collection", "person", "keyword", "company"])
+def test_a_search_for_another_kind_is_never_kept_to_a_year(kind):
+    assert tmdb.search_request(kind, "Heat", 1995) == (f"/search/{kind}", {"query": "Heat"})
+
+
+def test_what_else_a_search_is_given_is_sent_as_it_is_between_the_name_and_the_year():
+    _path, asked = tmdb.search_request("movie", "Heat", 1995, include_adult="false", page=1)
+    assert list(asked.items()) == [("query", "Heat"), ("include_adult", "false"), ("page", 1), ("year", 1995)]
+
+
+def test_a_search_in_a_year_is_followed_by_one_without_the_year():
+    assert tmdb.search_requests("tv", "Heat", 1995, page=1) == [
+        ("/search/tv", {"query": "Heat", "page": 1, "first_air_date_year": 1995}),
+        ("/search/tv", {"query": "Heat", "page": 1}),
+    ]
+    assert tmdb.search_requests("movie", "Heat", page=1) == [("/search/movie", {"query": "Heat", "page": 1})]  # no year: one search
+    assert tmdb.search_requests("collection", "Heat", 1995) == [("/search/collection", {"query": "Heat"})]  # a kind without a year
+
+
 def test_image_and_page_addresses():
     assert tmdb.image_url("/abc.jpg") == "https://image.tmdb.org/t/p/original/abc.jpg"
     assert tmdb.image_url("/abc.jpg", "w185") == "https://image.tmdb.org/t/p/w185/abc.jpg"
@@ -477,6 +512,12 @@ def test_no_other_file_spells_out_where_a_titles_other_ids_are():
 def test_no_other_file_reads_a_titles_other_ids_itself():
     found = _lines_with(r"""\bext\w*(?:\.get\(|\[)\s*["'](?:imdb|tvdb)_id\b""")
     assert not found, f"Read the answer with tmdb.other_ids from {CLIENT}"
+
+
+def test_no_other_file_spells_out_a_search_or_the_year_it_is_kept_to():
+    kinds = "|".join(SEARCHED_KINDS)
+    found = _lines_with(rf"""["']/search/(?:\{{|{kinds})|\bfirst_air_date_year\b|\bprimary_release_year\b""")
+    assert not found, f"Use tmdb.search_request, or tmdb.search_requests to search again without the year, from {CLIENT}"
 
 
 def test_no_other_file_blanks_the_tmdb_key_itself():

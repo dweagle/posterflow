@@ -2181,41 +2181,20 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
         return {}
 
     for tmdb_lookup_type in lookup_types:
-        query_params: dict[str, Any] = {"query": title, "include_adult": "false"}
-        year_param_key: str | None = None
-
-        if tmdb_lookup_type == "show":
-            endpoint = "/search/tv"
-            if year:
-                query_params["first_air_date_year"] = year
-                year_param_key = "first_air_date_year"
-        elif tmdb_lookup_type == "collection":
-            endpoint = "/search/collection"
-        else:
-            endpoint = "/search/movie"
-            if year:
-                query_params["year"] = year
-                year_param_key = "year"
-
-        try:
-            payload_json = tmdb.read(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20)
-        except tmdb.TmdbError as exc:
-            raise HTTPException(status_code=502, detail=f"TMDB candidate lookup failed: {exc}")
-
-        results = payload_json.get("results") if isinstance(payload_json, dict) else []
-        if not isinstance(results, list):
-            results = []
-
-        # If year filtering produced no results, retry without year to surface close-name matches
-        if year_param_key and not results:
-            fallback_params = {k: v for k, v in query_params.items() if k != year_param_key}
+        results: list = []
+        searches = tmdb.search_requests(TITLE_TMDB_TYPES.get(tmdb_lookup_type, "movie"), title, year, include_adult="false")
+        for again, (endpoint, query_params) in enumerate(searches):
             try:
-                fallback_json = tmdb.read(endpoint, {"api_key": tmdb_api_key, **fallback_params}, timeout=20)
-                results = fallback_json.get("results") if isinstance(fallback_json, dict) else []
-                if not isinstance(results, list):
-                    results = []
-            except tmdb.TmdbError:
-                pass
+                payload_json = tmdb.read(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20)
+            except tmdb.TmdbError as exc:
+                if again:  # only the first search has to answer
+                    break
+                raise HTTPException(status_code=502, detail=f"TMDB candidate lookup failed: {exc}")
+            results = payload_json.get("results") if isinstance(payload_json, dict) else []
+            if not isinstance(results, list):
+                results = []
+            if results:
+                break
 
         for item in results[:10]:
             if not isinstance(item, dict):

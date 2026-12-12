@@ -166,6 +166,20 @@ def test_resolve_identity_finds_by_the_tvdb_id_first_and_takes_a_show_before_a_m
         assert asked == finds and (out.media_type, out.tmdb_id) == found
 
 
+def test_resolve_identity_searches_each_kind_by_the_title_and_narrows_it_to_the_year(monkeypatch):
+    cases = [  # the kind and year of the item -> the searches asked
+        ("movie", 2010, [("/search/movie", {"query": "X", "year": 2010}), ("/search/tv", {"query": "X", "first_air_date_year": 2010})]),
+        ("movie", None, [("/search/movie", {"query": "X"}), ("/search/tv", {"query": "X"})]),
+        ("collection", 2010, [("/search/collection", {"query": "X"})]),  # a collection is never narrowed to a year
+    ]
+    for media_type, year, searches in cases:
+        asked = []
+        monkeypatch.setattr(af, "_tmdb_get", lambda path, key, **params: asked.append((path, params)) or {"results": []})
+        item = af.FinderItem(title="X", year=year, tmdb_id=None, media_type=media_type)
+        assert af.resolve_tmdb_identity(item, "k", known_identity=False) is None
+        assert asked == searches
+
+
 def test_resolve_bare_id_uses_title_for_namespace(monkeypatch):
     # tmdb 2316 exists as BOTH a movie and a show; the title picks the right one (the show).
     def fake_get(path, key, **params):

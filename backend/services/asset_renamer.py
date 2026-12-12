@@ -2033,8 +2033,9 @@ class AssetRenamerService:
         self, title: str, api_key: str, log_tag: str = LogTags.RENAMER
     ) -> Optional[Dict[str, Any]]:
         """Query TMDB's collection search and return the exact-title match, if any."""
+        path, asked = tmdb.search_request("collection", title, include_adult="false")
         try:
-            data = tmdb.read("/search/collection", {"api_key": api_key, "query": title, "include_adult": "false"}, timeout=20)
+            data = tmdb.read(path, {"api_key": api_key, **asked}, timeout=20)
         except tmdb.TmdbError as e:
             log_debug(log_tag, f"TMDB collection search failed for '{title}': {e}", title=title, error=str(e))
             return None

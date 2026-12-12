@@ -189,6 +189,26 @@ def first_found_of_any_kind(answer: Any, wanted: str) -> tuple[Optional[str], Op
     return None, None
 
 
+# The parameter that keeps a search for a kind to one year; a movie counts when any of its releases was in it
+_SEARCH_YEAR = {"movie": "year", "tv": "first_air_date_year", "multi": "year"}
+
+
+def search_request(kind: str, name: Any, year: Any = None, **more: Any) -> tuple[str, dict[str, Any]]:
+    """The path and the parameters that ask what TMDB has of a kind under a name, in a year when one is given.
+
+    Only movies, shows and the two together ("movie", "tv", "multi") are kept to a year; `more` is sent as it is."""
+    asked = {"query": name, **more}
+    if year and kind in _SEARCH_YEAR:
+        asked[_SEARCH_YEAR[kind]] = year
+    return f"/search/{kind}", asked
+
+
+def search_requests(kind: str, name: Any, year: Any = None, **more: Any) -> list[tuple[str, dict[str, Any]]]:
+    """The searches to ask in turn until one finds something: in the year when one is given, then without it."""
+    in_year, in_any = search_request(kind, name, year, **more), search_request(kind, name, **more)
+    return [in_any] if in_year == in_any else [in_year, in_any]
+
+
 def image_url(file_path: Any, size: str = "original") -> str:
     """Where TMDB serves an image, from the file path its API gives (it starts with a slash)."""
     return f"{TMDB_IMAGES}/{size}{file_path}"

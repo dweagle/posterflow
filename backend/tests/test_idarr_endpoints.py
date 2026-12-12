@@ -1014,6 +1014,41 @@ def test_idarr_candidates_read_a_titles_other_ids_by_the_clients_rule(client, te
         assert (candidate["imdb_id"], candidate["tvdb_id"]) == listed
 
 
+def test_idarr_candidates_search_the_kind_asked_for_and_both_kinds_for_a_pending_title(client, test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="tmdb-key"))
+    test_db.commit()
+    search = {"api_key": "tmdb-key", "query": "Heat", "include_adult": "false"}
+    movie, show = ("/search/movie", {**search, "year": 1995}), ("/search/tv", {**search, "first_air_date_year": 1995})
+    cases = [  # the type sent -> the searches asked; nothing is found, so one narrowed to a year is asked again without it
+        ("collection", [("/search/collection", search)]),
+        ("pending", [movie, ("/search/movie", search), show, ("/search/tv", search)]),
+    ]
+    for kind, searches in cases:
+        calls = _fake_tmdb(monkeypatch, {"/search/movie": {"results": []}, "/search/tv": {"results": []}, "/search/collection": {"results": []}})
+
+        response = client.post("/api/idarr/pending-matches/candidates", json={"title": "Heat", "year": 1995, "type": kind, "sync_target_index": 0})
+
+        assert response.status_code == 200 and response.json()["candidates"] == []
+        assert calls == [(f"https://api.themoviedb.org/3{path}", params, 20) for path, params in searches]
+
+
+def test_idarr_candidates_list_nothing_when_the_search_without_the_year_fails(client, test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="tmdb-key"))
+    test_db.commit()
+    asked = []
+
+    def fake_get(url, params=None, timeout=None):
+        asked.append(dict(params))
+        return _TmdbAnswer({"results": []}) if "year" in params else _TmdbAnswer({}, status=500)
+
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    response = client.post("/api/idarr/pending-matches/candidates", json={"title": "Heat", "year": 1995, "type": "movie", "sync_target_index": 0})
+
+    assert response.status_code == 200 and response.json()["candidates"] == []
+    assert ["year" in params for params in asked] == [True, False]
+
+
 def test_idarr_candidates_say_so_when_tmdb_does_not_answer(client, test_db, monkeypatch):
     test_db.add(Setting(key="tmdb_api_key", value="tmdb-key"))
     test_db.commit()

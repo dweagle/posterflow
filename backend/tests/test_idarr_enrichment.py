@@ -748,6 +748,31 @@ def test_idarr_runner_asks_for_a_titles_other_ids_under_the_kind_tmdb_has_it_as(
     ]
 
 
+def test_idarr_runner_searches_a_kind_by_title_and_narrows_a_movie_or_a_show_to_the_year(test_db, monkeypatch):
+    class _Answer:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"results": [{"id": 1, "title": "Heat", "name": "Heat", "release_date": "1995-12-15", "first_air_date": "2022-09-21"}]}
+
+    cases = [  # the kind and year of the file -> the search asked, and how it names the year
+        ("movie", 1995, "/search/movie", {"year": 1995}),
+        ("show", 2022, "/search/tv", {"first_air_date_year": 2022}),
+        ("movie", None, "/search/movie", {}),
+        ("collection", 1995, "/search/collection", {}),  # a collection is never narrowed to a year
+    ]
+    for asset_type, year, path, year_param in cases:
+        asked = []
+        monkeypatch.setattr("services.idarr_runner.requests.get", lambda url, params=None, timeout=None: asked.append((url, params, timeout)) or _Answer())
+        IdarrRunner(test_db)._tmdb_search(api_key="k", title="Heat", asset_type=asset_type, year=year)
+        searches = [request for request in asked if "/search/" in request[0]]  # a hit's other names may be asked for after
+        assert searches[0] == (f"https://api.themoviedb.org/3{path}", {"api_key": "k", "query": "Heat", "include_adult": False, **year_param}, 20)
+        assert all(url == searches[0][0] and set(params) == set(searches[0][1]) for url, params, _timeout in searches)
+
+
 # ---------------------------------------------------------------- how a run asks TMDB again
 
 class _TmdbReply:
