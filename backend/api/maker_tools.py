@@ -1465,9 +1465,10 @@ def tmdb_search(q: str, type: str = "all", tmdb_id: int | None = None, tvdb_id: 
 
     def _fetch_page(path: str, extra_params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"api_key": api_key, "query": query, "language": "en-US", "page": 1}
-        if extra_params:
-            params.update(extra_params)
-        results = _tmdb_get_json(path, params, "search results").get("results", [])
+        results = _tmdb_get_json(path, {**params, **(extra_params or {})}, "search results").get("results", [])
+        # A search narrowed to a year that finds nothing is asked again without the year
+        if extra_params and not results:
+            results = _tmdb_get_json(path, params, "search results").get("results", [])
         return results if isinstance(results, list) else []
 
     if filter_type == "all":
@@ -1484,7 +1485,7 @@ def tmdb_search(q: str, type: str = "all", tmdb_id: int | None = None, tvdb_id: 
             item["media_type"] = "collection"
             raw_items.append(item)
     elif filter_type == "movie":
-        movie_extra: dict[str, Any] = {"primary_release_year": year_param} if year_param else {}
+        movie_extra: dict[str, Any] = {"year": year_param} if year_param else {}
         items = _fetch_page("/search/movie", movie_extra or None)
         for item in items:
             item["media_type"] = "movie"

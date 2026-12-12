@@ -1364,14 +1364,19 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         tmdb_entity = "movie"
         response_media_type = "movie"
 
-    try:
-        tmdb_data = tmdb.read(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20)
-    except tmdb.TmdbError as exc:
-        raise HTTPException(status_code=502, detail=f"TMDB search failed: {exc}")
+    def search(params: Dict[str, Any]) -> list:
+        try:
+            tmdb_data = tmdb.read(endpoint, {"api_key": tmdb_api_key, **params}, timeout=20)
+        except tmdb.TmdbError as exc:
+            raise HTTPException(status_code=502, detail=f"TMDB search failed: {exc}")
+        found = tmdb_data.get("results") if isinstance(tmdb_data, dict) else []
+        return found if isinstance(found, list) else []
 
-    results = tmdb_data.get("results") if isinstance(tmdb_data, dict) else []
-    if not isinstance(results, list):
-        results = []
+    results = search(query_params)
+    # A search narrowed to a year that finds nothing is asked again without the year
+    year_params = {"year", "first_air_date_year"} & set(query_params)
+    if year_params and not results:
+        results = search({key: value for key, value in query_params.items() if key not in year_params})
 
     # For person searches, build candidates directly without external ID lookups
     if media_type == "person":

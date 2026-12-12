@@ -2821,6 +2821,36 @@ def test_tmdb_search_lists_a_title_found_as_the_other_kind_as_that_kind(client, 
         assert [(r["tmdb_id"], r["media_type"]) for r in listed if not r["auto_matched"]] == [(hit[0], asked_kind)]
 
 
+def test_tmdb_search_searches_again_without_the_year_when_it_finds_nothing(client, test_db):
+    """A year typed after the title narrows the search; a movie counts when any of its releases was in that year."""
+    _seed_tmdb_key(test_db)
+    movie = {"id": 116149, "title": "Paddington", "release_date": "2014-11-24"}
+    show = {"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17"}
+    cases = [  # the filter, the search it asks, what that finds with the year and without -> the year parameters of each search, what is listed
+        ("movie", "/search/movie", [], [movie], [{"year": "1999"}, {}], [116149]),
+        ("tv", "/search/tv", [], [show], [{"first_air_date_year": "1999"}, {}], [1399]),
+        ("all", "/search/multi", [], [{**movie, "media_type": "movie"}], [{"year": "1999"}, {}], [116149]),
+        ("movie", "/search/movie", [movie], [show], [{"year": "1999"}], [116149]),  # found with the year: not asked again
+        ("collection", "/search/collection", [], [], [{}], []),  # a collection is never narrowed to a year
+    ]
+    for kind, search, with_year, without_year, years_asked, listed in cases:
+        asked = []
+
+        def fake_get(url, params=None, timeout=None):
+            path = url.removeprefix("https://api.themoviedb.org/3")
+            if path == search:
+                asked.append(params)
+                return _tmdb_resp({"results": with_year if {"year", "first_air_date_year", "primary_release_year"} & set(params) else without_year})
+            return _tmdb_resp({"results": []} if "/search/" in path else {})
+
+        with patch("api.maker_tools.requests.get", side_effect=fake_get):
+            response = client.get(f"/api/maker-tools/tmdb/search?q=Zzz+1999&type={kind}")
+
+        assert response.status_code == 200
+        assert asked == [{"api_key": "testkey123", "query": "Zzz", "language": "en-US", "page": 1, **year} for year in years_asked]
+        assert [r["tmdb_id"] for r in response.json()] == listed
+
+
 def test_tmdb_search_pins_id_match_and_dedupes(client, test_db):
     """A carried tmdb_id should pin the exact entity first and drop its fuzzy duplicate."""
     _seed_tmdb_key(test_db)

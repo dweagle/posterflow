@@ -389,6 +389,44 @@ def test_unmatched_tmdb_search_returns_502_on_tmdb_failure(client, test_db):
     assert "TMDB search failed" in response.json()["detail"]
 
 
+def test_unmatched_tmdb_search_searches_again_without_the_year_when_it_finds_nothing(client, test_db):
+    import requests as real_requests
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+    movie = {"id": 116149, "title": "Paddington", "release_date": "2014-11-24"}
+    show = {"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17"}
+    cases = [  # what is sent, the search it asks, what that finds with the year and without -> the year parameters of each search, what is listed
+        ({"type": "movie", "year": 1999}, "/search/movie", [], [movie], [{"year": 1999}, {}], [116149]),
+        ({"type": "show", "year": 1999}, "/search/tv", [], [show], [{"first_air_date_year": 1999}, {}], [1399]),
+        ({"type": "movie", "year": 1999}, "/search/movie", [movie], [show], [{"year": 1999}], [116149]),  # found with the year: not asked again
+        ({"type": "movie"}, "/search/movie", [], [], [{}], []),  # no year sent: nothing to leave out
+        ({"type": "collection", "year": 1999}, "/search/collection", [], [], [{}], []),  # a collection is never narrowed to a year
+        ({"type": "movie", "year": 1999}, "/search/movie", [], real_requests.ConnectionError("down"), [{"year": 1999}, {}], None),
+    ]
+    for sent, search, with_year, without_year, years_asked, listed in cases:
+        asked = []
+
+        def fake_get(url, params=None, timeout=None):
+            resp = MagicMock()
+            resp.json.return_value = {}
+            if url.removeprefix("https://api.themoviedb.org/3") == search:
+                asked.append(params)
+                found = with_year if {"year", "first_air_date_year"} & set(params) else without_year
+                if isinstance(found, Exception):
+                    raise found
+                resp.json.return_value = {"results": found}
+            return resp
+
+        with patch("services.tmdb.requests.get", side_effect=fake_get):
+            response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Zzz", **sent})
+
+        assert asked == [{"api_key": "fake_key", "query": "Zzz", "include_adult": "false", **year} for year in years_asked]
+        if listed is None:  # the second search failing is told like the first
+            assert response.status_code == 502 and response.json()["detail"] == "TMDB search failed: down"
+        else:
+            assert response.status_code == 200 and [c["tmdb_id"] for c in response.json()["candidates"]] == listed
+
+
 def test_unmatched_tmdb_search_collection_skips_external_ids(client, test_db):
     """Collections should not call /external_ids endpoint."""
     test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
