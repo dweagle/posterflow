@@ -904,6 +904,20 @@ def test_values_to_pick_from_tmdb(test_db, monkeypatch):
     assert rule_values(test_db, "tmdb_collection", query="t") == {"values": [], "unreachable": []}
 
 
+def test_the_tmdb_key_is_kept_out_of_what_is_logged_when_tmdb_gives_no_values(test_db, monkeypatch):
+    said = []
+
+    def fake_get(url, params=None, timeout=None):
+        raise OSError(f"cannot reach {url}?api_key={params['api_key']}")
+
+    monkeypatch.setattr(lookups_mod.requests, "get", fake_get)
+    monkeypatch.setattr(lookups_mod, "log_debug", lambda tag, text: said.append(text))
+    upsert_setting(test_db, "tmdb_api_key", "tmdb-key")
+    test_db.commit()
+    assert rule_values(test_db, "tmdb_genre") == {"values": [], "unreachable": ["TMDB"]}
+    assert said == ["TMDB did not give the tmdb_genre values: cannot reach https://api.themoviedb.org/3/genre/movie/list?api_key=***"]
+
+
 def test_api_rule_values_take_the_libraries_and_the_search(client, monkeypatch):
     seen = []
 

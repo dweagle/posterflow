@@ -798,3 +798,21 @@ def test_idarr_runner_reads_an_answer_that_is_not_an_object_as_empty(monkeypatch
     monkeypatch.setattr(IdarrRunner, "_tmdb_consecutive_failures", 2)
     assert IdarrRunner._tmdb_get_json(path="/movie/603", api_key="k") == {}
     assert IdarrRunner._tmdb_consecutive_failures == 0
+
+
+def test_idarr_runner_keeps_the_tmdb_key_out_of_the_warning_for_a_title_it_could_not_look_up(test_db, monkeypatch):
+    import requests
+
+    class _Refused(_TmdbReply):
+        def raise_for_status(self):
+            raise requests.HTTPError("403 Error for url: https://api.themoviedb.org/3/search/tv?api_key=fake-api-key&query=1883", response=self)
+
+    said = []
+    sends, _pauses = _tmdb_replies(monkeypatch, _Refused(403))
+    monkeypatch.setattr("services.idarr_runner.log_warning", lambda tag, text: said.append(text))
+    assets = [{"file_path": Path("/tmp/1883 (2021).jpg"), "title": "1883", "year": 2021, "type": "show",
+               "tmdb_id": None, "tvdb_id": None, "imdb_id": None, "has_id": False}]
+    stats, _details = IdarrRunner(test_db)._enrich_assets_with_tmdb(assets, "fake-api-key", frequency_days=30, tvdb_frequency=7)
+    assert stats["errors"] == 1 and len(sends) == 1
+    assert [text for text in said if text.startswith("TMDB enrichment failed")] == [
+        "TMDB enrichment failed for '1883': 403 Error for url: https://api.themoviedb.org/3/search/tv?api_key=***&query=1883"]

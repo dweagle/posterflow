@@ -122,14 +122,6 @@ def _day(value: Any) -> Optional[date]:
         return None
 
 
-_KEY_IN_URL = re.compile(r"api_key=[^&\s]+")
-
-
-def scrubbed(exc: Any) -> str:
-    """An error's text with the TMDB key blanked: requests puts the whole request URL in it."""
-    return _KEY_IN_URL.sub("api_key=***", str(exc))
-
-
 class MetadataProvider:
     """Resolves the TMDB record behind an ItemContext (by tmdb id, else tvdb/imdb via /find)."""
 
@@ -268,7 +260,7 @@ class MetadataProvider:
                 self._failures = 0
                 return {"_missing": True}
             self._failures += 1
-            log_warning(LogTags.OVERLAYS, f"TMDB request failed ({path}): {scrubbed(exc)}")
+            log_warning(LogTags.OVERLAYS, f"TMDB request failed ({path}): {exc}")
             if self._failures >= _MAX_FAILURES_BEFORE_PAUSE:
                 self._paused = True
                 log_warning(LogTags.OVERLAYS, "TMDB unreachable — skipping metadata lookups for the rest of this run")

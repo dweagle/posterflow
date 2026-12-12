@@ -111,15 +111,16 @@ def _read_once(path: str, params: dict[str, Any], *, timeout: float, session: Op
         response.raise_for_status()
         return response.json()
     except Exception as exc:
-        raise TmdbError(str(exc), status=getattr(response, "status_code", None), retry_after=_retry_after(response)) from exc
+        # Whatever failed, its text is handed on without the key
+        raise TmdbError(_without_key(str(exc)), status=getattr(response, "status_code", None), retry_after=_retry_after(response)) from exc
 
 
 def read(path: str, params: dict[str, Any], *, timeout: float, session: Optional[requests.Session] = None,
          retry: Optional[Retry] = None) -> Any:
     """Ask TMDB's API and hand back what it said, read from its JSON.
 
-    Anything else raises ``TmdbError``, with the failure's own text and the status TMDB gave. With
-    ``retry``, a failure that rule covers is asked again first."""
+    Anything else raises ``TmdbError``, with the failure's own text (the key blanked) and the
+    status TMDB gave. With ``retry``, a failure that rule covers is asked again first."""
     tries = 0
     while True:
         try:

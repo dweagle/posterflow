@@ -322,9 +322,7 @@ def rule_values(db: Session, field: str, libraries: Optional[List[str]] = None, 
             ttl = TMDB_SEARCH_TTL_SECONDS if searched else TMDB_VALUES_TTL_SECONDS
             return _kept(f"values:{kind}:{query.casefold()}", ttl, lambda: tmdb_values(db, field, query))
         except Exception as exc:
-            from .metadata import scrubbed
-
-            log_debug(LogTags.OVERLAYS, f"TMDB did not give the {field} values: {scrubbed(exc)}")
+            log_debug(LogTags.OVERLAYS, f"TMDB did not give the {field} values: {exc}")
             return {"values": [], "unreachable": [TMDB]}
     return None
 

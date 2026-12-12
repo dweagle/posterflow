@@ -128,7 +128,7 @@ def test_an_error_status_is_a_tmdb_error_with_that_status_and_the_failures_own_t
     with pytest.raises(tmdb.TmdbError) as caught:
         tmdb.read("/movie/603", {"api_key": "k"}, timeout=12)
     assert caught.value.status == status
-    assert str(caught.value) == f"{status} Error for url: https://api.themoviedb.org/3/movie/603?api_key=k"
+    assert str(caught.value) == f"{status} Error for url: https://api.themoviedb.org/3/movie/603?api_key=***"
     assert isinstance(caught.value.__cause__, requests.HTTPError)
     assert [event for event in events if event != "wait"] == ([("rejected", "tmdb", "k")] if status == 401 else [])
 
@@ -324,6 +324,23 @@ def test_the_key_is_blanked_in_the_address_an_answer_carries(monkeypatch):
     assert tmdb.get("/movie/603", ASKED, timeout=12).url == ADDRESS.replace(KEY, "***")
 
 
+@pytest.mark.parametrize("fails", ["send", "status", "body"])
+def test_the_key_is_kept_out_of_the_text_of_a_failed_read_whatever_failed(monkeypatch, fails):
+    def refuse(*args, **kwargs):
+        raise OSError(f"cannot reach {ADDRESS}")
+
+    answer = SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {})
+    if fails == "send":
+        answer = refuse
+    else:
+        setattr(answer, {"status": "raise_for_status", "body": "json"}[fails], refuse)
+    _watch(monkeypatch)
+    monkeypatch.setattr(requests, "get", (lambda url, **kwargs: answer) if fails != "send" else answer)
+    with pytest.raises(tmdb.TmdbError) as caught:
+        tmdb.read("/movie/603", ASKED, timeout=12)
+    assert str(caught.value) == f"cannot reach {ADDRESS.replace(KEY, '***')}"
+
+
 def test_image_and_page_addresses():
     assert tmdb.image_url("/abc.jpg") == "https://image.tmdb.org/t/p/original/abc.jpg"
     assert tmdb.image_url("/abc.jpg", "w185") == "https://image.tmdb.org/t/p/w185/abc.jpg"
@@ -366,3 +383,7 @@ def test_only_the_client_waits_on_the_tmdb_rate_limit_and_notes_a_rejected_tmdb_
 def test_no_other_file_reads_a_tmdb_answer_itself():
     found = _lines_with(r"\btmdb(?:_service)?\.get\(.*\btimeout=")
     assert not found, f"Ask TMDB with tmdb.read in {CLIENT}: it reads the answer, asks again by the rule it is given and reports a failure as tmdb.TmdbError"
+
+
+def test_no_other_file_blanks_the_tmdb_key_itself():
+    assert not _lines_with(r"api_key=(?:\[\^|\*\*\*)"), f"The text of a tmdb.TmdbError comes with the key blanked, in {CLIENT}"
