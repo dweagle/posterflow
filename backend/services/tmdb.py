@@ -1,12 +1,14 @@
 """TMDB: its addresses, and the one way its API is asked and its answer read.
 
-Every caller builds its TMDB addresses here and asks the API through ``read`` (or ``get``, where
-it retries by its own rule), so the shared rate limit, the rejected-key warning and the reading of
-an answer are in one place. What a caller makes of a failure (a 404, its own errors and caches)
-stays with the caller.
+Every caller builds its TMDB addresses here and asks the API through ``read``, so the shared rate
+limit, the rejected-key warning, the reading of an answer and the rules for asking again are in
+one place. What a caller makes of a failure (a 404, its own errors and caches) stays with the
+caller.
 """
 import re
-from typing import Any, Optional
+import time
+from dataclasses import dataclass
+from typing import Any, Callable, Optional
 
 import requests
 
@@ -52,24 +54,74 @@ def get(path: str, params: dict[str, Any], *, timeout: float, session: Optional[
 class TmdbError(Exception):
     """TMDB gave nothing to use: no answer, an error status, or an answer that cannot be read."""
 
-    def __init__(self, message: str, *, status: Optional[int] = None) -> None:
+    def __init__(self, message: str, *, status: Optional[int] = None, retry_after: Optional[float] = None) -> None:
         super().__init__(message)
         # The status TMDB answered with; None when it did not answer
         self.status = status
+        # The seconds TMDB asked to wait, in its Retry-After; None when it named none
+        self.retry_after = retry_after
 
 
-def read(path: str, params: dict[str, Any], *, timeout: float, session: Optional[requests.Session] = None) -> Any:
-    """Send one request to TMDB's API and hand back what it said, read from its JSON.
+@dataclass(frozen=True)
+class Retry:
+    """One caller's rule for asking again after a failure."""
 
-    Anything else raises ``TmdbError``, with the failure's own text and the status TMDB gave."""
-    status = None
+    sends: int  # how many times a request is sent at most
+    no_answer: tuple[type[BaseException], ...]  # the failed sends that are tried again
+    statuses: frozenset[int]  # the error statuses that are tried again
+    wait: Callable[[int, TmdbError], float]  # seconds to wait first, the tries so far counted from 0
+
+    def covers(self, error: TmdbError) -> bool:
+        if error.status is None:
+            return isinstance(error.__cause__, self.no_answer)
+        return error.status in self.statuses
+
+
+# The maker tools: only when TMDB says it is busy, waiting as long as it asks, 10 seconds at most
+RETRY_WHEN_BUSY = Retry(
+    sends=3, no_answer=(), statuses=frozenset({429}),
+    wait=lambda tries, error: min(max(error.retry_after or 0.0, 0.5 * (tries + 1)), 10.0),
+)
+# An IDarr run: also when TMDB is not reached or is down, waiting half a second, then one
+RETRY_IN_A_RUN = Retry(
+    sends=3, no_answer=(requests.exceptions.Timeout, requests.exceptions.ConnectionError),
+    statuses=frozenset({429, 500, 502, 503, 504}),
+    wait=lambda tries, error: 0.5 * 2 ** tries,
+)
+
+
+def _retry_after(response: Any) -> Optional[float]:
+    try:
+        return float(response.headers.get("Retry-After"))
+    except Exception:
+        return None
+
+
+def _read_once(path: str, params: dict[str, Any], *, timeout: float, session: Optional[requests.Session]) -> Any:
+    response = None
     try:
         response = get(path, params, timeout=timeout, session=session)
-        status = getattr(response, "status_code", None)
         response.raise_for_status()
         return response.json()
     except Exception as exc:
-        raise TmdbError(str(exc), status=status) from exc
+        raise TmdbError(str(exc), status=getattr(response, "status_code", None), retry_after=_retry_after(response)) from exc
+
+
+def read(path: str, params: dict[str, Any], *, timeout: float, session: Optional[requests.Session] = None,
+         retry: Optional[Retry] = None) -> Any:
+    """Ask TMDB's API and hand back what it said, read from its JSON.
+
+    Anything else raises ``TmdbError``, with the failure's own text and the status TMDB gave. With
+    ``retry``, a failure that rule covers is asked again first."""
+    tries = 0
+    while True:
+        try:
+            return _read_once(path, params, timeout=timeout, session=session)
+        except TmdbError as error:
+            tries += 1
+            if retry is None or tries >= retry.sends or not retry.covers(error):
+                raise
+            time.sleep(retry.wait(tries - 1, error))
 
 
 def image_url(file_path: Any, size: str = "original") -> str:

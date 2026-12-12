@@ -683,3 +683,118 @@ def test_idarr_runner_sends_a_tmdb_read_with_the_key_and_its_timeout(monkeypatch
 
     assert IdarrRunner._tmdb_get_json(path="/movie/603", api_key="fake-key", params={"language": "en-US"}) == {"id": 603}
     assert asked == [("https://api.themoviedb.org/3/movie/603", {"language": "en-US", "api_key": "fake-key"}, 20)]
+
+
+# ---------------------------------------------------------------- how a run asks TMDB again
+
+class _TmdbReply:
+    """TMDB's answer as the requests library hands it over."""
+
+    def __init__(self, status=200, body=None, headers=None, readable=True):
+        self.status_code, self._body, self.headers, self._readable = status, body, headers or {}, readable
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            import requests
+
+            raise requests.HTTPError(f"{self.status_code} Error", response=self)
+
+    def json(self):
+        if not self._readable:
+            import requests
+
+            raise requests.exceptions.JSONDecodeError("Expecting value", "", 0)
+        return self._body
+
+
+def _tmdb_replies(monkeypatch, *replies):
+    """TMDB answers with these in turn (an exception is raised). Returns the sends made and the pauses taken; the run's failure count starts at zero."""
+    left, sends, pauses = list(replies), [], []
+
+    def fake_get(url, params=None, timeout=None):
+        sends.append(url)
+        reply = left.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr("services.idarr_runner.requests.get", fake_get)
+    monkeypatch.setattr("core.rate_limiter.tmdb_bucket.acquire", lambda: None)  # its own waits are not the pauses looked at here
+    monkeypatch.setattr("services.idarr_runner.time.sleep", pauses.append)
+    monkeypatch.setattr(IdarrRunner, "_tmdb_consecutive_failures", 0)
+    monkeypatch.setattr(IdarrRunner, "_tmdb_last_failure_reason", "")
+    return sends, pauses
+
+
+def _tmdb_failures():
+    return IdarrRunner._tmdb_consecutive_failures, IdarrRunner._tmdb_last_failure_reason
+
+
+def _tmdb_fails_with(monkeypatch, *replies, **asked):
+    """The text of the failure a read ends in, with the sends made and the pauses taken."""
+    import pytest
+
+    sends, pauses = _tmdb_replies(monkeypatch, *replies)
+    with pytest.raises(Exception) as caught:
+        IdarrRunner._tmdb_get_json(path="/movie/603", api_key="k", **asked)
+    return str(caught.value), len(sends), pauses
+
+
+def test_idarr_runner_asks_tmdb_again_after_an_outage_and_goes_on(monkeypatch):
+    import requests
+
+    outages = (requests.exceptions.ReadTimeout("timed out"), requests.ConnectionError("down"),
+               _TmdbReply(500), _TmdbReply(502), _TmdbReply(503), _TmdbReply(504), _TmdbReply(429))
+    for outage in outages:
+        sends, pauses = _tmdb_replies(monkeypatch, outage, outage, _TmdbReply(body={"id": 603}))
+        assert IdarrRunner._tmdb_get_json(path="/movie/603", api_key="k") == {"id": 603}
+        assert len(sends) == 3 and pauses == [0.5, 1.0] and _tmdb_failures() == (0, "")
+
+
+def test_idarr_runner_gives_up_on_tmdb_after_three_tries_and_counts_the_failure(monkeypatch):
+    import requests
+
+    for outage, text, reason in (
+        (requests.exceptions.ReadTimeout("timed out"), "timed out", "TMDB timed out"),
+        (requests.ConnectionError("down"), "down", "couldn't reach TMDB (network/DNS)"),
+        (_TmdbReply(503), "503 Error", "TMDB returned HTTP 503"),
+    ):
+        assert _tmdb_fails_with(monkeypatch, outage, outage, outage) == (text, 3, [0.5, 1.0])
+        assert _tmdb_failures() == (1, reason)
+
+
+def test_idarr_runner_does_not_ask_again_for_an_answer_that_will_not_change(monkeypatch):
+    for status in (400, 401, 404):
+        assert _tmdb_fails_with(monkeypatch, _TmdbReply(status)) == (f"{status} Error", 1, [])
+        assert _tmdb_failures() == (1, f"TMDB returned HTTP {status}")
+
+
+def test_idarr_runner_takes_a_404_as_no_such_title_where_it_is_told_to(monkeypatch):
+    sends, pauses = _tmdb_replies(monkeypatch, _TmdbReply(404))
+    monkeypatch.setattr(IdarrRunner, "_tmdb_consecutive_failures", 3)
+    assert IdarrRunner._tmdb_get_json(path="/movie/603", api_key="k", allow_404=True) is None
+    assert len(sends) == 1 and pauses == [] and IdarrRunner._tmdb_consecutive_failures == 0  # TMDB answered, so it is up
+
+
+def test_idarr_runner_waits_as_long_as_tmdb_asks_while_it_stays_busy(monkeypatch):
+    told = _TmdbReply(429, headers={"Retry-After": "7"})
+    unclear = _TmdbReply(429, headers={"Retry-After": "soon"})
+    sends, pauses = _tmdb_replies(monkeypatch, told, told, told, unclear, unclear, unclear, _TmdbReply(429), _TmdbReply(429), _TmdbReply(429), _TmdbReply(body={"id": 603}))
+    assert IdarrRunner._tmdb_get_json(path="/movie/603", api_key="k") == {"id": 603}
+    assert len(sends) == 10 and pauses == [0.5, 1.0, 7.0, 0.5, 1.0, 1.0, 0.5, 1.0, 1.0] and _tmdb_failures() == (0, "")
+
+
+def test_idarr_runner_leaves_other_trouble_to_its_caller_without_counting_it(monkeypatch):
+    import requests
+
+    assert _tmdb_fails_with(monkeypatch, requests.exceptions.ChunkedEncodingError("cut off")) == ("cut off", 1, [])
+    assert _tmdb_failures() == (0, "")
+    assert _tmdb_fails_with(monkeypatch, _TmdbReply(readable=False)) == ("Expecting value: line 1 column 1 (char 0)", 1, [])
+    assert _tmdb_failures() == (0, "")
+
+
+def test_idarr_runner_reads_an_answer_that_is_not_an_object_as_empty(monkeypatch):
+    _tmdb_replies(monkeypatch, _TmdbReply(body=["a"]))
+    monkeypatch.setattr(IdarrRunner, "_tmdb_consecutive_failures", 2)
+    assert IdarrRunner._tmdb_get_json(path="/movie/603", api_key="k") == {}
+    assert IdarrRunner._tmdb_consecutive_failures == 0

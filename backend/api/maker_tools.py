@@ -1265,11 +1265,11 @@ def _tmdb_cache_put(key: str, value: dict[str, Any], ttl: float) -> None:
         _tmdb_cache[key] = (time.monotonic() + ttl, value)
 
 
-def _tmdb_fetch_json(path: str, params: dict[str, Any], context: str, timeout: int = 10, retries: int = 2, cache_ttl: float = 0) -> dict[str, Any]:
+def _tmdb_fetch_json(path: str, params: dict[str, Any], context: str, timeout: int = 10, cache_ttl: float = 0) -> dict[str, Any]:
     """Low-level TMDB GET: logs + raises TmdbUpstreamError on any failure, else returns the parsed JSON dict.
 
-    A 429 (rate limit) is retried up to ``retries`` times, honoring the Retry-After
-    header, before giving up — so a brief throttle doesn't fail the request outright.
+    A 429 (rate limit) is asked again by the client's rule for a busy TMDB before giving up, so
+    a brief throttle doesn't fail the request outright.
 
     ``cache_ttl`` > 0 serves a recent identical response instead of calling out again."""
     cache_key = _tmdb_cache_key(path, params) if cache_ttl else ""
@@ -1278,36 +1278,24 @@ def _tmdb_fetch_json(path: str, params: dict[str, Any], context: str, timeout: i
         if cached is not None:
             return cached
 
-    attempt = 0
-    while True:
-        try:
-            resp = tmdb.get(path, params, timeout=timeout)
-        except Exception as exc:
-            reason = _tmdb_failure_reason(context, exc=exc)
-            _log_tmdb_failure(reason, level=log_error, exc=exc)
+    try:
+        data = tmdb.read(path, params, timeout=timeout, retry=tmdb.RETRY_WHEN_BUSY)
+    except tmdb.TmdbError as err:
+        if err.status is None:
+            reason = _tmdb_failure_reason(context, exc=err.__cause__)
+            _log_tmdb_failure(reason, level=log_error, exc=err.__cause__)
             raise TmdbUpstreamError(reason)
-        if resp.status_code == 429 and attempt < retries:
-            try:
-                retry_after = float(resp.headers.get("Retry-After", ""))
-            except ValueError:
-                retry_after = 0.0
-            time.sleep(min(max(retry_after, 0.5 * (attempt + 1)), 10.0))
-            attempt += 1
-            continue
-        if resp.status_code != 200:
-            reason = _tmdb_failure_reason(context, status=resp.status_code)
-            _log_tmdb_failure(reason, level=_tmdb_log_level(status=resp.status_code))
-            raise TmdbUpstreamError(reason, status=resp.status_code)
-        try:
-            data = resp.json()
-        except Exception:
-            reason = f"TMDB sent an unreadable (non-JSON) response loading {context}"
-            _log_tmdb_failure(reason, level=log_error)
-            raise TmdbUpstreamError(reason)
-        result = data if isinstance(data, dict) else {}
-        if cache_key:
-            _tmdb_cache_put(cache_key, result, cache_ttl)
-        return result
+        if err.status != 200:
+            reason = _tmdb_failure_reason(context, status=err.status)
+            _log_tmdb_failure(reason, level=_tmdb_log_level(status=err.status))
+            raise TmdbUpstreamError(reason, status=err.status)
+        reason = f"TMDB sent an unreadable (non-JSON) response loading {context}"
+        _log_tmdb_failure(reason, level=log_error)
+        raise TmdbUpstreamError(reason)
+    result = data if isinstance(data, dict) else {}
+    if cache_key:
+        _tmdb_cache_put(cache_key, result, cache_ttl)
+    return result
 
 
 def _tmdb_get_json(path: str, params: dict[str, Any], context: str, timeout: int = 10, cache_ttl: float = 0) -> dict[str, Any]:

@@ -580,6 +580,8 @@ def test_tmdb_images_leaves_the_season_hint_unknown_when_the_show_record_fails(c
     def fake_get(url, params=None, timeout=None):
         resp = MagicMock()
         resp.status_code = 200 if url.endswith("/images") else 500
+        if resp.status_code == 500:
+            resp.raise_for_status.side_effect = maker_tools_module.requests.HTTPError("500 Error")  # as the requests library does
         resp.json.return_value = _FAKE_IMAGES_RESPONSE
         return resp
 
@@ -634,6 +636,7 @@ def test_tmdb_images_tmdb_401_returns_400(client, test_db):
     _seed_tmdb_key(test_db)
     mock_resp = MagicMock()
     mock_resp.status_code = 401
+    mock_resp.raise_for_status.side_effect = maker_tools_module.requests.HTTPError("401 Error")  # as the requests library does
 
     with patch("api.maker_tools.requests.get", return_value=mock_resp):
         response = client.get("/api/maker-tools/tmdb/images?tmdb_id=1&media_type=movie&language=en")
@@ -646,6 +649,7 @@ def test_tmdb_images_tmdb_502_returns_502(client, test_db):
     _seed_tmdb_key(test_db)
     mock_resp = MagicMock()
     mock_resp.status_code = 503
+    mock_resp.raise_for_status.side_effect = maker_tools_module.requests.HTTPError("503 Error")  # as the requests library does
 
     with patch("api.maker_tools.requests.get", return_value=mock_resp):
         response = client.get("/api/maker-tools/tmdb/images?tmdb_id=1&media_type=movie&language=en")
@@ -1032,6 +1036,7 @@ def test_tmdb_tv_details_tmdb_error_returns_502(client, test_db):
     _seed_tmdb_key(test_db)
     mock_resp = MagicMock()
     mock_resp.status_code = 404
+    mock_resp.raise_for_status.side_effect = maker_tools_module.requests.HTTPError("404 Error")  # as the requests library does
 
     with patch("api.maker_tools.requests.get", return_value=mock_resp):
         response = client.get("/api/maker-tools/tv-details?tmdb_id=99999")
@@ -1554,6 +1559,7 @@ def test_tmdb_season_images_tmdb_401_returns_400(client, test_db):
     _seed_tmdb_key(test_db)
     mock_resp = MagicMock()
     mock_resp.status_code = 401
+    mock_resp.raise_for_status.side_effect = maker_tools_module.requests.HTTPError("401 Error")  # as the requests library does
 
     with patch("api.maker_tools.requests.get", return_value=mock_resp):
         response = client.get("/api/maker-tools/tmdb/season-images?tmdb_id=1&season_number=1")
@@ -4056,6 +4062,7 @@ def test_tmdb_fetch_json_warns_once_about_a_rejected_key():
     lines = []
     resp = MagicMock()
     resp.status_code = 401
+    resp.raise_for_status.side_effect = maker_tools_module.requests.HTTPError("401 Error")  # as the requests library does
     with patch("api.maker_tools.requests.get", return_value=resp), \
          patch("services.rejected_keys.log_warning", side_effect=lambda tag, msg, **kw: lines.append(msg)):
         for _ in range(2):
@@ -4173,3 +4180,87 @@ def test_tmdb_search_links_each_result_to_its_tmdb_page_and_small_poster(client,
 
     assert [r["homepage"] for r in results] == ["https://www.themoviedb.org/movie/100", "https://www.themoviedb.org/movie/200"]
     assert [r["poster_url"] for r in results] == ["https://image.tmdb.org/t/p/w185/p100.jpg", "https://image.tmdb.org/t/p/w185/p200.jpg"]
+
+
+# ---------------------------------------------------------------- how the maker tools ask TMDB again
+
+class _TmdbReply:
+    """TMDB's answer as the requests library hands it over."""
+
+    def __init__(self, status=200, body=None, headers=None, readable=True):
+        self.status_code, self._body, self.headers, self._readable = status, body, headers or {}, readable
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            import requests
+
+            raise requests.HTTPError(f"{self.status_code} Error", response=self)
+
+    def json(self):
+        if not self._readable:
+            import requests
+
+            raise requests.exceptions.JSONDecodeError("Expecting value", "", 0)
+        return self._body
+
+
+def _tmdb_replies(monkeypatch, *replies):
+    """TMDB answers with these in turn (an exception is raised). Returns the sends made, the pauses taken and what was logged."""
+    left, sends, pauses, logged = list(replies), [], [], []
+
+    def fake_get(url, params=None, timeout=None):
+        sends.append(url)
+        reply = left.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr("api.maker_tools.requests.get", fake_get)
+    monkeypatch.setattr("core.rate_limiter.tmdb_bucket.acquire", lambda: None)  # its own waits are not the pauses looked at here
+    monkeypatch.setattr("api.maker_tools.time.sleep", pauses.append)
+    monkeypatch.setattr(maker_tools_module, "log_error", lambda tag, text, **context: logged.append(("error", text)))
+    monkeypatch.setattr(maker_tools_module, "log_warning", lambda tag, text, **context: logged.append(("warning", text)))
+    return sends, pauses, logged
+
+
+def test_tmdb_fetch_json_asks_again_when_tmdb_is_busy_waiting_as_long_as_it_asks(monkeypatch):
+    from api.maker_tools import _tmdb_fetch_json
+
+    sends, pauses, logged = _tmdb_replies(monkeypatch, _TmdbReply(429, headers={"Retry-After": "3"}), _TmdbReply(429), _TmdbReply(body={"id": 1}))
+    assert _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status") == {"id": 1}
+    assert len(sends) == 3 and pauses == [3.0, 1.0] and logged == []
+    sends, pauses, logged = _tmdb_replies(monkeypatch, _TmdbReply(429, headers={"Retry-After": "60"}), _TmdbReply(429, headers={"Retry-After": "soon"}), _TmdbReply(body=["a"]))
+    assert _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status") == {}  # an answer that is not an object reads as empty
+    assert len(sends) == 3 and pauses == [10.0, 1.0] and logged == []
+
+
+def test_tmdb_fetch_json_gives_up_on_a_busy_tmdb_after_three_tries(monkeypatch):
+    from api.maker_tools import TmdbUpstreamError, _tmdb_fetch_json
+
+    sends, pauses, logged = _tmdb_replies(monkeypatch, _TmdbReply(429), _TmdbReply(429), _TmdbReply(429))
+    with pytest.raises(TmdbUpstreamError) as caught:
+        _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status")
+    assert (caught.value.reason, caught.value.status) == ("TMDB rate-limited loading show status (HTTP 429)", 429)
+    assert len(sends) == 3 and pauses == [0.5, 1.0] and logged == [("warning", "TMDB rate-limited loading show status (HTTP 429)")]
+
+
+def test_tmdb_fetch_json_does_not_ask_again_for_anything_else_and_says_what_went_wrong(monkeypatch):
+    import requests
+    from api.maker_tools import TmdbUpstreamError, _tmdb_fetch_json
+
+    cases = (
+        (_TmdbReply(500), "TMDB temporarily unavailable loading show status (HTTP 500)", 500, [("error", "TMDB temporarily unavailable loading show status (HTTP 500)")]),
+        (_TmdbReply(401), "TMDB rejected the API key (HTTP 401)", 401, [("warning", "TMDB rejected the API key (HTTP 401)")]),
+        (_TmdbReply(404), "TMDB returned HTTP 404 loading show status", 404, []),
+        (_TmdbReply(readable=False), "TMDB sent an unreadable (non-JSON) response loading show status", None, [("error", "TMDB sent an unreadable (non-JSON) response loading show status")]),
+        (requests.exceptions.ReadTimeout("timed out"), "TMDB timed out loading show status", None, [("error", "TMDB timed out loading show status: timed out")]),
+        (requests.ConnectionError("down"), "couldn't reach TMDB for show status (network/DNS, or TMDB is down)", None,
+         [("error", "couldn't reach TMDB for show status (network/DNS, or TMDB is down): down")]),
+        (requests.exceptions.ChunkedEncodingError("cut off"), "TMDB request for show status failed: cut off", None, [("error", "TMDB request for show status failed: cut off: cut off")]),
+    )
+    for reply, reason, status, lines in cases:
+        sends, pauses, logged = _tmdb_replies(monkeypatch, reply)
+        with pytest.raises(TmdbUpstreamError) as caught:
+            _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status")
+        assert (caught.value.reason, caught.value.status) == (reason, status)
+        assert len(sends) == 1 and pauses == [] and logged == lines

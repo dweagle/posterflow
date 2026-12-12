@@ -1,7 +1,8 @@
-"""TMDB's addresses, the sending of a request to its API and the reading of its answer live in services/tmdb.py. These test that file, and fail when another file goes around it."""
+"""TMDB's addresses, the sending of a request to its API, the reading of its answer and the rules for asking again live in services/tmdb.py. These test that file, and fail when another file goes around it."""
 
 import inspect
 import re
+import time
 import traceback
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,8 +20,8 @@ CLIENT = "services/tmdb.py"
 # Lines outside the client that name a TMDB host
 KNOWN_HOST_LINES = {"models/idarr.py": 1}  # a web search kept to TMDB's site
 
-# Files that still read TMDB's answer themselves, each trying again by its own rule
-KNOWN_OWN_READERS = {"api/maker_tools.py": 1, "services/artwork_finder.py": 1, "services/idarr_runner.py": 1}
+# The file that still reads TMDB's answer itself, trying again by its own rule
+KNOWN_OWN_READERS = {"services/artwork_finder.py": 1}
 
 
 def _lines_with(pattern: str) -> dict[str, int]:
@@ -168,8 +169,94 @@ def test_an_answer_is_read_through_the_session_it_is_given(monkeypatch):
     assert events == ["wait", ("session", "https://api.themoviedb.org/3/tv/1399", {"params": {"api_key": "k"}, "timeout": 15})]
 
 
-def test_reading_an_answer_takes_what_sending_takes():
-    assert list(inspect.signature(tmdb.read).parameters) == list(inspect.signature(tmdb.get).parameters)
+def test_reading_an_answer_takes_what_sending_takes_and_a_rule_for_asking_again():
+    assert list(inspect.signature(tmdb.read).parameters) == list(inspect.signature(tmdb.get).parameters) + ["retry"]
+
+
+def _answers(monkeypatch, *answers) -> tuple[list, list]:
+    """TMDB answers with these in turn (an exception is raised). Returns the sends made and the pauses taken."""
+    left, sends, pauses = list(answers), [], []
+
+    def fake_get(url, **kwargs):
+        sends.append(url)
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(rate_limiter.tmdb_bucket, "acquire", lambda: None)
+    monkeypatch.setattr(requests, "get", fake_get)
+    monkeypatch.setattr(time, "sleep", pauses.append)
+    return sends, pauses
+
+
+def _busy(retry_after=None) -> _Answer:
+    answer = _Answer(429)
+    answer.headers = {} if retry_after is None else {"Retry-After": retry_after}
+    return answer
+
+
+def test_without_a_rule_a_failure_is_not_asked_again(monkeypatch):
+    for failure in (_Answer(429), _Answer(503), requests.ConnectionError("down")):
+        sends, pauses = _answers(monkeypatch, failure, _Answer(200, {"id": 1}))
+        with pytest.raises(tmdb.TmdbError):
+            tmdb.read("/movie/603", {"api_key": "k"}, timeout=12)
+        assert len(sends) == 1 and pauses == []
+
+
+def test_a_failure_the_rule_covers_is_asked_again_after_its_wait_and_no_more_often_than_it_allows(monkeypatch):
+    rule = tmdb.Retry(sends=4, no_answer=(requests.ConnectionError,), statuses=frozenset({503}), wait=lambda tries, error: 10 * (tries + 1) + (error.status or 0))
+    down = requests.ConnectionError("down")
+    sends, pauses = _answers(monkeypatch, _Answer(503), down, _Answer(200, {"id": 1}))
+    assert tmdb.read("/movie/603", {"api_key": "k"}, timeout=12, retry=rule) == {"id": 1}
+    assert len(sends) == 3 and pauses == [513, 20]
+    sends, pauses = _answers(monkeypatch, down, down, down, down, _Answer(200, {"id": 1}))
+    with pytest.raises(tmdb.TmdbError) as caught:
+        tmdb.read("/movie/603", {"api_key": "k"}, timeout=12, retry=rule)
+    assert len(sends) == 4 and pauses == [10, 20, 30] and str(caught.value) == "down"  # the last failure is the one handed on, with no wait after it
+
+
+def test_a_failure_the_rule_does_not_cover_is_handed_on_at_once(monkeypatch):
+    rule = tmdb.Retry(sends=4, no_answer=(requests.exceptions.Timeout,), statuses=frozenset({503}), wait=lambda tries, error: 1.0)
+    for failure, status in ((_Answer(404), 404), (_Answer(500), 500), (requests.ConnectionError("down"), None), (_Answer(200, readable=False), 200)):
+        sends, pauses = _answers(monkeypatch, failure, _Answer(200, {"id": 1}))
+        with pytest.raises(tmdb.TmdbError) as caught:
+            tmdb.read("/movie/603", {"api_key": "k"}, timeout=12, retry=rule)
+        assert caught.value.status == status and len(sends) == 1 and pauses == []
+
+
+@pytest.mark.parametrize("header, seconds", [("7", 7.0), ("0.5", 0.5), (None, None), ("soon", None)])
+def test_an_error_says_how_long_tmdb_asked_to_wait(monkeypatch, header, seconds):
+    _answers(monkeypatch, _busy(header))
+    with pytest.raises(tmdb.TmdbError) as caught:
+        tmdb.read("/movie/603", {"api_key": "k"}, timeout=12)
+    assert caught.value.retry_after == seconds
+
+
+def _error(status=None, cause=None, retry_after=None) -> tmdb.TmdbError:
+    error = tmdb.TmdbError("failed", status=status, retry_after=retry_after)
+    error.__cause__ = cause
+    return error
+
+
+def test_the_maker_tools_rule_asks_again_only_when_tmdb_is_busy():
+    rule = tmdb.RETRY_WHEN_BUSY
+    assert rule.sends == 3
+    assert [status for status in range(100, 600) if rule.covers(_error(status))] == [429]
+    assert not rule.covers(_error(cause=requests.exceptions.ReadTimeout())) and not rule.covers(_error(cause=requests.ConnectionError()))
+    # As long as TMDB asks, at least half a second more each time, 10 seconds at most
+    assert [rule.wait(tries, _error(429)) for tries in (0, 1)] == [0.5, 1.0]
+    assert [rule.wait(tries, _error(429, retry_after=asked)) for tries, asked in ((0, 3.0), (1, 0.2), (0, 60.0), (1, 0.0))] == [3.0, 1.0, 10.0, 1.0]
+
+
+def test_the_idarr_run_rule_also_asks_again_when_tmdb_is_not_reached_or_is_down():
+    rule = tmdb.RETRY_IN_A_RUN
+    assert rule.sends == 3
+    assert [status for status in range(100, 600) if rule.covers(_error(status))] == [429, 500, 502, 503, 504]
+    assert rule.covers(_error(cause=requests.exceptions.ReadTimeout())) and rule.covers(_error(cause=requests.exceptions.ConnectTimeout()))
+    assert rule.covers(_error(cause=requests.ConnectionError())) and rule.covers(_error(cause=requests.exceptions.SSLError()))
+    assert not rule.covers(_error(cause=requests.exceptions.ChunkedEncodingError())) and not rule.covers(_error(cause=ValueError()))
+    assert [rule.wait(tries, _error(429, retry_after=30.0)) for tries in (0, 1)] == [0.5, 1.0]  # whatever TMDB asks
 
 
 KEY = "s3cret"

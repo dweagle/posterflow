@@ -163,7 +163,6 @@ class IdarrRunner:
         self._scope_token: str | None = None
         self._pending_resolved_mid_run: int = 0
 
-    TMDB_MAX_RETRIES = 3
     TMDB_ABORT_AFTER_CONSECUTIVE_FAILURES = 8  # give up the run if TMDB fails this many times in a row
     _tmdb_failure_lock = threading.Lock()
     _tmdb_consecutive_failures = 0
@@ -1652,51 +1651,26 @@ class IdarrRunner:
         query_params: dict[str, Any] = dict(params or {})
         query_params["api_key"] = api_key
 
-        for attempt in range(cls.TMDB_MAX_RETRIES):
-            try:
-                response = tmdb.get(path, query_params, timeout=20)
-
-                status_code = getattr(response, "status_code", None)
-                if allow_404 and status_code == 404:
-                    cls._tmdb_note_success()  # TMDB responded — it's up
-                    return None
-
-                response.raise_for_status()
-                payload = response.json()
-                cls._tmdb_note_success()
-                return payload if isinstance(payload, dict) else {}
-            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
-                # Transport-level outage: retry, then count it as a hard failure.
-                if attempt < cls.TMDB_MAX_RETRIES - 1:
-                    time.sleep(0.5 * (2 ** attempt))
-                    continue
+        try:
+            payload = tmdb.read(path, query_params, timeout=20, retry=tmdb.RETRY_IN_A_RUN)
+        except tmdb.TmdbError as err:
+            if allow_404 and err.status == 404:
+                cls._tmdb_note_success()  # TMDB responded — it's up
+                return None
+            if err.status == 429:
+                # Still busy after the tries: the wrapper waits as long as TMDB asks and starts over
+                raise RateLimitException(1.0 if err.retry_after is None else err.retry_after)
+            if isinstance(err.__cause__, (requests.exceptions.Timeout, requests.exceptions.ConnectionError)):
+                # Transport-level outage: a hard failure once the tries are used up
                 cls._tmdb_note_failure(
-                    "TMDB timed out" if isinstance(exc, requests.exceptions.Timeout)
+                    "TMDB timed out" if isinstance(err.__cause__, requests.exceptions.Timeout)
                     else "couldn't reach TMDB (network/DNS)"
                 )
-                raise
-            except requests.HTTPError as exc:
-                status = exc.response.status_code if exc.response is not None else None
-                retryable = status in {429, 500, 502, 503, 504}
-
-                if status == 429 and attempt >= cls.TMDB_MAX_RETRIES - 1:
-                    retry_after_raw = exc.response.headers.get("Retry-After") if exc.response is not None else None
-                    try:
-                        retry_after = float(str(retry_after_raw)) if retry_after_raw is not None else 1.0
-                    except Exception:
-                        retry_after = 1.0
-                    raise RateLimitException(retry_after)
-
-                if retryable and attempt < cls.TMDB_MAX_RETRIES - 1:
-                    time.sleep(0.5 * (2 ** attempt))
-                    continue
-                if allow_404 and status == 404:
-                    cls._tmdb_note_success()  # TMDB responded — it's up
-                    return None
-                cls._tmdb_note_failure(f"TMDB returned HTTP {status}")
-                raise
-
-        return None
+            elif isinstance(err.__cause__, requests.HTTPError):
+                cls._tmdb_note_failure(f"TMDB returned HTTP {err.status}")
+            raise
+        cls._tmdb_note_success()
+        return payload if isinstance(payload, dict) else {}
 
     @staticmethod
     def _tmdb_search(
