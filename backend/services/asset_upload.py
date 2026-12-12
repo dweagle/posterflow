@@ -37,6 +37,7 @@ from util.media_server.types import (
     IDLESS_DETAIL_LIMIT,
     MediaServerItem,
     idless_item_label,
+    provider_ids_conflict,
 )
 from util.posters.match import collection_title_variants
 from util.posters.scanner import artwork_type_of, artwork_flat_base, card_flat_base, card_key, card_numbers, is_side_image
@@ -2298,8 +2299,12 @@ class AssetUploadService:
                 matched_by = "id" if section_items else ""
 
                 # --- Title fallback (legacy agents or no GUID results) ---
+                other_titles: List[Any] = []
                 if not section_items and title:
                     title_results = client.find_by_title(title, library.type, library_keys=[library.key])
+                    # A sequel, a remake or a name that only resembles it: its own ids say it is another title
+                    other_titles = [item for item in title_results if self._is_another_title(item, provider_ids, title, year)]
+                    title_results = [item for item in title_results if not any(item is other for other in other_titles)]
                     # Narrow by year when available to reduce false positives.
                     if isinstance(year, int) and title_results:
                         title_results = [
@@ -2375,6 +2380,9 @@ class AssetUploadService:
                     outcome = f"{len(loading)} match{'' if len(loading) == 1 else 'es'} still loading on the server"
                 elif stale:
                     outcome = f"{len(stale)} stale match{'' if len(stale) == 1 else 'es'} on the old file; waiting for the rescan"
+                elif other_titles:
+                    names = ", ".join(f"{item.title} ({item.year})" if getattr(item, "year", None) else str(item.title) for item in other_titles[:3])
+                    outcome = f"no match by id; {names} left out, another title by its ids"
                 else:
                     outcome = "no match by id or title"
                 if self._is_news(("search", *said_key), outcome):
@@ -2682,6 +2690,17 @@ class AssetUploadService:
         if title:
             return normalize_titles(str(title))
         return None
+
+    def _is_another_title(self, item: Any, wanted_ids: Dict[str, str], title: str, year: Optional[int]) -> bool:
+        """A name-search hit that is not the title asked for: its own ids disagree with the wanted
+        ones, and it is not of the wanted year under the wanted name or in the wanted folder."""
+        if not provider_ids_conflict(wanted_ids, getattr(item, "provider_ids", None) or {}):
+            return False
+        if isinstance(year, int) and getattr(item, "year", None) != year:
+            return True
+        filed_under = self._show_folder_key(item) if getattr(item, "item_type", "") == "show" else self._movie_folder_key(item)
+        names = {normalize_titles(str(name)) for name in (getattr(item, "title", None), getattr(item, "original_title", None)) if name}
+        return normalize_titles(title) not in names | {filed_under}
 
     def _movie_folder_key(self, movie: MediaServerItem) -> Optional[str]:
         try:

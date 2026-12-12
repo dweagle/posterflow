@@ -101,6 +101,15 @@ def provider_ids_match(wanted: Dict[str, str], item_ids: Dict[str, str]) -> bool
     return False
 
 
+def provider_ids_conflict(wanted: Dict[str, str], item_ids: Dict[str, str]) -> bool:
+    """True when the item has an id from a wanted provider and none of them agree: it is another title."""
+    pairs = [
+        (str(value).strip().casefold(), str(item_ids[key]).strip().casefold())
+        for key, value in wanted.items() if value and item_ids.get(key)
+    ]
+    return bool(pairs) and all(ours != theirs for ours, theirs in pairs)
+
+
 # Id-less items named per library warning at warning level; the rest go to debug.
 IDLESS_DETAIL_LIMIT = 15
 

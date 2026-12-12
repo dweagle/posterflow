@@ -3,6 +3,8 @@ instance parsing, client routing, index building, and capability gating."""
 
 import json
 
+import pytest
+
 from models.setting import Setting
 from services.asset_upload import AssetUploadService
 from util.media_server.client import MediaServerClient
@@ -606,6 +608,126 @@ def _targeted_movie_index(service, instances, selected):
     return service._build_plex_index_targeted(
         instances, selected, tmdb_id=949, title="Heat", year=1995, media_type="movie"
     )
+
+
+def _jellyfin_with_other_items(monkeypatch, *others):
+    """Plex has Heat (1995). Jellyfin has not scanned it in and answers a search for that name with other items."""
+    import plexapi.server as plexapi_server
+    import util.media_server.jellyfin as jf_mod
+    from asset_upload_fakes import _FakePlexSection, _FakePlexServerForTargeted, _SimplePlex
+
+    class _Jellyfin(_FakeEmptyJellyfinClient):
+        def find_by_title(self, title, media_type=None, library_keys=None):
+            return [
+                MediaServerItem(item_id=f"m{number}", item_type="movie", library_key="jf1:lib1", library_name="Movies", client=self, **other)
+                for number, other in enumerate(others, start=2)
+            ]
+
+    section = _FakePlexSection(section_type="movie", title="Movies", guid_results=[_SimplePlex("movie", "Heat", key="7")])
+    monkeypatch.setattr(plexapi_server, "PlexServer", lambda url, token: _FakePlexServerForTargeted([section]))
+    monkeypatch.setattr(jf_mod, "JellyfinClient", _Jellyfin)
+
+
+@pytest.mark.parametrize("other, named", [
+    pytest.param({"title": "Heat 2", "year": 2027, "provider_ids": {"tmdb": "1100", "imdb": "tt9"}}, "Heat 2 (2027)", id="a sequel"),
+    pytest.param({"title": "Heat", "year": 1972, "provider_ids": {"tmdb": "1100"}}, "Heat (1972)", id="a remake"),
+    pytest.param({"title": "Heat", "year": None, "provider_ids": {"tmdb": "1100"}}, "Heat", id="no year"),
+    pytest.param({"title": "Heat Wave", "year": 1995, "provider_ids": {"tmdb": "1100"}}, "Heat Wave (1995)", id="a like name of the wanted year"),
+])
+def test_another_title_under_the_same_name_is_not_the_one_a_webhook_asks_for(test_db, monkeypatch, other, named):
+    """Jellyfin answers the name search with an item whose own ids say it is another title, and that is
+    not the wanted year's item under the wanted name or in the wanted folder. Jellyfin is still a server
+    the job waits for, and the log names what was left out."""
+    import services.asset_upload as pu
+
+    _jellyfin_with_other_items(monkeypatch, {"paths": ["/movies/Another Heat/Heat.mkv"], **other})
+    said = []
+    monkeypatch.setattr(pu, "log_debug", lambda tag, msg, **kw: said.append(msg))
+    service = AssetUploadService(test_db)
+
+    index, totals = _targeted_movie_index(service, _BOTH_SERVERS, {**P_MOVIES, **J_MOVIES})
+
+    assert [t["instance"] for t in totals] == ["P"]
+    assert {item.title for items in index["movies"].values() for item in items} == {"Heat"}
+    assert service.webhook_pending_servers() == ["Jellyfin 'J' / Movies"]
+    assert [msg.rsplit(" in ", 1)[0] for msg in said if msg.startswith("Targeted search: J")] == [
+        f"Targeted search: J / Movies: no match by id; {named} left out, another title by its ids"
+    ]
+
+
+@pytest.mark.parametrize("other", [
+    pytest.param({"title": "Heat", "year": 1996}, id="another year, no ids"),
+    pytest.param({"title": "Heat", "year": 1996, "provider_ids": {"imdb": "tt9"}}, id="another year, an id the webhook did not bring"),
+    pytest.param({"title": "Heat", "year": 1995, "provider_ids": {"tmdb": "1100"}, "paths": ["/movies/Elsewhere/Heat.mkv"]},
+                 id="other ids, the wanted year and name"),
+    pytest.param({"title": "Hitze", "original_title": "Heat", "year": 1995, "provider_ids": {"tmdb": "1100"}, "paths": ["/movies/Elsewhere/Heat.mkv"]},
+                 id="other ids, the wanted year and original name"),
+    pytest.param({"title": "Hitze", "year": 1995, "provider_ids": {"tmdb": "1100"}}, id="other ids, the wanted year and folder"),
+])
+def test_a_name_match_that_nothing_says_is_another_title_still_counts(test_db, monkeypatch, other):
+    """Still taken: an item with no id to compare, and one with other ids that is of the wanted year
+    under the wanted name or in the wanted folder (a full run sends that one its poster too)."""
+    _jellyfin_with_other_items(monkeypatch, {"paths": ["/movies/Heat (1995)/Heat.mkv"], **other})
+    service = AssetUploadService(test_db)
+
+    _, totals = _targeted_movie_index(service, _BOTH_SERVERS, {**P_MOVIES, **J_MOVIES})
+
+    assert [t["instance"] for t in totals] == ["P", "J"]
+    assert service.webhook_pending_servers() == []
+
+
+@pytest.mark.parametrize("other, waited_for", [
+    pytest.param({"title": "Heat 2", "year": 2027, "provider_ids": {"tmdb": "1100"}, "paths": ["/movies/Heat 2 (2027)/Heat 2.mkv"]},
+                 ["Jellyfin 'J' / Movies"], id="another name"),
+    pytest.param({"title": "Heat", "year": 2027, "provider_ids": {"tmdb": "1100"}, "paths": ["/movies/Elsewhere/Heat.mkv"]},
+                 [], id="the same name"),
+])
+def test_a_webhook_with_no_year_goes_by_the_name_alone(test_db, monkeypatch, other, waited_for):
+    """No year to compare: an item with other ids counts only under the wanted name."""
+    _jellyfin_with_other_items(monkeypatch, other)
+    service = AssetUploadService(test_db)
+
+    service._build_plex_index_targeted(_BOTH_SERVERS, {**P_MOVIES, **J_MOVIES}, tmdb_id=949, title="Heat", year=None, media_type="movie")
+
+    assert service.webhook_pending_servers() == waited_for
+
+
+@pytest.mark.parametrize("folder, another", [("/tv/Heat (1995)", False), ("/tv/Hitze (1995)", True)])
+def test_a_show_is_tied_to_the_wanted_name_by_its_own_folder(test_db, folder, another):
+    """A show's path is its folder, a movie's is a file in it: each is read its own way."""
+    show = MediaServerItem(item_id="s1", item_type="show", title="Hitze", year=1995, provider_ids={"tvdb": "7"}, paths=[folder])
+
+    assert AssetUploadService(test_db)._is_another_title(show, {"tvdb": "9"}, "Heat", 1995) is another
+
+
+def test_an_item_of_the_wanted_year_is_taken_over_the_others_of_its_name(test_db, monkeypatch):
+    """The name search answers with the wanted year's item and a later one: the wanted year's alone is taken."""
+    _jellyfin_with_other_items(
+        monkeypatch,
+        {"title": "Heat", "year": 2027, "paths": ["/movies/Heat (2027)/Heat.mkv"]},
+        {"title": "Heat", "year": 1995, "paths": ["/movies/Heat (1995)/Heat.mkv"]},
+    )
+    service = AssetUploadService(test_db)
+
+    index, totals = _targeted_movie_index(service, _BOTH_SERVERS, {**P_MOVIES, **J_MOVIES})
+
+    assert [t["instance"] for t in totals] == ["P", "J"]
+    assert {item.year for items in index["movies"].values() for item in items if item.client.server_type == "jellyfin"} == {1995}
+
+
+@pytest.mark.parametrize("wanted, item_ids, another", [
+    ({"tmdb": "949", "imdb": "tt1"}, {"tmdb": "1100", "imdb": "tt9"}, True),
+    ({"tmdb": "949"}, {"tmdb": "1100", "tvdb": "5"}, True),
+    ({"tmdb": "949", "imdb": "tt1"}, {"tmdb": "1100", "imdb": "TT1 "}, False),  # one id agrees
+    ({"tmdb": "949"}, {"imdb": "tt9"}, False),  # nothing to compare
+    ({"tmdb": "949"}, {}, False),
+    ({}, {"tmdb": "1100"}, False),
+    ({"tmdb": "", "imdb": "tt1"}, {"tmdb": "1100"}, False),  # an id the webhook left empty is not compared
+])
+def test_ids_say_another_title_only_when_none_of_the_shared_ones_agree(wanted, item_ids, another):
+    from util.media_server.types import provider_ids_conflict
+
+    assert provider_ids_conflict(wanted, item_ids) is another
 
 
 def test_targeted_index_waits_for_jellyfin_to_rescan_an_upgraded_movie_file(test_db, monkeypatch):
