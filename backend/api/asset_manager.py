@@ -1444,16 +1444,10 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
                 detail = None
         # Collections have no tvdb/imdb external ids; /find only supports movie/tv.
         if detail is None and tmdb_entity != "collection" and (req_tvdb or req_imdb):
-            external_source, external_id = ("imdb_id", req_imdb) if req_imdb else ("tvdb_id", str(req_tvdb))
             try:
-                find_data = tmdb.read(f"/find/{external_id}", {"api_key": tmdb_api_key, "external_source": external_source}, timeout=12)
-                if isinstance(find_data, dict):
-                    preferred = find_data.get("tv_results" if tmdb_entity == "tv" else "movie_results")
-                    hits = preferred if isinstance(preferred, list) and preferred else (
-                        (find_data.get("movie_results") or []) + (find_data.get("tv_results") or [])
-                    )
-                    if isinstance(hits, list) and hits and isinstance(hits[0], dict):
-                        detail = hits[0]
+                path, asked = tmdb.find_request(*tmdb.id_to_find_by(req_imdb, req_tvdb))
+                find_data = tmdb.read(path, {"api_key": tmdb_api_key, **asked}, timeout=12)
+                detail = tmdb.first_found(find_data, "tv" if tmdb_entity == "tv" else "movie", any_kind=True)
             except tmdb.TmdbError:
                 detail = None
 

@@ -1856,22 +1856,18 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
                 explicit_type = _normalize_idarr_asset_type(payload.tmdb_type) if isinstance(payload.tmdb_type, str) and payload.tmdb_type.strip() else None
                 base_type = row.asset_type if row.asset_type not in (None, "pending") else None
                 target_type_for_resolve = explicit_type or inferred_type or base_type or "movie"
-                external_source, external_id = ("imdb_id", resolved_imdb_id) if resolved_imdb_id else ("tvdb_id", str(resolved_tvdb_id))
+                source, external_id = tmdb.id_to_find_by(resolved_imdb_id, resolved_tvdb_id)
                 try:
-                    find_data = tmdb.read(f"/find/{external_id}", {"api_key": tmdb_api_key_for_resolve, "external_source": external_source}, timeout=10)
-                    if isinstance(find_data, dict):
-                        preferred = find_data.get("tv_results") if target_type_for_resolve == "show" else find_data.get("movie_results")
-                        results = preferred if isinstance(preferred, list) and preferred else (
-                            (find_data.get("movie_results") or []) + (find_data.get("tv_results") or [])
-                        )
-                        if isinstance(results, list) and results and isinstance(results[0], dict):
-                            first = results[0]
-                            fetched_title = str(first.get("title") or first.get("name") or "").strip()
-                            if fetched_title:
-                                canonical_title_for_resolve = fetched_title
-                            release_text = str(first.get("release_date") or first.get("first_air_date") or "").strip()
-                            if len(release_text) >= 4 and release_text[:4].isdigit():
-                                canonical_year_for_resolve = int(release_text[:4])
+                    path, asked = tmdb.find_request(source, external_id)
+                    find_data = tmdb.read(path, {"api_key": tmdb_api_key_for_resolve, **asked}, timeout=10)
+                    first = tmdb.first_found(find_data, "tv" if target_type_for_resolve == "show" else "movie", any_kind=True)
+                    if first is not None:
+                        fetched_title = str(first.get("title") or first.get("name") or "").strip()
+                        if fetched_title:
+                            canonical_title_for_resolve = fetched_title
+                        release_text = str(first.get("release_date") or first.get("first_air_date") or "").strip()
+                        if len(release_text) >= 4 and release_text[:4].isdigit():
+                            canonical_year_for_resolve = int(release_text[:4])
                 except Exception as e:
                     log_debug(LogTags.IDARR, f"TMDB /find for title/year resolution failed: {e}", external_id=str(external_id))
                     # Runner will re-verify on next run

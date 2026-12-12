@@ -14,6 +14,7 @@ import requests
 
 from core.rate_limiter import tmdb_bucket
 from services.rejected_keys import note_tmdb_response
+from util.media_types import TMDB_LIBRARY_TYPES
 
 TMDB_API = "https://api.themoviedb.org/3"
 TMDB_IMAGES = "https://image.tmdb.org/t/p"
@@ -130,6 +131,31 @@ def read(path: str, params: dict[str, Any], *, timeout: float, session: Optional
             if retry is None or tries >= retry.sends or not retry.covers(error):
                 raise
             time.sleep(retry.wait(tries - 1, error))
+
+
+def find_request(source: str, value: Any) -> tuple[str, dict[str, str]]:
+    """The path and the parameters that ask which titles carry another service's id, "imdb" or "tvdb"."""
+    return f"/find/{value}", {"external_source": f"{source}_id"}
+
+
+def id_to_find_by(imdb_id: Any, tvdb_id: Any) -> tuple[str, Any]:
+    """The id a title is found by: its IMDb id when it has one, else its TVDB id."""
+    return ("imdb", imdb_id) if imdb_id else ("tvdb", tvdb_id)
+
+
+def _found(answer: Any, kind: str) -> list:
+    hits = answer.get(f"{kind}_results") if isinstance(answer, dict) and kind in TMDB_LIBRARY_TYPES else None
+    return hits if isinstance(hits, list) else []
+
+
+def first_found(answer: Any, kind: str, *, any_kind: bool = False) -> Optional[dict[str, Any]]:
+    """The first movie or show ("movie" or "tv") in the answer to a find, or None.
+
+    With ``any_kind``, a kind with nothing found gives the first of the other one, a movie before a show."""
+    hits = _found(answer, kind)
+    if not hits and any_kind:
+        hits = [hit for each in TMDB_LIBRARY_TYPES for hit in _found(answer, each)]
+    return hits[0] if hits and isinstance(hits[0], dict) else None
 
 
 def image_url(file_path: Any, size: str = "original") -> str:

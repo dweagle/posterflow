@@ -2759,6 +2759,34 @@ def test_tmdb_search_resolves_foreign_title_by_tvdb_id(client, test_db):
     assert find_calls and find_calls[0][1]["params"]["external_source"] == "tvdb_id"
 
 
+def test_tmdb_search_finds_by_the_imdb_id_first_and_takes_the_wanted_kind_first(client, test_db):
+    _seed_tmdb_key(test_db)
+    movie = {"id": 27205, "title": "Inception", "release_date": "2010-07-15"}
+    show = {"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17"}
+    cases = [  # what is asked, what TMDB finds -> the find asked, the hit pinned
+        ("type=movie&imdb_id=tt1375666&tvdb_id=121361", [movie], [show], ("/find/tt1375666", "imdb_id"), 27205),
+        ("type=tv&imdb_id=tt0944947", [movie], [show], ("/find/tt0944947", "imdb_id"), 1399),
+        ("type=movie&imdb_id=tt0944947", [], [show], ("/find/tt0944947", "imdb_id"), 1399),  # none of the wanted kind: the other one's
+        ("type=tv&tvdb_id=121361", [movie], [], ("/find/121361", "tvdb_id"), 27205),
+        ("type=movie&imdb_id=tt0000000", [], [], ("/find/tt0000000", "imdb_id"), None),
+    ]
+    for asked, movies, shows, (path, source), pinned in cases:
+        finds = []
+
+        def fake_get(url, params=None, timeout=None):
+            if "/find/" in url:
+                finds.append((url.removeprefix("https://api.themoviedb.org/3"), params, timeout))
+                return _tmdb_resp({"movie_results": movies, "tv_results": shows})
+            return _tmdb_resp({"results": []} if "/search/" in url else {})
+
+        with patch("api.maker_tools.requests.get", side_effect=fake_get):
+            response = client.get(f"/api/maker-tools/tmdb/search?q=Zzz&{asked}")
+
+        assert response.status_code == 200
+        assert finds == [(path, {"api_key": "testkey123", "external_source": source}, 8)]
+        assert [r["tmdb_id"] for r in response.json() if r["auto_matched"]] == ([pinned] if pinned else [])
+
+
 def test_tmdb_search_pins_id_match_and_dedupes(client, test_db):
     """A carried tmdb_id should pin the exact entity first and drop its fuzzy duplicate."""
     _seed_tmdb_key(test_db)

@@ -143,6 +143,29 @@ def test_resolve_identity_via_find_sets_type_title_year(monkeypatch):
     assert (out.tmdb_id, out.media_type, out.title, out.year) == (2316, "tv", "The Office", 2005)
 
 
+def test_resolve_identity_finds_by_the_tvdb_id_first_and_takes_a_show_before_a_movie(monkeypatch):
+    movie = {"id": 27205, "title": "Inception", "release_date": "2010-07-15"}
+    show = {"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17"}
+    by_tvdb, by_imdb = ("/find/121361", {"external_source": "tvdb_id"}), ("/find/tt1375666", {"external_source": "imdb_id"})
+    cases = [  # what each find gives in turn -> the finds asked, the kind and the id the title gets
+        ([{"tv_results": [show], "movie_results": [movie]}], [by_tvdb], ("tv", 1399)),
+        ([{"tv_results": [], "movie_results": [movie]}], [by_tvdb], ("movie", 27205)),
+        ([{"tv_results": [], "movie_results": []}, {"movie_results": [movie]}], [by_tvdb, by_imdb], ("movie", 27205)),
+        ([None, {"tv_results": [show]}], [by_tvdb, by_imdb], ("tv", 1399)),
+    ]
+    for answers, finds, found in cases:
+        asked, left = [], list(answers)
+
+        def fake_get(path, key, **params):
+            asked.append((path, params))
+            return left.pop(0)
+
+        monkeypatch.setattr(af, "_tmdb_get", fake_get)
+        item = af.FinderItem(title="X", year=None, tmdb_id=None, tvdb_id=121361, imdb_id="tt1375666", media_type="movie")
+        out = af.resolve_tmdb_identity(item, "k", known_identity=False)
+        assert asked == finds and (out.media_type, out.tmdb_id) == found
+
+
 def test_resolve_bare_id_uses_title_for_namespace(monkeypatch):
     # tmdb 2316 exists as BOTH a movie and a show; the title picks the right one (the show).
     def fake_get(path, key, **params):

@@ -34,7 +34,7 @@ from services import tmdb
 from util.data.normalization import normalize_titles
 
 from .base import ItemContext, MEDIA_MOVIE, MEDIA_SHOW
-from util.media_types import LIBRARY_TYPES
+from util.media_types import LIBRARY_TYPES, TITLE_TMDB_TYPES
 
 SETTLED_TTL_SECONDS = 7 * 86400
 LIVE_REFRESH_FLOOR_SECONDS = 5 * 60
@@ -274,15 +274,15 @@ class MetadataProvider:
         entry = self._fresh(key, FIND_TTL_SECONDS)
         if entry is not None and "show" in entry and "movie" in entry:
             return entry
-        data = self._get(f"/find/{value}", {"external_source": f"{source}_id"})
+        data = self._get(*tmdb.find_request(source, value))
         if data is None:
             return None
 
-        def first_id(bucket: str) -> Optional[int]:
-            results = data.get(bucket) or []
-            return results[0].get("id") if results and isinstance(results[0], dict) else None
+        def first_id(media: str) -> Optional[int]:
+            hit = tmdb.first_found(data, TITLE_TMDB_TYPES[media])
+            return hit.get("id") if hit is not None else None
 
-        entry = {MEDIA_SHOW: first_id("tv_results"), MEDIA_MOVIE: first_id("movie_results")}
+        entry = {MEDIA_SHOW: first_id(MEDIA_SHOW), MEDIA_MOVIE: first_id(MEDIA_MOVIE)}
         self._store(key, dict(entry))
         return entry
 

@@ -672,6 +672,45 @@ class TestRendering:
         ]
         assert (resolved["tmdb_id"], resolved["imdb_id"], resolved["title"]) == (27205, "tt1375666", "Inception")
 
+    def test_tmdb_reference_finds_by_the_imdb_id_first_and_only_takes_the_wanted_kind(self, test_db, monkeypatch):
+        from models.setting import upsert_setting
+        upsert_setting(test_db, "tmdb_api_key", "test-key")
+        test_db.flush()
+
+        class FakeResponse:
+            status_code = 200
+
+            def __init__(self, body):
+                self._body = body
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return self._body
+
+        movie, show = {"id": 27205}, {"id": 1399}
+        cases = [  # the record, what TMDB finds -> the find asked, the title then read
+            ({"media_type": "movies", "imdb_id": "tt1375666", "tvdb_id": 121361}, [movie], [show], ("/find/tt1375666", "imdb_id"), "/movie/27205"),
+            ({"media_type": "shows", "imdb_id": None, "tvdb_id": 121361}, [movie], [show], ("/find/121361", "tvdb_id"), "/tv/1399"),
+            ({"media_type": "movies", "imdb_id": "tt0944947", "tvdb_id": None}, [], [show], ("/find/tt0944947", "imdb_id"), None),  # a show is no answer for a movie
+            ({"media_type": "shows", "imdb_id": "tt1375666", "tvdb_id": None}, [movie], [], ("/find/tt1375666", "imdb_id"), None),
+        ]
+        for item, movies, shows, (path, source), read in cases:
+            calls = []
+
+            def fake_get(url, params=None, timeout=None):
+                calls.append((url.removeprefix("https://api.themoviedb.org/3"), params, timeout))
+                if "/find/" in url:
+                    return FakeResponse({"movie_results": movies, "tv_results": shows})
+                return FakeResponse({"id": int(url.rsplit("/", 1)[1]), "title": "T"})
+
+            monkeypatch.setattr(match_report.tmdb.requests, "get", fake_get)
+            resolved = match_report._tmdb_reference(test_db, {"tmdb_id": None, **item})
+            assert calls[0] == (path, {"api_key": "test-key", "external_source": source}, 12)
+            assert [call[0] for call in calls[1:]] == ([read] if read else [])
+            assert resolved.get("error") == (None if read else "TMDB could not resolve this item from its ids")
+
     def test_tmdb_reference_says_so_when_tmdb_has_no_such_title(self, test_db, monkeypatch):
         from models.setting import upsert_setting
         upsert_setting(test_db, "tmdb_api_key", "test-key")

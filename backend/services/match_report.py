@@ -559,13 +559,10 @@ def _tmdb_reference(db: Session, item: Dict[str, Any]) -> Dict[str, Any]:
         # Resolve a tmdb id via /find when we only hold imdb/tvdb, then fetch the detail
         # ONCE with external ids and alternative titles appended (one round-trip).
         if not tmdb_id and entity != "collection" and (item.get("imdb_id") or item.get("tvdb_id")):
-            source, ext_id = (
-                ("imdb_id", item["imdb_id"]) if item.get("imdb_id") else ("tvdb_id", str(item["tvdb_id"]))
-            )
-            found = tmdb.read(f"/find/{ext_id}", {"api_key": api_key, "external_source": source}, timeout=12) or {}
-            hits = found.get("tv_results" if entity == "tv" else "movie_results") or []
-            if hits and isinstance(hits[0], dict) and isinstance(hits[0].get("id"), int):
-                tmdb_id = hits[0]["id"]
+            path, asked = tmdb.find_request(*tmdb.id_to_find_by(item.get("imdb_id"), item.get("tvdb_id")))
+            hit = tmdb.first_found(tmdb.read(path, {"api_key": api_key, **asked}, timeout=12), entity)
+            if hit is not None and isinstance(hit.get("id"), int):
+                tmdb_id = hit["id"]
         if not tmdb_id:
             return {"error": "TMDB could not resolve this item from its ids"}
 

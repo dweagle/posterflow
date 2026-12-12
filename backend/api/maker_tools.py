@@ -1369,17 +1369,11 @@ def _resolve_tmdb_by_id(filter_type: str, tmdb_id: int | None, tvdb_id: int | No
             return _tmdb_result_from_detail(detail, entity, api_key, imdb_id, tvdb_id)
         # /find supports movie/tv only (not collections); needs a known entity to pick a side.
         if (tvdb_id or imdb_id) and entity in TMDB_LIBRARY_TYPES:
-            source, ext_id = ("imdb_id", imdb_id) if imdb_id else ("tvdb_id", str(tvdb_id))
-            find_data = _tmdb_fetch_json(
-                f"/find/{ext_id}",
-                {"api_key": api_key, "external_source": source}, "id lookup", timeout=8,
-            )
-            preferred = find_data.get("tv_results" if entity == "tv" else "movie_results")
-            hits = preferred if isinstance(preferred, list) and preferred else (
-                (find_data.get("movie_results") or []) + (find_data.get("tv_results") or [])
-            )
-            if isinstance(hits, list) and hits:
-                return _tmdb_result_from_detail(hits[0], entity, api_key, imdb_id, tvdb_id)
+            path, asked = tmdb.find_request(*tmdb.id_to_find_by(imdb_id, tvdb_id))
+            find_data = _tmdb_fetch_json(path, {"api_key": api_key, **asked}, "id lookup", timeout=8)
+            hit = tmdb.first_found(find_data, entity, any_kind=True)
+            if hit is not None:
+                return _tmdb_result_from_detail(hit, entity, api_key, imdb_id, tvdb_id)
     except TmdbUpstreamError:
         return None
     return None

@@ -459,6 +459,37 @@ def test_unmatched_tmdb_search_resolves_foreign_title_by_tvdb_id(client, test_db
     assert find_calls[0][1]["params"]["external_source"] == "tvdb_id"
 
 
+def test_unmatched_tmdb_search_finds_by_the_imdb_id_first_and_takes_the_wanted_kind_first(client, test_db):
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+    movie = {"id": 27205, "title": "Inception", "release_date": "2010-07-15"}
+    show = {"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17"}
+    cases = [  # what is sent, what TMDB finds -> the find asked, the hit pinned
+        ({"type": "movie", "imdb_id": "tt1375666", "tvdb_id": 121361}, [movie], [show], ("/find/tt1375666", "imdb_id"), 27205),
+        ({"type": "show", "imdb_id": "tt0944947"}, [movie], [show], ("/find/tt0944947", "imdb_id"), 1399),
+        ({"type": "movie", "imdb_id": "tt0944947"}, [], [show], ("/find/tt0944947", "imdb_id"), 1399),  # none of the wanted kind: the other one's
+        ({"type": "show", "tvdb_id": 121361}, [movie], [], ("/find/121361", "tvdb_id"), 27205),
+        ({"type": "movie", "imdb_id": "tt0000000"}, [], [], ("/find/tt0000000", "imdb_id"), None),
+    ]
+    for sent, movies, shows, (path, source), pinned in cases:
+        finds = []
+
+        def fake_get(url, params=None, timeout=None):
+            resp = MagicMock()
+            resp.json.return_value = {"results": []} if "/search/" in url else {}
+            if "/find/" in url:
+                finds.append((url.removeprefix("https://api.themoviedb.org/3"), params, timeout))
+                resp.json.return_value = {"movie_results": movies, "tv_results": shows}
+            return resp
+
+        with patch("services.tmdb.requests.get", side_effect=fake_get):
+            response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Zzz", **sent})
+
+        assert response.status_code == 200
+        assert finds == [(path, {"api_key": "fake_key", "external_source": source}, 12)]
+        assert [c["tmdb_id"] for c in response.json()["candidates"] if c["auto_matched"]] == ([pinned] if pinned else [])
+
+
 def test_unmatched_tmdb_search_pins_id_match_and_dedupes(client, test_db):
     """A carried tmdb_id should pin the exact entity first and drop its fuzzy duplicate."""
     test_db.add(Setting(key="tmdb_api_key", value="fake_key"))

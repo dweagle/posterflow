@@ -1047,16 +1047,16 @@ def resolve_tmdb_identity(item: FinderItem, tmdb_api_key: str, *, known_identity
     if known_identity and item.tmdb_id and item.media_type in TMDB_LIBRARY_TYPES:
         return item
 
-    for src, val in (("tvdb_id", item.tvdb_id), ("imdb_id", item.imdb_id)):
-        if not val:
+    for source, value in (("tvdb", item.tvdb_id), ("imdb", item.imdb_id)):
+        if not value:
             continue
-        d = _tmdb_get(f"/find/{val}", tmdb_api_key, external_source=src)
-        if d and d.get("tv_results"):
-            _apply(d["tv_results"][0], "tv")
-            return item
-        if d and d.get("movie_results"):
-            _apply(d["movie_results"][0], "movie")
-            return item
+        path, asked = tmdb_service.find_request(source, value)
+        found = _tmdb_get(path, tmdb_api_key, **asked)
+        for mt in reversed(TMDB_LIBRARY_TYPES):  # a show before a movie
+            hit = tmdb_service.first_found(found, mt)
+            if hit is not None:
+                _apply(hit, mt)
+                return item
 
     if item.tmdb_id:  # id known, namespace unverified. A tmdb number can be BOTH a movie and a
                       # show, so when a title is given pick the namespace whose title matches; a

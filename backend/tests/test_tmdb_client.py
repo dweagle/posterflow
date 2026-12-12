@@ -341,6 +341,46 @@ def test_the_key_is_kept_out_of_the_text_of_a_failed_read_whatever_failed(monkey
     assert str(caught.value) == f"cannot reach {ADDRESS.replace(KEY, '***')}"
 
 
+def test_a_find_asks_one_address_with_the_service_the_id_is_from():
+    assert tmdb.find_request("imdb", "tt1375666") == ("/find/tt1375666", {"external_source": "imdb_id"})
+    assert tmdb.find_request("tvdb", 121361) == ("/find/121361", {"external_source": "tvdb_id"})
+
+
+def test_a_title_is_found_by_its_imdb_id_when_it_has_one():
+    assert tmdb.id_to_find_by("tt1375666", 121361) == ("imdb", "tt1375666")
+    assert tmdb.id_to_find_by(None, 121361) == tmdb.id_to_find_by("", 121361) == ("tvdb", 121361)
+
+
+MOVIE, SHOW = {"id": 27205, "title": "Inception"}, {"id": 1399, "name": "Game of Thrones"}
+
+
+@pytest.mark.parametrize("movies, shows, kind, any_kind, found", [
+    ([MOVIE, {"id": 2}], [SHOW], "movie", False, MOVIE),  # the first of its kind
+    ([MOVIE], [SHOW, {"id": 2}], "tv", False, SHOW),
+    ([], [SHOW], "movie", False, None),  # another kind is no answer
+    ([MOVIE], [], "tv", False, None),
+    ([], [SHOW], "movie", True, SHOW),  # unless any kind will do
+    ([MOVIE], [], "tv", True, MOVIE),
+    ([MOVIE], [SHOW], "tv", True, SHOW),  # the wanted kind still comes first
+    ([MOVIE], [SHOW], "person", True, MOVIE),  # what is neither is looked for among the movies, then the shows
+    ([], [SHOW], "person", True, SHOW),
+    ([MOVIE], [SHOW], "person", False, None),
+    ([], [], "movie", True, None),
+    (["not a title"], [SHOW], "movie", True, None),  # a first hit that is no title is nothing found
+    (None, None, "movie", True, None),
+    ({"id": 1}, "x", "tv", True, None),  # lists only
+    ({"id": 1}, [SHOW], "movie", True, SHOW),
+])
+def test_the_first_title_of_the_wanted_kind_is_the_one_found(movies, shows, kind, any_kind, found):
+    answer = {"movie_results": movies, "tv_results": shows, "person_results": [{"id": 5, "name": "Someone"}]}
+    assert tmdb.first_found(answer, kind, any_kind=any_kind) is found
+
+
+@pytest.mark.parametrize("answer", [None, [], "", {"status_message": "no"}, [MOVIE]])
+def test_an_answer_that_is_no_find_answer_has_nothing_found(answer):
+    assert tmdb.first_found(answer, "movie", any_kind=True) is None
+
+
 def test_image_and_page_addresses():
     assert tmdb.image_url("/abc.jpg") == "https://image.tmdb.org/t/p/original/abc.jpg"
     assert tmdb.image_url("/abc.jpg", "w185") == "https://image.tmdb.org/t/p/w185/abc.jpg"
@@ -383,6 +423,11 @@ def test_only_the_client_waits_on_the_tmdb_rate_limit_and_notes_a_rejected_tmdb_
 def test_no_other_file_reads_a_tmdb_answer_itself():
     found = _lines_with(r"\btmdb(?:_service)?\.get\(.*\btimeout=")
     assert not found, f"Ask TMDB with tmdb.read in {CLIENT}: it reads the answer, asks again by the rule it is given and reports a failure as tmdb.TmdbError"
+
+
+def test_no_other_file_asks_a_find_or_reads_its_answer_itself():
+    found = _lines_with(r"/find/|\bexternal_source\b|\b(?:movie|tv)_results\b")
+    assert not found, f"Use tmdb.find_request, tmdb.id_to_find_by and tmdb.first_found from {CLIENT}"
 
 
 def test_no_other_file_blanks_the_tmdb_key_itself():

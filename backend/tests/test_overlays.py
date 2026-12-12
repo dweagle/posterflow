@@ -507,6 +507,25 @@ class _Resp:
         return self._payload
 
 
+def test_metadata_provider_finds_the_first_title_of_each_kind_by_another_id(test_db, isolated_overlay_files, monkeypatch):
+    asked = []
+
+    def fake_get(url, params=None, timeout=None):
+        asked.append((url.rsplit("/3", 1)[1], list(params.items()), timeout))
+        shows = [{"id": 77}, {"id": 78}] if url.endswith(("/find/tt1", "/find/tt2")) else []
+        return _Resp({"tv_results": shows, "movie_results": [{"id": 3}] if url.endswith("/find/tt1") else []})
+
+    provider = MetadataProvider("key", now=time.time(), db=test_db)
+    monkeypatch.setattr(provider._session, "get", fake_get)
+    assert provider._find("imdb", "tt1") == {"show": 77, "movie": 3}
+    assert provider._find("tvdb", "5") == {"show": None, "movie": None}
+    assert provider._find("imdb", "tt2") == {"show": 77, "movie": None}  # a show is no movie
+    assert provider._find_tmdb_id("imdb", "tt1", "movie") == 3  # kept from the first answer
+    assert asked == [("/find/tt1", [("external_source", "imdb_id"), ("api_key", "key")], 15),
+                     ("/find/5", [("external_source", "tvdb_id"), ("api_key", "key")], 15),
+                     ("/find/tt2", [("external_source", "imdb_id"), ("api_key", "key")], 15)]
+
+
 def test_metadata_provider_caches_finds_and_refreshes(test_db, isolated_overlay_files, monkeypatch):
     calls = []
 

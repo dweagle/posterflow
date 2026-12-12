@@ -915,6 +915,33 @@ def test_idarr_resolve_by_an_imdb_id_finds_the_title_on_tmdb(client, test_db, mo
     assert (kept["canonical_title"], kept["canonical_year"]) == ("Inception", 2010)
 
 
+def test_idarr_resolve_finds_by_the_imdb_id_first_and_takes_the_wanted_kind_first(client, test_db, monkeypatch):
+    movie = {"id": 27205, "title": "Inception", "release_date": "2010-07-15"}
+    show = {"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17"}
+    cases = [  # the row's kind, the ids sent, what TMDB finds -> the find asked, the title kept
+        ("movie", {"imdb_id": "tt0000001", "tvdb_id": 11}, [movie], [show], ("/find/tt0000001", "imdb_id"), ("Inception", 2010)),
+        ("movie", {"tvdb_id": 12}, [movie], [show], ("/find/12", "tvdb_id"), ("Inception", 2010)),
+        ("show", {"imdb_id": "tt0000003"}, [movie], [show], ("/find/tt0000003", "imdb_id"), ("Game of Thrones", 2011)),
+        ("movie", {"imdb_id": "tt0000004"}, [], [show], ("/find/tt0000004", "imdb_id"), ("Game of Thrones", 2011)),  # none of the wanted kind: the other one's
+        ("show", {"imdb_id": "tt0000005"}, [movie], [], ("/find/tt0000005", "imdb_id"), ("Inception", 2010)),
+        ("movie", {"imdb_id": "tt0000006"}, [], [], ("/find/tt0000006", "imdb_id"), (None, None)),
+    ]
+    test_db.add(Setting(key="tmdb_api_key", value="tmdb-key"))
+    for number, (kind, ids, movies, shows, (path, source), kept_as) in enumerate(cases):
+        key = f"{kind}::incepshun {number}::2010"
+        test_db.add(IdarrPendingMatch(asset_key=key, title=f"Incepshun {number}", year=2010, asset_type=kind))
+        test_db.commit()
+        calls = _fake_tmdb(monkeypatch, {path: {"movie_results": movies, "tv_results": shows}})
+
+        response = client.post("/api/idarr/pending-matches/resolve", json={"asset_key": key, "action": "resolve", "sync_target_index": 0, **ids})
+
+        assert response.status_code == 200
+        assert calls == [(f"https://api.themoviedb.org/3{path}", {"api_key": "tmdb-key", "external_source": source}, 10)]
+        by_id = IdarrAssetCache.imdb_id == ids["imdb_id"] if "imdb_id" in ids else IdarrAssetCache.tvdb_id == ids["tvdb_id"]
+        kept = json.loads(test_db.query(IdarrAssetCache).filter(by_id).one().payload_json)
+        assert (kept.get("canonical_title"), kept.get("canonical_year")) == kept_as
+
+
 def test_idarr_resolve_goes_on_when_tmdb_does_not_answer(client, test_db, monkeypatch):
     key = _pending_movie(test_db)
     calls = _fake_tmdb(monkeypatch, {})  # every address is a 404
