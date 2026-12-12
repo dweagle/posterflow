@@ -13,7 +13,6 @@ from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import requests as http_requests
 from sqlalchemy.orm import Session
 
 from core.logging import LogTags, log_error, log_info
@@ -563,9 +562,7 @@ def _tmdb_reference(db: Session, item: Dict[str, Any]) -> Dict[str, Any]:
             source, ext_id = (
                 ("imdb_id", item["imdb_id"]) if item.get("imdb_id") else ("tvdb_id", str(item["tvdb_id"]))
             )
-            resp = tmdb.get(f"/find/{ext_id}", {"api_key": api_key, "external_source": source}, timeout=12)
-            resp.raise_for_status()
-            found = resp.json() or {}
+            found = tmdb.read(f"/find/{ext_id}", {"api_key": api_key, "external_source": source}, timeout=12) or {}
             hits = found.get("tv_results" if entity == "tv" else "movie_results") or []
             if hits and isinstance(hits[0], dict) and isinstance(hits[0].get("id"), int):
                 tmdb_id = hits[0]["id"]
@@ -575,12 +572,13 @@ def _tmdb_reference(db: Session, item: Dict[str, Any]) -> Dict[str, Any]:
         params: Dict[str, Any] = {"api_key": api_key}
         if entity != "collection":
             params["append_to_response"] = "external_ids,alternative_titles"
-        resp = tmdb.get(f"/{entity}/{tmdb_id}", params, timeout=12)
-        if resp.status_code == 404:
+        try:
+            detail = tmdb.read(f"/{entity}/{tmdb_id}", params, timeout=12)
+        except tmdb.TmdbError as exc:
+            if exc.status != 404:
+                raise
             return {"error": f"TMDB has no {entity} with id {tmdb_id} (deleted or wrong namespace)"}
-        resp.raise_for_status()
-        detail = resp.json()
-    except http_requests.RequestException as exc:
+    except tmdb.TmdbError as exc:
         return {"error": f"TMDB lookup failed: {exc}"}
 
     if not isinstance(detail, dict) or not isinstance(detail.get("id"), int):

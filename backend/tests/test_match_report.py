@@ -629,7 +629,7 @@ class TestRendering:
                     "alternative_titles": {"results": [{"title": "Some AKA"}]},
                 }
 
-        monkeypatch.setattr(match_report.http_requests, "get", lambda *a, **k: FakeResponse())
+        monkeypatch.setattr(match_report.tmdb.requests, "get", lambda *a, **k: FakeResponse())
         resolved = match_report._tmdb_reference(
             test_db, {"media_type": "shows", "tmdb_id": 316328, "tvdb_id": None, "imdb_id": None}
         )
@@ -662,7 +662,7 @@ class TestRendering:
                 return FakeResponse({"movie_results": [{"id": 27205}], "tv_results": []})
             return FakeResponse({"id": 27205, "title": "Inception", "release_date": "2010-07-15", "external_ids": {"imdb_id": "tt1375666"}})
 
-        monkeypatch.setattr(match_report.http_requests, "get", fake_get)
+        monkeypatch.setattr(match_report.tmdb.requests, "get", fake_get)
         resolved = match_report._tmdb_reference(
             test_db, {"media_type": "movies", "tmdb_id": None, "tvdb_id": None, "imdb_id": "tt1375666"}
         )
@@ -681,10 +681,49 @@ class TestRendering:
         class Missing:
             status_code = 404
 
-        monkeypatch.setattr(match_report.http_requests, "get", lambda url, params=None, timeout=None: asked.append((url, params, timeout)) or Missing())
+        monkeypatch.setattr(match_report.tmdb.requests, "get", lambda url, params=None, timeout=None: asked.append((url, params, timeout)) or Missing())
         resolved = match_report._tmdb_reference(test_db, {"media_type": "shows", "tmdb_id": 5, "tvdb_id": None, "imdb_id": None})
         assert resolved == {"error": "TMDB has no tv with id 5 (deleted or wrong namespace)"}
         assert asked == [("https://api.themoviedb.org/3/tv/5", {"api_key": "test-key", "append_to_response": "external_ids,alternative_titles"}, 12)]
+
+    def test_tmdb_reference_says_why_a_lookup_failed(self, test_db, monkeypatch):
+        import requests
+        from models.setting import upsert_setting
+        upsert_setting(test_db, "tmdb_api_key", "test-key")
+        test_db.flush()
+
+        def down(url, params=None, timeout=None):
+            raise requests.ConnectionError("down")
+
+        monkeypatch.setattr(match_report.tmdb.requests, "get", down)
+        by_tmdb_id = {"media_type": "shows", "tmdb_id": 5, "tvdb_id": None, "imdb_id": None}
+        by_another_id = {"media_type": "movies", "tmdb_id": None, "tvdb_id": None, "imdb_id": "tt1375666"}
+        assert match_report._tmdb_reference(test_db, by_tmdb_id) == {"error": "TMDB lookup failed: down"}
+        assert match_report._tmdb_reference(test_db, by_another_id) == {"error": "TMDB lookup failed: down"}
+
+    def test_tmdb_reference_says_so_when_another_id_leads_nowhere(self, test_db, monkeypatch):
+        """A find that comes back 404, or with nothing in it, is not the 'no such title' case."""
+        import requests
+        from models.setting import upsert_setting
+        upsert_setting(test_db, "tmdb_api_key", "test-key")
+        test_db.flush()
+
+        class Answer:
+            def __init__(self, status, body=None):
+                self.status_code, self._body = status, body
+
+            def raise_for_status(self):
+                if self.status_code >= 400:
+                    raise requests.HTTPError(f"{self.status_code} Not Found")
+
+            def json(self):
+                return self._body
+
+        item = {"media_type": "movies", "tmdb_id": None, "tvdb_id": None, "imdb_id": "tt1375666"}
+        monkeypatch.setattr(match_report.tmdb.requests, "get", lambda url, params=None, timeout=None: Answer(404))
+        assert match_report._tmdb_reference(test_db, item) == {"error": "TMDB lookup failed: 404 Not Found"}
+        monkeypatch.setattr(match_report.tmdb.requests, "get", lambda url, params=None, timeout=None: Answer(200, None))
+        assert match_report._tmdb_reference(test_db, item) == {"error": "TMDB could not resolve this item from its ids"}
 
     def test_verdicts_wrap_one_sentence_per_line(self):
         report = _base_report()

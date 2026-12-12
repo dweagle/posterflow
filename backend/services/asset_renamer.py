@@ -6,7 +6,6 @@ import re
 import shutil
 import traceback
 
-import requests
 from unidecode import unidecode
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -2035,10 +2034,8 @@ class AssetRenamerService:
     ) -> Optional[Dict[str, Any]]:
         """Query TMDB's collection search and return the exact-title match, if any."""
         try:
-            response = tmdb.get("/search/collection", {"api_key": api_key, "query": title, "include_adult": "false"}, timeout=20)
-            response.raise_for_status()
-            data = response.json()
-        except (requests.RequestException, ValueError) as e:
+            data = tmdb.read("/search/collection", {"api_key": api_key, "query": title, "include_adult": "false"}, timeout=20)
+        except tmdb.TmdbError as e:
             log_debug(log_tag, f"TMDB collection search failed for '{title}': {e}", title=title, error=str(e))
             return None
 

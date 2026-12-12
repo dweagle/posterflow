@@ -521,3 +521,14 @@ def test_a_tmdb_read_for_the_storefront_hints_uses_the_services_timeout(monkeypa
     monkeypatch.setattr(apple.requests, "get", fake_get)
     assert apple._tmdb("/tv/498801", {"api_key": "key", "language": "en-US"}, ttl=60, what="country of origin") == {"origin_country": ["JP"]}
     assert asked == [("https://api.themoviedb.org/3/tv/498801", {"api_key": "key", "language": "en-US"}, 15)]
+
+
+def test_a_tmdb_read_for_the_storefront_hints_says_why_it_failed(monkeypatch):
+    monkeypatch.setattr(apple.requests, "get", lambda *a, **k: _Resp(status=500))
+    with pytest.raises(apple.AppleTvError) as caught:
+        apple._tmdb("/tv/700001", {"api_key": "key"}, ttl=60, what="country of origin")
+    assert str(caught.value) == "TMDB country of origin lookup failed: HTTP 500"
+    monkeypatch.setattr(apple.requests, "get", lambda *a, **k: _Resp(bad_json=True))
+    with pytest.raises(apple.AppleTvError) as caught:
+        apple._tmdb("/tv/700002", {"api_key": "key"}, ttl=60, what="store listing")
+    assert str(caught.value) == "TMDB store listing lookup failed: nope"

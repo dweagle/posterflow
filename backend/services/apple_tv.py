@@ -192,14 +192,11 @@ def _tmdb(path: str, params: dict[str, str], *, ttl: float, what: str) -> dict:
     if found:
         return data
     try:
-        resp = tmdb.get(path, params, timeout=_TIMEOUT)
-        if resp.status_code == 404:
-            data = {}
-        else:
-            resp.raise_for_status()
-            data = resp.json()
-    except (requests.RequestException, ValueError) as exc:
-        raise AppleTvError(f"TMDB {what} lookup failed: {exc}")
+        data = tmdb.read(path, params, timeout=_TIMEOUT)
+    except tmdb.TmdbError as exc:
+        if exc.status != 404:
+            raise AppleTvError(f"TMDB {what} lookup failed: {exc}")
+        data = {}
     if not isinstance(data, dict):
         data = {}
     _cache_set(key, data, ttl)

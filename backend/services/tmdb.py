@@ -1,8 +1,9 @@
-"""TMDB: its addresses, and the one way a request is sent to its API.
+"""TMDB: its addresses, and the one way its API is asked and its answer read.
 
-Every caller builds its TMDB addresses here and sends its API requests through ``get``, so the
-shared rate limit and the rejected-key warning are in one place. What a caller makes of the
-answer (retries, a 404, its own errors and caches) stays with the caller.
+Every caller builds its TMDB addresses here and asks the API through ``read`` (or ``get``, where
+it retries by its own rule), so the shared rate limit, the rejected-key warning and the reading of
+an answer are in one place. What a caller makes of a failure (a 404, its own errors and caches)
+stays with the caller.
 """
 import re
 from typing import Any, Optional
@@ -31,6 +32,29 @@ def get(path: str, params: dict[str, Any], *, timeout: float, session: Optional[
     response = sender.get(f"{TMDB_API}{path}", params=params, timeout=timeout)
     note_tmdb_response(response, str(params.get("api_key") or ""))
     return response
+
+
+class TmdbError(Exception):
+    """TMDB gave nothing to use: no answer, an error status, or an answer that cannot be read."""
+
+    def __init__(self, message: str, *, status: Optional[int] = None) -> None:
+        super().__init__(message)
+        # The status TMDB answered with; None when it did not answer
+        self.status = status
+
+
+def read(path: str, params: dict[str, Any], *, timeout: float, session: Optional[requests.Session] = None) -> Any:
+    """Send one request to TMDB's API and hand back what it said, read from its JSON.
+
+    Anything else raises ``TmdbError``, with the failure's own text and the status TMDB gave."""
+    status = None
+    try:
+        response = get(path, params, timeout=timeout, session=session)
+        status = getattr(response, "status_code", None)
+        response.raise_for_status()
+        return response.json()
+    except Exception as exc:
+        raise TmdbError(str(exc), status=status) from exc
 
 
 def image_url(file_path: Any, size: str = "original") -> str:

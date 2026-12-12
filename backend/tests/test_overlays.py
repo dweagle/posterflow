@@ -3865,3 +3865,39 @@ def test_the_metadata_reader_still_gives_tmdb_five_tries_when_it_does_not_answer
     assert [provider._get(f"/tv/{number}") for number in range(1, 8)] == [None] * 7
     assert len(asked) == 5 and provider.paused
     assert said == [f"TMDB request failed (/tv/{number}): no route to host" for number in range(1, 6)] + ["TMDB unreachable — skipping metadata lookups for the rest of this run"]
+
+
+def test_the_metadata_reader_counts_only_failures_in_a_row_and_keeps_the_key_out_of_the_log(test_db, monkeypatch):
+    """A 404 and an answer both show TMDB is up, so the count toward giving up starts again."""
+    import requests
+    import services.overlays.metadata as metadata
+
+    said = []
+
+    class Answer:
+        def __init__(self, status, body=None):
+            self.status_code, self._body = status, body
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise requests.HTTPError(f"{self.status_code} Error for url: https://api.themoviedb.org/3/tv/1?api_key=secret")
+
+        def json(self):
+            return self._body
+
+    # What TMDB does next; None is no answer at all
+    answers = [None] * 4 + [Answer(404)] + [None] * 4 + [Answer(200, {"name": "Live"})] + [None] * 4 + [Answer(200, ["not", "a", "dict"]), Answer(500)]
+
+    def fake_get(url, params=None, timeout=None):
+        answer = answers.pop(0)
+        if answer is None:
+            raise requests.ConnectionError("down")
+        return answer
+
+    monkeypatch.setattr(metadata, "log_warning", lambda tag, text: said.append(text))
+    provider = MetadataProvider("secret", now=time.time(), db=test_db)
+    monkeypatch.setattr(provider._session, "get", fake_get)
+    got = [provider._get("/tv/1") for _ in range(len(answers))]
+    assert got == [None] * 4 + [{"_missing": True}] + [None] * 4 + [{"name": "Live"}] + [None] * 4 + [{}, None]
+    assert not provider.paused and not answers
+    assert said[-1] == "TMDB request failed (/tv/1): 500 Error for url: https://api.themoviedb.org/3/tv/1?api_key=***"

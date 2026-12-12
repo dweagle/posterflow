@@ -257,26 +257,24 @@ class MetadataProvider:
         query["api_key"] = self.api_key
         self.stats["requests"] += 1
         try:
-            resp = tmdb.get(path, query, timeout=15, session=self._session)
-            if resp.status_code == 401:
+            data = tmdb.read(path, query, timeout=15, session=self._session)
+        except tmdb.TmdbError as exc:
+            if exc.status == 401:
                 # A rejected key stays rejected: nothing more is asked this run
                 self._paused = True
                 log_warning(LogTags.OVERLAYS, "TMDB rejected the API key. Metadata lookups are skipped for the rest of this run.")
                 return None
-            if resp.status_code == 404:
+            if exc.status == 404:
                 self._failures = 0
                 return {"_missing": True}
-            resp.raise_for_status()
-            self._failures = 0
-            data = resp.json()
-            return data if isinstance(data, dict) else {}
-        except Exception as exc:
             self._failures += 1
             log_warning(LogTags.OVERLAYS, f"TMDB request failed ({path}): {scrubbed(exc)}")
             if self._failures >= _MAX_FAILURES_BEFORE_PAUSE:
                 self._paused = True
                 log_warning(LogTags.OVERLAYS, "TMDB unreachable — skipping metadata lookups for the rest of this run")
             return None
+        self._failures = 0
+        return data if isinstance(data, dict) else {}
 
     def _find(self, source: str, value: str) -> Optional[Dict[str, Any]]:
         """/find results for an external id, as {"show": tmdb_id|None, "movie": tmdb_id|None}."""

@@ -1,4 +1,4 @@
-"""TMDB's addresses and the sending of a request to its API live in services/tmdb.py. These test that file, and fail when another file goes around it."""
+"""TMDB's addresses, the sending of a request to its API and the reading of its answer live in services/tmdb.py. These test that file, and fail when another file goes around it."""
 
 import inspect
 import re
@@ -17,6 +17,9 @@ CLIENT = "services/tmdb.py"
 
 # Lines outside the client that name a TMDB host
 KNOWN_HOST_LINES = {"models/idarr.py": 1}  # a web search kept to TMDB's site
+
+# Files that still read TMDB's answer themselves, each trying again by its own rule
+KNOWN_OWN_READERS = {"api/maker_tools.py": 1, "services/artwork_finder.py": 1, "services/idarr_runner.py": 1}
 
 
 def _lines_with(pattern: str) -> dict[str, int]:
@@ -95,6 +98,79 @@ def test_a_send_that_fails_is_the_callers_to_handle(monkeypatch):
     assert events == ["wait"]
 
 
+class _Answer:
+    """TMDB's answer as requests hands it over: a status, and a body that is JSON or cannot be read."""
+
+    def __init__(self, status: int = 200, body=None, readable: bool = True):
+        self.status_code, self._body, self._readable = status, body, readable
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code} Error for url: https://api.themoviedb.org/3/movie/603?api_key=k")
+
+    def json(self):
+        if not self._readable:
+            raise requests.exceptions.JSONDecodeError("Expecting value", "<html>", 0)
+        return self._body
+
+
+@pytest.mark.parametrize("body", [{"id": 603, "title": "The Matrix"}, [{"iso_639_1": "en"}], None])
+def test_an_answer_is_read_from_its_json_as_it_came(monkeypatch, body):
+    events = _watch(monkeypatch)
+    monkeypatch.setattr(requests, "get", lambda url, **kwargs: events.append(("get", url, kwargs)) or _Answer(200, body))
+    assert tmdb.read("/movie/603", {"api_key": "k", "language": "en-US"}, timeout=12) == body
+    assert events == ["wait", ("get", "https://api.themoviedb.org/3/movie/603", {"params": {"api_key": "k", "language": "en-US"}, "timeout": 12})]
+
+
+@pytest.mark.parametrize("status", [400, 401, 404, 429, 500, 503])
+def test_an_error_status_is_a_tmdb_error_with_that_status_and_the_failures_own_text(monkeypatch, status):
+    events = _watch(monkeypatch)
+    monkeypatch.setattr(requests, "get", lambda url, **kwargs: _Answer(status, {"status_message": "no"}))
+    with pytest.raises(tmdb.TmdbError) as caught:
+        tmdb.read("/movie/603", {"api_key": "k"}, timeout=12)
+    assert caught.value.status == status
+    assert str(caught.value) == f"{status} Error for url: https://api.themoviedb.org/3/movie/603?api_key=k"
+    assert isinstance(caught.value.__cause__, requests.HTTPError)
+    assert [event for event in events if event != "wait"] == ([("rejected", "tmdb", "k")] if status == 401 else [])
+
+
+def test_no_answer_is_a_tmdb_error_without_a_status(monkeypatch):
+    _watch(monkeypatch)
+
+    def down(url, **kwargs):
+        raise requests.ConnectionError("Max retries exceeded with url: /3/movie/603?api_key=k")
+
+    monkeypatch.setattr(requests, "get", down)
+    with pytest.raises(tmdb.TmdbError) as caught:
+        tmdb.read("/movie/603", {"api_key": "k"}, timeout=12)
+    assert caught.value.status is None and str(caught.value) == "Max retries exceeded with url: /3/movie/603?api_key=k"
+    assert isinstance(caught.value.__cause__, requests.ConnectionError)
+
+
+def test_an_answer_that_cannot_be_read_is_a_tmdb_error(monkeypatch):
+    _watch(monkeypatch)
+    monkeypatch.setattr(requests, "get", lambda url, **kwargs: _Answer(200, readable=False))
+    with pytest.raises(tmdb.TmdbError) as caught:
+        tmdb.read("/movie/603", {"api_key": "k"}, timeout=12)
+    assert caught.value.status == 200 and str(caught.value).startswith("Expecting value")
+
+
+def test_an_answer_is_read_through_the_session_it_is_given(monkeypatch):
+    events = _watch(monkeypatch)
+
+    class Session:
+        def get(self, url, **kwargs):
+            events.append(("session", url, kwargs))
+            return _Answer(200, {"name": "Game of Thrones"})
+
+    assert tmdb.read("/tv/1399", {"api_key": "k"}, timeout=15, session=Session()) == {"name": "Game of Thrones"}
+    assert events == ["wait", ("session", "https://api.themoviedb.org/3/tv/1399", {"params": {"api_key": "k"}, "timeout": 15})]
+
+
+def test_reading_an_answer_takes_what_sending_takes():
+    assert list(inspect.signature(tmdb.read).parameters) == list(inspect.signature(tmdb.get).parameters)
+
+
 def test_image_and_page_addresses():
     assert tmdb.image_url("/abc.jpg") == "https://image.tmdb.org/t/p/original/abc.jpg"
     assert tmdb.image_url("/abc.jpg", "w185") == "https://image.tmdb.org/t/p/w185/abc.jpg"
@@ -122,13 +198,18 @@ def test_a_list_is_kept_as_its_address_from_that_or_from_its_number(typed, kept)
 
 def test_no_other_file_names_a_tmdb_address():
     found = _lines_with(r"themoviedb\.org|tmdb\.org")
-    assert found == KNOWN_HOST_LINES, f"TMDB's addresses are built in {CLIENT}: send to its API with tmdb.get, and use tmdb.image_url and tmdb.page_url"
+    assert found == KNOWN_HOST_LINES, f"TMDB's addresses are built in {CLIENT}: ask its API with tmdb.read, and use tmdb.image_url and tmdb.page_url"
 
 
 def test_no_other_file_puts_a_tmdb_address_together_itself():
-    assert not _lines_with(r"\bTMDB_(?:API|IMAGES|SITE)\b"), f"Use tmdb.get, tmdb.image_url and tmdb.page_url from {CLIENT}"
+    assert not _lines_with(r"\bTMDB_(?:API|IMAGES|SITE)\b"), f"Use tmdb.read, tmdb.image_url and tmdb.page_url from {CLIENT}"
 
 
 def test_only_the_client_waits_on_the_tmdb_rate_limit_and_notes_a_rejected_tmdb_key():
     found = _lines_with(r"\btmdb_bucket\b|\bnote_tmdb_response\b")
-    assert found == {"core/rate_limiter.py": 1, "services/rejected_keys.py": 1}, f"A request to TMDB's API is sent with tmdb.get in {CLIENT}"
+    assert found == {"core/rate_limiter.py": 1, "services/rejected_keys.py": 1}, f"A request to TMDB's API is sent with tmdb.read in {CLIENT}"
+
+
+def test_an_answer_is_read_by_the_client_except_where_a_caller_tries_again_by_its_own_rule():
+    found = _lines_with(r"\btmdb(?:_service)?\.get\(.*\btimeout=")
+    assert found == KNOWN_OWN_READERS, f"Ask TMDB with tmdb.read in {CLIENT}: it reads the answer and reports a failure as tmdb.TmdbError"

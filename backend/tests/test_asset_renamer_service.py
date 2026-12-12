@@ -688,7 +688,7 @@ def test_enrich_collections_with_tmdb_matches_and_skips(test_db, monkeypatch):
             )
         return _FakeTmdbResponse({"results": []})
 
-    monkeypatch.setattr("services.asset_renamer.requests.get", fake_get)
+    monkeypatch.setattr("services.tmdb.requests.get", fake_get)
 
     media_dict = {
         "movies": [],
@@ -726,7 +726,7 @@ def test_enrich_collections_with_tmdb_noops_without_api_key(test_db, monkeypatch
     def fail_get(*args, **kwargs):  # pragma: no cover - must not be called
         raise AssertionError("TMDB should not be queried without an API key")
 
-    monkeypatch.setattr("services.asset_renamer.requests.get", fail_get)
+    monkeypatch.setattr("services.tmdb.requests.get", fail_get)
 
     media_dict = {
         "movies": [],
@@ -1410,7 +1410,30 @@ def test_a_collection_is_looked_up_in_tmdbs_collection_search(test_db, monkeypat
         asked.append((url, params, timeout))
         return _FakeTmdbResponse({"results": [{"id": 404, "name": "John Wick Collection", "poster_path": "/jw.jpg"}]})
 
-    monkeypatch.setattr("services.asset_renamer.requests.get", fake_get)
+    monkeypatch.setattr("services.tmdb.requests.get", fake_get)
     found = AssetRenamerService(test_db)._search_tmdb_collection("John Wick", "fake-key")
     assert found["id"] == 404
     assert asked == [("https://api.themoviedb.org/3/search/collection", {"api_key": "fake-key", "query": "John Wick", "include_adult": "false"}, 20)]
+
+
+def test_a_collection_search_that_fails_finds_nothing(test_db, monkeypatch):
+    import requests
+
+    failure = ""
+
+    class Answer:
+        def raise_for_status(self):
+            if failure == "an error status":
+                raise requests.HTTPError("500 Server Error")
+
+        def json(self):
+            raise ValueError("not JSON")
+
+    def fake_get(url, params=None, timeout=None):
+        if failure == "no answer":
+            raise requests.ConnectionError("down")
+        return Answer()
+
+    monkeypatch.setattr("services.tmdb.requests.get", fake_get)
+    for failure in ("no answer", "an error status", "an unreadable answer"):
+        assert AssetRenamerService(test_db)._search_tmdb_collection("John Wick", "fake-key") is None, failure

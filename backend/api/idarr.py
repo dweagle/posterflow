@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any, Dict, Literal
 from urllib.parse import quote
 
-import requests
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -1837,9 +1836,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
                 target_type_for_resolve = explicit_type or inferred_type or base_type or "movie"
                 tmdb_entity = TITLE_TMDB_TYPES.get(target_type_for_resolve, "movie")
                 try:
-                    tmdb_resp = tmdb.get(f"/{tmdb_entity}/{resolved_tmdb_id}", {"api_key": tmdb_api_key_for_resolve}, timeout=10)
-                    tmdb_resp.raise_for_status()
-                    tmdb_data = tmdb_resp.json()
+                    tmdb_data = tmdb.read(f"/{tmdb_entity}/{resolved_tmdb_id}", {"api_key": tmdb_api_key_for_resolve}, timeout=10)
                     if isinstance(tmdb_data, dict):
                         fetched_title = str(tmdb_data.get("title") or tmdb_data.get("name") or "").strip()
                         if fetched_title:
@@ -1861,9 +1858,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
                 target_type_for_resolve = explicit_type or inferred_type or base_type or "movie"
                 external_source, external_id = ("imdb_id", resolved_imdb_id) if resolved_imdb_id else ("tvdb_id", str(resolved_tvdb_id))
                 try:
-                    find_resp = tmdb.get(f"/find/{external_id}", {"api_key": tmdb_api_key_for_resolve, "external_source": external_source}, timeout=10)
-                    find_resp.raise_for_status()
-                    find_data = find_resp.json()
+                    find_data = tmdb.read(f"/find/{external_id}", {"api_key": tmdb_api_key_for_resolve, "external_source": external_source}, timeout=10)
                     if isinstance(find_data, dict):
                         preferred = find_data.get("tv_results") if target_type_for_resolve == "show" else find_data.get("movie_results")
                         results = preferred if isinstance(preferred, list) and preferred else (
@@ -2179,13 +2174,11 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
 
         tmdb_entity = "tv" if lookup_type == "show" else "movie"
         try:
-            external_response = tmdb.get(f"/{tmdb_entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12)
-            external_response.raise_for_status()
-            external_payload = external_response.json()
+            external_payload = tmdb.read(f"/{tmdb_entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12)
             if isinstance(external_payload, dict):
                 tmdb_external_ids_cache[cache_key] = external_payload
                 return external_payload
-        except requests.RequestException:
+        except tmdb.TmdbError:
             pass
 
         tmdb_external_ids_cache[cache_key] = {}
@@ -2209,10 +2202,8 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
                 year_param_key = "year"
 
         try:
-            response = tmdb.get(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20)
-            response.raise_for_status()
-            payload_json = response.json()
-        except requests.RequestException as exc:
+            payload_json = tmdb.read(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20)
+        except tmdb.TmdbError as exc:
             raise HTTPException(status_code=502, detail=f"TMDB candidate lookup failed: {exc}")
 
         results = payload_json.get("results") if isinstance(payload_json, dict) else []
@@ -2223,13 +2214,11 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
         if year_param_key and not results:
             fallback_params = {k: v for k, v in query_params.items() if k != year_param_key}
             try:
-                fallback_resp = tmdb.get(endpoint, {"api_key": tmdb_api_key, **fallback_params}, timeout=20)
-                fallback_resp.raise_for_status()
-                fallback_json = fallback_resp.json()
+                fallback_json = tmdb.read(endpoint, {"api_key": tmdb_api_key, **fallback_params}, timeout=20)
                 results = fallback_json.get("results") if isinstance(fallback_json, dict) else []
                 if not isinstance(results, list):
                     results = []
-            except requests.RequestException:
+            except tmdb.TmdbError:
                 pass
 
         for item in results[:10]:

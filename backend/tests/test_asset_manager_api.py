@@ -110,7 +110,7 @@ def test_unmatched_tmdb_search_strips_language_region_tags(client, test_db):
     mock_ext.json.return_value = {"tvdb_id": None, "imdb_id": None}
     mock_ext.raise_for_status = MagicMock()
 
-    with patch("api.asset_manager.http_requests.get") as mock_get:
+    with patch("services.tmdb.requests.get") as mock_get:
         mock_get.side_effect = [mock_resp, mock_ext]
 
         response = client.post(
@@ -144,7 +144,7 @@ def test_unmatched_tmdb_search_falls_back_to_tvdb_for_shows(client, test_db):
            "image_url": "https://artworks.thetvdb.com/banners/posters/361753-1.jpg",
            "overview": "Dutch prank show", "remote_ids": [{"id": "tt4567890", "sourceName": "IMDB"}]}
 
-    with patch("api.asset_manager.http_requests.get", return_value=_no_tmdb_results()), \
+    with patch("services.tmdb.requests.get", return_value=_no_tmdb_results()), \
          patch("services.tvdb.search_series", return_value=[row]) as mock_search:
         response = client.post(
             "/api/posterflow/unmatched-tmdb-search",
@@ -173,7 +173,7 @@ def test_unmatched_tmdb_search_tvdb_fallback_pins_carried_id(client, test_db):
               "remoteIds": [{"id": "tt4567890", "sourceName": "IMDB"}]}
 
     # The TMDB /find on the tvdb id comes back empty too.
-    with patch("api.asset_manager.http_requests.get", return_value=_no_tmdb_results()), \
+    with patch("services.tmdb.requests.get", return_value=_no_tmdb_results()), \
          patch("services.tvdb.fetch_series", return_value=record), \
          patch("services.tvdb.search_series") as mock_search:
         response = client.post(
@@ -218,7 +218,7 @@ def test_unmatched_tmdb_search_tvdb_rows_join_loose_tmdb_matches(client, test_db
     row = {"tvdb_id": "77770", "name": "The Legend of Zelda", "year": "1989",
            "image_url": "https://artworks.thetvdb.com/banners/posters/77770-1.jpg", "overview": ""}
 
-    with patch("api.asset_manager.http_requests.get", side_effect=_tmdb_tv_get(LOOSE_TMDB)), \
+    with patch("services.tmdb.requests.get", side_effect=_tmdb_tv_get(LOOSE_TMDB)), \
          patch("services.tvdb.search_series", return_value=[row]):
         response = client.post(
             "/api/posterflow/unmatched-tmdb-search",
@@ -241,7 +241,7 @@ def test_unmatched_tmdb_search_carried_tvdb_id_beats_loose_tmdb_matches(client, 
     test_db.commit()
     record = {"id": 77770, "name": "The Legend of Zelda", "year": "1989", "image": "/banners/posters/77770-1.jpg"}
 
-    with patch("api.asset_manager.http_requests.get", side_effect=_tmdb_tv_get(LOOSE_TMDB)), \
+    with patch("services.tmdb.requests.get", side_effect=_tmdb_tv_get(LOOSE_TMDB)), \
          patch("services.tvdb.fetch_series", return_value=record), \
          patch("services.tvdb.search_series") as mock_search:
         response = client.post(
@@ -265,7 +265,7 @@ def test_unmatched_tmdb_search_skips_tvdb_when_tmdb_match_is_confident(client, t
     exact = [{"id": 901, "name": "The Legend of Zelda", "first_air_date": "1989-09-08",
               "poster_path": "/lz.jpg", "overview": "", "popularity": 9.0}]
 
-    with patch("api.asset_manager.http_requests.get", side_effect=_tmdb_tv_get(exact)), \
+    with patch("services.tmdb.requests.get", side_effect=_tmdb_tv_get(exact)), \
          patch("services.tvdb.search_series") as mock_search:
         response = client.post(
             "/api/posterflow/unmatched-tmdb-search",
@@ -283,7 +283,7 @@ def test_unmatched_tmdb_search_tvdb_fallback_is_opt_in(client, test_db):
     test_db.add(Setting(key="tvdb_api_key", value="tvdb-key"))
     test_db.commit()
 
-    with patch("api.asset_manager.http_requests.get", return_value=_no_tmdb_results()), \
+    with patch("services.tmdb.requests.get", return_value=_no_tmdb_results()), \
          patch("services.tvdb.search_series") as mock_search:
         response = client.post(
             "/api/posterflow/unmatched-tmdb-search",
@@ -315,7 +315,7 @@ def test_unmatched_tmdb_search_returns_scored_candidates(client, test_db):
     mock_ext_resp.json.return_value = {"imdb_id": "tt1234567", "tvdb_id": None}
     mock_ext_resp.raise_for_status = MagicMock()
 
-    with patch("api.asset_manager.http_requests.get") as mock_get:
+    with patch("services.tmdb.requests.get") as mock_get:
         mock_get.side_effect = [mock_search_resp, mock_ext_resp, mock_ext_resp]
 
         response = client.post(
@@ -355,7 +355,7 @@ def test_unmatched_tmdb_search_show_maps_to_tv_endpoint(client, test_db):
     mock_ext.json.return_value = {"tvdb_id": 81189, "imdb_id": "tt0903747"}
     mock_ext.raise_for_status = MagicMock()
 
-    with patch("api.asset_manager.http_requests.get") as mock_get:
+    with patch("services.tmdb.requests.get") as mock_get:
         mock_get.side_effect = [mock_resp, mock_ext]
 
         response = client.post(
@@ -377,7 +377,7 @@ def test_unmatched_tmdb_search_returns_502_on_tmdb_failure(client, test_db):
     test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
     test_db.commit()
 
-    with patch("api.asset_manager.http_requests.get") as mock_get:
+    with patch("services.tmdb.requests.get") as mock_get:
         mock_get.side_effect = real_requests.RequestException("connection refused")
 
         response = client.post(
@@ -401,7 +401,7 @@ def test_unmatched_tmdb_search_collection_skips_external_ids(client, test_db):
     ]}
     mock_resp.raise_for_status = MagicMock()
 
-    with patch("api.asset_manager.http_requests.get") as mock_get:
+    with patch("services.tmdb.requests.get") as mock_get:
         mock_get.return_value = mock_resp
 
         response = client.post(
@@ -440,7 +440,7 @@ def test_unmatched_tmdb_search_resolves_foreign_title_by_tvdb_id(client, test_db
             resp.json.return_value = {}
         return resp
 
-    with patch("api.asset_manager.http_requests.get", side_effect=fake_get) as mock_get:
+    with patch("services.tmdb.requests.get", side_effect=fake_get) as mock_get:
         response = client.post(
             "/api/posterflow/unmatched-tmdb-search",
             json={"title": "Who Steals the Show", "year": 2017, "type": "show", "tvdb_id": 369137},
@@ -480,7 +480,7 @@ def test_unmatched_tmdb_search_pins_id_match_and_dedupes(client, test_db):
             resp.json.return_value = {}
         return resp
 
-    with patch("api.asset_manager.http_requests.get", side_effect=fake_get):
+    with patch("services.tmdb.requests.get", side_effect=fake_get):
         response = client.post(
             "/api/posterflow/unmatched-tmdb-search",
             json={"title": "The Batman", "year": 2022, "type": "movie", "tmdb_id": 100},
@@ -1035,7 +1035,7 @@ def test_unmatched_tmdb_search_asks_for_the_title_then_for_each_hits_other_ids(c
             resp.json.return_value = {}
         return resp
 
-    with patch("api.asset_manager.http_requests.get", side_effect=fake_get):
+    with patch("services.tmdb.requests.get", side_effect=fake_get):
         response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Batman Begins", "year": 2005, "type": "movie"})
 
     assert response.status_code == 200 and response.json()["candidates"][0]["imdb_id"] == "tt0372784"
@@ -1052,9 +1052,43 @@ def test_unmatched_tmdb_search_shows_a_persons_picture(client, test_db):
     people.raise_for_status = MagicMock()
     people.json.return_value = {"results": [{"id": 31, "name": "Tom Hanks", "profile_path": "/th.jpg", "popularity": 50.0}]}
 
-    with patch("api.asset_manager.http_requests.get", return_value=people) as get:
+    with patch("services.tmdb.requests.get", return_value=people) as get:
         response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Tom Hanks", "type": "person"})
 
     assert response.status_code == 200
     assert get.call_args[0] == ("https://api.themoviedb.org/3/search/person",)
     assert response.json()["candidates"][0]["poster_url"] == "https://image.tmdb.org/t/p/w185/th.jpg"
+
+
+def test_unmatched_tmdb_search_says_why_the_search_failed(client, test_db):
+    import requests as real_requests
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+
+    with patch("services.tmdb.requests.get", side_effect=real_requests.ConnectionError("down")):
+        response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Inception", "year": 2010, "type": "movie"})
+
+    assert response.status_code == 502 and response.json()["detail"] == "TMDB search failed: down"
+
+
+def test_unmatched_tmdb_search_lists_a_hit_without_what_tmdb_fails_to_give(client, test_db):
+    """The search answers, then the other ids and both lookups by a carried id fail: the hit is still listed."""
+    import requests as real_requests
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+    asked = []
+
+    def fake_get(url, params=None, timeout=None):
+        asked.append(url.removeprefix("https://api.themoviedb.org/3"))
+        if "/search/movie" not in url:
+            raise real_requests.ConnectionError("down")
+        resp = MagicMock()
+        resp.json.return_value = {"results": [_tmdb_movie_result(200, "Batman Begins", 2005)]}
+        return resp
+
+    with patch("services.tmdb.requests.get", side_effect=fake_get):
+        response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Batman Begins", "year": 2005, "type": "movie", "tmdb_id": 999, "imdb_id": "tt0372784"})
+
+    assert response.status_code == 200
+    assert [(c["tmdb_id"], c["imdb_id"], c["auto_matched"]) for c in response.json()["candidates"]] == [(200, None, False)]
+    assert asked == ["/search/movie", "/movie/200/external_ids", "/movie/999", "/find/tt0372784"]

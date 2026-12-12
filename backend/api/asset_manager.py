@@ -11,7 +11,6 @@ import json
 from PIL import Image, UnidentifiedImageError
 import re
 import unicodedata
-import requests as http_requests
 from pathlib import Path
 import threading
 from datetime import datetime, timezone
@@ -1366,10 +1365,8 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         response_media_type = "movie"
 
     try:
-        response = tmdb.get(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20)
-        response.raise_for_status()
-        tmdb_data = response.json()
-    except http_requests.RequestException as exc:
+        tmdb_data = tmdb.read(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20)
+    except tmdb.TmdbError as exc:
         raise HTTPException(status_code=502, detail=f"TMDB search failed: {exc}")
 
     results = tmdb_data.get("results") if isinstance(tmdb_data, dict) else []
@@ -1415,13 +1412,11 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
             tmdb_ext_cache[tmdb_id] = {}
             return {}
         try:
-            ext_resp = tmdb.get(f"/{tmdb_entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12)
-            ext_resp.raise_for_status()
-            ext_data = ext_resp.json()
+            ext_data = tmdb.read(f"/{tmdb_entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12)
             if isinstance(ext_data, dict):
                 tmdb_ext_cache[tmdb_id] = ext_data
                 return ext_data
-        except http_requests.RequestException:
+        except tmdb.TmdbError:
             pass
         tmdb_ext_cache[tmdb_id] = {}
         return {}
@@ -1442,20 +1437,16 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         detail: Optional[Dict[str, Any]] = None
         if req_tmdb:
             try:
-                resp = tmdb.get(f"/{tmdb_entity}/{req_tmdb}", {"api_key": tmdb_api_key}, timeout=12)
-                resp.raise_for_status()
-                data = resp.json()
+                data = tmdb.read(f"/{tmdb_entity}/{req_tmdb}", {"api_key": tmdb_api_key}, timeout=12)
                 if isinstance(data, dict) and isinstance(data.get("id"), int):
                     detail = data
-            except http_requests.RequestException:
+            except tmdb.TmdbError:
                 detail = None
         # Collections have no tvdb/imdb external ids; /find only supports movie/tv.
         if detail is None and tmdb_entity != "collection" and (req_tvdb or req_imdb):
             external_source, external_id = ("imdb_id", req_imdb) if req_imdb else ("tvdb_id", str(req_tvdb))
             try:
-                resp = tmdb.get(f"/find/{external_id}", {"api_key": tmdb_api_key, "external_source": external_source}, timeout=12)
-                resp.raise_for_status()
-                find_data = resp.json()
+                find_data = tmdb.read(f"/find/{external_id}", {"api_key": tmdb_api_key, "external_source": external_source}, timeout=12)
                 if isinstance(find_data, dict):
                     preferred = find_data.get("tv_results" if tmdb_entity == "tv" else "movie_results")
                     hits = preferred if isinstance(preferred, list) and preferred else (
@@ -1463,7 +1454,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
                     )
                     if isinstance(hits, list) and hits and isinstance(hits[0], dict):
                         detail = hits[0]
-            except http_requests.RequestException:
+            except tmdb.TmdbError:
                 detail = None
 
         if not isinstance(detail, dict) or not isinstance(detail.get("id"), int):

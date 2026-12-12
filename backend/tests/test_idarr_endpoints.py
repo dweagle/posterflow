@@ -974,7 +974,37 @@ def test_idarr_candidates_say_so_when_tmdb_does_not_answer(client, test_db, monk
 
     response = client.post("/api/idarr/pending-matches/candidates", json={"title": "Inception", "year": 2010, "type": "movie", "sync_target_index": 0})
 
-    assert response.status_code == 502 and response.json()["detail"].startswith("TMDB candidate lookup failed")
+    assert response.status_code == 502 and response.json()["detail"] == "TMDB candidate lookup failed: HTTP 404"
+
+
+def test_idarr_candidates_list_a_hit_without_the_other_ids_tmdb_fails_to_give(client, test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="tmdb-key"))
+    test_db.commit()
+    _fake_tmdb(monkeypatch, {
+        "/search/movie": {"results": [{"id": 27205, "title": "Inception", "release_date": "2010-07-15"}]},
+        "/movie/27205/external_ids": _TmdbAnswer({}, status=500),
+    })
+
+    response = client.post("/api/idarr/pending-matches/candidates", json={"title": "Inception", "year": 2010, "type": "movie", "sync_target_index": 0})
+
+    assert response.status_code == 200
+    candidate = response.json()["candidates"][0]
+    assert (candidate["tmdb_id"], candidate["imdb_id"], candidate["tvdb_id"]) == (27205, None, None)
+
+
+def test_idarr_candidates_are_none_when_the_search_without_the_year_fails(client, test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="tmdb-key"))
+    test_db.commit()
+    calls = []
+
+    def fake_get(url, params=None, timeout=None):
+        calls.append(url)
+        return _TmdbAnswer({"results": []}) if "first_air_date_year" in params else _TmdbAnswer({}, status=500)
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    response = client.post("/api/idarr/pending-matches/candidates", json={"title": "Game of Thrones", "year": 2012, "type": "show", "sync_target_index": 0})
+
+    assert response.status_code == 200 and response.json()["candidates"] == [] and len(calls) == 2
 
 
 def test_idarr_candidates_note_a_key_tmdb_refuses(client, test_db, monkeypatch):
