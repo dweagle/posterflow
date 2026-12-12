@@ -10,6 +10,7 @@ import {
 } from '../../api/client'
 import type { EpisodeStillSource, TmdbSeasonInfo } from '../../api/makerTools'
 import { SOURCE_LABEL } from '../../utils/imageSources'
+import { tmdbImageUrl } from '../../utils/tmdb'
 import { useToast } from '../Toast'
 import Modal from '../../components/Modal'
 
@@ -24,11 +25,8 @@ type Props = {
   onPreview?: (still: EpisodeStill) => void
 }
 
-// The still size TMDB serves for a tile; the full image is fetched only for a preview or an add.
-const TMDB_STILL_THUMB = 'https://image.tmdb.org/t/p/w300'
-
-// A TVDB ref is already the image's address.
-const thumbUrl = (e: EpisodeStill) => (e.source === 'tvdb' ? e.ref : `${TMDB_STILL_THUMB}${e.ref}`)
+// A TVDB ref is already the image's address. A tile shows TMDB's small still; the full image is fetched only for a preview or an add.
+const thumbUrl = (e: EpisodeStill) => (e.source === 'tvdb' ? e.ref : tmdbImageUrl(e.ref, 'w300'))
 
 const seasonLabel = (season: number) => (season === 0 ? 'Specials' : `S${String(season).padStart(2, '0')}`)
 const episodeLabel = (e: EpisodeStill) => `E${String(e.episode).padStart(2, '0')}`

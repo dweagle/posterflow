@@ -6,6 +6,7 @@ import { useOriginalLanguage } from '../../hooks/useCardOverview'
 import { formatMediumDateTime } from '../../utils/datetime'
 import { languageName } from '../../utils/language'
 import type { PosterStyle } from '../../utils/posterStyles'
+import { tmdbPageUrl } from '../../utils/tmdb'
 
 export type CardMediaType = 'movie' | 'show' | 'season' | 'collection' | 'person'
 
@@ -25,10 +26,7 @@ export { getStyleLabel } from './posterStyles'
 
 function tmdbLinkFor(mediaType: CardMediaType, tmdbId: number | null): string {
   if (!tmdbId) return ''
-  if (mediaType === 'movie') return `https://www.themoviedb.org/movie/${tmdbId}`
-  if (mediaType === 'collection') return `https://www.themoviedb.org/collection/${tmdbId}`
-  if (mediaType === 'person') return `https://www.themoviedb.org/person/${tmdbId}`
-  return `https://www.themoviedb.org/tv/${tmdbId}`
+  return tmdbPageUrl(mediaType === 'show' || mediaType === 'season' ? 'tv' : mediaType, tmdbId)
 }
 
 function tvdbLinkFor(tvdbId: number | null): string {

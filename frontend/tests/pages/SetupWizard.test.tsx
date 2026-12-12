@@ -173,6 +173,7 @@ describe('SetupWizard', () => {
     await user.click(screen.getByRole('button', { name: 'Save & Continue' }))
     await screen.findByRole('heading', { name: 'API Keys' })
     expect(screen.getByText('Recommended')).toBeTruthy()  // TMDB: not needed to finish, but most features want it
+    expect(screen.getByRole('link', { name: 'themoviedb.org/settings/api' }).getAttribute('href')).toBe('https://www.themoviedb.org/settings/api')
     expect(screen.getAllByText('Optional')).toHaveLength(3)  // TheTVDB, its PIN, fanart.tv
 
     await user.click(screen.getByRole('button', { name: 'Save & Continue' }))

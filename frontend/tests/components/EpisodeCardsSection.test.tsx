@@ -41,6 +41,8 @@ describe('EpisodeCardsSection', () => {
     await waitFor(() => expect(getEpisodeStills).toHaveBeenCalledWith(item, 1, 2, 'tmdb'))
     expect(await screen.findByText('Episode 1')).toBeTruthy()
     expect(screen.getByText('No still on TMDB')).toBeTruthy()
+    // A tile shows TMDB's small still.
+    expect(document.querySelector('img.tmdb-gallery-thumb')?.getAttribute('src')).toBe('https://image.tmdb.org/t/p/w300/s1.jpg')
 
     // "Add all" takes the episodes with a still and no card yet: 1 and 4.
     await user.click(screen.getByRole('button', { name: /Add all 2/ }))

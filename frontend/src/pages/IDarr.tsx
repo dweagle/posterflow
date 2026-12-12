@@ -53,6 +53,7 @@ import Modal from '../components/Modal'
 import SaveActions from '../components/SaveActions'
 import { ID_PROVIDER_PATTERN } from '../utils/idProviders'
 import { jobHasEnded } from '../utils/jobStatuses'
+import { tmdbPageUrl, tmdbSearchPageUrl } from '../utils/tmdb'
 
 const IDARR_TAB_STORAGE_KEY = 'posterflow.idarr.activeTab'
 // Pending matches are paginated
@@ -361,10 +362,8 @@ function IDarr() {
     if (index >= 0 && index !== selectedSyncTargetIndex) setSelectedSyncTargetIndex(index)
   }, [sharedSyncTargetValue])
 
-  const getCandidateTmdbUrl = (tmdbId: number, mediaType: TitleType): string => {
-    const tmdbPath = mediaType === 'show' ? 'tv' : mediaType
-    return `https://www.themoviedb.org/${tmdbPath}/${tmdbId}`
-  }
+  const getCandidateTmdbUrl = (tmdbId: number, mediaType: TitleType): string =>
+    tmdbPageUrl(mediaType === 'show' ? 'tv' : mediaType, tmdbId)
 
   const getTypeChipMeta = (rawType: string | null | undefined): { label: string; className: string } => {
     const normalized = String(rawType || '').trim().toLowerCase()
@@ -397,13 +396,12 @@ function IDarr() {
     const tmdbQuery = `${title}${tmdbYearPart}`.trim()
     const plainQuery = `${title}${typeof resolverItem?.year === 'number' ? ` ${resolverItem.year}` : ''}`.trim()
     const googleQuery = `${plainQuery} (tvdb OR tmdb OR imdb)`.trim()
-    const encodedTmdbQuery = encodeURIComponent(tmdbQuery)
     const encodedTitleQuery = encodeURIComponent(title)
     const encodedGoogleQuery = encodeURIComponent(googleQuery)
     return {
-      tmdbMovie: `https://www.themoviedb.org/search/movie?query=${encodedTmdbQuery}`,
-      tmdbShow: `https://www.themoviedb.org/search/tv?query=${encodedTmdbQuery}`,
-      tmdbCollection: `https://www.themoviedb.org/search/collection?query=${encodedTmdbQuery}`,
+      tmdbMovie: tmdbSearchPageUrl('movie', tmdbQuery),
+      tmdbShow: tmdbSearchPageUrl('tv', tmdbQuery),
+      tmdbCollection: tmdbSearchPageUrl('collection', tmdbQuery),
       tvdb: `https://thetvdb.com/search?query=${encodedTitleQuery}`,
       google: `https://www.google.com/search?q=${encodedGoogleQuery}`,
     }

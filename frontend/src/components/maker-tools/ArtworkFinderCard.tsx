@@ -25,6 +25,7 @@ import SquareCropModal from './SquareCropModal'
 import LocalArtworkPickerModal from './LocalArtworkPickerModal'
 import TextLogoModal from './TextLogoModal'
 import EpisodeCardsSection from './EpisodeCardsSection'
+import { tmdbImageUrl } from '../../utils/tmdb'
 import { TMDB_IMAGE_LANGUAGES } from './TmdbItemCard'
 import { useEnabledImageSources } from '../../hooks/useImageSources'
 import ServiceLinks from './ServiceLinks'
@@ -78,8 +79,7 @@ function previewUrl(key: ArtworkListType, c: ArtworkCandidate): string {
   if (c.source === 'fanart') return fanartPreviewUrl(c.ref)
   if (c.source === 'apple') return applePreviewUrl(c.ref)
   if (c.source !== 'tmdb') return unhandledSource(c.source)
-  const size = key === 'background' ? 'w780' : 'w300'
-  return `https://image.tmdb.org/t/p/${size}${c.ref}`
+  return tmdbImageUrl(c.ref, key === 'background' ? 'w780' : 'w300')
 }
 
 
@@ -88,7 +88,7 @@ function fullUrl(c: ArtworkCandidate): string {
   if (c.source === 'gracenote') return getGracenoteImageProxyUrl(c.ref)
   if (c.source === 'tvdb' || c.source === 'fanart' || c.source === 'apple') return c.ref
   if (c.source !== 'tmdb') return unhandledSource(c.source)
-  return `https://image.tmdb.org/t/p/original${c.ref}`
+  return tmdbImageUrl(c.ref)
 }
 
 // Same-origin URL for downloading (a proper filename / no CORS), matching the TMDB search page.
@@ -609,7 +609,7 @@ export default function ArtworkFinderCard({ item, syncTargetIndex, scopeLabel, m
               scopeLabel={scopeLabel}
               source={source}
               onPreview={(still) => setPreview({
-                src: still.source === 'tvdb' ? still.ref : `https://image.tmdb.org/t/p/original${still.ref}`,
+                src: still.source === 'tvdb' ? still.ref : tmdbImageUrl(still.ref),
                 download: still.source === 'tvdb' ? getTvdbImageProxyUrl(still.ref) : getTmdbImageProxyUrl(still.ref),
                 filename: still.filename,
                 isLogo: false,

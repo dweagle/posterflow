@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { DEFAULT_POSTER_DESTINATION, saveSettings, testSonarr, testRadarr, getSettings, getPosterConfig, uploadBackup, uploadServiceAccountJson, getApiErrorMessage, revealSensitiveSetting, saveGdriveStoragePath, saveArtworkGdriveStoragePath, getPlexLibraryConfigs, savePlexLibraryConfig, type PlexLibrary, type PlexLibraryConfig } from '../api/client'
 import { MEDIA_SERVER_COPY, MEDIA_SERVER_TYPES, TOFA_KEY_HELP, defaultNameForType, fetchMediaServerLibraries, instanceServerType, testMediaServerConnection, type MediaServerType } from '../utils/mediaServer'
 import { useToast } from '../components/Toast'
+import { TMDB_KEY_PAGE } from '../utils/tmdb'
 import ConfirmDialog from '../components/ConfirmDialog'
 import { Eye, EyeOff } from 'lucide-react'
 import { GoogleDriveCredentialsGuide, GoogleCredentialsConflictNotice } from '../components/settings/GoogleDriveCredentialsGuide'
@@ -1386,7 +1387,7 @@ function SetupWizard({ onComplete }: SetupWizardProps) {
                   </button>
                 </div>
                 <small>Used for metadata lookups in IDarr, Unmatched Assets, and other features.</small>
-                <small>Get your API key at <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">themoviedb.org/settings/api</a></small>
+                <small>Get your API key at <a href={TMDB_KEY_PAGE} target="_blank" rel="noopener noreferrer">themoviedb.org/settings/api</a></small>
               </div>
 
               <div className="form-group">

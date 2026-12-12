@@ -1,5 +1,6 @@
 import type { LibraryType, MediaGroup, TitleType, TmdbType } from '../utils/mediaTypes'
 import type { DriveStyleKey } from '../utils/posterStyles'
+import { tmdbPageUrl } from '../utils/tmdb'
 import axios from 'axios'
 import client, { API_URL, getData, postData, putData, deleteData } from './http'
 import type { JobStatus } from '../utils/jobStatuses'
@@ -276,11 +277,7 @@ export const tmdbCandidateLink = (c: TmdbCandidate): { url: string; label: 'TMDB
   if (c.tmdb_id == null && c.tvdb_id) {
     return { url: `https://thetvdb.com/dereferrer/series/${c.tvdb_id}`, label: 'TVDB' }
   }
-  const seg = c.media_type === 'movie' ? 'movie'
-    : c.media_type === 'collection' ? 'collection'
-    : c.media_type === 'person' ? 'person'
-    : 'tv'
-  return { url: `https://www.themoviedb.org/${seg}/${c.tmdb_id}`, label: 'TMDB' }
+  return { url: tmdbPageUrl(tmdbCandidateType(c) ?? 'person', c.tmdb_id as number), label: 'TMDB' }
 }
 
 // The search endpoint rejects with a 400 naming the key when none is saved; callers show the

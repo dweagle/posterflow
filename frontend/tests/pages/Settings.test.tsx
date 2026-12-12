@@ -241,6 +241,12 @@ describe('Settings', () => {
     expect(mockFetchLibraryConfigs).toHaveBeenCalledTimes(1)
   })
 
+  it('links to the page a TMDB key is made on', () => {
+    render(<Settings />)
+
+    expect(screen.getByRole('link', { name: 'themoviedb.org' }).getAttribute('href')).toBe('https://www.themoviedb.org/settings/api')
+  })
+
   it('switches tabs and renders matching section', async () => {
     const user = userEvent.setup()
     render(<Settings />)

@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react'
 import tmdbLogo from '../assets/service-icons/tmdb.png'
 import tvdbLogo from '../assets/service-icons/tvdb.png'
 import fanartLogo from '../assets/service-icons/fanart.png'
+import { TMDB_SITE } from '../utils/tmdb'
 
 type Props = {
   source: 'tmdb' | 'tvdb' | 'fanart'
@@ -17,7 +18,7 @@ const SOURCES = {
   tmdb: {
     logo: tmdbLogo,
     name: 'TMDB',
-    href: 'https://www.themoviedb.org',
+    href: TMDB_SITE,
     notice: 'This product uses the TMDB API but is not endorsed or certified by TMDB.',
   },
   tvdb: {

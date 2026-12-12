@@ -1,4 +1,5 @@
 import type { TitleType, TmdbType } from '../../utils/mediaTypes'
+import { tmdbPageUrl } from '../../utils/tmdb'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertCircle, Clapperboard as MovieIcon, FolderOpen, HardDrive, Loader2, RefreshCw, Search, Tv, X } from 'lucide-react'
@@ -59,11 +60,6 @@ const TAB_LABEL: Record<FilterTab, string> = {
 const cleanTitle = (title: string, year: number | null): string =>
   year ? title.replace(/\s*\(\d{4}\)\s*$/, '').trim() : title
 
-const tmdbHomepage = (mediaType: FlatItem['mediaType'], id: number): string => {
-  const seg = mediaType === 'movie' ? 'movie' : mediaType === 'collection' ? 'collection' : 'tv'
-  return `https://www.themoviedb.org/${seg}/${id}`
-}
-
 // Build the TmdbSearchResult the card consumes from an unmatched row + a resolved tmdb id.
 // `kind` is the kind TMDB has that id as, which a picked title can have apart from the row's.
 const buildResult = (item: FlatItem, tmdbId: number, posterUrl: string | null, imdbId: string | null, tvdbId: number | null, overview = '', kind: TmdbType = item.mediaType): TmdbSearchResult => ({
@@ -74,7 +70,7 @@ const buildResult = (item: FlatItem, tmdbId: number, posterUrl: string | null, i
   overview,
   poster_url: posterUrl || '',
   thumb_url: item.thumb_url,
-  homepage: tmdbId ? tmdbHomepage(kind, tmdbId) : '',
+  homepage: tmdbId ? tmdbPageUrl(kind, tmdbId) : '',
   imdb_id: imdbId ?? null,
   tvdb_id: tvdbId ?? null,
 })

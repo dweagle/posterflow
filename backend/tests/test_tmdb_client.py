@@ -494,6 +494,16 @@ def test_no_other_file_names_a_tmdb_address():
     assert found == KNOWN_HOST_LINES, f"TMDB's addresses are built in {CLIENT}: ask its API with tmdb.read, and use tmdb.image_url and tmdb.page_url"
 
 
+def test_no_frontend_file_names_a_tmdb_address_but_its_own_master():
+    source = BACKEND.parent / "frontend" / "src"
+    found = sorted(
+        path.relative_to(source).as_posix()
+        for path in source.rglob("*.ts*")
+        if re.search(r"https?://[\w.-]*(?:themoviedb|tmdb)\.org", path.read_text())
+    )
+    assert found == ["utils/tmdb.ts"], "The frontend builds TMDB's addresses with the helpers in frontend/src/utils/tmdb.ts"
+
+
 def test_no_other_file_puts_a_tmdb_address_together_itself():
     assert not _lines_with(r"\bTMDB_(?:API|IMAGES|SITE)\b"), f"Use tmdb.read, tmdb.image_url and tmdb.page_url from {CLIENT}"
 

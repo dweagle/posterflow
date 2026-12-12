@@ -1,5 +1,6 @@
 import { TITLE_TYPES } from '../../utils/mediaTypes'
 import type { TitleType, TmdbType } from '../../utils/mediaTypes'
+import { tmdbPageUrl } from '../../utils/tmdb'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertCircle, Clapperboard as MovieIcon, FolderOpen, Loader2, RefreshCw, Search, Tv, X } from 'lucide-react'
@@ -84,11 +85,6 @@ function mergeByItem(byType: Record<ArtworkType, FlatArtworkItem[]>): MergedArtw
 const cleanTitle = (title: string, year: number | null): string =>
   year ? title.replace(/\s*\(\d{4}\)\s*$/, '').trim() : title
 
-const tmdbHomepage = (mediaType: FlatArtworkItem['mediaType'], id: number): string => {
-  const seg = mediaType === 'movie' ? 'movie' : mediaType === 'collection' ? 'collection' : 'tv'
-  return `https://www.themoviedb.org/${seg}/${id}`
-}
-
 // `kind` is the kind TMDB has that id as, which a picked title can have apart from the item's.
 const buildResult = (item: FlatArtworkItem, tmdbId: number, posterUrl: string | null, imdbId: string | null, tvdbId: number | null, overview = '', kind: TmdbType = item.mediaType): TmdbSearchResult => ({
   tmdb_id: tmdbId,
@@ -97,7 +93,7 @@ const buildResult = (item: FlatArtworkItem, tmdbId: number, posterUrl: string | 
   year: item.year ? String(item.year) : '',
   overview,
   poster_url: posterUrl || '',
-  homepage: tmdbId ? tmdbHomepage(kind, tmdbId) : '',
+  homepage: tmdbId ? tmdbPageUrl(kind, tmdbId) : '',
   imdb_id: imdbId ?? null,
   tvdb_id: tvdbId ?? null,
 })

@@ -38,6 +38,7 @@ import SettingsScriptsSection from '../components/settings/SettingsScriptsSectio
 import { useSettingsSchedules } from '../hooks/useSettingsSchedules'
 import { useSettingsMedia } from '../hooks/useSettingsMedia'
 import { instanceServerType, type MediaServerType } from '../utils/mediaServer'
+import { TMDB_KEY_PAGE } from '../utils/tmdb'
 import { useSettingsOperations } from '../hooks/useSettingsOperations'
 import { API_KEY_SETTINGS, ApiKeyName, useSettingsCore } from '../hooks/useSettingsCore'
 import './Settings.css'
@@ -1160,7 +1161,7 @@ function Settings() {
                 <label>TMDB API Key</label>
                 <p className="setting-description">
                   Used by Unmatched Assets, IDarr, and the Maker Tools monitor to search The Movie Database. Get a free key at{' '}
-                  <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener noreferrer">
+                  <a href={TMDB_KEY_PAGE} target="_blank" rel="noopener noreferrer">
                     themoviedb.org
                   </a>.
                 </p>

@@ -23,11 +23,51 @@ vi.mock('../../src/hooks/useIdarrDrop', () => ({
 vi.mock('../../src/components/maker-tools/ServiceLinks', () => ({ default: () => null }))
 vi.mock('../../src/components/maker-tools/ReminderToggle', () => ({ default: () => null }))
 vi.mock('../../src/components/maker-tools/EpisodeCardsSection', () => ({
-  default: ({ source }: { source: string }) => <div data-testid="episode-cards">{source}</div>,
+  default: ({ source, onPreview }: { source: string; onPreview?: (still: unknown) => void }) => (
+    <>
+      <div data-testid="episode-cards">{source}</div>
+      <button type="button" onClick={() => onPreview?.({ source: 'tmdb', ref: '/still.jpg', filename: 'still.jpg' })}>preview a still</button>
+    </>
+  ),
 }))
 
 const empty = { logos: [], backgrounds: [], squareart: [], posters: [], plex_available: true }
 const show = { tmdb_id: 83867, tvdb_id: 393189, imdb_id: null, media_type: 'tv', title: 'Andor', year: '2022', overview: 'x' } as never
+
+describe('ArtworkFinderCard pictures from TMDB', () => {
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('shows them small in the grid, a background wider, and full size in the preview', async () => {
+    getArtworkCandidates.mockResolvedValue({
+      ...empty,
+      logos: [{ source: 'tmdb', ref: '/logo.png', width: 800, height: 300, language: 'en' }],
+      backgrounds: [{ source: 'tmdb', ref: '/bg.jpg', width: 3840, height: 2160, language: null }],
+    })
+    const user = userEvent.setup()
+    const { container } = render(<ArtworkFinderCard item={show} syncTargetIndex={0} scopeLabel="My Artwork" />)
+
+    await user.click(screen.getByRole('button', { name: /Find artwork/ }))
+    await waitFor(() => expect(container.querySelectorAll('img.tmdb-gallery-thumb')).toHaveLength(2))
+    const thumbs = [...container.querySelectorAll('img.tmdb-gallery-thumb')].map((img) => img.getAttribute('src'))
+    expect(thumbs.sort()).toEqual(['https://image.tmdb.org/t/p/w300/logo.png', 'https://image.tmdb.org/t/p/w780/bg.jpg'])
+
+    await user.click(container.querySelector('img[src$="/bg.jpg"]')!.closest('button')!)
+    expect(document.querySelector('.tmdb-lightbox-overlay img')?.getAttribute('src')).toBe('https://image.tmdb.org/t/p/original/bg.jpg')
+  })
+
+  it('previews an episode still at full size', async () => {
+    getArtworkCandidates.mockResolvedValue(empty)
+    const user = userEvent.setup()
+    render(<ArtworkFinderCard item={show} syncTargetIndex={0} scopeLabel="My Artwork" />)
+
+    await user.click(screen.getByRole('button', { name: /Find artwork/ }))
+    await user.click(await screen.findByRole('button', { name: 'preview a still' }))
+    expect(document.querySelector('.tmdb-lightbox-overlay img')?.getAttribute('src')).toBe('https://image.tmdb.org/t/p/original/still.jpg')
+  })
+})
 
 describe('ArtworkFinderCard episode cards', () => {
   afterEach(() => {
