@@ -380,6 +380,7 @@ def _tmdb_answers(monkeypatch, *answers):
         return answer
 
     monkeypatch.setattr(af.requests, "get", fake_get)
+    monkeypatch.setattr("core.rate_limiter.tmdb_bucket.acquire", lambda: None)  # its own waits are not the pauses looked at here
     monkeypatch.setattr(af.time, "sleep", pauses.append)
     monkeypatch.setattr("services.rejected_keys.warn_rejected_key", lambda source, key, **kwargs: rejected.append((source, key)))
     return calls, pauses, rejected
@@ -408,7 +409,15 @@ def test_tmdb_get_waits_and_asks_again_when_told_to_slow_down_or_cut_off(monkeyp
 def test_tmdb_get_notes_a_rejected_key_each_time_it_is_refused(monkeypatch):
     calls, pauses, rejected = _tmdb_answers(monkeypatch, _TmdbResp(401), _TmdbResp(401), _TmdbResp(401))
     assert af._tmdb_get("/tv/2", "bad-key") is None
-    assert len(calls) == 3 and pauses == [0.5, 1.0, 1.5] and rejected == [("tmdb", "bad-key")] * 3
+    assert len(calls) == 3 and pauses == [0.5, 1.0] and rejected == [("tmdb", "bad-key")] * 3
+
+
+def test_tmdb_get_does_not_wait_after_its_last_try(monkeypatch):
+    down, busy = af.requests.ConnectionError("down"), _TmdbResp(429, headers={"Retry-After": "3"})
+    for failure, waits in ((down, [0.5, 1.0]), (busy, [3.0, 3.0]), (_TmdbResp(503), [0.5, 1.0])):
+        calls, pauses, rejected = _tmdb_answers(monkeypatch, failure, failure, failure)
+        assert af._tmdb_get("/tv/2", "key") is None
+        assert len(calls) == 3 and pauses == waits
 
 
 def test_a_tmdb_candidate_downloads_from_its_image_address():

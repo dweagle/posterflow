@@ -150,18 +150,21 @@ def make_logo_white(im: Image.Image) -> Image.Image:
 def _tmdb_get(path: str, api_key: str, **params: Any) -> Optional[dict]:
     """Minimal TMDB GET sharing the app's IP rate-limit bucket. None on any failure."""
     params["api_key"] = api_key
+    wait = 0.0
     for attempt in range(3):
+        if attempt:
+            time.sleep(wait)  # between tries only: nothing follows the last one
         try:
             r = tmdb_service.get(path, params, timeout=15)
         except requests.RequestException:
-            time.sleep(0.5 * (attempt + 1))
+            wait = 0.5 * (attempt + 1)
             continue
         if r.status_code == 429:
             try:
                 wait = float(r.headers.get("Retry-After", "2"))
             except ValueError:
                 wait = 2.0
-            time.sleep(min(max(wait, 1.0), 10.0))
+            wait = min(max(wait, 1.0), 10.0)
             continue
         if r.status_code == 404:
             return None
@@ -170,7 +173,7 @@ def _tmdb_get(path: str, api_key: str, **params: Any) -> Optional[dict]:
                 return r.json()
             except ValueError:
                 return None
-        time.sleep(0.5 * (attempt + 1))
+        wait = 0.5 * (attempt + 1)
     return None
 
 
