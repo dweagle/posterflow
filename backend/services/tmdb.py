@@ -21,15 +21,30 @@ TMDB_SITE = "https://www.themoviedb.org"
 TMDB_LIST = re.compile(rf"^{re.escape(TMDB_SITE)}/list/\d+$")
 TMDB_LIST_EXAMPLE = f"{TMDB_SITE}/list/12345"
 
+# The requests library names the whole address, key included, in the text of a failure
+_KEY_IN_ADDRESS = re.compile(r"api_key=[^&\s]+")
+
+
+def _without_key(text: str) -> str:
+    return _KEY_IN_ADDRESS.sub("api_key=***", text)
+
 
 def get(path: str, params: dict[str, Any], *, timeout: float, session: Optional[requests.Session] = None) -> requests.Response:
     """Send one request to TMDB's API and hand back the answer as it came.
 
-    ``params`` carries the ``api_key``. Every request waits its turn on the shared rate limit, and
-    a rejected key is warned about."""
+    ``params`` carries the ``api_key``. Every request waits its turn on the shared rate limit, a
+    rejected key is warned about, and the key is blanked in the text of any failure."""
     tmdb_bucket.acquire()
     sender = session if session is not None else requests
-    response = sender.get(f"{TMDB_API}{path}", params=params, timeout=timeout)
+    try:
+        response = sender.get(f"{TMDB_API}{path}", params=params, timeout=timeout)
+    except requests.RequestException as exc:
+        # The error under it names the address too, so it is left out of what is shown
+        exc.args = (_without_key(str(exc)),)
+        raise exc from None
+    if isinstance(getattr(response, "url", None), str):
+        # raise_for_status builds its text from this
+        response.url = _without_key(response.url)
     note_tmdb_response(response, str(params.get("api_key") or ""))
     return response
 

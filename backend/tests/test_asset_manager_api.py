@@ -1071,6 +1071,19 @@ def test_unmatched_tmdb_search_says_why_the_search_failed(client, test_db):
     assert response.status_code == 502 and response.json()["detail"] == "TMDB search failed: down"
 
 
+def test_unmatched_tmdb_search_keeps_the_key_out_of_the_error_it_returns(client, test_db):
+    import requests as real_requests
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+    failure = "Max retries exceeded with url: /3/search/movie?api_key=fake_key&query=Inception (Caused by NameResolutionError)"
+
+    with patch("services.tmdb.requests.get", side_effect=real_requests.ConnectionError(failure)):
+        response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Inception", "year": 2010, "type": "movie"})
+
+    assert response.status_code == 502
+    assert response.json()["detail"] == "TMDB search failed: " + failure.replace("fake_key", "***")
+
+
 def test_unmatched_tmdb_search_lists_a_hit_without_what_tmdb_fails_to_give(client, test_db):
     """The search answers, then the other ids and both lookups by a carried id fail: the hit is still listed."""
     import requests as real_requests

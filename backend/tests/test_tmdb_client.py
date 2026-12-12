@@ -2,6 +2,7 @@
 
 import inspect
 import re
+import traceback
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -143,7 +144,7 @@ def test_no_answer_is_a_tmdb_error_without_a_status(monkeypatch):
     monkeypatch.setattr(requests, "get", down)
     with pytest.raises(tmdb.TmdbError) as caught:
         tmdb.read("/movie/603", {"api_key": "k"}, timeout=12)
-    assert caught.value.status is None and str(caught.value) == "Max retries exceeded with url: /3/movie/603?api_key=k"
+    assert caught.value.status is None and str(caught.value) == "Max retries exceeded with url: /3/movie/603?api_key=***"
     assert isinstance(caught.value.__cause__, requests.ConnectionError)
 
 
@@ -169,6 +170,63 @@ def test_an_answer_is_read_through_the_session_it_is_given(monkeypatch):
 
 def test_reading_an_answer_takes_what_sending_takes():
     assert list(inspect.signature(tmdb.read).parameters) == list(inspect.signature(tmdb.get).parameters)
+
+
+KEY = "s3cret"
+ASKED = {"api_key": KEY, "language": "en-US"}
+ADDRESS = f"https://api.themoviedb.org/3/movie/603?api_key={KEY}&language=en-US"
+
+
+def _real_answer(status: int, reason: str) -> requests.Response:
+    """An answer of the requests library's own kind, as it would come back for ADDRESS."""
+    answer = requests.Response()
+    answer.status_code, answer.reason, answer.url = status, reason, ADDRESS
+    return answer
+
+
+def _no_connection(url, **kwargs):
+    """Fail the way the requests library does when nothing answers: its error wraps a lower one, and both name the address."""
+    text = f"Max retries exceeded with url: /3/movie/603?api_key={KEY}&language=en-US (Caused by NameResolutionError)"
+    try:
+        raise OSError(text)
+    except OSError as lower:
+        raise requests.ConnectionError(lower)
+
+
+@pytest.mark.parametrize("status, text", [
+    (401, "401 Client Error: Unauthorized for url: https://api.themoviedb.org/3/movie/603?api_key=***&language=en-US"),
+    (503, "503 Server Error: Service Unavailable for url: https://api.themoviedb.org/3/movie/603?api_key=***&language=en-US"),
+])
+def test_the_key_is_kept_out_of_the_text_of_an_error_status(monkeypatch, status, text):
+    events = _watch(monkeypatch)
+    monkeypatch.setattr(requests, "get", lambda url, **kwargs: _real_answer(status, text.split(": ")[1].split(" for url")[0]))
+    answer = tmdb.get("/movie/603", ASKED, timeout=12)
+    with pytest.raises(requests.HTTPError) as caught:
+        answer.raise_for_status()
+    assert str(caught.value) == text
+    assert [event for event in events if event != "wait"] == ([("rejected", "tmdb", KEY)] if status == 401 else [])  # the warning still knows which key
+    with pytest.raises(tmdb.TmdbError) as caught:
+        tmdb.read("/movie/603", ASKED, timeout=12)
+    assert str(caught.value) == text and KEY not in "".join(traceback.format_exception(caught.value))
+
+
+def test_the_key_is_kept_out_of_the_text_of_a_send_that_fails(monkeypatch):
+    _watch(monkeypatch)
+    monkeypatch.setattr(requests, "get", _no_connection)
+    text = "Max retries exceeded with url: /3/movie/603?api_key=***&language=en-US (Caused by NameResolutionError)"
+    with pytest.raises(requests.ConnectionError) as caught:  # still the library's own kind of error
+        tmdb.get("/movie/603", ASKED, timeout=12)
+    assert str(caught.value) == text and KEY not in repr(caught.value)
+    assert KEY not in "".join(traceback.format_exception(caught.value))  # nor in the error under it, when printed
+    with pytest.raises(tmdb.TmdbError) as caught:
+        tmdb.read("/movie/603", ASKED, timeout=12)
+    assert str(caught.value) == text and KEY not in "".join(traceback.format_exception(caught.value))
+
+
+def test_the_key_is_blanked_in_the_address_an_answer_carries(monkeypatch):
+    _watch(monkeypatch)
+    monkeypatch.setattr(requests, "get", lambda url, **kwargs: _real_answer(200, "OK"))
+    assert tmdb.get("/movie/603", ASKED, timeout=12).url == ADDRESS.replace(KEY, "***")
 
 
 def test_image_and_page_addresses():

@@ -4066,6 +4066,18 @@ def test_tmdb_fetch_json_warns_once_about_a_rejected_key():
     assert lines[0].startswith("TMDB rejected the API key.")
 
 
+def test_tmdb_fetch_json_keeps_the_key_out_of_the_log_when_tmdb_is_not_reached(monkeypatch):
+    import requests
+    from api.maker_tools import TmdbUpstreamError, _tmdb_fetch_json
+
+    logged = []
+    failure = "Max retries exceeded with url: /3/tv/1?api_key=s3cret (Caused by NameResolutionError)"
+    monkeypatch.setattr(maker_tools_module, "log_error", lambda tag, text, **context: logged.append(text))
+    with patch("api.maker_tools.requests.get", side_effect=requests.ConnectionError(failure)), pytest.raises(TmdbUpstreamError):
+        _tmdb_fetch_json("/tv/1", {"api_key": "s3cret"}, "show status")
+    assert logged == ["couldn't reach TMDB for show status (network/DNS, or TMDB is down): " + failure.replace("s3cret", "***")]
+
+
 # ---------------------------------------------------------------- the addresses TMDB is asked at and linked to
 
 
