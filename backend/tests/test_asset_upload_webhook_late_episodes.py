@@ -425,7 +425,7 @@ def test_an_episodes_only_job_runs_on_the_real_service(test_db, monkeypatch):
     hook.flush = hook.log_summary = lambda: None
     handed: list = []
 
-    def badge_on_server(items):
+    def badge_on_server(items, dry_run=False):
         handed.extend((item.item_type, item.item_id) for item, _show in items)
         return {"posters": len([1 for item, _ in items if item.item_type != "episode"]), "cards": len([1 for item, _ in items if item.item_type == "episode"]), "failed": 0}
 

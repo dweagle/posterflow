@@ -3919,7 +3919,7 @@ class AssetUploadService:
         return report
 
     def badges_the_rest(self) -> bool:
-        """Does a run or a webhook end by badging what it has no file for (see _badge_the_rest)?"""
+        """Does a run, a webhook or a single upload end by badging what it has no file for (see _badge_the_rest)?"""
         hook = self.overlays
         return hook is not None and bool(hook.badges_server_images())
 
@@ -3956,16 +3956,19 @@ class AssetUploadService:
 
     def badge_target_server_images(self, *, media_type: str, title: str, year: Optional[int] = None, season_number: Optional[int] = None,
                                    tmdb_id: Optional[int] = None, tvdb_id: Optional[int] = None, imdb_id: Optional[str] = None,
-                                   imported_episodes: Iterable[Tuple[int, int]] = (), episodes_only: bool = False) -> Dict[str, Any]:
-        """A webhook's title, once its files are sent: what it has no file for gets its badge on
-        the image the server has (as _badge_the_rest gives a full run), wherever the last
-        targeted search found the title. That is the movie's or the show's poster, the season's
-        poster, and the season's episodes that carry no badge yet or were just imported.
+                                   imported_episodes: Iterable[Tuple[int, int]] = (), episodes_only: bool = False,
+                                   dry_run: bool = False) -> Dict[str, Any]:
+        """A webhook's or a single upload's title, once its files are sent: what it has no file
+        for gets its badge on the image the server has (as _badge_the_rest gives a full run),
+        wherever the last search found the title. That is the movie's or the show's poster, the
+        season's poster (every season's when none is named), and those seasons' episodes that
+        carry no badge yet or were just imported.
         episodes_only: the imported episodes alone, no poster and no other episode.
+        dry_run: nothing is sent; the counts are what would be badged.
         Returns the posters and cards badged, the items that failed and, under `waiting`, the
         imported episodes a server has not scanned in: {'S02E05': ["Jellyfin 'main'"]}."""
         outcome: Dict[str, Any] = {"posters": 0, "cards": 0, "failed": 0, "waiting": {}}
-        context = self._preflight_context_cache  # the targeted search only: a full index is never built for this
+        context = self._preflight_context_cache  # the job's last search: an index is never built for this
         index = context[2] if context else None
         if not index or not self.badges_the_rest():
             return outcome
@@ -3997,7 +4000,7 @@ class AssetUploadService:
                 missing = sorted(server for server, has in listed.items() if number not in has)
                 if missing:
                     outcome["waiting"][card_key(*number)] = missing
-        outcome.update(hook.badge_on_server(items))
+        outcome.update(hook.badge_on_server(items, dry_run=dry_run))
         return outcome
 
     def finish_overlays(self) -> None:

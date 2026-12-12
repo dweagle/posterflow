@@ -3005,22 +3005,27 @@ def _cards_waiting_text(waiting: Dict[str, list[str]]) -> str:
     return f"{' and '.join(servers)} {verb} not scanned {', '.join(sorted(waiting))} yet"
 
 
-def _server_badge_note(badged: Dict[str, int]) -> str:
-    """"badged 2 episode cards on the image the server has" for a job's closing message; "" when none were."""
+def _server_badge_note(badged: Dict[str, int], dry_run: bool = False) -> str:
+    """"badged 2 episode cards on the image the server has" for a job's closing message, "would
+    badge" for a dry run; "" when none were."""
     parts = [f"{count:,} {noun}{'' if count == 1 else 's'}"
              for noun, count in (("poster", int(badged.get("posters", 0))), ("episode card", int(badged.get("cards", 0)))) if count]
-    return f"badged {' and '.join(parts)} on the image the server has" if parts else ""
+    return f"{'would badge' if dry_run else 'badged'} {' and '.join(parts)} on the image the server has" if parts else ""
 
 
 def _badge_server_images(
     db: Session, job: Any, job_id: int, service: Any, parsed_payload: Dict[str, Any], media_type: Any, item: str,
     attempts: int, delay_seconds: int, wait_for_servers: bool = True, episodes_only: bool = False,
+    search_again: bool = True, dry_run: bool = False,
 ) -> Dict[str, int]:
-    """A webhook's last step. What its title has no Posterflow file for gets its badge on the image
-    the server has, when Overlays is set to badge those (AssetUploadService.badge_target_server_images).
+    """The last step of a webhook or a single upload. What its title has no Posterflow file for gets
+    its badge on the image the server has, when Overlays is set to badge those
+    (AssetUploadService.badge_target_server_images).
     An imported episode a server has not scanned in yet is waited for, as its card would be, and so
     is a server that does not have the title ready, unless the uploads waited for it already.
     episodes_only: the imported episodes alone, for a job that leaves the posters be.
+    search_again: off for a job whose upload search is still whole (a single upload, which never retries).
+    dry_run: nothing is sent; the counts are what would be badged.
     Returns the posters and cards badged. Never fails the job."""
     badged = {"posters": 0, "cards": 0}
     badge = getattr(service, "badge_target_server_images", None)
@@ -3035,16 +3040,17 @@ def _badge_server_images(
         # Every server again: an upload retry may have narrowed the last search to the servers it waited for
         service.quiet_targeted_logging = True
         try:
-            service.prepare_webhook_context(
-                tmdb_id=parsed_payload.get("tmdb_id"),
-                tvdb_id=parsed_payload.get("tvdb_id"),
-                imdb_id=parsed_payload.get("imdb_id"),
-                title=parsed_payload.get("title"),
-                year=parsed_payload.get("year"),
-                media_type=media_type,
-                allow_full_fallback=False,
-                arr_instance=parsed_payload.get("arr_instance"),
-            )
+            if search_again:
+                service.prepare_webhook_context(
+                    tmdb_id=parsed_payload.get("tmdb_id"),
+                    tvdb_id=parsed_payload.get("tvdb_id"),
+                    imdb_id=parsed_payload.get("imdb_id"),
+                    title=parsed_payload.get("title"),
+                    year=parsed_payload.get("year"),
+                    media_type=media_type,
+                    allow_full_fallback=False,
+                    arr_instance=parsed_payload.get("arr_instance"),
+                )
             outcome = badge(
                 media_type=str(media_type or ""),
                 title=str(parsed_payload.get("title") or "").strip(),
@@ -3055,6 +3061,7 @@ def _badge_server_images(
                 imdb_id=parsed_payload.get("imdb_id"),
                 imported_episodes=parsed_payload.get("imported_episodes") or [],
                 episodes_only=episodes_only,
+                dry_run=dry_run,
             )
         except JobCancelled:
             raise
@@ -3088,7 +3095,7 @@ def _badge_server_images(
         for _ in range(int(delay_seconds)):
             check_cancelled(job_id)
             time.sleep(1)
-    note = _server_badge_note(badged)
+    note = _server_badge_note(badged, dry_run)
     if note:
         log_info(LogTags.UPLOADER, f"{item}: {note} (no Posterflow file for {'it' if sum(badged.values()) == 1 else 'them'})",
                  media_type=media_type, title=parsed_payload.get("title"))
@@ -4783,6 +4790,15 @@ def run_plex_single_manual_background_job(
         if not result.get("success", False):
             raise Exception(result.get("error", "Single upload failed"))
 
+        # What the title has no Posterflow file for, as a webhook does; the upload's own search still stands
+        badged = _server_badge_note(
+            _badge_server_images(
+                db, job, job_id, service, preupload_payload, media_type, title, 1, 0,
+                wait_for_servers=False, search_again=False, dry_run=dry_run,
+            ),
+            dry_run,
+        )
+
         stats = result.get("stats", {})
         uploaded_label = "would_upload" if dry_run else "uploaded"
         uploaded_count = int(stats.get(uploaded_label, 0))
@@ -4811,7 +4827,8 @@ def run_plex_single_manual_background_job(
             progress=100,
             message=format_complete_message(
                 "Manual single upload",
-                f"{title} — {match_detail}{preupload_details}{_did_not_answer_note(stats.get('servers_skipped'))}",
+                f"{title} — {match_detail}{preupload_details}{_did_not_answer_note(stats.get('servers_skipped'))}"
+                + (f"; {badged}" if badged else ""),
             ),
             completed_at=datetime.now(timezone.utc),
         )

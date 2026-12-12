@@ -602,11 +602,11 @@ function Overlays() {
               <div className="overlays-global-row">
                 <div className="overlays-global-item overlays-server-posters">
                   <Toggle checked={config.badge_server_posters === true} onChange={(v) => setConfig({ ...config, badge_server_posters: v })} label="Badge items with no Posterflow poster" />
-                  <InfoIcon help="Items without a Posterflow poster are badged on the poster your media server already has. This happens on Apply Changes, on an Overlays schedule, at the end of every full Asset Upload run, and when a webhook brings in the title. Nothing is saved. Removing overlays puts the server's own poster back." />
+                  <InfoIcon help="Items without a Posterflow poster are badged on the poster your media server already has. This happens on Apply Changes, on an Overlays schedule, at the end of every full Asset Upload run, when a webhook brings in the title, and on a Single Poster run for it. Nothing is saved. Removing overlays puts the server's own poster back." />
                 </div>
                 <div className="overlays-global-item overlays-server-posters">
                   <Toggle checked={config.badge_server_cards === true} onChange={(v) => setConfig({ ...config, badge_server_cards: v })} label="Badge episodes with no Posterflow card" />
-                  <InfoIcon help="For card overlays. Episodes with no card uploaded by Posterflow are badged on the card your media server already has. This happens on Apply Changes, on an Overlays schedule, at the end of every full Asset Upload run, and when a webhook brings in the episode. Nothing is saved. Removing overlays puts the server's own card back." />
+                  <InfoIcon help="For card overlays. Episodes with no card uploaded by Posterflow are badged on the card your media server already has. This happens on Apply Changes, on an Overlays schedule, at the end of every full Asset Upload run, when a webhook brings in the episode, and on a Single Poster run for its show. Nothing is saved. Removing overlays puts the server's own card back." />
                 </div>
                 <div className="overlays-global-item overlays-server-posters">
                   <Toggle checked={config.badge_video_frames !== false} disabled={config.badge_server_cards !== true} onChange={(v) => setConfig({ ...config, badge_video_frames: v })} label="Badge video frames too" />

@@ -1353,6 +1353,22 @@ def test_a_webhooks_title_gets_the_badges_a_run_would_give_what_has_no_file(test
     assert _engine(test_db, other, FakeMetadata({}), off).badge_on_server([(show2, None), *eps2]) == {"posters": 0, "cards": 0, "failed": 0}
 
 
+def test_a_dry_look_at_a_title_counts_what_would_be_badged_and_changes_nothing(test_db, isolated_overlay_files):
+    client = CardClient()
+    client.instance_name = "srv"
+    client.own["20"] = {"prov://pick": _card_bytes(size=(1000, 1500))}
+    show = _of(client, client.items["2"][0])
+    episodes = [(_of(client, e), show) for e in client.episodes["2"]]
+    cfg = _config({"episode_info": [_card("episode_info")], "rating": [{"name": "Posters", "options": {"fallback_tmdb": False}}]}, badge_server_posters=True)
+    client.items["2"][0].ratings = show.ratings = {"audience": 9.5}
+
+    assert _engine(test_db, client, FakeMetadata({}), cfg).badge_on_server([(show, None), *episodes], dry_run=True) == {"posters": 1, "cards": 3, "failed": 0}
+    assert client.uploads == [] and not _state_items(test_db)
+    # The real look then badges exactly those.
+    assert _engine(test_db, client, FakeMetadata({}), cfg).badge_on_server([(show, None), *episodes]) == {"posters": 1, "cards": 3, "failed": 0}
+    assert len(client.uploads) == 4
+
+
 def test_wants_server_cards_follows_the_option_and_the_card_overlays_libraries(test_db, isolated_overlay_files):
     client = CardClient()
     client.instance_name = "srv"

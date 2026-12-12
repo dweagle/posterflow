@@ -1349,14 +1349,19 @@ class ServerOverlayEngine:
         return {k: e for k, e in self._state["items"].items()
                 if e.get("library") and str(e["library"]).rsplit("/", 1)[-1] not in keys.get(str(e.get("instance")), set())}
 
-    def badge_on_server(self, items: List[Tuple[Any, Any]]) -> Dict[str, int]:
-        """A webhook's title, right after its uploads: each of `items` (an item and, for a season
-        or an episode, its show) that has no Posterflow file gets the badge a run would give it,
-        on the image the server has, when the option for its kind is on. Returns how many
-        posters and cards went up and how many items failed."""
+    def badge_on_server(self, items: List[Tuple[Any, Any]], *, dry_run: bool = False) -> Dict[str, int]:
+        """A webhook's or a single upload's title, right after its uploads: each of `items` (an
+        item and, for a season or an episode, its show) that has no Posterflow file gets the badge
+        a run would give it, on the image the server has, when the option for its kind is on.
+        Returns how many posters and cards went up and how many items failed. A dry run sends
+        and saves nothing, and returns how many would go up."""
         counts = {"posters": 0, "cards": 0, "failed": 0}
         if not self.badges_server_images():
             return counts
+
+        def reached() -> int:
+            return self.stats["applied"] + self.stats["refreshed"] if dry_run else self.stats["server_sourced"]
+
         self._source_index = None  # the job's uploads are on record now
         for item, parent in items:
             episode = item.item_type == "episode"
@@ -1366,16 +1371,17 @@ class ServerOverlayEngine:
                 continue
             if not self._library_selected(name, item, parent) or self.source_for(client, item, parent) is not None:
                 continue
-            sent, failed = self.stats["server_sourced"], self.stats["failed"]
+            sent, failed = reached(), self.stats["failed"]
             try:
                 self._process(name, client, item, library=self._library_of(item) or (self._library_of(parent) if parent is not None else ""),
-                              source=None, parent=parent)
+                              source=None, parent=parent, dry_run=dry_run)
             except Exception as exc:
                 self.stats["failed"] += 1
                 log_warning(LogTags.OVERLAYS, f"Overlay failed for {item.title}: {exc}")
-            counts["cards" if episode else "posters"] += self.stats["server_sourced"] - sent
+            counts["cards" if episode else "posters"] += reached() - sent
             counts["failed"] += self.stats["failed"] - failed
-        self._commit_state()
+        if not dry_run:
+            self._commit_state()
         return counts
 
     def run(self, *, mode: str = "incremental", dry_run: bool = False,

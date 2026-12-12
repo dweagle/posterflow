@@ -2145,11 +2145,65 @@ def test_a_failed_look_at_the_servers_own_images_never_fails_the_webhook(test_db
     assert job.status == "completed" and job.message == "Webhook skipped (already uploaded) complete: Andor already uploaded for matched libraries"
 
 
+_SINGLE_PAYLOAD = {"media_type": "show", "title": "Andor", "year": 2022, "tvdb_id": 393189, "season_number": 2}
+
+
+def _run_single_badging_job(test_db, monkeypatch, payload, outcomes, **members):
+    import modules.upload as upload_module
+
+    job_id = _queue_webhook_job(test_db, monkeypatch)
+    monkeypatch.setattr("modules.upload._run_webhook_preupload_rename_pass", lambda *args, **kwargs: {})
+    fake = type("_Fake", (_BadgingFakeService,), {"outcomes": outcomes, "looks": [], "searches": [], "uploads": [], **members})
+    monkeypatch.setattr("modules.upload.AssetUploadService", fake)
+    upload_module.run_plex_single_manual_background_job(job_id, dict(payload))
+    return test_db.query(Job).filter(Job.id == job_id).first(), fake
+
+
+def test_a_single_upload_badges_what_its_title_has_no_file_for(test_db, monkeypatch):
+    """As a webhook does for its title, on the search the upload itself made."""
+    job, fake = _run_single_badging_job(test_db, monkeypatch, _SINGLE_PAYLOAD, [{"posters": 1, "cards": 2}])
+    assert job.status == "completed" and fake.uploads == [1]
+    assert job.message.startswith("Manual single upload complete: Andor — ")
+    assert job.message.endswith("; badged 1 poster and 2 episode cards on the image the server has")
+    assert fake.searches == [None] and len(fake.looks) == 1  # no second search
+    look = fake.looks[0]
+    assert (look["media_type"], look["title"], look["year"], look["season_number"], look["tvdb_id"]) == ("show", "Andor", 2022, 2, 393189)
+    assert look["imported_episodes"] == [] and look["episodes_only"] is False and look["dry_run"] is False
+
+
+def test_a_single_upload_with_no_files_of_its_own_still_badges_the_title(test_db, monkeypatch):
+    def nothing_local(self, **_kwargs):
+        return {"success": True, "message": "No local assets found for 'Andor'.", "stats": {}}
+
+    job, fake = _run_single_badging_job(test_db, monkeypatch, _SINGLE_PAYLOAD, [{"posters": 1}], run_single_upload=nothing_local)
+    assert job.status == "completed" and len(fake.looks) == 1
+    assert job.message.endswith("; badged 1 poster on the image the server has")
+
+
+def test_a_single_dry_run_says_what_it_would_badge(test_db, monkeypatch):
+    job, fake = _run_single_badging_job(test_db, monkeypatch, dict(_SINGLE_PAYLOAD, dry_run=True), [{"cards": 3}])
+    assert job.status == "completed" and fake.looks[0]["dry_run"] is True
+    assert job.message.endswith("; would badge 3 episode cards on the image the server has")
+
+
+def test_a_single_upload_leaves_the_servers_own_images_alone_when_overlays_do_not_badge_them(test_db, monkeypatch):
+    job, fake = _run_single_badging_job(test_db, monkeypatch, _SINGLE_PAYLOAD, [{"posters": 1}], wants=False)
+    assert job.status == "completed" and fake.looks == [] and "badge" not in job.message
+
+
+def test_a_failed_look_at_the_servers_own_images_never_fails_a_single_upload(test_db, monkeypatch):
+    def broken(self, **_target):
+        raise RuntimeError("the server went away")
+
+    job, _fake = _run_single_badging_job(test_db, monkeypatch, _SINGLE_PAYLOAD, [{}], badge_target_server_images=broken)
+    assert job.status == "completed" and "badge" not in job.message
+
+
 class _TitleHook:
     """Enough of the overlay engine for a webhook's title: it notes the items it is handed."""
 
     def __init__(self, *, seasons=True, tracked=()):
-        self.seasons, self.tracked, self.handed = seasons, set(tracked), []
+        self.seasons, self.tracked, self.handed, self.dry_runs = seasons, set(tracked), [], []
 
     def badges_server_images(self):
         return True
@@ -2163,7 +2217,8 @@ class _TitleHook:
     def tracks(self, instance_name, item_id):
         return (instance_name, item_id) in self.tracked
 
-    def badge_on_server(self, items):
+    def badge_on_server(self, items, dry_run=False):
+        self.dry_runs.append(dry_run)
         self.handed = [(item.client.instance_name, item.item_type, item.item_id, parent.item_id if parent else None) for item, parent in items]
         return {"posters": 1, "cards": len([1 for item, _ in items if item.item_type == "episode"]), "failed": 0}
 
@@ -2182,6 +2237,20 @@ def _title_server(name, kind, show_id, episodes):
     client.get_seasons = lambda _show: seasons
     client.get_episodes = lambda _show: listed
     return show
+
+
+def test_a_dry_look_at_a_title_is_a_dry_look_for_the_engine_too(test_db):
+    service = AssetUploadService(test_db)
+    plex = _title_server("plexy", "plex", "20", [(2, 4)])
+    service._preflight_context_cache = (None, Path("/tmp"), {"movies": {}, "shows": {"id:tvdb:393189": [plex]}, "collections": {}}, [])
+    hook = _TitleHook()
+    service._overlay_hook = hook
+    target = dict(media_type="show", title="Andor", year=2022, tvdb_id=393189)
+
+    service.badge_target_server_images(**target, dry_run=True)
+    service.badge_target_server_images(**target)
+
+    assert hook.dry_runs == [True, False]
 
 
 def test_a_webhooks_title_hands_the_engine_what_it_has_no_file_for(test_db):
