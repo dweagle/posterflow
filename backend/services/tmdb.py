@@ -88,6 +88,13 @@ RETRY_IN_A_RUN = Retry(
     statuses=frozenset({429, 500, 502, 503, 504}),
     wait=lambda tries, error: 0.5 * 2 ** tries,
 )
+# The artwork finder: any failed send and any error status but a 404, waiting half a second, then
+# one; a busy TMDB is given as long as it asks, between 1 and 10 seconds (2 when it names none)
+RETRY_UNLESS_MISSING = Retry(
+    sends=3, no_answer=(requests.RequestException,), statuses=frozenset(range(400, 600)) - {404},
+    wait=lambda tries, error: (min(max(2.0 if error.retry_after is None else error.retry_after, 1.0), 10.0)
+                               if error.status == 429 else 0.5 * (tries + 1)),
+)
 
 
 def _retry_after(response: Any) -> Optional[float]:

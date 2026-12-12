@@ -362,6 +362,10 @@ class _TmdbResp:
         self.status_code, self._body, self.headers = status, body, headers or {}
         self.ok = status < 400
 
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise af.requests.HTTPError(f"{self.status_code} Error", response=self)
+
     def json(self):
         if self._body is None:
             raise ValueError("not json")
@@ -418,6 +422,32 @@ def test_tmdb_get_does_not_wait_after_its_last_try(monkeypatch):
         calls, pauses, rejected = _tmdb_answers(monkeypatch, failure, failure, failure)
         assert af._tmdb_get("/tv/2", "key") is None
         assert len(calls) == 3 and pauses == waits
+
+
+def test_tmdb_get_waits_as_long_as_a_busy_tmdb_asks_between_one_and_ten_seconds(monkeypatch):
+    def busy(asked=None):
+        return _TmdbResp(429, headers={} if asked is None else {"Retry-After": asked})
+
+    calls, pauses, rejected = _tmdb_answers(monkeypatch, busy(), busy("60"), _TmdbResp(body={"id": 2}))
+    assert af._tmdb_get("/tv/2", "key") == {"id": 2} and pauses == [2.0, 10.0]
+    calls, pauses, rejected = _tmdb_answers(monkeypatch, busy("0"), busy("soon"), _TmdbResp(body={"id": 2}))
+    assert af._tmdb_get("/tv/2", "key") == {"id": 2} and pauses == [1.0, 2.0]
+
+
+def test_tmdb_get_asks_again_after_any_failed_send_and_any_error_status_but_a_404(monkeypatch):
+    failures = (af.requests.exceptions.ReadTimeout("timed out"), af.requests.exceptions.ChunkedEncodingError("cut off"), af.requests.ConnectionError("down"),
+                _TmdbResp(400), _TmdbResp(403), _TmdbResp(500), _TmdbResp(503))
+    for failure in failures:
+        calls, pauses, rejected = _tmdb_answers(monkeypatch, failure, failure, _TmdbResp(body={"id": 2}))
+        assert af._tmdb_get("/tv/2", "key") == {"id": 2}
+        assert len(calls) == 3 and pauses == [0.5, 1.0]
+
+
+def test_tmdb_get_gives_nothing_for_an_answer_it_cannot_read_and_hands_on_one_that_is_not_an_object(monkeypatch):
+    calls, pauses, rejected = _tmdb_answers(monkeypatch, _TmdbResp(body=None), _TmdbResp(body={"id": 2}))
+    assert af._tmdb_get("/tv/2", "key") is None and len(calls) == 1 and pauses == []
+    calls, pauses, rejected = _tmdb_answers(monkeypatch, _TmdbResp(body=["en", "fr"]))
+    assert af._tmdb_get("/configuration/languages", "key") == ["en", "fr"]
 
 
 def test_a_tmdb_candidate_downloads_from_its_image_address():

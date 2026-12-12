@@ -20,9 +20,6 @@ CLIENT = "services/tmdb.py"
 # Lines outside the client that name a TMDB host
 KNOWN_HOST_LINES = {"models/idarr.py": 1}  # a web search kept to TMDB's site
 
-# The file that still reads TMDB's answer itself, trying again by its own rule
-KNOWN_OWN_READERS = {"services/artwork_finder.py": 1}
-
 
 def _lines_with(pattern: str) -> dict[str, int]:
     """How many lines of each backend file, the client aside, the pattern is found in."""
@@ -259,6 +256,17 @@ def test_the_idarr_run_rule_also_asks_again_when_tmdb_is_not_reached_or_is_down(
     assert [rule.wait(tries, _error(429, retry_after=30.0)) for tries in (0, 1)] == [0.5, 1.0]  # whatever TMDB asks
 
 
+def test_the_artwork_finder_rule_asks_again_after_any_failed_send_and_any_error_status_but_a_404():
+    rule = tmdb.RETRY_UNLESS_MISSING
+    assert rule.sends == 3
+    assert [status for status in range(100, 600) if not rule.covers(_error(status))] == [*range(100, 400), 404]
+    assert rule.covers(_error(cause=requests.exceptions.ReadTimeout())) and rule.covers(_error(cause=requests.ConnectionError()))
+    assert rule.covers(_error(cause=requests.exceptions.ChunkedEncodingError())) and not rule.covers(_error(cause=ValueError()))
+    assert [rule.wait(tries, _error(status)) for tries, status in ((0, 500), (1, 401), (0, None), (1, None))] == [0.5, 1.0, 0.5, 1.0]
+    # A busy TMDB is given as long as it asks, between 1 and 10 seconds, and 2 when it names none
+    assert [rule.wait(tries, _error(429, retry_after=asked)) for tries, asked in ((0, None), (1, None), (0, 3.0), (1, 0.0), (0, 60.0))] == [2.0, 2.0, 3.0, 1.0, 10.0]
+
+
 KEY = "s3cret"
 ASKED = {"api_key": KEY, "language": "en-US"}
 ADDRESS = f"https://api.themoviedb.org/3/movie/603?api_key={KEY}&language=en-US"
@@ -355,6 +363,6 @@ def test_only_the_client_waits_on_the_tmdb_rate_limit_and_notes_a_rejected_tmdb_
     assert found == {"core/rate_limiter.py": 1, "services/rejected_keys.py": 1}, f"A request to TMDB's API is sent with tmdb.read in {CLIENT}"
 
 
-def test_an_answer_is_read_by_the_client_except_where_a_caller_tries_again_by_its_own_rule():
+def test_no_other_file_reads_a_tmdb_answer_itself():
     found = _lines_with(r"\btmdb(?:_service)?\.get\(.*\btimeout=")
-    assert found == KNOWN_OWN_READERS, f"Ask TMDB with tmdb.read in {CLIENT}: it reads the answer and reports a failure as tmdb.TmdbError"
+    assert not found, f"Ask TMDB with tmdb.read in {CLIENT}: it reads the answer, asks again by the rule it is given and reports a failure as tmdb.TmdbError"
