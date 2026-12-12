@@ -174,7 +174,7 @@ class MetadataProvider:
 
     @property
     def paused(self) -> bool:
-        """TMDB stopped answering during this run: what it would say is unknown."""
+        """TMDB stopped answering or rejected the key during this run: what it would say is unknown."""
         return self._paused
 
     def _clock(self) -> float:
@@ -258,6 +258,11 @@ class MetadataProvider:
         self.stats["requests"] += 1
         try:
             resp = tmdb.get(path, query, timeout=15, session=self._session)
+            if resp.status_code == 401:
+                # A rejected key stays rejected: nothing more is asked this run
+                self._paused = True
+                log_warning(LogTags.OVERLAYS, "TMDB rejected the API key. Metadata lookups are skipped for the rest of this run.")
+                return None
             if resp.status_code == 404:
                 self._failures = 0
                 return {"_missing": True}

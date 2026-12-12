@@ -3825,5 +3825,43 @@ def test_the_metadata_reader_takes_its_turn_on_the_shared_tmdb_limit_and_warns_a
     monkeypatch.setattr(time, "sleep", lambda seconds: events.append(("sleep", seconds)))
     provider = MetadataProvider("bad-key", now=time.time(), db=test_db)
     monkeypatch.setattr(provider._session, "get", lambda url, params=None, timeout=None: Refused())
-    assert provider._get("/tv/1") is None and provider._get("/tv/2") is None
-    assert events == ["wait", ("tmdb", "bad-key"), "wait", ("tmdb", "bad-key")]  # and no pause of its own between the two
+    assert provider._get("/tv/1") is None
+    assert events == ["wait", ("tmdb", "bad-key")]  # and no pause of its own
+
+
+def test_the_metadata_reader_stops_at_the_first_rejected_tmdb_key_and_says_so(test_db, monkeypatch):
+    import services.overlays.metadata as metadata
+
+    asked, said = [], []
+
+    class Refused:
+        status_code = 401
+
+        def raise_for_status(self):
+            raise RuntimeError("401 Client Error: Unauthorized")
+
+    monkeypatch.setattr("services.rejected_keys.warn_rejected_key", lambda source, key, **kwargs: None)
+    monkeypatch.setattr(metadata, "log_warning", lambda tag, text: said.append(text))
+    provider = MetadataProvider("bad-key", now=time.time(), db=test_db)
+    monkeypatch.setattr(provider._session, "get", lambda url, params=None, timeout=None: asked.append(url) or Refused())
+    assert [provider._get(f"/tv/{number}") for number in range(1, 8)] == [None] * 7
+    assert asked == ["https://api.themoviedb.org/3/tv/1"] and provider.stats["requests"] == 1
+    assert provider.paused and not provider.available
+    assert said == ["TMDB rejected the API key. Metadata lookups are skipped for the rest of this run."]
+
+
+def test_the_metadata_reader_still_gives_tmdb_five_tries_when_it_does_not_answer(test_db, monkeypatch):
+    import services.overlays.metadata as metadata
+
+    asked, said = [], []
+
+    def down(url, params=None, timeout=None):
+        asked.append(url)
+        raise RuntimeError("no route to host")
+
+    monkeypatch.setattr(metadata, "log_warning", lambda tag, text: said.append(text))
+    provider = MetadataProvider("key", now=time.time(), db=test_db)
+    monkeypatch.setattr(provider._session, "get", down)
+    assert [provider._get(f"/tv/{number}") for number in range(1, 8)] == [None] * 7
+    assert len(asked) == 5 and provider.paused
+    assert said == [f"TMDB request failed (/tv/{number}): no route to host" for number in range(1, 6)] + ["TMDB unreachable — skipping metadata lookups for the rest of this run"]
