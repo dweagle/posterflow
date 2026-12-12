@@ -3807,3 +3807,23 @@ def test_the_metadata_reader_sends_its_key_and_its_timeout_through_its_own_sessi
     monkeypatch.setattr(provider._session, "get", fake_get)
     assert provider._get("/tv/1", {"append_to_response": "keywords"}) == {"name": "Live"}
     assert asked == [("https://api.themoviedb.org/3/tv/1", {"append_to_response": "keywords", "api_key": "key"}, 15)]
+
+
+def test_the_metadata_reader_takes_its_turn_on_the_shared_tmdb_limit_and_warns_about_a_rejected_key(test_db, monkeypatch):
+    from core import rate_limiter
+
+    events = []
+
+    class Refused:
+        status_code = 401
+
+        def raise_for_status(self):
+            raise RuntimeError("401 Client Error: Unauthorized")
+
+    monkeypatch.setattr(rate_limiter.tmdb_bucket, "acquire", lambda: events.append("wait"))
+    monkeypatch.setattr("services.rejected_keys.warn_rejected_key", lambda source, key, **kwargs: events.append((source, key)))
+    monkeypatch.setattr(time, "sleep", lambda seconds: events.append(("sleep", seconds)))
+    provider = MetadataProvider("bad-key", now=time.time(), db=test_db)
+    monkeypatch.setattr(provider._session, "get", lambda url, params=None, timeout=None: Refused())
+    assert provider._get("/tv/1") is None and provider._get("/tv/2") is None
+    assert events == ["wait", ("tmdb", "bad-key"), "wait", ("tmdb", "bad-key")]  # and no pause of its own between the two

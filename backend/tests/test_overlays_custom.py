@@ -1627,3 +1627,23 @@ def test_the_tmdb_list_field_shows_an_example_and_checks_what_is_typed():
     field = FIELDS["tmdb_list"]
     assert field.placeholder == "https://www.themoviedb.org/list/12345"
     assert field.pattern == r"^https://www\.themoviedb\.org/list/\d+$"
+
+
+def test_the_tmdb_picker_takes_its_turn_on_the_shared_limit_and_warns_about_a_rejected_key(test_db, monkeypatch):
+    from core import rate_limiter
+
+    events = []
+
+    class Refused:
+        status_code = 401
+
+        def raise_for_status(self):
+            raise lookups_mod.requests.HTTPError("401 Client Error: Unauthorized")
+
+    monkeypatch.setattr(rate_limiter.tmdb_bucket, "acquire", lambda: events.append("wait"))
+    monkeypatch.setattr("services.rejected_keys.warn_rejected_key", lambda source, key, **kwargs: events.append((source, key)))
+    monkeypatch.setattr(lookups_mod.requests, "get", lambda url, params=None, timeout=None: Refused())
+    upsert_setting(test_db, "tmdb_api_key", "bad-key")
+    test_db.commit()
+    assert rule_values(test_db, "tmdb_genre") == {"values": [], "unreachable": ["TMDB"]}
+    assert events == ["wait", ("tmdb", "bad-key")]

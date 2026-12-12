@@ -21,18 +21,15 @@ TMDB_LIST = re.compile(rf"^{re.escape(TMDB_SITE)}/list/\d+$")
 TMDB_LIST_EXAMPLE = f"{TMDB_SITE}/list/12345"
 
 
-def get(path: str, params: dict[str, Any], *, timeout: float, limited: bool = True, note_key: bool = True,
-        session: Optional[requests.Session] = None) -> requests.Response:
+def get(path: str, params: dict[str, Any], *, timeout: float, session: Optional[requests.Session] = None) -> requests.Response:
     """Send one request to TMDB's API and hand back the answer as it came.
 
-    ``params`` carries the ``api_key``. ``limited=False`` skips the wait on the shared rate limit and
-    ``note_key=False`` the warning about a rejected key."""
-    if limited:
-        tmdb_bucket.acquire()
+    ``params`` carries the ``api_key``. Every request waits its turn on the shared rate limit, and
+    a rejected key is warned about."""
+    tmdb_bucket.acquire()
     sender = session if session is not None else requests
     response = sender.get(f"{TMDB_API}{path}", params=params, timeout=timeout)
-    if note_key:
-        note_tmdb_response(response, str(params.get("api_key") or ""))
+    note_tmdb_response(response, str(params.get("api_key") or ""))
     return response
 
 

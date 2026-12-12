@@ -2035,7 +2035,7 @@ class AssetRenamerService:
     ) -> Optional[Dict[str, Any]]:
         """Query TMDB's collection search and return the exact-title match, if any."""
         try:
-            response = tmdb.get("/search/collection", {"api_key": api_key, "query": title, "include_adult": "false"}, timeout=20, limited=False)
+            response = tmdb.get("/search/collection", {"api_key": api_key, "query": title, "include_adult": "false"}, timeout=20)
             response.raise_for_status()
             data = response.json()
         except (requests.RequestException, ValueError) as e:

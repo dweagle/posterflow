@@ -43,7 +43,6 @@ NAMES_RETRY_SECONDS = 20 * 3600
 NAMES_RETRY_DAYS = 90
 _NAMES_KEY = "names:"  # a season's episode names: "names:<tmdb id>:<season>:<language>"
 _MAX_FAILURES_BEFORE_PAUSE = 5
-_MIN_REQUEST_INTERVAL = 0.04  # ~25 req/s, under TMDB's limit
 _LIVE_STATUSES = ("returning series", "in production", "planned", "pilot")
 _MOVIE_LIVE_WINDOW_DAYS = 60
 
@@ -158,7 +157,6 @@ class MetadataProvider:
         self._warned_no_key = False
         self._now = now
         self._session = requests.Session()
-        self._last_request = 0.0
         self.run_started = self._clock()
         self.refresh_all = False  # a rebuild: nothing cached before this run is trusted
         self.stats = {"requests": 0, "refreshed": 0, "cached": 0}
@@ -257,14 +255,9 @@ class MetadataProvider:
             return None
         query = dict(params or {})
         query["api_key"] = self.api_key
-        # Gentle pacing so a run over hundreds of live shows stays under TMDB's rate limit.
-        wait = _MIN_REQUEST_INTERVAL - (time.time() - self._last_request)
-        if wait > 0:
-            time.sleep(wait)
-        self._last_request = time.time()
         self.stats["requests"] += 1
         try:
-            resp = tmdb.get(path, query, timeout=15, limited=False, note_key=False, session=self._session)
+            resp = tmdb.get(path, query, timeout=15, session=self._session)
             if resp.status_code == 404:
                 self._failures = 0
                 return {"_missing": True}

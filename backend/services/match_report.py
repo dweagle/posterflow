@@ -563,7 +563,7 @@ def _tmdb_reference(db: Session, item: Dict[str, Any]) -> Dict[str, Any]:
             source, ext_id = (
                 ("imdb_id", item["imdb_id"]) if item.get("imdb_id") else ("tvdb_id", str(item["tvdb_id"]))
             )
-            resp = tmdb.get(f"/find/{ext_id}", {"api_key": api_key, "external_source": source}, timeout=12, limited=False)
+            resp = tmdb.get(f"/find/{ext_id}", {"api_key": api_key, "external_source": source}, timeout=12)
             resp.raise_for_status()
             found = resp.json() or {}
             hits = found.get("tv_results" if entity == "tv" else "movie_results") or []
@@ -575,7 +575,7 @@ def _tmdb_reference(db: Session, item: Dict[str, Any]) -> Dict[str, Any]:
         params: Dict[str, Any] = {"api_key": api_key}
         if entity != "collection":
             params["append_to_response"] = "external_ids,alternative_titles"
-        resp = tmdb.get(f"/{entity}/{tmdb_id}", params, timeout=12, limited=False)
+        resp = tmdb.get(f"/{entity}/{tmdb_id}", params, timeout=12)
         if resp.status_code == 404:
             return {"error": f"TMDB has no {entity} with id {tmdb_id} (deleted or wrong namespace)"}
         resp.raise_for_status()

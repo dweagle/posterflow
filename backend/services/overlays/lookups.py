@@ -266,7 +266,7 @@ def _tmdb_get(db: Session, path: str, params: Optional[Dict[str, Any]] = None) -
     key = (get_setting_value(db, SETTING_TMDB_API_KEY, "") or "").strip()
     if not key:
         raise LookupError("no TMDB API key is set")
-    resp = tmdb.get(path, {**(params or {}), "api_key": key}, timeout=15, limited=False, note_key=False)
+    resp = tmdb.get(path, {**(params or {}), "api_key": key}, timeout=15)
     resp.raise_for_status()
     return resp.json()
 

@@ -1837,7 +1837,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
                 target_type_for_resolve = explicit_type or inferred_type or base_type or "movie"
                 tmdb_entity = TITLE_TMDB_TYPES.get(target_type_for_resolve, "movie")
                 try:
-                    tmdb_resp = tmdb.get(f"/{tmdb_entity}/{resolved_tmdb_id}", {"api_key": tmdb_api_key_for_resolve}, timeout=10, limited=False)
+                    tmdb_resp = tmdb.get(f"/{tmdb_entity}/{resolved_tmdb_id}", {"api_key": tmdb_api_key_for_resolve}, timeout=10)
                     tmdb_resp.raise_for_status()
                     tmdb_data = tmdb_resp.json()
                     if isinstance(tmdb_data, dict):
@@ -1861,7 +1861,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
                 target_type_for_resolve = explicit_type or inferred_type or base_type or "movie"
                 external_source, external_id = ("imdb_id", resolved_imdb_id) if resolved_imdb_id else ("tvdb_id", str(resolved_tvdb_id))
                 try:
-                    find_resp = tmdb.get(f"/find/{external_id}", {"api_key": tmdb_api_key_for_resolve, "external_source": external_source}, timeout=10, limited=False)
+                    find_resp = tmdb.get(f"/find/{external_id}", {"api_key": tmdb_api_key_for_resolve, "external_source": external_source}, timeout=10)
                     find_resp.raise_for_status()
                     find_data = find_resp.json()
                     if isinstance(find_data, dict):
@@ -2179,7 +2179,7 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
 
         tmdb_entity = "tv" if lookup_type == "show" else "movie"
         try:
-            external_response = tmdb.get(f"/{tmdb_entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12, limited=False)
+            external_response = tmdb.get(f"/{tmdb_entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12)
             external_response.raise_for_status()
             external_payload = external_response.json()
             if isinstance(external_payload, dict):
@@ -2209,7 +2209,7 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
                 year_param_key = "year"
 
         try:
-            response = tmdb.get(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20, limited=False)
+            response = tmdb.get(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20)
             response.raise_for_status()
             payload_json = response.json()
         except requests.RequestException as exc:
@@ -2223,7 +2223,7 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
         if year_param_key and not results:
             fallback_params = {k: v for k, v in query_params.items() if k != year_param_key}
             try:
-                fallback_resp = tmdb.get(endpoint, {"api_key": tmdb_api_key, **fallback_params}, timeout=20, limited=False)
+                fallback_resp = tmdb.get(endpoint, {"api_key": tmdb_api_key, **fallback_params}, timeout=20)
                 fallback_resp.raise_for_status()
                 fallback_json = fallback_resp.json()
                 results = fallback_json.get("results") if isinstance(fallback_json, dict) else []

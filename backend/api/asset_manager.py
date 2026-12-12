@@ -1366,7 +1366,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         response_media_type = "movie"
 
     try:
-        response = tmdb.get(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20, limited=False)
+        response = tmdb.get(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20)
         response.raise_for_status()
         tmdb_data = response.json()
     except http_requests.RequestException as exc:
@@ -1415,7 +1415,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
             tmdb_ext_cache[tmdb_id] = {}
             return {}
         try:
-            ext_resp = tmdb.get(f"/{tmdb_entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12, limited=False)
+            ext_resp = tmdb.get(f"/{tmdb_entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12)
             ext_resp.raise_for_status()
             ext_data = ext_resp.json()
             if isinstance(ext_data, dict):
@@ -1442,7 +1442,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         detail: Optional[Dict[str, Any]] = None
         if req_tmdb:
             try:
-                resp = tmdb.get(f"/{tmdb_entity}/{req_tmdb}", {"api_key": tmdb_api_key}, timeout=12, limited=False)
+                resp = tmdb.get(f"/{tmdb_entity}/{req_tmdb}", {"api_key": tmdb_api_key}, timeout=12)
                 resp.raise_for_status()
                 data = resp.json()
                 if isinstance(data, dict) and isinstance(data.get("id"), int):
@@ -1453,7 +1453,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         if detail is None and tmdb_entity != "collection" and (req_tvdb or req_imdb):
             external_source, external_id = ("imdb_id", req_imdb) if req_imdb else ("tvdb_id", str(req_tvdb))
             try:
-                resp = tmdb.get(f"/find/{external_id}", {"api_key": tmdb_api_key, "external_source": external_source}, timeout=12, limited=False)
+                resp = tmdb.get(f"/find/{external_id}", {"api_key": tmdb_api_key, "external_source": external_source}, timeout=12)
                 resp.raise_for_status()
                 find_data = resp.json()
                 if isinstance(find_data, dict):
