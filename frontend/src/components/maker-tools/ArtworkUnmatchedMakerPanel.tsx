@@ -8,6 +8,7 @@ import {
   getArtworkUnmatchedStats,
   searchUnmatchedTmdb,
   tmdbCandidateKey,
+  tmdbCandidateType,
   type ArtworkType,
   type ArtworkUnmatchedStats,
   type TmdbCandidate,
@@ -88,14 +89,15 @@ const tmdbHomepage = (mediaType: FlatArtworkItem['mediaType'], id: number): stri
   return `https://www.themoviedb.org/${seg}/${id}`
 }
 
-const buildResult = (item: FlatArtworkItem, tmdbId: number, posterUrl: string | null, imdbId: string | null, tvdbId: number | null, overview = ''): TmdbSearchResult => ({
+// `kind` is the kind TMDB has that id as, which a picked title can have apart from the item's.
+const buildResult = (item: FlatArtworkItem, tmdbId: number, posterUrl: string | null, imdbId: string | null, tvdbId: number | null, overview = '', kind: TmdbType = item.mediaType): TmdbSearchResult => ({
   tmdb_id: tmdbId,
-  media_type: item.mediaType,
+  media_type: kind,
   title: item.title,
   year: item.year ? String(item.year) : '',
   overview,
   poster_url: posterUrl || '',
-  homepage: tmdbId ? tmdbHomepage(item.mediaType, tmdbId) : '',
+  homepage: tmdbId ? tmdbHomepage(kind, tmdbId) : '',
   imdb_id: imdbId ?? null,
   tvdb_id: tvdbId ?? null,
 })
@@ -187,7 +189,7 @@ export function ArtworkUnmatchedCard({ item, syncTargetIndex, scopeLabel }: {
   ) : (
     <div className="unmatched-maker-candidates">
       {candidates.map((c) => (
-        <button key={tmdbCandidateKey(c)} type="button" className="unmatched-maker-candidate" onClick={() => setPicked(buildResult(item, c.tmdb_id ?? 0, c.poster_url, c.imdb_id, c.tvdb_id, c.overview))}>
+        <button key={tmdbCandidateKey(c)} type="button" className="unmatched-maker-candidate" onClick={() => setPicked(buildResult(item, c.tmdb_id ?? 0, c.poster_url, c.imdb_id, c.tvdb_id, c.overview, tmdbCandidateType(c) ?? item.mediaType))}>
           {c.poster_url ? <img src={c.poster_url} alt="" loading="lazy" /> : <span className="unmatched-maker-candidate-placeholder"><Search size={14} /></span>}
           <span className="unmatched-maker-candidate-meta">
             <span className="unmatched-maker-candidate-title">{c.title}</span>

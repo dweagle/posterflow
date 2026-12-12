@@ -8,6 +8,7 @@ import {
   PosterAvailability,
   searchUnmatchedTmdb,
   tmdbCandidateKey,
+  tmdbCandidateType,
   TmdbCandidate,
   TmdbSearchResult,
   UnmatchedStats,
@@ -64,15 +65,16 @@ const tmdbHomepage = (mediaType: FlatItem['mediaType'], id: number): string => {
 }
 
 // Build the TmdbSearchResult the card consumes from an unmatched row + a resolved tmdb id.
-const buildResult = (item: FlatItem, tmdbId: number, posterUrl: string | null, imdbId: string | null, tvdbId: number | null, overview = ''): TmdbSearchResult => ({
+// `kind` is the kind TMDB has that id as, which a picked title can have apart from the row's.
+const buildResult = (item: FlatItem, tmdbId: number, posterUrl: string | null, imdbId: string | null, tvdbId: number | null, overview = '', kind: TmdbType = item.mediaType): TmdbSearchResult => ({
   tmdb_id: tmdbId,
-  media_type: item.mediaType,
+  media_type: kind,
   title: item.title,
   year: item.year ? String(item.year) : '',
   overview,
   poster_url: posterUrl || '',
   thumb_url: item.thumb_url,
-  homepage: tmdbId ? tmdbHomepage(item.mediaType, tmdbId) : '',
+  homepage: tmdbId ? tmdbHomepage(kind, tmdbId) : '',
   imdb_id: imdbId ?? null,
   tvdb_id: tvdbId ?? null,
 })
@@ -207,7 +209,7 @@ function UnmatchedAssetCard({ item, psdConfig, posterAvailability, posterAvailab
   }
 
   const pickCandidate = (c: TmdbCandidate) => {
-    setResolved(buildResult(item, c.tmdb_id ?? 0, c.poster_url, c.imdb_id, c.tvdb_id, c.overview))
+    setResolved(buildResult(item, c.tmdb_id ?? 0, c.poster_url, c.imdb_id, c.tvdb_id, c.overview, tmdbCandidateType(c) ?? item.mediaType))
   }
 
   if (resolved) {

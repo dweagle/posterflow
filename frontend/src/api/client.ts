@@ -196,6 +196,7 @@ export {
   startUnmatchedDetection,
   tmdbCandidateKey,
   tmdbCandidateLink,
+  tmdbCandidateType,
   updateWorkflow,
 } from './assetManager'
 

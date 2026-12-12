@@ -1860,7 +1860,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
                 try:
                     path, asked = tmdb.find_request(source, external_id)
                     find_data = tmdb.read(path, {"api_key": tmdb_api_key_for_resolve, **asked}, timeout=10)
-                    first = tmdb.first_found(find_data, "tv" if target_type_for_resolve == "show" else "movie", any_kind=True)
+                    _kind, first = tmdb.first_found_of_any_kind(find_data, "tv" if target_type_for_resolve == "show" else "movie")
                     if first is not None:
                         fetched_title = str(first.get("title") or first.get("name") or "").strip()
                         if fetched_title:

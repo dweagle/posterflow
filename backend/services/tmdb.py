@@ -148,14 +148,21 @@ def _found(answer: Any, kind: str) -> list:
     return hits if isinstance(hits, list) else []
 
 
-def first_found(answer: Any, kind: str, *, any_kind: bool = False) -> Optional[dict[str, Any]]:
-    """The first movie or show ("movie" or "tv") in the answer to a find, or None.
-
-    With ``any_kind``, a kind with nothing found gives the first of the other one, a movie before a show."""
+def first_found(answer: Any, kind: str) -> Optional[dict[str, Any]]:
+    """The first movie or show ("movie" or "tv") in the answer to a find, or None."""
     hits = _found(answer, kind)
-    if not hits and any_kind:
-        hits = [hit for each in TMDB_LIBRARY_TYPES for hit in _found(answer, each)]
     return hits[0] if hits and isinstance(hits[0], dict) else None
+
+
+def first_found_of_any_kind(answer: Any, wanted: str) -> tuple[Optional[str], Optional[dict[str, Any]]]:
+    """The first title in the answer to a find with the kind it is, or (None, None).
+
+    One of the wanted kind when there is one, else the first of the other kind, a movie before a show."""
+    for kind in (wanted, *TMDB_LIBRARY_TYPES):
+        if _found(answer, kind):
+            hit = first_found(answer, kind)
+            return (kind, hit) if hit is not None else (None, None)
+    return None, None
 
 
 def image_url(file_path: Any, size: str = "original") -> str:

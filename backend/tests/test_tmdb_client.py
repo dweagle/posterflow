@@ -354,31 +354,46 @@ def test_a_title_is_found_by_its_imdb_id_when_it_has_one():
 MOVIE, SHOW = {"id": 27205, "title": "Inception"}, {"id": 1399, "name": "Game of Thrones"}
 
 
-@pytest.mark.parametrize("movies, shows, kind, any_kind, found", [
-    ([MOVIE, {"id": 2}], [SHOW], "movie", False, MOVIE),  # the first of its kind
-    ([MOVIE], [SHOW, {"id": 2}], "tv", False, SHOW),
-    ([], [SHOW], "movie", False, None),  # another kind is no answer
-    ([MOVIE], [], "tv", False, None),
-    ([], [SHOW], "movie", True, SHOW),  # unless any kind will do
-    ([MOVIE], [], "tv", True, MOVIE),
-    ([MOVIE], [SHOW], "tv", True, SHOW),  # the wanted kind still comes first
-    ([MOVIE], [SHOW], "person", True, MOVIE),  # what is neither is looked for among the movies, then the shows
-    ([], [SHOW], "person", True, SHOW),
-    ([MOVIE], [SHOW], "person", False, None),
-    ([], [], "movie", True, None),
-    (["not a title"], [SHOW], "movie", True, None),  # a first hit that is no title is nothing found
-    (None, None, "movie", True, None),
-    ({"id": 1}, "x", "tv", True, None),  # lists only
-    ({"id": 1}, [SHOW], "movie", True, SHOW),
+def _find_answer(movies, shows) -> dict:
+    return {"movie_results": movies, "tv_results": shows, "person_results": [{"id": 5, "name": "Someone"}]}
+
+
+@pytest.mark.parametrize("movies, shows, kind, found", [
+    ([MOVIE, {"id": 2}], [SHOW], "movie", MOVIE),  # the first of its kind
+    ([MOVIE], [SHOW, {"id": 2}], "tv", SHOW),
+    ([], [SHOW], "movie", None),  # another kind is no answer
+    ([MOVIE], [], "tv", None),
+    ([MOVIE], [SHOW], "person", None),  # only movies and shows are found
+    (["not a title"], [SHOW], "movie", None),  # a first hit that is no title is nothing found
+    ({"id": 1}, "x", "tv", None),  # lists only
+    ({"id": 1}, [SHOW], "movie", None),
+    (None, None, "movie", None),
 ])
-def test_the_first_title_of_the_wanted_kind_is_the_one_found(movies, shows, kind, any_kind, found):
-    answer = {"movie_results": movies, "tv_results": shows, "person_results": [{"id": 5, "name": "Someone"}]}
-    assert tmdb.first_found(answer, kind, any_kind=any_kind) is found
+def test_the_first_title_of_the_wanted_kind_is_the_one_found(movies, shows, kind, found):
+    assert tmdb.first_found(_find_answer(movies, shows), kind) is found
+
+
+@pytest.mark.parametrize("movies, shows, wanted, kind, found", [
+    ([MOVIE, {"id": 2}], [SHOW], "movie", "movie", MOVIE),  # the wanted kind comes first
+    ([MOVIE], [SHOW, {"id": 2}], "tv", "tv", SHOW),
+    ([], [SHOW], "movie", "tv", SHOW),  # none of it: the first of the other kind, said to be the kind it is
+    ([MOVIE], [], "tv", "movie", MOVIE),
+    ([MOVIE], [SHOW], "person", "movie", MOVIE),  # what is neither is looked for among the movies, then the shows
+    ([], [SHOW], "person", "tv", SHOW),
+    ([], [], "movie", None, None),
+    (["not a title"], [SHOW], "movie", None, None),  # a first hit that is no title is nothing found
+    (None, None, "movie", None, None),
+    ({"id": 1}, "x", "tv", None, None),  # lists only
+    ({"id": 1}, [SHOW], "movie", "tv", SHOW),
+])
+def test_the_first_title_of_any_kind_is_found_with_the_kind_it_is(movies, shows, wanted, kind, found):
+    found_kind, hit = tmdb.first_found_of_any_kind(_find_answer(movies, shows), wanted)
+    assert found_kind == kind and hit is found
 
 
 @pytest.mark.parametrize("answer", [None, [], "", {"status_message": "no"}, [MOVIE]])
 def test_an_answer_that_is_no_find_answer_has_nothing_found(answer):
-    assert tmdb.first_found(answer, "movie", any_kind=True) is None
+    assert tmdb.first_found(answer, "movie") is None and tmdb.first_found_of_any_kind(answer, "movie") == (None, None)
 
 
 def test_image_and_page_addresses():

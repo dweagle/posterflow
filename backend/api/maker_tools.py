@@ -1371,9 +1371,10 @@ def _resolve_tmdb_by_id(filter_type: str, tmdb_id: int | None, tvdb_id: int | No
         if (tvdb_id or imdb_id) and entity in TMDB_LIBRARY_TYPES:
             path, asked = tmdb.find_request(*tmdb.id_to_find_by(imdb_id, tvdb_id))
             find_data = _tmdb_fetch_json(path, {"api_key": api_key, **asked}, "id lookup", timeout=8)
-            hit = tmdb.first_found(find_data, entity, any_kind=True)
+            kind, hit = tmdb.first_found_of_any_kind(find_data, entity)
             if hit is not None:
-                return _tmdb_result_from_detail(hit, entity, api_key, imdb_id, tvdb_id)
+                # A title TMDB has as the other kind is listed as that kind, without the asked kind's TVDB id
+                return _tmdb_result_from_detail(hit, kind, api_key, imdb_id, tvdb_id if kind == entity else None)
     except TmdbUpstreamError:
         return None
     return None

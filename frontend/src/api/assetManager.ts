@@ -1,4 +1,4 @@
-import type { LibraryType, MediaGroup, TitleType } from '../utils/mediaTypes'
+import type { LibraryType, MediaGroup, TitleType, TmdbType } from '../utils/mediaTypes'
 import type { DriveStyleKey } from '../utils/posterStyles'
 import axios from 'axios'
 import client, { API_URL, getData, postData, putData, deleteData } from './http'
@@ -267,6 +267,10 @@ export interface TmdbCandidate {
 // (tmdb_id null) key on tvdb_id and link to TheTVDB.
 export const tmdbCandidateKey = (c: TmdbCandidate): string =>
   c.tmdb_id != null ? `${c.media_type}:tmdb-${c.tmdb_id}` : `${c.media_type}:tvdb-${c.tvdb_id ?? 0}`
+
+// The kind TMDB has a candidate as, under TMDB's own name; none for a person
+export const tmdbCandidateType = (c: TmdbCandidate): TmdbType | null =>
+  c.media_type === 'show' ? 'tv' : c.media_type === 'person' ? null : c.media_type
 
 export const tmdbCandidateLink = (c: TmdbCandidate): { url: string; label: 'TMDB' | 'TVDB' } => {
   if (c.tmdb_id == null && c.tvdb_id) {

@@ -2763,11 +2763,11 @@ def test_tmdb_search_finds_by_the_imdb_id_first_and_takes_the_wanted_kind_first(
     _seed_tmdb_key(test_db)
     movie = {"id": 27205, "title": "Inception", "release_date": "2010-07-15"}
     show = {"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17"}
-    cases = [  # what is asked, what TMDB finds -> the find asked, the hit pinned
-        ("type=movie&imdb_id=tt1375666&tvdb_id=121361", [movie], [show], ("/find/tt1375666", "imdb_id"), 27205),
-        ("type=tv&imdb_id=tt0944947", [movie], [show], ("/find/tt0944947", "imdb_id"), 1399),
-        ("type=movie&imdb_id=tt0944947", [], [show], ("/find/tt0944947", "imdb_id"), 1399),  # none of the wanted kind: the other one's
-        ("type=tv&tvdb_id=121361", [movie], [], ("/find/121361", "tvdb_id"), 27205),
+    cases = [  # what is asked, what TMDB finds -> the find asked, the hit pinned and its TVDB id
+        ("type=movie&imdb_id=tt1375666&tvdb_id=121361", [movie], [show], ("/find/tt1375666", "imdb_id"), (27205, 121361)),  # the one sent
+        ("type=tv&imdb_id=tt0944947", [movie], [show], ("/find/tt0944947", "imdb_id"), (1399, None)),
+        ("type=movie&imdb_id=tt0944947", [], [show], ("/find/tt0944947", "imdb_id"), (1399, None)),  # none of the wanted kind: the other one's
+        ("type=tv&tvdb_id=121361", [movie], [], ("/find/121361", "tvdb_id"), (27205, None)),  # the one sent is a show's
         ("type=movie&imdb_id=tt0000000", [], [], ("/find/tt0000000", "imdb_id"), None),
     ]
     for asked, movies, shows, (path, source), pinned in cases:
@@ -2784,7 +2784,41 @@ def test_tmdb_search_finds_by_the_imdb_id_first_and_takes_the_wanted_kind_first(
 
         assert response.status_code == 200
         assert finds == [(path, {"api_key": "testkey123", "external_source": source}, 8)]
-        assert [r["tmdb_id"] for r in response.json() if r["auto_matched"]] == ([pinned] if pinned else [])
+        assert [(r["tmdb_id"], r["tvdb_id"]) for r in response.json() if r["auto_matched"]] == ([pinned] if pinned else [])
+
+
+def test_tmdb_search_lists_a_title_found_as_the_other_kind_as_that_kind(client, test_db):
+    """The id belongs to a title TMDB has as the other kind: it is listed as that kind, with its name, its page and its other ids.
+
+    The TVDB id the request carried is the asked kind's, so the hit does not take it."""
+    _seed_tmdb_key(test_db)
+    show = {"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17"}
+    movie = {"id": 27205, "title": "Inception", "release_date": "2010-07-15"}
+    cases = [  # the kind asked for, what TMDB finds -> the hit as it is listed
+        ("movie", {"movie_results": [], "tv_results": [show]},
+         (1399, "tv", "Game of Thrones", "2011", "https://www.themoviedb.org/tv/1399", "tt0944947", 121361)),
+        ("tv", {"movie_results": [movie], "tv_results": []},
+         (27205, "movie", "Inception", "2010", "https://www.themoviedb.org/movie/27205", "tt1375666", None)),
+    ]
+    for asked_kind, found, hit in cases:
+        answers = {
+            f"/search/{asked_kind}": {"results": [{"id": hit[0], "title": "Zzz", "name": "Zzz"}]},
+            "/find/tt0000001": found,
+            "/tv/1399/external_ids": {"imdb_id": "tt0944947", "tvdb_id": 121361},
+            "/movie/27205/external_ids": {"imdb_id": "tt1375666"},
+        }
+
+        def fake_get(url, params=None, timeout=None):
+            return _tmdb_resp(answers.get(url.removeprefix("https://api.themoviedb.org/3"), {}))
+
+        with patch("api.maker_tools.requests.get", side_effect=fake_get):
+            response = client.get(f"/api/maker-tools/tmdb/search?q=Zzz&type={asked_kind}&imdb_id=tt0000001&tvdb_id=555")
+
+        assert response.status_code == 200
+        listed = response.json()
+        assert [(r["tmdb_id"], r["media_type"], r["title"], r["year"], r["homepage"], r["imdb_id"], r["tvdb_id"]) for r in listed if r["auto_matched"]] == [hit]
+        # The title of the asked kind with the same number is another title, and stays in the list
+        assert [(r["tmdb_id"], r["media_type"]) for r in listed if not r["auto_matched"]] == [(hit[0], asked_kind)]
 
 
 def test_tmdb_search_pins_id_match_and_dedupes(client, test_db):

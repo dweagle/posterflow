@@ -64,7 +64,7 @@ from services.border_replacer import (
     _rounded_box_mask,
     _hex_to_rgb,
 )
-from util.media_types import LIBRARY_TYPES, MEDIA_GROUPS, TITLE_TYPES
+from util.media_types import LIBRARY_TYPES, MEDIA_GROUPS, TITLE_TYPES, TMDB_TITLE_TYPES
 from util.poster_styles import DRIVE_STYLES
 
 router = APIRouter(prefix="/api/posterflow", tags=["asset-manager"])
@@ -1403,22 +1403,23 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         log_info(LogTags.UNMATCHED, f"TMDB person search for '{title}': {len(candidates)} candidates")
         return {"candidates": candidates}
 
-    tmdb_ext_cache: Dict[int, Dict[str, Any]] = {}
+    tmdb_ext_cache: Dict[tuple[str, int], Dict[str, Any]] = {}
 
-    def fetch_external_ids(tmdb_id: int) -> Dict[str, Any]:
-        if tmdb_id in tmdb_ext_cache:
-            return tmdb_ext_cache[tmdb_id]
-        if tmdb_entity == "collection":
-            tmdb_ext_cache[tmdb_id] = {}
+    def fetch_external_ids(tmdb_id: int, entity: str = tmdb_entity) -> Dict[str, Any]:
+        """A title's other ids; `entity` is the kind TMDB has it as, which shares its numbers with no other kind."""
+        if (entity, tmdb_id) in tmdb_ext_cache:
+            return tmdb_ext_cache[(entity, tmdb_id)]
+        if entity == "collection":
+            tmdb_ext_cache[(entity, tmdb_id)] = {}
             return {}
         try:
-            ext_data = tmdb.read(f"/{tmdb_entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12)
+            ext_data = tmdb.read(f"/{entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12)
             if isinstance(ext_data, dict):
-                tmdb_ext_cache[tmdb_id] = ext_data
+                tmdb_ext_cache[(entity, tmdb_id)] = ext_data
                 return ext_data
         except tmdb.TmdbError:
             pass
-        tmdb_ext_cache[tmdb_id] = {}
+        tmdb_ext_cache[(entity, tmdb_id)] = {}
         return {}
 
     def resolve_by_id() -> Optional[Dict[str, Any]]:
@@ -1435,6 +1436,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
             return None
 
         detail: Optional[Dict[str, Any]] = None
+        found_as = tmdb_entity  # the kind TMDB has the title as
         if req_tmdb:
             try:
                 data = tmdb.read(f"/{tmdb_entity}/{req_tmdb}", {"api_key": tmdb_api_key}, timeout=12)
@@ -1447,7 +1449,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
             try:
                 path, asked = tmdb.find_request(*tmdb.id_to_find_by(req_imdb, req_tvdb))
                 find_data = tmdb.read(path, {"api_key": tmdb_api_key, **asked}, timeout=12)
-                detail = tmdb.first_found(find_data, "tv" if tmdb_entity == "tv" else "movie", any_kind=True)
+                found_as, detail = tmdb.first_found_of_any_kind(find_data, "tv" if tmdb_entity == "tv" else "movie")
             except tmdb.TmdbError:
                 detail = None
 
@@ -1455,9 +1457,10 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
             return None
 
         resolved_id = int(detail["id"])
-        ext = fetch_external_ids(resolved_id)
+        ext = fetch_external_ids(resolved_id, found_as)
         imdb_out = ext.get("imdb_id") if isinstance(ext.get("imdb_id"), str) else req_imdb
-        tvdb_out = ext.get("tvdb_id") if isinstance(ext.get("tvdb_id"), int) else req_tvdb
+        # The TVDB id the request carried is the asked kind's: a title found as the other kind does not take it
+        tvdb_out = ext.get("tvdb_id") if isinstance(ext.get("tvdb_id"), int) else req_tvdb if found_as == tmdb_entity else None
         candidate_title = str(detail.get("title") or detail.get("name") or "").strip()
         release_text = str(detail.get("release_date") or detail.get("first_air_date") or "").strip()
         release_year = int(release_text[:4]) if len(release_text) >= 4 and release_text[:4].isdigit() else None
@@ -1472,7 +1475,8 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
             "poster_url": poster_url,
             "overview": str(detail.get("overview") or "").strip(),
             "popularity": float(detail.get("popularity") or 0),
-            "media_type": response_media_type,
+            # A title TMDB has as the other kind is listed as that kind
+            "media_type": response_media_type if found_as == tmdb_entity else TMDB_TITLE_TYPES[found_as],
             "match_reason": "id_exact",
             "auto_matched": True,
         }
@@ -1514,7 +1518,8 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
     # UI can preselect it; drop any duplicate from the fuzzy title results.
     id_candidate = resolve_by_id()
     if id_candidate:
-        candidates = [id_candidate] + [c for c in candidates if c.get("tmdb_id") != id_candidate["tmdb_id"]]
+        same = (id_candidate["tmdb_id"], id_candidate["media_type"])
+        candidates = [id_candidate] + [c for c in candidates if (c.get("tmdb_id"), c.get("media_type")) != same]
 
     log_info(LogTags.UNMATCHED, f"TMDB search for '{title}' ({media_type}): {len(candidates)} candidates", year=year, auto_matched=bool(id_candidate))
 

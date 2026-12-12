@@ -464,11 +464,11 @@ def test_unmatched_tmdb_search_finds_by_the_imdb_id_first_and_takes_the_wanted_k
     test_db.commit()
     movie = {"id": 27205, "title": "Inception", "release_date": "2010-07-15"}
     show = {"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17"}
-    cases = [  # what is sent, what TMDB finds -> the find asked, the hit pinned
-        ({"type": "movie", "imdb_id": "tt1375666", "tvdb_id": 121361}, [movie], [show], ("/find/tt1375666", "imdb_id"), 27205),
-        ({"type": "show", "imdb_id": "tt0944947"}, [movie], [show], ("/find/tt0944947", "imdb_id"), 1399),
-        ({"type": "movie", "imdb_id": "tt0944947"}, [], [show], ("/find/tt0944947", "imdb_id"), 1399),  # none of the wanted kind: the other one's
-        ({"type": "show", "tvdb_id": 121361}, [movie], [], ("/find/121361", "tvdb_id"), 27205),
+    cases = [  # what is sent, what TMDB finds -> the find asked, the hit pinned and its TVDB id
+        ({"type": "movie", "imdb_id": "tt1375666", "tvdb_id": 121361}, [movie], [show], ("/find/tt1375666", "imdb_id"), (27205, 121361)),  # the one sent
+        ({"type": "show", "imdb_id": "tt0944947"}, [movie], [show], ("/find/tt0944947", "imdb_id"), (1399, None)),
+        ({"type": "movie", "imdb_id": "tt0944947"}, [], [show], ("/find/tt0944947", "imdb_id"), (1399, None)),  # none of the wanted kind: the other one's
+        ({"type": "show", "tvdb_id": 121361}, [movie], [], ("/find/121361", "tvdb_id"), (27205, None)),  # the one sent is a show's
         ({"type": "movie", "imdb_id": "tt0000000"}, [], [], ("/find/tt0000000", "imdb_id"), None),
     ]
     for sent, movies, shows, (path, source), pinned in cases:
@@ -487,7 +487,43 @@ def test_unmatched_tmdb_search_finds_by_the_imdb_id_first_and_takes_the_wanted_k
 
         assert response.status_code == 200
         assert finds == [(path, {"api_key": "fake_key", "external_source": source}, 12)]
-        assert [c["tmdb_id"] for c in response.json()["candidates"] if c["auto_matched"]] == ([pinned] if pinned else [])
+        assert [(c["tmdb_id"], c["tvdb_id"]) for c in response.json()["candidates"] if c["auto_matched"]] == ([pinned] if pinned else [])
+
+
+def test_unmatched_tmdb_search_lists_a_title_found_as_the_other_kind_as_that_kind(client, test_db):
+    """The id belongs to a title TMDB has as the other kind: it is listed as that kind, with that title's other ids.
+
+    The TVDB id the request carried is the asked kind's, so the hit does not take it."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+    show = {"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17"}
+    movie = {"id": 27205, "title": "Inception", "release_date": "2010-07-15"}
+    cases = [  # the kind asked for, what TMDB finds -> the hit as it is listed, and the title of the asked kind with the same number
+        ("movie", {"movie_results": [], "tv_results": [show]}, (1399, "show", "Game of Thrones", 2011, "tt0944947", 121361), (1399, "movie")),
+        ("show", {"movie_results": [movie], "tv_results": []}, (27205, "movie", "Inception", 2010, "tt1375666", None), (27205, "show")),
+    ]
+    for asked_kind, found, hit, same_number in cases:
+        number, searched = hit[0], "/search/tv" if asked_kind == "show" else "/search/movie"
+        answers = {
+            searched: {"results": [{"id": number, "title": "Zzz", "name": "Zzz", "release_date": "1999-01-01", "first_air_date": "1999-01-01"}]},
+            "/find/tt0000001": found,
+            "/tv/1399/external_ids": {"imdb_id": "tt0944947", "tvdb_id": 121361},
+            "/movie/27205/external_ids": {"imdb_id": "tt1375666"},
+        }
+
+        def fake_get(url, params=None, timeout=None):
+            resp = MagicMock()
+            resp.json.return_value = answers.get(url.removeprefix("https://api.themoviedb.org/3"), {})
+            return resp
+
+        with patch("services.tmdb.requests.get", side_effect=fake_get):
+            response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Zzz", "year": 1999, "type": asked_kind, "imdb_id": "tt0000001", "tvdb_id": 555})
+
+        assert response.status_code == 200
+        listed = response.json()["candidates"]
+        assert [(c["tmdb_id"], c["media_type"], c["title"], c["year"], c["imdb_id"], c["tvdb_id"]) for c in listed if c["auto_matched"]] == [hit]
+        # The title of the asked kind with the same number is another title, and stays in the list
+        assert [(c["tmdb_id"], c["media_type"]) for c in listed if not c["auto_matched"]] == [same_number]
 
 
 def test_unmatched_tmdb_search_pins_id_match_and_dedupes(client, test_db):
