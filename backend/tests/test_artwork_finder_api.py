@@ -935,3 +935,20 @@ def test_a_card_the_finder_added_is_read_as_that_episode_by_the_drive_scan(tmp_p
     name = af.build_card_filename(item, 2, 11)
     assert name == "Andor (2022) {tmdb-83867} {tvdb-393189} - S02E11.jpg"
     assert card_episode(name) == (2, 11) and artwork_group_stem(name) == "Andor (2022) {tmdb-83867} {tvdb-393189}"
+
+
+def test_tmdb_download_fetches_the_full_image(client, monkeypatch):
+    asked = []
+
+    class FakeResp:
+        status_code = 200
+        headers = {"content-type": "image/png"}
+
+        def iter_content(self, chunk_size=8192):
+            yield b"PNGDATA"
+
+    monkeypatch.setattr("api.artwork_finder.requests.get", lambda url, **kwargs: asked.append((url, kwargs)) or FakeResp())
+    resp = client.get("/api/artwork-finder/tmdb-download", params={
+        "path": "/abc.png", "role": "logo", "title": "Dune", "media_type": "movie", "year": 2021, "tmdb_id": 438631})
+    assert resp.status_code == 200
+    assert asked == [("https://image.tmdb.org/t/p/original/abc.png", {"stream": True, "timeout": 30})]

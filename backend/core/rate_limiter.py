@@ -35,7 +35,7 @@ class TokenBucket:
 
 # Outbound: TMDB limits by IP (~40-50 req/s), not by API key, so every TMDB caller in this
 # process shares one bucket.  Well under the ceiling so we're never the reason a run gets 429'd.
-# Covers api.themoviedb.org only — image.tmdb.org is a CDN and isn't limited the same way.
+# Covers TMDB's API only — its image CDN isn't limited the same way. services/tmdb.py is the one user.
 TMDB_REQUESTS_PER_SECOND = 20.0
 TMDB_BURST = 10
 tmdb_bucket = TokenBucket(TMDB_REQUESTS_PER_SECOND, TMDB_BURST)

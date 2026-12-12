@@ -665,3 +665,21 @@ def test_idarr_runner_query_transformations_include_original_script_variants():
     assert "Spider\\Man+No_Way_Home" in variants
     assert "Spider-Man\\No_Way_Home" in variants
     assert "Spider-Man/No_Way_Home" in variants
+
+
+def test_idarr_runner_sends_a_tmdb_read_with_the_key_and_its_timeout(monkeypatch):
+    asked = []
+
+    class _Answer:
+        status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"id": 603}
+
+    monkeypatch.setattr("services.idarr_runner.requests.get", lambda url, params=None, timeout=None: asked.append((url, params, timeout)) or _Answer())
+
+    assert IdarrRunner._tmdb_get_json(path="/movie/603", api_key="fake-key", params={"language": "en-US"}) == {"id": 603}
+    assert asked == [("https://api.themoviedb.org/3/movie/603", {"language": "en-US", "api_key": "fake-key"}, 20)]

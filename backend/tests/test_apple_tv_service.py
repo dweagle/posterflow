@@ -509,3 +509,15 @@ def test_storefront_hints_map_tmdb_failures(monkeypatch):
     monkeypatch.setattr(apple.requests, "get", lambda *a, **k: _Resp(status=500))
     with pytest.raises(apple.AppleTvError, match="TMDB"):
         apple.storefront_hints(1396, "tv", "key")
+
+
+def test_a_tmdb_read_for_the_storefront_hints_uses_the_services_timeout(monkeypatch):
+    asked = []
+
+    def fake_get(url, params=None, timeout=None):
+        asked.append((url, params, timeout))
+        return _Resp(payload={"origin_country": ["JP"]})
+
+    monkeypatch.setattr(apple.requests, "get", fake_get)
+    assert apple._tmdb("/tv/498801", {"api_key": "key", "language": "en-US"}, ttl=60, what="country of origin") == {"origin_country": ["JP"]}
+    assert asked == [("https://api.themoviedb.org/3/tv/498801", {"api_key": "key", "language": "en-US"}, 15)]

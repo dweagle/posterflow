@@ -969,8 +969,8 @@ def test_scan_paths_are_not_cached(client, test_db):
         return resp
 
     with patch("api.maker_tools.requests.get", side_effect=counting_get):
-        _tmdb_fetch_json("https://api.themoviedb.org/3/tv/1", {"api_key": "k"}, "show status")
-        _tmdb_fetch_json("https://api.themoviedb.org/3/tv/1", {"api_key": "k"}, "show status")
+        _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status")
+        _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status")
 
     assert len(calls) == 2
 
@@ -4060,7 +4060,104 @@ def test_tmdb_fetch_json_warns_once_about_a_rejected_key():
          patch("services.rejected_keys.log_warning", side_effect=lambda tag, msg, **kw: lines.append(msg)):
         for _ in range(2):
             with pytest.raises(TmdbUpstreamError):
-                _tmdb_fetch_json("https://api.themoviedb.org/3/tv/1", {"api_key": "k"}, "show status")
+                _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status")
 
     assert len(lines) == 1
     assert lines[0].startswith("TMDB rejected the API key.")
+
+
+# ---------------------------------------------------------------- the addresses TMDB is asked at and linked to
+
+
+def test_other_ids_are_read_with_their_own_short_timeout():
+    from api.maker_tools import _fetch_external_ids
+
+    with patch("api.maker_tools.requests.get", return_value=_tmdb_resp({"imdb_id": "tt1", "tvdb_id": 7})) as get:
+        assert _fetch_external_ids(603, "movie", "k") == ("tt1", 7)
+    assert get.call_args[0] == ("https://api.themoviedb.org/3/movie/603/external_ids",)
+    assert get.call_args[1] == {"params": {"api_key": "k"}, "timeout": 8}
+
+
+def test_a_premiere_card_links_to_the_shows_tmdb_page_and_small_poster():
+    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload()), \
+         patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
+         patch("services.tvdb.fetch_series_outline", return_value=_tvdb_outline(1, 2, next_aired="2026-08-01")), \
+         patch("services.tvdb.fetch_season_episodes", return_value=_tvdb_episodes("2026-08-01")):
+        result = _check_show_status("1", {1}, "tmdb-key", 21, ("tvdb-key", ""), tvdb_id=4242)
+
+    assert result.homepage == "https://www.themoviedb.org/tv/1"
+    assert result.poster_url == "https://image.tmdb.org/t/p/w185/p.jpg"
+
+
+def test_merge_gives_a_kept_show_its_tmdb_page_when_none_was_saved():
+    current = [MakerMonitorLibraryResult(library_name="TV", library_type="TV", total_scanned=1, premieres_found=0, posters_needed=0, shows=[])]
+    kept = {"tmdb_id": "1399", "name": "Game of Thrones", "season_number": 2, "date": "2026-07-22", "poster_exists": False, "first_air_year": "2011"}
+    previous = {"range_start": "2026-07-20", "libraries": [{"library_name": "TV", "library_type": "TV", "shows": [kept]}]}
+
+    _, items_added = _merge_recent_missing_items(
+        current_results=current, previous_payload=previous, reference_today=date(2026, 7, 26), retention_days=14,
+        scanned_tmdb_ids={("TV", "TV"): {"1399"}}, scanned_seasons={("TV", "TV"): {"1399": {1}}}, tvdb_credentials=("", ""))
+
+    assert items_added == 1
+    assert current[0].shows[0].homepage == "https://www.themoviedb.org/tv/1399"
+
+
+def test_discovery_asks_the_chart_for_its_own_kind_and_links_each_item():
+    from api.maker_tools import MakerMonitorConfig, _fetch_discovery_items
+
+    config = MakerMonitorConfig(tmdb_api_key="k", discovery_languages=["en"])
+    found = {
+        "tv": {"results": [{"id": 1399, "name": "Game of Thrones", "first_air_date": "2026-07-01", "popularity": 9.0, "poster_path": "/got.jpg"}]},
+        "movie": {"results": [{"id": 603, "title": "The Matrix", "release_date": "2026-07-02", "popularity": 8.0}]},
+    }
+    asked = []
+
+    def fake_get(url, params=None, timeout=None):
+        if url.endswith("/external_ids"):
+            return _tmdb_resp({"imdb_id": None, "tvdb_id": None})
+        asked.append((url, params.get("api_key"), params.get("with_original_language"), timeout))
+        return _tmdb_resp(found[url.rsplit("/", 1)[-1]])
+
+    with patch("api.maker_tools.requests.get", side_effect=fake_get):
+        shows = _fetch_discovery_items("tv", "2026-07-01", "2026-07-31", config, {}, {}, {}, {})
+        movies = _fetch_discovery_items("movie", "2026-07-01", "2026-07-31", config, {}, {}, {}, {})
+
+    assert asked == [("https://api.themoviedb.org/3/discover/tv", "k", "en", 10), ("https://api.themoviedb.org/3/discover/movie", "k", "en", 10)]
+    assert (shows[0].homepage, shows[0].poster_url) == ("https://www.themoviedb.org/tv/1399", "https://image.tmdb.org/t/p/w185/got.jpg")
+    assert (movies[0].homepage, movies[0].poster_url) == ("https://www.themoviedb.org/movie/603", "")
+
+
+def test_tmdb_image_proxy_serves_the_full_image(client, test_db):
+    _seed_tmdb_key(test_db)
+    image = MagicMock(status_code=200, headers={"content-type": "image/jpeg"})
+    image.iter_content.return_value = [b"jpg"]
+
+    with patch("api.maker_tools.requests.get", return_value=image) as get:
+        response = client.get("/api/maker-tools/tmdb/image-proxy", params={"path": "/abc.jpg"})
+
+    assert response.status_code == 200 and response.content == b"jpg"
+    assert get.call_args[0] == ("https://image.tmdb.org/t/p/original/abc.jpg",)
+
+
+def test_tmdb_search_links_each_result_to_its_tmdb_page_and_small_poster(client, test_db):
+    """One result is read by its id and one comes from the search: both link the same way."""
+    _seed_tmdb_key(test_db)
+    search_results = [
+        {"id": 100, "title": "The Batman", "release_date": "2022-01-01", "poster_path": "/p100.jpg", "overview": "", "popularity": 50.0},
+        {"id": 200, "title": "Batman Begins", "release_date": "2005-01-01", "poster_path": "/p200.jpg", "overview": "", "popularity": 80.0},
+    ]
+
+    def fake_get(url, params=None, timeout=None):
+        if "/search/movie" in url:
+            return _tmdb_resp({"results": search_results})
+        if url.endswith("/external_ids"):
+            return _tmdb_resp({"imdb_id": "tt" + url.split("/")[-2], "tvdb_id": None})
+        if url.rstrip("/").endswith("/movie/100"):
+            return _tmdb_resp(search_results[0])
+        return _tmdb_resp({})
+
+    with patch("api.maker_tools.requests.get", side_effect=fake_get):
+        results = client.get("/api/maker-tools/tmdb/search?q=The+Batman&type=movie&tmdb_id=100").json()
+
+    assert [r["homepage"] for r in results] == ["https://www.themoviedb.org/movie/100", "https://www.themoviedb.org/movie/200"]
+    assert [r["poster_url"] for r in results] == ["https://image.tmdb.org/t/p/w185/p100.jpg", "https://image.tmdb.org/t/p/w185/p200.jpg"]

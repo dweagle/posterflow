@@ -28,6 +28,7 @@ from services import apple_tv
 from services import artwork_finder as af
 from services import fanart
 from services import text_logo
+from services import tmdb
 from services import tvdb
 from util.image_sources import BROWSE_SOURCES, CANDIDATE_SOURCES, CARD_SOURCES
 from util.media_types import TMDB_TYPES
@@ -482,7 +483,7 @@ def tmdb_tagged_download(
     src_ext = os.path.splitext(urlparse(path).path if not is_tmdb else path)[1] or ".jpg"
     filename = af.build_download_filename(item, role, season, src_ext)
     try:
-        resp = requests.get(f"https://image.tmdb.org/t/p/original{path}" if is_tmdb else path,
+        resp = requests.get(tmdb.image_url(path) if is_tmdb else path,
                             stream=True, timeout=30)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Failed to fetch image: {exc}")

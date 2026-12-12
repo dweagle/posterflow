@@ -25,11 +25,12 @@ from sqlalchemy.orm import Session
 
 from core.logging import LogTags, log_debug, log_warning
 from models.setting import get_setting_value
+from services import tmdb
 from util.media_server.types import CAP_PER_LIBRARY_COLLECTIONS, servers_without
 
 from . import images
 from .base import ItemContext, MEDIA_MOVIE
-from .rules import ARR_TAG_FIELDS, CHARTS, MDBLIST, TMDB_LIST, Unavailable, forget_bad_patterns, item_keys
+from .rules import ARR_TAG_FIELDS, CHARTS, MDBLIST, Unavailable, forget_bad_patterns, item_keys
 from util.id_providers import NUMERIC_ID_PROVIDERS
 from util.media_types import LIBRARY_TYPES
 
@@ -261,12 +262,11 @@ def server_values(db: Session, field: str, libraries: List[str], connect: Option
 
 def _tmdb_get(db: Session, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
     from .config import SETTING_TMDB_API_KEY
-    from .metadata import TMDB_BASE
 
     key = (get_setting_value(db, SETTING_TMDB_API_KEY, "") or "").strip()
     if not key:
         raise LookupError("no TMDB API key is set")
-    resp = requests.get(f"{TMDB_BASE}{path}", params={**(params or {}), "api_key": key}, timeout=15)
+    resp = tmdb.get(path, {**(params or {}), "api_key": key}, timeout=15, limited=False, note_key=False)
     resp.raise_for_status()
     return resp.json()
 
@@ -584,8 +584,8 @@ class Lookups:
         return Unavailable(self._failed[key])
 
     def in_tmdb_list(self, ctx: ItemContext, url: str) -> bool:
-        if not TMDB_LIST.fullmatch(url):
-            raise self._refuse(f"tmdblist:{url}", f"'{url}' is not a TMDB list address (https://www.themoviedb.org/list/12345)")
+        if not tmdb.TMDB_LIST.fullmatch(url):
+            raise self._refuse(f"tmdblist:{url}", f"'{url}' is not a TMDB list address ({tmdb.TMDB_LIST_EXAMPLE})")
         list_id = url.rsplit("/", 1)[-1]
         keys = self._shared(f"tmdblist:{list_id}", LIST_TTL_SECONDS, f"the TMDB list {list_id}", lambda: self._tmdb_list(list_id))
         return bool(item_keys(ctx) & keys)

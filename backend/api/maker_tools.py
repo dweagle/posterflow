@@ -27,7 +27,6 @@ from core.auth import mint_psd_access_token, verify_psd_access_token
 from core.config import settings as app_settings
 from core.job_queue import job_queue
 from core.logging import LogIcons, LogTags, log_debug, log_error, log_info, log_success, log_user_action, log_warning
-from core.rate_limiter import tmdb_bucket
 from database import SessionLocal, get_db
 from models.drive import Drive
 from models.job import (
@@ -44,7 +43,7 @@ from models.job import (
 from models.setting import get_setting, get_setting_value, upsert_setting
 from services import apple_tv
 from services import fanart
-from services.rejected_keys import note_tmdb_response
+from services import tmdb
 from services import tvdb
 from services import gemini_kept
 from util.constants import year_regex
@@ -178,7 +177,7 @@ def _fetch_first_air_year(tmdb_id: str, tmdb_api_key: str) -> str:
     """Fetch the first air year for a TV show from TMDB (lightweight, best-effort fallback)."""
     try:
         payload = _tmdb_fetch_json(
-            f"https://api.themoviedb.org/3/tv/{tmdb_id}",
+            f"/tv/{tmdb_id}",
             {"api_key": tmdb_api_key, "language": "en-US"},
             "first air year",
         )
@@ -310,7 +309,7 @@ def _merge_recent_missing_items(
                 MakerMonitorShowResult(
                     tmdb_id=tmdb_id,
                     name=str(previous_show.get("name") or "Unknown"),
-                    homepage=str(previous_show.get("homepage") or f"https://www.themoviedb.org/tv/{tmdb_id}"),
+                    homepage=str(previous_show.get("homepage") or tmdb.page_url("tv", tmdb_id)),
                     season_number=season_number,
                     date=resolved_date,
                     first_air_year=first_air_year,
@@ -774,12 +773,12 @@ def _check_show_status(
             tally.add("tvdb")
         return None
 
-    url = f"https://api.themoviedb.org/3/tv/{tmdb_id}"
+    path = f"/tv/{tmdb_id}"
     # append_to_response=external_ids folds the IMDb/TVDB ids into this same call
     # (free — no extra request) so the card can show them like the request cards.
     # Raises TmdbUpstreamError on failure so the run's circuit breaker can count it (vs. a legit no-premiere None).
     payload = _tmdb_fetch_json(
-        url,
+        path,
         {"api_key": tmdb_api_key, "language": "en-US", "append_to_response": "external_ids"},
         "show status",
     )
@@ -828,7 +827,7 @@ def _check_show_status(
     first_air_date = str(payload.get("first_air_date") or "")
     first_air_year = first_air_date[:4] if len(first_air_date) >= 4 else ""
     poster_path = str(payload.get("poster_path") or "")
-    poster_url = f"https://image.tmdb.org/t/p/w185{poster_path}" if poster_path else ""
+    poster_url = tmdb.image_url(poster_path, "w185") if poster_path else ""
     log_info(
         LogTags.MONITOR,
         (
@@ -845,7 +844,7 @@ def _check_show_status(
     return MakerMonitorShowResult(
         tmdb_id=tmdb_id,
         name=name,
-        homepage=f"https://www.themoviedb.org/tv/{tmdb_id}",
+        homepage=tmdb.page_url("tv", tmdb_id),
         season_number=season_number,
         date=air_date,
         first_air_year=first_air_year,
@@ -920,7 +919,7 @@ def _fetch_discovery_items(
     breaker: "TmdbCircuitBreaker | None" = None,
 ) -> list[MakerDiscoveryItem]:
     if category == "tv":
-        url = "https://api.themoviedb.org/3/discover/tv"
+        path = "/discover/tv"
         base_params = {
             "api_key": config.tmdb_api_key,
             "sort_by": "popularity.desc",
@@ -930,7 +929,7 @@ def _fetch_discovery_items(
             "vote_count.gte": config.discovery_vote_count,
         }
     else:
-        url = "https://api.themoviedb.org/3/discover/movie"
+        path = "/discover/movie"
         base_params = {
             "api_key": config.tmdb_api_key,
             "sort_by": "popularity.desc",
@@ -953,7 +952,7 @@ def _fetch_discovery_items(
         max_pop_seen = 0.0
 
         try:
-            payload = _tmdb_fetch_json(url, params, f"discovery ({category}/{lang_key})")
+            payload = _tmdb_fetch_json(path, params, f"discovery ({category}/{lang_key})")
         except TmdbUpstreamError as err:
             if breaker is not None:
                 breaker.record_failure(err.reason)
@@ -1050,10 +1049,10 @@ def _fetch_discovery_items(
                 popularity=float(item.get("popularity") or 0),
                 overview=str(item.get("overview") or ""),
                 type="Movie" if is_movie else "Series",
-                homepage=f"https://www.themoviedb.org/{'movie' if is_movie else 'tv'}/{tmdb_id}",
+                homepage=tmdb.page_url("movie" if is_movie else "tv", tmdb_id),
                 language=str(item.get("original_language") or "en").upper(),
                 poster_url=(
-                    f"https://image.tmdb.org/t/p/w185{item.get('poster_path')}"
+                    tmdb.image_url(item.get("poster_path"), "w185")
                     if item.get("poster_path") else ""
                 ),
                 statuses=statuses,
@@ -1122,9 +1121,9 @@ def _fetch_external_ids(tmdb_id: int, media_type: str, api_key: str) -> tuple[st
     """Fetch IMDB and TVDB IDs from TMDB external_ids endpoint (best-effort). Returns (imdb_id, tvdb_id)."""
     if media_type not in TMDB_LIBRARY_TYPES:
         return None, None
-    url = f"https://api.themoviedb.org/3/{media_type}/{tmdb_id}/external_ids"
+    path = f"/{media_type}/{tmdb_id}/external_ids"
     try:
-        data = _tmdb_fetch_json(url, {"api_key": api_key}, "external IDs", timeout=8)
+        data = _tmdb_fetch_json(path, {"api_key": api_key}, "external IDs", timeout=8)
     except TmdbUpstreamError:
         return None, None
     imdb_id = str(data.get("imdb_id") or "").strip() or None
@@ -1238,10 +1237,10 @@ _tmdb_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _tmdb_cache_lock = threading.Lock()
 
 
-def _tmdb_cache_key(url: str, params: dict[str, Any]) -> str:
+def _tmdb_cache_key(path: str, params: dict[str, Any]) -> str:
     # The api_key is constant per install and shouldn't sit in a cache key.
     rest = sorted((k, str(v)) for k, v in params.items() if k != "api_key")
-    return f"{url}?{rest}"
+    return f"{path}?{rest}"
 
 
 def _tmdb_cache_get(key: str) -> dict[str, Any] | None:
@@ -1266,14 +1265,14 @@ def _tmdb_cache_put(key: str, value: dict[str, Any], ttl: float) -> None:
         _tmdb_cache[key] = (time.monotonic() + ttl, value)
 
 
-def _tmdb_fetch_json(url: str, params: dict[str, Any], context: str, timeout: int = 10, retries: int = 2, cache_ttl: float = 0) -> dict[str, Any]:
+def _tmdb_fetch_json(path: str, params: dict[str, Any], context: str, timeout: int = 10, retries: int = 2, cache_ttl: float = 0) -> dict[str, Any]:
     """Low-level TMDB GET: logs + raises TmdbUpstreamError on any failure, else returns the parsed JSON dict.
 
     A 429 (rate limit) is retried up to ``retries`` times, honoring the Retry-After
     header, before giving up — so a brief throttle doesn't fail the request outright.
 
     ``cache_ttl`` > 0 serves a recent identical response instead of calling out again."""
-    cache_key = _tmdb_cache_key(url, params) if cache_ttl else ""
+    cache_key = _tmdb_cache_key(path, params) if cache_ttl else ""
     if cache_key:
         cached = _tmdb_cache_get(cache_key)
         if cached is not None:
@@ -1281,9 +1280,8 @@ def _tmdb_fetch_json(url: str, params: dict[str, Any], context: str, timeout: in
 
     attempt = 0
     while True:
-        tmdb_bucket.acquire()  # shared with IDarr — TMDB limits by IP, not by key
         try:
-            resp = requests.get(url, params=params, timeout=timeout)
+            resp = tmdb.get(path, params, timeout=timeout)
         except Exception as exc:
             reason = _tmdb_failure_reason(context, exc=exc)
             _log_tmdb_failure(reason, level=log_error, exc=exc)
@@ -1296,7 +1294,6 @@ def _tmdb_fetch_json(url: str, params: dict[str, Any], context: str, timeout: in
             time.sleep(min(max(retry_after, 0.5 * (attempt + 1)), 10.0))
             attempt += 1
             continue
-        note_tmdb_response(resp, str(params.get("api_key") or ""))
         if resp.status_code != 200:
             reason = _tmdb_failure_reason(context, status=resp.status_code)
             _log_tmdb_failure(reason, level=_tmdb_log_level(status=resp.status_code))
@@ -1313,10 +1310,10 @@ def _tmdb_fetch_json(url: str, params: dict[str, Any], context: str, timeout: in
         return result
 
 
-def _tmdb_get_json(url: str, params: dict[str, Any], context: str, timeout: int = 10, cache_ttl: float = 0) -> dict[str, Any]:
+def _tmdb_get_json(path: str, params: dict[str, Any], context: str, timeout: int = 10, cache_ttl: float = 0) -> dict[str, Any]:
     """Endpoint wrapper around _tmdb_fetch_json that surfaces failures as a user-facing HTTPException."""
     try:
-        return _tmdb_fetch_json(url, params, context, timeout, cache_ttl=cache_ttl)
+        return _tmdb_fetch_json(path, params, context, timeout, cache_ttl=cache_ttl)
     except TmdbUpstreamError as err:
         raise _tmdb_http_error(err)
 
@@ -1337,15 +1334,15 @@ def _tmdb_result_from_detail(detail: dict[str, Any], media_type: str, api_key: s
     if media_type == "movie":
         title = str(detail.get("title") or detail.get("original_title") or "Unknown")
         raw_date = str(detail.get("release_date") or "")
-        homepage = f"https://www.themoviedb.org/movie/{rid}"
+        homepage = tmdb.page_url("movie", rid)
     elif media_type == "tv":
         title = str(detail.get("name") or detail.get("original_name") or "Unknown")
         raw_date = str(detail.get("first_air_date") or "")
-        homepage = f"https://www.themoviedb.org/tv/{rid}"
+        homepage = tmdb.page_url("tv", rid)
     else:  # collection
         title = str(detail.get("name") or detail.get("original_name") or "Unknown")
         raw_date = ""
-        homepage = f"https://www.themoviedb.org/collection/{rid}"
+        homepage = tmdb.page_url("collection", rid)
     poster_path = str(detail.get("poster_path") or "")
     imdb_out, tvdb_out = fallback_imdb, fallback_tvdb
     if media_type in TMDB_LIBRARY_TYPES:
@@ -1358,7 +1355,7 @@ def _tmdb_result_from_detail(detail: dict[str, Any], media_type: str, api_key: s
         title=title,
         year=raw_date[:4] if len(raw_date) >= 4 else "",
         overview=str(detail.get("overview") or ""),
-        poster_url=f"https://image.tmdb.org/t/p/w185{poster_path}" if poster_path else "",
+        poster_url=tmdb.image_url(poster_path, "w185") if poster_path else "",
         homepage=homepage,
         imdb_id=imdb_out,
         tvdb_id=tvdb_out,
@@ -1378,7 +1375,7 @@ def _resolve_tmdb_by_id(filter_type: str, tmdb_id: int | None, tvdb_id: int | No
     try:
         if tmdb_id and entity:
             detail = _tmdb_fetch_json(
-                f"https://api.themoviedb.org/3/{entity}/{tmdb_id}",
+                f"/{entity}/{tmdb_id}",
                 {"api_key": api_key}, "id lookup", timeout=8,
             )
             return _tmdb_result_from_detail(detail, entity, api_key, imdb_id, tvdb_id)
@@ -1386,7 +1383,7 @@ def _resolve_tmdb_by_id(filter_type: str, tmdb_id: int | None, tvdb_id: int | No
         if (tvdb_id or imdb_id) and entity in TMDB_LIBRARY_TYPES:
             source, ext_id = ("imdb_id", imdb_id) if imdb_id else ("tvdb_id", str(tvdb_id))
             find_data = _tmdb_fetch_json(
-                f"https://api.themoviedb.org/3/find/{ext_id}",
+                f"/find/{ext_id}",
                 {"api_key": api_key, "external_source": source}, "id lookup", timeout=8,
             )
             preferred = find_data.get("tv_results" if entity == "tv" else "movie_results")
@@ -1408,15 +1405,15 @@ def _search_result_from_item(item: dict[str, Any], media_type: str) -> TmdbSearc
     if media_type == "movie":
         title = str(item.get("title") or item.get("original_title") or "Unknown")
         raw_date = str(item.get("release_date") or "")
-        homepage = f"https://www.themoviedb.org/movie/{tmdb_id}"
+        homepage = tmdb.page_url("movie", tmdb_id)
     elif media_type == "tv":
         title = str(item.get("name") or item.get("original_name") or "Unknown")
         raw_date = str(item.get("first_air_date") or "")
-        homepage = f"https://www.themoviedb.org/tv/{tmdb_id}"
+        homepage = tmdb.page_url("tv", tmdb_id)
     else:  # collection
         title = str(item.get("name") or item.get("original_name") or "Unknown")
         raw_date = ""
-        homepage = f"https://www.themoviedb.org/collection/{tmdb_id}"
+        homepage = tmdb.page_url("collection", tmdb_id)
     poster_path = str(item.get("poster_path") or "")
     return TmdbSearchResult(
         tmdb_id=tmdb_id,
@@ -1424,7 +1421,7 @@ def _search_result_from_item(item: dict[str, Any], media_type: str) -> TmdbSearc
         title=title,
         year=raw_date[:4] if len(raw_date) >= 4 else "",
         overview=str(item.get("overview") or ""),
-        poster_url=f"https://image.tmdb.org/t/p/w185{poster_path}" if poster_path else "",
+        poster_url=tmdb.image_url(poster_path, "w185") if poster_path else "",
         homepage=homepage,
     )
 
@@ -1490,40 +1487,40 @@ def tmdb_search(q: str, type: str = "all", tmdb_id: int | None = None, tvdb_id: 
 
     raw_items: list[dict[str, Any]] = []
 
-    def _fetch_page(url: str, extra_params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    def _fetch_page(path: str, extra_params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"api_key": api_key, "query": query, "language": "en-US", "page": 1}
         if extra_params:
             params.update(extra_params)
-        results = _tmdb_get_json(url, params, "search results").get("results", [])
+        results = _tmdb_get_json(path, params, "search results").get("results", [])
         return results if isinstance(results, list) else []
 
     if filter_type == "all":
         year_extra: dict[str, Any] = {}
         if year_param:
             year_extra["year"] = year_param  # TMDB multi-search accepts 'year' loosely
-        multi_items = _fetch_page("https://api.themoviedb.org/3/search/multi", year_extra or None)
+        multi_items = _fetch_page("/search/multi", year_extra or None)
         for item in multi_items:
             mt = str(item.get("media_type") or "")
             if mt in TMDB_LIBRARY_TYPES:
                 raw_items.append(item)
-        collection_items = _fetch_page("https://api.themoviedb.org/3/search/collection")
+        collection_items = _fetch_page("/search/collection")
         for item in collection_items:
             item["media_type"] = "collection"
             raw_items.append(item)
     elif filter_type == "movie":
         movie_extra: dict[str, Any] = {"primary_release_year": year_param} if year_param else {}
-        items = _fetch_page("https://api.themoviedb.org/3/search/movie", movie_extra or None)
+        items = _fetch_page("/search/movie", movie_extra or None)
         for item in items:
             item["media_type"] = "movie"
             raw_items.extend([item])
     elif filter_type == "tv":
         tv_extra: dict[str, Any] = {"first_air_date_year": year_param} if year_param else {}
-        items = _fetch_page("https://api.themoviedb.org/3/search/tv", tv_extra or None)
+        items = _fetch_page("/search/tv", tv_extra or None)
         for item in items:
             item["media_type"] = "tv"
             raw_items.extend([item])
     elif filter_type == "collection":
-        items = _fetch_page("https://api.themoviedb.org/3/search/collection")
+        items = _fetch_page("/search/collection")
         for item in items:
             item["media_type"] = "collection"
             raw_items.extend([item])
@@ -1558,7 +1555,7 @@ def tmdb_collection_movies(tmdb_id: int, db: Session = Depends(get_db)) -> list[
     api_key = _get_monitor_tmdb_key(db)
     if not api_key:
         raise HTTPException(status_code=400, detail="TMDB API key not configured. Add it in Settings → General → API Keys.")
-    detail = _tmdb_get_json(f"https://api.themoviedb.org/3/collection/{tmdb_id}",
+    detail = _tmdb_get_json(f"/collection/{tmdb_id}",
                             {"api_key": api_key, "language": "en-US"}, "collection movies", cache_ttl=_TMDB_DETAIL_TTL)
     parts = [p for p in (detail.get("parts") or []) if isinstance(p, dict)]
     parts.sort(key=lambda p: str(p.get("release_date") or "9999"))
@@ -1816,8 +1813,8 @@ def _build_tmdb_images(items: list[dict[str, Any]], size_thumb: str = "w300",
             height=int(img.get("height") or 0),
             language=str(img.get("iso_639_1") or "") or None,
             vote_average=float(img.get("vote_average") or 0),
-            url_thumb=f"https://image.tmdb.org/t/p/{size_thumb}{fp}",
-            url_full=f"https://image.tmdb.org/t/p/original{fp}",
+            url_thumb=tmdb.image_url(fp, size_thumb),
+            url_full=tmdb.image_url(fp),
             origin=origin,
         ))
     return out
@@ -1831,13 +1828,13 @@ def _collection_member_logos(collection_id: int, api_key: str, img_lang: str | N
 
     lang_params = {"include_image_language": img_lang} if img_lang else {}
     try:
-        detail = _tmdb_fetch_json(f"https://api.themoviedb.org/3/collection/{collection_id}",
+        detail = _tmdb_fetch_json(f"/collection/{collection_id}",
                                   {"api_key": api_key}, "collection members", cache_ttl=_TMDB_DETAIL_TTL)
         parts = [p for p in (detail.get("parts") or []) if isinstance(p, dict) and p.get("id")]
         parts.sort(key=lambda p: str(p.get("release_date") or "9999"))
         out: list[TmdbImage] = []
         for part in parts[:COLLECTION_LOGO_MOVIE_CAP]:
-            images = _tmdb_fetch_json(f"https://api.themoviedb.org/3/movie/{part['id']}/images",
+            images = _tmdb_fetch_json(f"/movie/{part['id']}/images",
                                       {"api_key": api_key, **lang_params}, "collection member logos",
                                       cache_ttl=_TMDB_DETAIL_TTL)
             title = str(part.get("title") or "").strip() or None
@@ -1866,14 +1863,14 @@ def tmdb_images(tmdb_id: int, media_type: str, language: str = "en", db: Session
     if not api_key:
         raise HTTPException(status_code=400, detail="TMDB API key not configured.")
 
-    url = f"https://api.themoviedb.org/3/{mt}/{tmdb_id}/images"
+    path = f"/{mt}/{tmdb_id}/images"
     params: dict[str, str] = {"api_key": api_key}
     img_lang = _build_lang_params(lang)
     if img_lang:
         params["include_image_language"] = img_lang
 
     # Galleries get reopened; artwork lists barely move minute to minute.
-    data = _tmdb_get_json(url, params, "images", cache_ttl=_TMDB_DETAIL_TTL)
+    data = _tmdb_get_json(path, params, "images", cache_ttl=_TMDB_DETAIL_TTL)
 
     if mt == "person":
         posters = _build_tmdb_images(data.get("profiles", []))
@@ -1900,7 +1897,7 @@ def _tmdb_season_poster_numbers(tmdb_id: int, api_key: str) -> list[int] | None:
     """Seasons TMDB holds a poster for, per the show record's per-season primary poster (any
     language; same cached call as tv-details). None when the record can't be read."""
     try:
-        data = _tmdb_fetch_json(f"https://api.themoviedb.org/3/tv/{tmdb_id}", {"api_key": api_key, "language": "en-US"},
+        data = _tmdb_fetch_json(f"/tv/{tmdb_id}", {"api_key": api_key, "language": "en-US"},
                                 "TV details", cache_ttl=_TMDB_DETAIL_TTL)
     except TmdbUpstreamError:
         return None
@@ -1920,7 +1917,7 @@ def tmdb_image_proxy(path: str, db: Session = Depends(get_db)):
     if not api_key:
         raise HTTPException(status_code=400, detail="TMDB API key not configured.")
 
-    url = f"https://image.tmdb.org/t/p/original{path}"
+    url = tmdb.image_url(path)
     try:
         resp = requests.get(url, stream=True, timeout=30)
     except Exception as exc:
@@ -2029,7 +2026,7 @@ def tmdb_overview(tmdb_id: int, media_type: str, response: Response, db: Session
         raise HTTPException(status_code=400, detail="TMDB API key not configured.")
 
     # Keywords ride the same read (TMDB ignores the request on collections and people)
-    data = _tmdb_get_json(f"https://api.themoviedb.org/3/{mt}/{tmdb_id}",
+    data = _tmdb_get_json(f"/{mt}/{tmdb_id}",
                           {"api_key": api_key, "language": "en-US", "append_to_response": "keywords"}, "overview",
                           cache_ttl=_TMDB_OVERVIEW_TTL)
     response.headers["Cache-Control"] = "public, max-age=86400"
@@ -2037,7 +2034,7 @@ def tmdb_overview(tmdb_id: int, media_type: str, response: Response, db: Session
     poster_path = str(data.get("poster_path") or data.get("profile_path") or "").strip()
     return TmdbOverview(
         overview=str(data.get("overview") or data.get("biography") or ""),
-        poster_url=f"https://image.tmdb.org/t/p/w185{poster_path}" if poster_path.startswith("/") else None,
+        poster_url=tmdb.image_url(poster_path, "w185") if poster_path.startswith("/") else None,
         original_language=str(data.get("original_language") or "").strip().lower() or None,
         anime=_tmdb_is_anime(data),
     )
@@ -2060,9 +2057,9 @@ def tv_details(tmdb_id: int = 0, tvdb_id: int = 0, db: Session = Depends(get_db)
         api_key = _get_monitor_tmdb_key(db)
         if not api_key:
             raise HTTPException(status_code=400, detail="TMDB API key not configured.")
-        url = f"https://api.themoviedb.org/3/tv/{tmdb_id}"
+        path = f"/tv/{tmdb_id}"
         try:
-            data = _tmdb_fetch_json(url, {"api_key": api_key, "language": "en-US"}, "TV details",
+            data = _tmdb_fetch_json(path, {"api_key": api_key, "language": "en-US"}, "TV details",
                                     cache_ttl=_TMDB_DETAIL_TTL)
         except TmdbUpstreamError as err:
             if err.status != 404 or tvdb_id <= 0:
@@ -2078,7 +2075,7 @@ def tv_details(tmdb_id: int = 0, tvdb_id: int = 0, db: Session = Depends(get_db)
             name=str(s.get("name") or f"Season {sn}"),
             episode_count=int(s.get("episode_count") or 0),
             air_date=air_date,
-            poster_url=f"https://image.tmdb.org/t/p/w185{poster_path}" if poster_path else None,
+            poster_url=tmdb.image_url(poster_path, "w185") if poster_path else None,
             has_air_date=air_date is not None,
         ))
 
@@ -2151,13 +2148,13 @@ def tmdb_season_images(tmdb_id: int, season_number: int, language: str = "en+tex
     if lang not in ("all", "en+textless") and not re.fullmatch(r"[a-z]{2,3}", lang):
         lang = "en+textless"
 
-    url = f"https://api.themoviedb.org/3/tv/{tmdb_id}/season/{season_number}/images"
+    path = f"/tv/{tmdb_id}/season/{season_number}/images"
     params: dict[str, str] = {"api_key": api_key}
     img_lang = _build_lang_params(lang)
     if img_lang:
         params["include_image_language"] = img_lang
 
-    data = _tmdb_get_json(url, params, "season images", cache_ttl=_TMDB_DETAIL_TTL)
+    data = _tmdb_get_json(path, params, "season images", cache_ttl=_TMDB_DETAIL_TTL)
 
     posters = _build_tmdb_images(data.get("posters", []))
     posters.sort(key=lambda x: (0 if x.language is None else 1, -x.vote_average))
@@ -2582,7 +2579,7 @@ def _fetch_tmdb_image_bytes(path: str, api_key: str) -> bytes:
     """
     if gemini_kept.is_ref(path):
         return gemini_kept.read_ref(path)
-    url = f"https://image.tmdb.org/t/p/original{path}" if path.startswith("/") else path
+    url = tmdb.image_url(path) if path.startswith("/") else path
     # api_key is not needed for image CDN but included for consistency / future auth
     resp = requests.get(url, timeout=30)
     if resp.status_code != 200:

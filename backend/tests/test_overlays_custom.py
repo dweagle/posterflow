@@ -1602,3 +1602,28 @@ def test_a_custom_badge_draws_the_text_cards_letter_outline(custom):
         lined = render_badge(Image.new("RGB", size, (0, 0, 0)), badge, normalize_placement({**look, "stroke_width": 6}, custom.placement_for(canvas), canvas), ref_width=ref)
         assert red(plain[0] if isinstance(plain, tuple) else plain) == 0
         assert red(lined[0] if isinstance(lined, tuple) else lined) > 500  # the outline around every letter, in its own color
+
+
+def test_the_tmdb_picker_sends_the_key_and_its_timeout(test_db, monkeypatch):
+    asked = []
+
+    class Answer:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"genres": []}
+
+    monkeypatch.setattr(lookups_mod.requests, "get", lambda url, params=None, timeout=None: asked.append((url, params, timeout)) or Answer())
+    upsert_setting(test_db, "tmdb_api_key", "tmdb-key")
+    test_db.commit()
+    assert lookups_mod._tmdb_get(test_db, "/search/keyword", {"query": "book"}) == {"genres": []}
+    assert asked == [("https://api.themoviedb.org/3/search/keyword", {"query": "book", "api_key": "tmdb-key"}, 15)]
+
+
+def test_the_tmdb_list_field_shows_an_example_and_checks_what_is_typed():
+    from services.overlays.rules import FIELDS
+
+    field = FIELDS["tmdb_list"]
+    assert field.placeholder == "https://www.themoviedb.org/list/12345"
+    assert field.pattern == r"^https://www\.themoviedb\.org/list/\d+$"

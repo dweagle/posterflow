@@ -1401,3 +1401,16 @@ def test_a_pinned_card_leaves_the_card_it_replaced_as_a_runner(test_db, tmp_path
     assert apply_poster_overrides(test_db, matched) == 1
     assert box["slots"]["episodes"] == {"S01E01": b1}
     assert box["slot_runners"]["episodes"] == {"S01E01": [a1]}
+
+
+def test_a_collection_is_looked_up_in_tmdbs_collection_search(test_db, monkeypatch):
+    asked = []
+
+    def fake_get(url, params=None, timeout=None):
+        asked.append((url, params, timeout))
+        return _FakeTmdbResponse({"results": [{"id": 404, "name": "John Wick Collection", "poster_path": "/jw.jpg"}]})
+
+    monkeypatch.setattr("services.asset_renamer.requests.get", fake_get)
+    found = AssetRenamerService(test_db)._search_tmdb_collection("John Wick", "fake-key")
+    assert found["id"] == 404
+    assert asked == [("https://api.themoviedb.org/3/search/collection", {"api_key": "fake-key", "query": "John Wick", "include_adult": "false"}, 20)]

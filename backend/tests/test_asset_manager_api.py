@@ -1016,3 +1016,45 @@ def test_match_report_status_404s_for_other_jobs(client, test_db):
     other = create_job(test_db, job_type=JOB_TYPE_UNMATCHED_ASSETS, message="x")
     assert client.get(f"/api/posterflow/unmatched-match-report/{other.id}").status_code == 404
     assert client.get("/api/posterflow/unmatched-match-report/999999").status_code == 404
+
+
+def test_unmatched_tmdb_search_asks_for_the_title_then_for_each_hits_other_ids(client, test_db):
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+    asked = []
+
+    def fake_get(url, params=None, timeout=None):
+        asked.append((url, dict(params or {}), timeout))
+        resp = MagicMock()
+        resp.raise_for_status = MagicMock()
+        if "/search/movie" in url:
+            resp.json.return_value = {"results": [_tmdb_movie_result(200, "Batman Begins", 2005)]}
+        elif "/external_ids" in url:
+            resp.json.return_value = {"imdb_id": "tt0372784", "tvdb_id": None}
+        else:
+            resp.json.return_value = {}
+        return resp
+
+    with patch("api.asset_manager.http_requests.get", side_effect=fake_get):
+        response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Batman Begins", "year": 2005, "type": "movie"})
+
+    assert response.status_code == 200 and response.json()["candidates"][0]["imdb_id"] == "tt0372784"
+    assert asked == [
+        ("https://api.themoviedb.org/3/search/movie", {"api_key": "fake_key", "query": "Batman Begins", "include_adult": "false", "year": 2005}, 20),
+        ("https://api.themoviedb.org/3/movie/200/external_ids", {"api_key": "fake_key"}, 12),
+    ]
+
+
+def test_unmatched_tmdb_search_shows_a_persons_picture(client, test_db):
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+    people = MagicMock()
+    people.raise_for_status = MagicMock()
+    people.json.return_value = {"results": [{"id": 31, "name": "Tom Hanks", "profile_path": "/th.jpg", "popularity": 50.0}]}
+
+    with patch("api.asset_manager.http_requests.get", return_value=people) as get:
+        response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Tom Hanks", "type": "person"})
+
+    assert response.status_code == 200
+    assert get.call_args[0] == ("https://api.themoviedb.org/3/search/person",)
+    assert response.json()["candidates"][0]["poster_url"] == "https://image.tmdb.org/t/p/w185/th.jpg"

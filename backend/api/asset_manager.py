@@ -37,7 +37,7 @@ from models.drive import Drive
 from models.manual_media import ManualMediaEntry
 from models.poster import Poster
 from models.setting import get_setting, upsert_setting
-from services.rejected_keys import note_tmdb_response
+from services import tmdb
 from util.image_types import POSTER_EXTENSIONS
 from util.poster_settings import (
     DEFAULT_POSTER_DESTINATION,
@@ -1366,12 +1366,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         response_media_type = "movie"
 
     try:
-        response = http_requests.get(
-            f"https://api.themoviedb.org/3{endpoint}",
-            params={"api_key": tmdb_api_key, **query_params},
-            timeout=20,
-        )
-        note_tmdb_response(response)
+        response = tmdb.get(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20, limited=False)
         response.raise_for_status()
         tmdb_data = response.json()
     except http_requests.RequestException as exc:
@@ -1395,7 +1390,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
                 continue
             # Persons use profile_path for their image
             profile_path = item.get("profile_path")
-            poster_url = f"https://image.tmdb.org/t/p/w185{profile_path}" if isinstance(profile_path, str) and profile_path else None
+            poster_url = tmdb.image_url(profile_path, "w185") if isinstance(profile_path, str) and profile_path else None
             candidates.append({
                 "tmdb_id": tmdb_id,
                 "tvdb_id": None,
@@ -1420,12 +1415,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
             tmdb_ext_cache[tmdb_id] = {}
             return {}
         try:
-            ext_resp = http_requests.get(
-                f"https://api.themoviedb.org/3/{tmdb_entity}/{tmdb_id}/external_ids",
-                params={"api_key": tmdb_api_key},
-                timeout=12,
-            )
-            note_tmdb_response(ext_resp)
+            ext_resp = tmdb.get(f"/{tmdb_entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12, limited=False)
             ext_resp.raise_for_status()
             ext_data = ext_resp.json()
             if isinstance(ext_data, dict):
@@ -1452,12 +1442,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         detail: Optional[Dict[str, Any]] = None
         if req_tmdb:
             try:
-                resp = http_requests.get(
-                    f"https://api.themoviedb.org/3/{tmdb_entity}/{req_tmdb}",
-                    params={"api_key": tmdb_api_key},
-                    timeout=12,
-                )
-                note_tmdb_response(resp)
+                resp = tmdb.get(f"/{tmdb_entity}/{req_tmdb}", {"api_key": tmdb_api_key}, timeout=12, limited=False)
                 resp.raise_for_status()
                 data = resp.json()
                 if isinstance(data, dict) and isinstance(data.get("id"), int):
@@ -1468,12 +1453,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         if detail is None and tmdb_entity != "collection" and (req_tvdb or req_imdb):
             external_source, external_id = ("imdb_id", req_imdb) if req_imdb else ("tvdb_id", str(req_tvdb))
             try:
-                resp = http_requests.get(
-                    f"https://api.themoviedb.org/3/find/{external_id}",
-                    params={"api_key": tmdb_api_key, "external_source": external_source},
-                    timeout=12,
-                )
-                note_tmdb_response(resp)
+                resp = tmdb.get(f"/find/{external_id}", {"api_key": tmdb_api_key, "external_source": external_source}, timeout=12, limited=False)
                 resp.raise_for_status()
                 find_data = resp.json()
                 if isinstance(find_data, dict):
@@ -1497,7 +1477,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         release_text = str(detail.get("release_date") or detail.get("first_air_date") or "").strip()
         release_year = int(release_text[:4]) if len(release_text) >= 4 and release_text[:4].isdigit() else None
         poster_path = detail.get("poster_path")
-        poster_url = f"https://image.tmdb.org/t/p/w185{poster_path}" if isinstance(poster_path, str) and poster_path else None
+        poster_url = tmdb.image_url(poster_path, "w185") if isinstance(poster_path, str) and poster_path else None
         return {
             "tmdb_id": resolved_id,
             "tvdb_id": tvdb_out,
@@ -1530,7 +1510,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         release_text = str(item.get("release_date") or item.get("first_air_date") or "").strip()
         release_year = int(release_text[:4]) if len(release_text) >= 4 and release_text[:4].isdigit() else None
         poster_path = item.get("poster_path")
-        poster_url = f"https://image.tmdb.org/t/p/w185{poster_path}" if isinstance(poster_path, str) and poster_path else None
+        poster_url = tmdb.image_url(poster_path, "w185") if isinstance(poster_path, str) and poster_path else None
         candidates.append({
             "tmdb_id": tmdb_id,
             "tvdb_id": tvdb_id,

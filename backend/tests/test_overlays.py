@@ -3794,3 +3794,16 @@ def test_server_engine_badges_only_the_movies_with_a_credits_scene(test_db, isol
     later.flush()
     state = _state_items(test_db)
     assert stats["restored"] == 1 and "srv|12" not in state and state["srv|10"]["sig"].startswith("mediastinger:both|")
+
+
+def test_the_metadata_reader_sends_its_key_and_its_timeout_through_its_own_session(test_db, monkeypatch):
+    asked = []
+
+    def fake_get(url, params=None, timeout=None):
+        asked.append((url, params, timeout))
+        return _Resp({"name": "Live"})
+
+    provider = MetadataProvider("key", now=time.time(), db=test_db)
+    monkeypatch.setattr(provider._session, "get", fake_get)
+    assert provider._get("/tv/1", {"append_to_response": "keywords"}) == {"name": "Live"}
+    assert asked == [("https://api.themoviedb.org/3/tv/1", {"append_to_response": "keywords", "api_key": "key"}, 15)]

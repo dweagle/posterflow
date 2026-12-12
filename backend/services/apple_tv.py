@@ -19,16 +19,15 @@ from urllib.parse import urlparse
 import requests
 
 from core.logging import LogTags, log_warning
-from core.rate_limiter import TokenBucket, tmdb_bucket
+from core.rate_limiter import TokenBucket
 from models.setting import get_setting
-from services.rejected_keys import note_tmdb_response
+from services import tmdb
 from util.media_types import TMDB_LIBRARY_TYPES
 
 UTS_API = "https://uts-api.itunes.apple.com/uts/v2"
 # The web finder's fixed query; Apple checks that utsk is present, not what it says.
 UTS_PARAMS = {"locale": "en-US", "caller": "wta", "utsk": "0000000000000000::::::0000000000000000",
               "v": "34", "pfm": "desktop"}
-TMDB_API = "https://api.themoviedb.org/3"
 IMAGE_HOST_SUFFIX = ".mzstatic.com"
 _TIMEOUT = 15
 
@@ -192,13 +191,11 @@ def _tmdb(path: str, params: dict[str, str], *, ttl: float, what: str) -> dict:
     data, found = _cache_get(key)
     if found:
         return data
-    tmdb_bucket.acquire()
     try:
-        resp = requests.get(f"{TMDB_API}{path}", params=params, timeout=_TIMEOUT)
+        resp = tmdb.get(path, params, timeout=_TIMEOUT)
         if resp.status_code == 404:
             data = {}
         else:
-            note_tmdb_response(resp, params.get("api_key"))
             resp.raise_for_status()
             data = resp.json()
     except (requests.RequestException, ValueError) as exc:

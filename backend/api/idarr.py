@@ -26,7 +26,7 @@ from models.job import Job, JOB_STATUS_FAILED, JOB_STATUS_PENDING, JOB_STATUSES_
 from modules.idarr import run_idarr_file_upload_job
 from models.setting import Setting, get_setting, upsert_setting
 from services.artwork_sync import card_episode
-from services.rejected_keys import note_tmdb_response
+from services import tmdb
 from util.data.normalization import normalize_titles
 from util.image_types import SOURCE_EXTENSIONS
 from util.id_providers import ID_PROVIDER_PATTERN
@@ -1837,12 +1837,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
                 target_type_for_resolve = explicit_type or inferred_type or base_type or "movie"
                 tmdb_entity = TITLE_TMDB_TYPES.get(target_type_for_resolve, "movie")
                 try:
-                    tmdb_resp = requests.get(
-                        f"https://api.themoviedb.org/3/{tmdb_entity}/{resolved_tmdb_id}",
-                        params={"api_key": tmdb_api_key_for_resolve},
-                        timeout=10,
-                    )
-                    note_tmdb_response(tmdb_resp)
+                    tmdb_resp = tmdb.get(f"/{tmdb_entity}/{resolved_tmdb_id}", {"api_key": tmdb_api_key_for_resolve}, timeout=10, limited=False)
                     tmdb_resp.raise_for_status()
                     tmdb_data = tmdb_resp.json()
                     if isinstance(tmdb_data, dict):
@@ -1866,12 +1861,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
                 target_type_for_resolve = explicit_type or inferred_type or base_type or "movie"
                 external_source, external_id = ("imdb_id", resolved_imdb_id) if resolved_imdb_id else ("tvdb_id", str(resolved_tvdb_id))
                 try:
-                    find_resp = requests.get(
-                        f"https://api.themoviedb.org/3/find/{external_id}",
-                        params={"api_key": tmdb_api_key_for_resolve, "external_source": external_source},
-                        timeout=10,
-                    )
-                    note_tmdb_response(find_resp)
+                    find_resp = tmdb.get(f"/find/{external_id}", {"api_key": tmdb_api_key_for_resolve, "external_source": external_source}, timeout=10, limited=False)
                     find_resp.raise_for_status()
                     find_data = find_resp.json()
                     if isinstance(find_data, dict):
@@ -2189,12 +2179,7 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
 
         tmdb_entity = "tv" if lookup_type == "show" else "movie"
         try:
-            external_response = requests.get(
-                f"https://api.themoviedb.org/3/{tmdb_entity}/{tmdb_id}/external_ids",
-                params={"api_key": tmdb_api_key},
-                timeout=12,
-            )
-            note_tmdb_response(external_response)
+            external_response = tmdb.get(f"/{tmdb_entity}/{tmdb_id}/external_ids", {"api_key": tmdb_api_key}, timeout=12, limited=False)
             external_response.raise_for_status()
             external_payload = external_response.json()
             if isinstance(external_payload, dict):
@@ -2224,12 +2209,7 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
                 year_param_key = "year"
 
         try:
-            response = requests.get(
-                f"https://api.themoviedb.org/3{endpoint}",
-                params={"api_key": tmdb_api_key, **query_params},
-                timeout=20,
-            )
-            note_tmdb_response(response)
+            response = tmdb.get(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20, limited=False)
             response.raise_for_status()
             payload_json = response.json()
         except requests.RequestException as exc:
@@ -2243,12 +2223,7 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
         if year_param_key and not results:
             fallback_params = {k: v for k, v in query_params.items() if k != year_param_key}
             try:
-                fallback_resp = requests.get(
-                    f"https://api.themoviedb.org/3{endpoint}",
-                    params={"api_key": tmdb_api_key, **fallback_params},
-                    timeout=20,
-                )
-                note_tmdb_response(fallback_resp)
+                fallback_resp = tmdb.get(endpoint, {"api_key": tmdb_api_key, **fallback_params}, timeout=20, limited=False)
                 fallback_resp.raise_for_status()
                 fallback_json = fallback_resp.json()
                 results = fallback_json.get("results") if isinstance(fallback_json, dict) else []
@@ -2281,7 +2256,7 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
                     "imdb_id": imdb_id,
                     "title": candidate_title,
                     "year": release_year,
-                    "poster_url": f"https://image.tmdb.org/t/p/w185{item.get('poster_path')}" if isinstance(item.get("poster_path"), str) and item.get("poster_path") else None,
+                    "poster_url": tmdb.image_url(item.get("poster_path"), "w185") if isinstance(item.get("poster_path"), str) and item.get("poster_path") else None,
                     "overview": str(item.get("overview") or "").strip(),
                     "popularity": float(item.get("popularity") or 0),
                     "vote_average": float(item.get("vote_average") or 0),

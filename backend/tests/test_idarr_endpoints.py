@@ -3,6 +3,10 @@ pending-match resolve/dismiss, cache stats/maintenance, last-run and export."""
 
 import json
 from datetime import datetime, timezone
+from types import SimpleNamespace
+from urllib.parse import urlencode
+
+import requests
 
 from models.idarr import IdarrAssetCache, IdarrPendingMatch, IdarrRun, prune_idarr_run_history, compact_idarr_run_details_history
 from models.setting import Setting
@@ -845,3 +849,141 @@ def test_idarr_export_and_revert_return_404_when_no_runs(client):
     revert_response = client.post("/api/idarr/revert-latest", json={"dry_run": True, "sync_target_index": 0})
     assert revert_response.status_code == 404
     assert revert_response.json()["detail"] == "No IDarr run data available for revert"
+
+
+# ---------------------------------------------------------------- what the pending routes ask TMDB
+
+
+class _TmdbAnswer:
+    def __init__(self, body, status=200):
+        self.status_code, self._body = status, body
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"HTTP {self.status_code}")
+
+    def json(self):
+        return self._body
+
+
+def _fake_tmdb(monkeypatch, answers):
+    """Stand in for TMDB: `answers` maps the end of an address to what it says (a body, a function of the params, or a whole answer). Returns the calls made."""
+    calls = []
+
+    def fake_get(url, params=None, timeout=None):
+        calls.append((url, dict(params or {}), timeout))
+        answer = _TmdbAnswer({}, status=404)
+        for ending, body in answers.items():
+            if url.endswith(ending):
+                answer = body if isinstance(body, _TmdbAnswer) else _TmdbAnswer(body(params) if callable(body) else body)
+        answer.request = SimpleNamespace(url=f"{url}?{urlencode(params or {})}")  # as the requests library hands it back
+        return answer
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    return calls
+
+
+def _pending_movie(test_db, key="movie::incepshun::2010"):
+    test_db.add(Setting(key="tmdb_api_key", value="tmdb-key"))
+    test_db.add(IdarrPendingMatch(asset_key=key, title="Incepshun", year=2010, asset_type="movie"))
+    test_db.commit()
+    return key
+
+
+def test_idarr_resolve_by_a_typed_tmdb_id_reads_the_title_from_tmdb(client, test_db, monkeypatch):
+    key = _pending_movie(test_db)
+    calls = _fake_tmdb(monkeypatch, {"/movie/27205": {"id": 27205, "title": "Inception", "release_date": "2010-07-15"}})
+
+    response = client.post("/api/idarr/pending-matches/resolve", json={"asset_key": key, "action": "resolve", "tmdb_id": 27205, "sync_target_index": 0})
+
+    assert response.status_code == 200
+    assert calls == [("https://api.themoviedb.org/3/movie/27205", {"api_key": "tmdb-key"}, 10)]
+    kept = json.loads(test_db.query(IdarrAssetCache).filter(IdarrAssetCache.tmdb_id == 27205).one().payload_json)
+    assert (kept["canonical_title"], kept["canonical_year"]) == ("Inception", 2010)
+
+
+def test_idarr_resolve_by_an_imdb_id_finds_the_title_on_tmdb(client, test_db, monkeypatch):
+    key = _pending_movie(test_db)
+    found = {"movie_results": [{"id": 27205, "title": "Inception", "release_date": "2010-07-15"}], "tv_results": []}
+    calls = _fake_tmdb(monkeypatch, {"/find/tt1375666": found})
+
+    response = client.post("/api/idarr/pending-matches/resolve", json={"asset_key": key, "action": "resolve", "imdb_id": "tt1375666", "sync_target_index": 0})
+
+    assert response.status_code == 200
+    assert calls == [("https://api.themoviedb.org/3/find/tt1375666", {"api_key": "tmdb-key", "external_source": "imdb_id"}, 10)]
+    kept = json.loads(test_db.query(IdarrAssetCache).filter(IdarrAssetCache.imdb_id == "tt1375666").one().payload_json)
+    assert (kept["canonical_title"], kept["canonical_year"]) == ("Inception", 2010)
+
+
+def test_idarr_resolve_goes_on_when_tmdb_does_not_answer(client, test_db, monkeypatch):
+    key = _pending_movie(test_db)
+    calls = _fake_tmdb(monkeypatch, {})  # every address is a 404
+
+    response = client.post("/api/idarr/pending-matches/resolve", json={"asset_key": key, "action": "resolve", "tmdb_id": 27205, "sync_target_index": 0})
+
+    assert response.status_code == 200 and len(calls) == 1
+    assert "canonical_title" not in json.loads(test_db.query(IdarrAssetCache).filter(IdarrAssetCache.tmdb_id == 27205).one().payload_json)
+
+
+def test_idarr_candidates_search_tmdb_and_read_each_hits_other_ids(client, test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="tmdb-key"))
+    test_db.commit()
+    calls = _fake_tmdb(monkeypatch, {
+        "/search/movie": {"results": [{"id": 27205, "title": "Inception", "release_date": "2010-07-15", "poster_path": "/in.jpg"}]},
+        "/movie/27205/external_ids": {"imdb_id": "tt1375666", "tvdb_id": None},
+    })
+
+    response = client.post("/api/idarr/pending-matches/candidates", json={"title": "Inception", "year": 2010, "type": "movie", "sync_target_index": 0})
+
+    assert response.status_code == 200
+    assert calls == [
+        ("https://api.themoviedb.org/3/search/movie", {"api_key": "tmdb-key", "query": "Inception", "include_adult": "false", "year": 2010}, 20),
+        ("https://api.themoviedb.org/3/movie/27205/external_ids", {"api_key": "tmdb-key"}, 12),
+    ]
+    candidate = response.json()["candidates"][0]
+    assert (candidate["tmdb_id"], candidate["imdb_id"], candidate["year"]) == (27205, "tt1375666", 2010)
+    assert candidate["poster_url"] == "https://image.tmdb.org/t/p/w185/in.jpg"
+
+
+def test_idarr_candidates_search_again_without_the_year_when_it_finds_nothing(client, test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="tmdb-key"))
+    test_db.commit()
+    show = {"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17"}
+    calls = _fake_tmdb(monkeypatch, {
+        "/search/tv": lambda params: {"results": [] if "first_air_date_year" in params else [show]},
+        "/tv/1399/external_ids": {"imdb_id": "tt0944947", "tvdb_id": 121361},
+    })
+
+    response = client.post("/api/idarr/pending-matches/candidates", json={"title": "Game of Thrones", "year": 2012, "type": "show", "sync_target_index": 0})
+
+    assert response.status_code == 200
+    search = {"api_key": "tmdb-key", "query": "Game of Thrones", "include_adult": "false"}
+    assert calls == [
+        ("https://api.themoviedb.org/3/search/tv", {**search, "first_air_date_year": 2012}, 20),
+        ("https://api.themoviedb.org/3/search/tv", search, 20),
+        ("https://api.themoviedb.org/3/tv/1399/external_ids", {"api_key": "tmdb-key"}, 12),
+    ]
+    candidate = response.json()["candidates"][0]
+    assert (candidate["tmdb_id"], candidate["tvdb_id"], candidate["media_type"], candidate["poster_url"]) == (1399, 121361, "show", None)
+
+
+def test_idarr_candidates_say_so_when_tmdb_does_not_answer(client, test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="tmdb-key"))
+    test_db.commit()
+    _fake_tmdb(monkeypatch, {})
+
+    response = client.post("/api/idarr/pending-matches/candidates", json={"title": "Inception", "year": 2010, "type": "movie", "sync_target_index": 0})
+
+    assert response.status_code == 502 and response.json()["detail"].startswith("TMDB candidate lookup failed")
+
+
+def test_idarr_candidates_note_a_key_tmdb_refuses(client, test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="tmdb-key"))
+    test_db.commit()
+    rejected = []
+    monkeypatch.setattr("services.rejected_keys.warn_rejected_key", lambda source, key, **kwargs: rejected.append((source, key)))
+    _fake_tmdb(monkeypatch, {"/search/movie": _TmdbAnswer({}, status=401)})
+
+    response = client.post("/api/idarr/pending-matches/candidates", json={"title": "Inception", "year": 2010, "type": "movie", "sync_target_index": 0})
+
+    assert response.status_code == 502 and rejected == [("tmdb", "tmdb-key")]

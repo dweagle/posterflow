@@ -21,7 +21,7 @@ from core.version import get_app_version
 from models.manual_media import ManualMediaEntry
 from models.setting import get_setting
 from services.tvdb import TvdbError, get_tvdb_credentials, _get as tvdb_get
-from services.rejected_keys import note_tmdb_response
+from services import tmdb
 from util.constants import season_pattern
 from util.data.extract import extract_ids
 from util.image_types import POSTER_EXTENSIONS
@@ -563,11 +563,7 @@ def _tmdb_reference(db: Session, item: Dict[str, Any]) -> Dict[str, Any]:
             source, ext_id = (
                 ("imdb_id", item["imdb_id"]) if item.get("imdb_id") else ("tvdb_id", str(item["tvdb_id"]))
             )
-            resp = http_requests.get(
-                f"https://api.themoviedb.org/3/find/{ext_id}",
-                params={"api_key": api_key, "external_source": source}, timeout=12,
-            )
-            note_tmdb_response(resp)
+            resp = tmdb.get(f"/find/{ext_id}", {"api_key": api_key, "external_source": source}, timeout=12, limited=False)
             resp.raise_for_status()
             found = resp.json() or {}
             hits = found.get("tv_results" if entity == "tv" else "movie_results") or []
@@ -579,12 +575,9 @@ def _tmdb_reference(db: Session, item: Dict[str, Any]) -> Dict[str, Any]:
         params: Dict[str, Any] = {"api_key": api_key}
         if entity != "collection":
             params["append_to_response"] = "external_ids,alternative_titles"
-        resp = http_requests.get(
-            f"https://api.themoviedb.org/3/{entity}/{tmdb_id}", params=params, timeout=12,
-        )
+        resp = tmdb.get(f"/{entity}/{tmdb_id}", params, timeout=12, limited=False)
         if resp.status_code == 404:
             return {"error": f"TMDB has no {entity} with id {tmdb_id} (deleted or wrong namespace)"}
-        note_tmdb_response(resp)
         resp.raise_for_status()
         detail = resp.json()
     except http_requests.RequestException as exc:

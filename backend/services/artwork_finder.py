@@ -23,12 +23,11 @@ from typing import Any, Optional
 import requests
 from PIL import Image, ImageChops, ImageFile
 
-from core.rate_limiter import tmdb_bucket
 from models.setting import get_setting
 from services import apple_tv as apple_service
 from services import fanart as fanart_service
+from services import tmdb as tmdb_service
 from services import tvdb as tvdb_service
-from services.rejected_keys import note_tmdb_response
 from util.image_sources import SQUAREART_SOURCES
 from util.image_types import IMAGE_EXTENSIONS
 from util.id_providers import ID_FIELDS
@@ -36,8 +35,6 @@ from util.media_types import TITLE_TMDB_TYPES, TITLE_TYPES, TMDB_LIBRARY_TYPES, 
 
 Image.MAX_IMAGE_PIXELS = None  # some TMDB logos are 12000px wide
 
-TMDB_API = "https://api.themoviedb.org/3"
-TMDB_IMG = "https://image.tmdb.org/t/p/original"
 
 # subtype -> forced output extension (mirrors IDarr's _generate_new_filename)
 SUBTYPE_EXT = {"logo": ".png", "background": ".jpg", "squareart": ".jpg"}
@@ -154,9 +151,8 @@ def _tmdb_get(path: str, api_key: str, **params: Any) -> Optional[dict]:
     """Minimal TMDB GET sharing the app's IP rate-limit bucket. None on any failure."""
     params["api_key"] = api_key
     for attempt in range(3):
-        tmdb_bucket.acquire()
         try:
-            r = requests.get(f"{TMDB_API}{path}", params=params, timeout=15)
+            r = tmdb_service.get(path, params, timeout=15)
         except requests.RequestException:
             time.sleep(0.5 * (attempt + 1))
             continue
@@ -169,7 +165,6 @@ def _tmdb_get(path: str, api_key: str, **params: Any) -> Optional[dict]:
             continue
         if r.status_code == 404:
             return None
-        note_tmdb_response(r, api_key)
         if r.ok:
             try:
                 return r.json()
@@ -392,7 +387,7 @@ def _resolve_url(source: str, ref: str) -> str:
     """A candidate's downloadable full URL. TMDB refs are /file_path; Gracenote, TVDB,
     fanart.tv and Apple TV refs are already absolute."""
     if source == "tmdb":
-        return f"{TMDB_IMG}{ref}"
+        return tmdb_service.image_url(ref)
     return ref
 
 

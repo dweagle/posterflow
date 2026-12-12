@@ -26,6 +26,7 @@ from datetime import date
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from core.logging import LogTags, log_warning
+from services.tmdb import TMDB_LIST, TMDB_LIST_EXAMPLE, tmdb_list_address
 
 from .base import CANVAS_CARD, CANVAS_POSTER, ItemContext, MEDIA_MOVIE
 from .media import AUDIO_CODECS, DEFAULT_PERCENT, RESOLUTIONS, VIDEO_CODECS, audio_badge, resolution_badge, spoken, typical, video_codec
@@ -63,7 +64,6 @@ _HDR = [("any", "Any HDR"), ("dv", "Dolby Vision"), ("plus", "HDR10+"), ("hlg", 
 _HDR_FLAVORS = {"dv": ("dv", "dvhdr", "dvhdrplus"), "plus": ("plus", "dvhdrplus"), "hlg": ("hlg",)}
 _TMDB_STATUSES = ["Released", "Returning Series", "Ended", "Canceled", "In Production", "Post Production", "Planned", "Rumored", "Pilot"]
 _TMDB_TYPES = ["Scripted", "Reality", "Documentary", "News", "Talk Show", "Miniseries", "Video"]
-TMDB_LIST = re.compile(r"^https://www\.themoviedb\.org/list/\d+$")
 # A chart's field → where TMDB keeps it, for movies and for shows.
 CHARTS: Dict[str, Dict[str, str]] = {
     "tmdb_trending_day": {"movie": "/trending/movie/day", "show": "/trending/tv/day"},
@@ -212,7 +212,7 @@ FIELD_LIST: List[Field] = [
     Field("list", "MDBList list", G_LIST, "tag", _HAS, placeholder="https://mdblist.com/lists/name/list", pattern=MDBLIST.pattern,
           op_labels={"is": "has the item", "is_not": "does not have it"},
           help="The address of a public MDBList list. Lists are read again every six hours."),
-    Field("tmdb_list", "TMDB list", G_LIST, "tag", _HAS, placeholder="https://www.themoviedb.org/list/12345", pattern=TMDB_LIST.pattern,
+    Field("tmdb_list", "TMDB list", G_LIST, "tag", _HAS, placeholder=TMDB_LIST_EXAMPLE, pattern=TMDB_LIST.pattern,
           op_labels={"is": "has the item", "is_not": "does not have it"},
           help="The address of a public TMDB list, or just its number. Lists are read again every six hours."),
     Field("id_list", "List of ids", G_LIST, "tag", _HAS, placeholder="https://example.com/list.txt",
@@ -302,13 +302,6 @@ def list_address(value: str) -> str:
         url = url[:-5].rstrip("/")
     url = re.sub(r"^(https?://)?(www\.)?mdblist\.com", "https://mdblist.com", url, flags=re.I)
     return url
-
-
-def tmdb_list_address(value: str) -> str:
-    """A TMDB list as it is kept: its address, from that or from just its number."""
-    text = str(value or "").strip()
-    found = re.fullmatch(r"(?:https?://(?:www\.)?themoviedb\.org/list/)?(\d+)(?:[-/?#].*)?", text, flags=re.I)
-    return f"https://www.themoviedb.org/list/{found.group(1)}" if found else text
 
 
 def _clean_value(spec: Field, value: Any, op: str = "") -> Any:

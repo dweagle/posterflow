@@ -352,3 +352,65 @@ def test_list_candidates_apple_is_empty_when_no_store_lists_the_title(monkeypatc
     item = af.FinderItem(title="BNA", year=2020, tmdb_id=None, media_type="tv")
     out = af.list_candidates(item, ["logo", "squareart"], tmdb_api_key="", plex=None, session=None, source="apple")
     assert out["logos"] == [] and out["squareart"] == []
+
+
+# ---------------------------------------------------------------- the finder's own TMDB read
+
+
+class _TmdbResp:
+    def __init__(self, status=200, body=None, headers=None):
+        self.status_code, self._body, self.headers = status, body, headers or {}
+        self.ok = status < 400
+
+    def json(self):
+        if self._body is None:
+            raise ValueError("not json")
+        return self._body
+
+
+def _tmdb_answers(monkeypatch, *answers):
+    """TMDB gives these answers in turn. Returns the calls made, the pauses taken and the rejected keys noted."""
+    left, calls, pauses, rejected = list(answers), [], [], []
+
+    def fake_get(url, params=None, timeout=None):
+        calls.append((url, dict(params or {}), timeout))
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(af.requests, "get", fake_get)
+    monkeypatch.setattr(af.time, "sleep", pauses.append)
+    monkeypatch.setattr("services.rejected_keys.warn_rejected_key", lambda source, key, **kwargs: rejected.append((source, key)))
+    return calls, pauses, rejected
+
+
+def test_tmdb_get_sends_the_key_and_reads_the_answer(monkeypatch):
+    calls, pauses, rejected = _tmdb_answers(monkeypatch, _TmdbResp(body={"id": 603}))
+    assert af._tmdb_get("/movie/603/images", "key", include_image_language="en,null") == {"id": 603}
+    assert calls == [("https://api.themoviedb.org/3/movie/603/images", {"include_image_language": "en,null", "api_key": "key"}, 15)]
+    assert pauses == [] and rejected == []
+
+
+def test_tmdb_get_gives_nothing_for_a_title_tmdb_does_not_have(monkeypatch):
+    calls, pauses, rejected = _tmdb_answers(monkeypatch, _TmdbResp(404))
+    assert af._tmdb_get("/movie/1", "key") is None
+    assert len(calls) == 1 and pauses == [] and rejected == []
+
+
+def test_tmdb_get_waits_and_asks_again_when_told_to_slow_down_or_cut_off(monkeypatch):
+    calls, pauses, rejected = _tmdb_answers(
+        monkeypatch, _TmdbResp(429, headers={"Retry-After": "3"}), af.requests.ConnectionError("down"), _TmdbResp(body={"id": 2}))
+    assert af._tmdb_get("/tv/2", "key") == {"id": 2}
+    assert len(calls) == 3 and pauses == [3.0, 1.0]
+
+
+def test_tmdb_get_notes_a_rejected_key_each_time_it_is_refused(monkeypatch):
+    calls, pauses, rejected = _tmdb_answers(monkeypatch, _TmdbResp(401), _TmdbResp(401), _TmdbResp(401))
+    assert af._tmdb_get("/tv/2", "bad-key") is None
+    assert len(calls) == 3 and pauses == [0.5, 1.0, 1.5] and rejected == [("tmdb", "bad-key")] * 3
+
+
+def test_a_tmdb_candidate_downloads_from_its_image_address():
+    assert af._resolve_url("tmdb", "/abc.png") == "https://image.tmdb.org/t/p/original/abc.png"
+    assert af._resolve_url("tvdb", "https://artworks.thetvdb.com/x.png") == "https://artworks.thetvdb.com/x.png"

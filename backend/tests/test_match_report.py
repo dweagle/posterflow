@@ -637,6 +637,55 @@ class TestRendering:
         assert "Some AKA" in resolved["alternate_titles"]
         assert resolved["tvdb_id"] == 475672
 
+    def test_tmdb_reference_finds_the_title_by_another_id_first(self, test_db, monkeypatch):
+        """With no TMDB id on the record, TMDB is asked which title the IMDb id belongs to."""
+        from models.setting import upsert_setting
+        upsert_setting(test_db, "tmdb_api_key", "test-key")
+        test_db.flush()
+        calls = []
+
+        class FakeResponse:
+            status_code = 200
+
+            def __init__(self, body):
+                self._body = body
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return self._body
+
+        def fake_get(url, params=None, timeout=None):
+            calls.append((url, params, timeout))
+            if "/find/" in url:
+                return FakeResponse({"movie_results": [{"id": 27205}], "tv_results": []})
+            return FakeResponse({"id": 27205, "title": "Inception", "release_date": "2010-07-15", "external_ids": {"imdb_id": "tt1375666"}})
+
+        monkeypatch.setattr(match_report.http_requests, "get", fake_get)
+        resolved = match_report._tmdb_reference(
+            test_db, {"media_type": "movies", "tmdb_id": None, "tvdb_id": None, "imdb_id": "tt1375666"}
+        )
+        assert calls == [
+            ("https://api.themoviedb.org/3/find/tt1375666", {"api_key": "test-key", "external_source": "imdb_id"}, 12),
+            ("https://api.themoviedb.org/3/movie/27205", {"api_key": "test-key", "append_to_response": "external_ids,alternative_titles"}, 12),
+        ]
+        assert (resolved["tmdb_id"], resolved["imdb_id"], resolved["title"]) == (27205, "tt1375666", "Inception")
+
+    def test_tmdb_reference_says_so_when_tmdb_has_no_such_title(self, test_db, monkeypatch):
+        from models.setting import upsert_setting
+        upsert_setting(test_db, "tmdb_api_key", "test-key")
+        test_db.flush()
+        asked = []
+
+        class Missing:
+            status_code = 404
+
+        monkeypatch.setattr(match_report.http_requests, "get", lambda url, params=None, timeout=None: asked.append((url, params, timeout)) or Missing())
+        resolved = match_report._tmdb_reference(test_db, {"media_type": "shows", "tmdb_id": 5, "tvdb_id": None, "imdb_id": None})
+        assert resolved == {"error": "TMDB has no tv with id 5 (deleted or wrong namespace)"}
+        assert asked == [("https://api.themoviedb.org/3/tv/5", {"api_key": "test-key", "append_to_response": "external_ids,alternative_titles"}, 12)]
+
     def test_verdicts_wrap_one_sentence_per_line(self):
         report = _base_report()
         report["verdicts"] = [{"level": "problem", "code": "x",

@@ -14,7 +14,7 @@ from pathvalidate import is_valid_filename, sanitize_filename
 
 from core.logging import logger, LogTags, log_success, log_error, log_info, log_warning, log_debug, log_phase, log_section_start, log_section_end
 from models.setting import get_setting, upsert_setting
-from services.rejected_keys import note_tmdb_response
+from services import tmdb
 from sqlalchemy.orm import Session
 from util.arr.client import create_arr_client
 from util.constants import illegal_chars_regex
@@ -2003,7 +2003,7 @@ class AssetRenamerService:
                 tmdb_id = int(raw_id) if isinstance(raw_id, int) else None
                 poster_path = result.get("poster_path")
                 if isinstance(poster_path, str) and poster_path:
-                    poster_url = f"https://image.tmdb.org/t/p/w185{poster_path}"
+                    poster_url = tmdb.image_url(poster_path, "w185")
 
             if tmdb_id:
                 # tmdb_id_ref (not tmdb_id) keeps this off the poster matcher.
@@ -2035,12 +2035,7 @@ class AssetRenamerService:
     ) -> Optional[Dict[str, Any]]:
         """Query TMDB's collection search and return the exact-title match, if any."""
         try:
-            response = requests.get(
-                "https://api.themoviedb.org/3/search/collection",
-                params={"api_key": api_key, "query": title, "include_adult": "false"},
-                timeout=20,
-            )
-            note_tmdb_response(response)
+            response = tmdb.get("/search/collection", {"api_key": api_key, "query": title, "include_adult": "false"}, timeout=20, limited=False)
             response.raise_for_status()
             data = response.json()
         except (requests.RequestException, ValueError) as e:

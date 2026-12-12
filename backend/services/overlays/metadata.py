@@ -30,12 +30,12 @@ from sqlalchemy.orm import Session
 from models.overlay import OverlayMetadataCache
 
 from core.logging import LogTags, log_info, log_warning
+from services import tmdb
 from util.data.normalization import normalize_titles
 
 from .base import ItemContext, MEDIA_MOVIE, MEDIA_SHOW
 from util.media_types import LIBRARY_TYPES
 
-TMDB_BASE = "https://api.themoviedb.org/3"
 SETTLED_TTL_SECONDS = 7 * 86400
 LIVE_REFRESH_FLOOR_SECONDS = 5 * 60
 FIND_TTL_SECONDS = 30 * 86400
@@ -264,7 +264,7 @@ class MetadataProvider:
         self._last_request = time.time()
         self.stats["requests"] += 1
         try:
-            resp = self._session.get(f"{TMDB_BASE}{path}", params=query, timeout=15)
+            resp = tmdb.get(path, query, timeout=15, limited=False, note_key=False, session=self._session)
             if resp.status_code == 404:
                 self._failures = 0
                 return {"_missing": True}

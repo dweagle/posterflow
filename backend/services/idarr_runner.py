@@ -23,7 +23,6 @@ from sqlalchemy.orm import Session
 
 from core.config import settings as app_settings
 from core.logging import LogTags, log_debug, log_error, log_info, log_warning
-from core.rate_limiter import tmdb_bucket
 from models.artwork_drive import ITEM_ARTWORK_TYPES
 from models.idarr import (
     IdarrAssetCache,
@@ -38,7 +37,7 @@ from models.idarr import (
     upsert_idarr_pending_match,
 )
 from models.setting import get_setting
-from services.rejected_keys import note_tmdb_response
+from services import tmdb
 from util.data.normalization import normalize_titles
 from util.fs_scan import iter_file_entries
 from util.image_types import SOURCE_EXTENSIONS
@@ -166,7 +165,6 @@ class IdarrRunner:
 
     TMDB_MAX_RETRIES = 3
     TMDB_ABORT_AFTER_CONSECUTIVE_FAILURES = 8  # give up the run if TMDB fails this many times in a row
-    _tmdb_bucket = tmdb_bucket  # process-wide; shared with the other TMDB callers
     _tmdb_failure_lock = threading.Lock()
     _tmdb_consecutive_failures = 0
     _tmdb_last_failure_reason = ""
@@ -1655,17 +1653,14 @@ class IdarrRunner:
         query_params["api_key"] = api_key
 
         for attempt in range(cls.TMDB_MAX_RETRIES):
-            cls._tmdb_bucket.acquire()
-
             try:
-                response = requests.get(f"https://api.themoviedb.org/3{path}", params=query_params, timeout=20)
+                response = tmdb.get(path, query_params, timeout=20)
 
                 status_code = getattr(response, "status_code", None)
                 if allow_404 and status_code == 404:
                     cls._tmdb_note_success()  # TMDB responded — it's up
                     return None
 
-                note_tmdb_response(response, api_key)
                 response.raise_for_status()
                 payload = response.json()
                 cls._tmdb_note_success()
