@@ -78,6 +78,14 @@ CARD_MIN_WIDTH, CARD_MAX_WIDTH = 1280, 1920
 _JPEG_QUALITY = {CANVAS_POSTER: 92, CANVAS_CARD: 88}  # a card is shown small: 88 saves a fifth of its bytes
 
 
+_DRY_RUN_WORDS = {"applied": "to apply", "refreshed": "to refresh", "restored": "to restore"}
+
+
+def done_word(count: str, dry_run: bool) -> str:
+    """How a count of work done reads in a summary: "applied", or "to apply" after a dry run."""
+    return _DRY_RUN_WORDS[count] if dry_run else count
+
+
 def configured_instances(db: Session) -> List[Dict[str, Any]]:
     """The media servers that are set up: name, url, key and type each."""
     raw = get_setting_value(db, "plex_instances")
@@ -192,6 +200,7 @@ class ServerOverlayEngine:
         self._plex_prune_roots: Dict[str, Optional[str]] = {}  # per server: the Metadata folder to prune under, None = leave bundles alone this run
         self._no_data_examples: List[str] = []
         self._summary_logged = False
+        self.dry_run = False  # set by a dry pass: the counts are then what a real one would do
         self.lost_on_server: Set[str] = set()  # items whose badged poster the server no longer shows this run
 
     # ── configuration ──────────────────────────────────────────────────────
@@ -266,8 +275,13 @@ class ServerOverlayEngine:
 
     _COUNT_NAMES = {"unanswered": "left as they are", "no_poster": "with no image to badge"}  # how a count reads in a library's line, where its key says little
 
+    def _count_name(self, count: str) -> str:
+        if count in _DRY_RUN_WORDS:
+            return done_word(count, self.dry_run)
+        return self._COUNT_NAMES.get(count, count.replace("_", " "))
+
     def _delta_text(self, before: Dict[str, int]) -> str:
-        parts = [f"{self.stats[k] - before[k]} {self._COUNT_NAMES.get(k, k.replace('_', ' '))}" for k in self._COUNTED if self.stats[k] - before[k]]
+        parts = [f"{self.stats[k] - before[k]} {self._count_name(k)}" for k in self._COUNTED if self.stats[k] - before[k]]
         return ", ".join(parts) or "nothing to do"
 
     def log_summary(self) -> None:
@@ -281,7 +295,8 @@ class ServerOverlayEngine:
         cards = ("" if not self.badges_cards() else " or a card to badge" if self.server_cards else " or a Posterflow card")
         log_info(
             LogTags.OVERLAYS,
-            f"Overlays: {s['applied']} applied, {s['refreshed']} refreshed, {s['restored']} restored to the clean poster, "
+            f"Overlays{' (dry run)' if self.dry_run else ''}: {s['applied']} {self._count_name('applied')}, "
+            f"{s['refreshed']} {self._count_name('refreshed')}, {s['restored']} {self._count_name('restored')} to the clean poster, "
             f"{s['current']} already current; {s['no_badge']} item(s) with no badge by rule, {s['no_data']} without TMDB data, "
             f"{s['no_poster']} without a {'poster to badge' if self.server_sources else 'Posterflow poster'}{cards}, {s['failed']} failed",
         )
@@ -291,7 +306,7 @@ class ServerOverlayEngine:
             log_info(LogTags.OVERLAYS, f"Badged on the media server's own poster (no Posterflow poster): {s['server_sourced']} item(s)")
         if s["by_state"]:
             by_state = ", ".join(f"{k} {v}" for k, v in sorted(s["by_state"].items(), key=lambda kv: -kv[1]))
-            log_info(LogTags.OVERLAYS, f"Badges on the server after this run: {by_state}")
+            log_info(LogTags.OVERLAYS, f"Badges on the server after {'a real' if self.dry_run else 'this'} run: {by_state}")
         if s["plex_pruned"]:
             log_info(LogTags.OVERLAYS, f"Plex bundles: removed {s['plex_pruned']} superseded upload(s), freed {s['plex_freed_bytes'] / 1024 / 1024:.1f} MB")
         if s["plex_shared"]:
@@ -1279,6 +1294,7 @@ class ServerOverlayEngine:
     def restore_all(self, *, dry_run: bool = False, progress: Optional[ProgressCallback] = None,
                     job_id: Optional[int] = None) -> Dict[str, Any]:
         """Overlays are off: upload the clean poster for every badged item and forget it."""
+        self.dry_run = self.dry_run or dry_run
         entries = dict(self._state["items"])
         if not entries:
             log_info(LogTags.OVERLAYS, "No item carries a badge — nothing to restore")
@@ -1358,6 +1374,7 @@ class ServerOverlayEngine:
         counts = {"posters": 0, "cards": 0, "failed": 0}
         if not self.badges_server_images():
             return counts
+        self.dry_run = self.dry_run or dry_run
 
         def reached() -> int:
             return self.stats["applied"] + self.stats["refreshed"] if dry_run else self.stats["server_sourced"]
@@ -1397,6 +1414,7 @@ class ServerOverlayEngine:
         card it had a file for. Only the items without one are looked at."""
         if not self.active:
             return self.restore_all(dry_run=dry_run, progress=progress, job_id=job_id)
+        self.dry_run = self.dry_run or dry_run
         selected = self.selected_libraries()
         if not selected:
             log_warning(LogTags.OVERLAYS, "No media-server libraries selected for overlays — tick some on the Overlays page (or enable libraries under Settings → media servers)")

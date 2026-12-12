@@ -1369,6 +1369,26 @@ def test_a_dry_look_at_a_title_counts_what_would_be_badged_and_changes_nothing(t
     assert len(client.uploads) == 4
 
 
+def test_a_dry_look_at_a_title_is_summed_up_as_a_dry_run(test_db, isolated_overlay_files, monkeypatch):
+    client = CardClient()
+    client.instance_name = "srv"
+    client.own["20"] = {"prov://pick": _card_bytes(size=(1000, 1500))}
+    show = _of(client, client.items["2"][0])
+    show.ratings = {"audience": 9.5}
+    cfg = _config({"rating": [{"name": "Posters", "options": {"fallback_tmdb": False}}]}, badge_server_posters=True)
+    said = []
+    monkeypatch.setattr("services.overlays.server.log_info", lambda _tag, message, **_kwargs: said.append(message))
+
+    engine = _engine(test_db, client, FakeMetadata({}), cfg)
+    engine.badge_on_server([(show, None)], dry_run=True)
+    engine.log_summary()
+
+    assert [line for line in said if line.startswith("Overlays")] == [
+        "Overlays (dry run): 1 to apply, 0 to refresh, 0 to restore to the clean poster, 0 already current; "
+        "0 item(s) with no badge by rule, 0 without TMDB data, 0 without a poster to badge, 0 failed"
+    ]
+
+
 def test_wants_server_cards_follows_the_option_and_the_card_overlays_libraries(test_db, isolated_overlay_files):
     client = CardClient()
     client.instance_name = "srv"

@@ -896,6 +896,50 @@ def test_badge_server_posters_is_an_opt_in_setting():
     assert normalize_config({"badge_server_posters": "nope"})["badge_server_posters"] is False
 
 
+@pytest.mark.parametrize("dry_run, summary, library, after", [
+    (True, "Overlays (dry run): 2 to apply, 0 to refresh, 0 to restore to the clean poster, 0 already current; ", "2 to apply", "after a real run: "),
+    (False, "Overlays: 2 applied, 0 refreshed, 0 restored to the clean poster, 0 already current; ", "2 applied", "after this run: "),
+], ids=["dry run", "real run"])
+def test_a_dry_run_is_summed_up_as_what_it_would_do(test_db, isolated_overlay_files, monkeypatch, dry_run, summary, library, after):
+    client = FakeClient()
+    client.own = {"20": {"prov://pick": _red_poster_bytes(), "prov://other": _flat_poster_bytes()}}
+    meta = FakeMetadata({1: {"status": "Ended", "first_air_date": "2020-01-01"}, 2: {"status": "Ended", "first_air_date": "2010-01-01"}})
+    said = []
+    monkeypatch.setattr("services.overlays.server.log_info", lambda _tag, message, **_kwargs: said.append(message))
+
+    engine = _engine(test_db, client, meta, _server_config(), sources=_sources(isolated_overlay_files, 30))
+    engine.run(dry_run=dry_run)
+    engine.log_summary()
+
+    assert [line for line in said if line.startswith("Overlays")][-1].startswith(summary)
+    assert any(line.endswith(f": {library}") for line in said)  # the library's own line
+    assert any(line.startswith(f"Badges on the server {after}") for line in said)
+
+
+@pytest.mark.parametrize("dry_run, said", [
+    (True, "3 to apply, 1 to refresh, 2 to restore, 7 current, 0 without a Posterflow poster, 0 failed (Dry Run - No Changes Made)"),
+    (False, "3 applied, 1 refreshed, 2 restored, 7 current, 0 without a Posterflow poster, 0 failed"),
+], ids=["dry run", "real run"])
+def test_the_overlays_job_message_says_what_a_dry_run_would_do(test_db, monkeypatch, dry_run, said):
+    from types import SimpleNamespace
+    from models.job import JOB_TYPE_OVERLAYS, create_job
+    from modules import overlays as overlays_mod
+    import services.overlays.server as server_module
+
+    stats = {"applied": 3, "refreshed": 1, "restored": 2, "current": 7, "no_poster": 0, "failed": 0}
+    engine = SimpleNamespace(run=lambda **_kwargs: stats, flush=lambda: None, log_summary=lambda: None)
+    monkeypatch.setattr(server_module, "build_server_engine", lambda db: engine)
+    monkeypatch.setattr(overlays_mod, "SessionLocal", lambda: test_db)
+    monkeypatch.setattr(overlays_mod, "run_post_job_hook", lambda *args, **kwargs: None)
+    monkeypatch.setattr(test_db, "close", lambda: None)
+    job = create_job(test_db, job_type=JOB_TYPE_OVERLAYS, message="test")
+
+    overlays_mod.run_overlays_background_job(job.id, dry_run=dry_run)
+
+    test_db.refresh(job)
+    assert job.message == f"Overlays complete: {said}"
+
+
 def test_items_without_a_file_are_badged_on_the_servers_own_poster_when_asked(test_db, isolated_overlay_files):
     client = FakeClient()
     client.own = {"20": {"prov://pick": _red_poster_bytes(), "prov://other": _flat_poster_bytes()}}

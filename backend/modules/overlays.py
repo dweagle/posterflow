@@ -41,9 +41,12 @@ def _build_progress_callback(db: Session, job: Job) -> Callable[[str, int, int, 
     return progress
 
 
-def summarize(stats: Dict[str, Any]) -> str:
+def summarize(stats: Dict[str, Any], dry_run: bool = False) -> str:
+    from services.overlays.server import done_word
+
     return (
-        f"{stats['applied']} applied, {stats['refreshed']} refreshed, {stats['restored']} restored, "
+        f"{stats['applied']} {done_word('applied', dry_run)}, {stats['refreshed']} {done_word('refreshed', dry_run)}, "
+        f"{stats['restored']} {done_word('restored', dry_run)}, "
         f"{stats['current']} current, {stats['no_poster']} without a Posterflow poster, {stats['failed']} failed"
     )
 
@@ -102,7 +105,7 @@ def run_overlays_background_job(job_id: int, dry_run: bool = False, mode: str = 
             job,
             status=JOB_STATUS_COMPLETED,
             progress=100,
-            message=format_complete_message("Overlays", f"{summarize(stats)}{suffix}"),
+            message=format_complete_message("Overlays", f"{summarize(stats, dry_run)}{suffix}"),
             completed_at=datetime.now(timezone.utc),
         )
         success = True
