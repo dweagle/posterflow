@@ -672,6 +672,33 @@ class TestRendering:
         ]
         assert (resolved["tmdb_id"], resolved["imdb_id"], resolved["title"]) == (27205, "tt1375666", "Inception")
 
+    def test_tmdb_reference_reads_the_titles_other_ids_by_the_clients_rule(self, test_db, monkeypatch):
+        from models.setting import upsert_setting
+        upsert_setting(test_db, "tmdb_api_key", "test-key")
+        test_db.flush()
+
+        class FakeResponse:
+            status_code = 200
+
+            def __init__(self, body):
+                self._body = body
+
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return self._body
+
+        cases = [  # what TMDB adds as other ids -> the ids of the title
+            ({"imdb_id": " tt0944947 ", "tvdb_id": "121361"}, ("tt0944947", 121361)),
+            ({"imdb_id": "", "tvdb_id": 0}, (None, None)),
+        ]
+        for other_ids, read in cases:
+            title = {"id": 1399, "name": "Game of Thrones", "external_ids": other_ids}
+            monkeypatch.setattr(match_report.tmdb.requests, "get", lambda url, params=None, timeout=None: FakeResponse(title))
+            resolved = match_report._tmdb_reference(test_db, {"media_type": "shows", "tmdb_id": 1399, "tvdb_id": None, "imdb_id": None})
+            assert (resolved["imdb_id"], resolved["tvdb_id"]) == read
+
     def test_tmdb_reference_finds_by_the_imdb_id_first_and_only_takes_the_wanted_kind(self, test_db, monkeypatch):
         from models.setting import upsert_setting
         upsert_setting(test_db, "tmdb_api_key", "test-key")

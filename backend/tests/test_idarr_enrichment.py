@@ -88,6 +88,23 @@ def test_enrich_grouped_assets_reuses_single_tmdb_search(test_db, monkeypatch):
         assert asset["has_id"] is True
 
 
+def test_enrich_asks_again_for_a_titles_next_file_when_tmdb_gave_neither_id(test_db, monkeypatch):
+    runner = IdarrRunner(test_db)
+    asked = []
+    show = {"id": 118357, "name": "1883", "first_air_date": "2021-12-19"}
+    monkeypatch.setattr(IdarrRunner, "_tmdb_search", staticmethod(lambda **kwargs: (show, "exact")))
+    monkeypatch.setattr(IdarrRunner, "_tmdb_verify_id", staticmethod(lambda **kwargs: (show, "show", None)))
+    monkeypatch.setattr(IdarrRunner, "_tmdb_external_ids", staticmethod(lambda *, api_key, tmdb_id, asset_type: asked.append(tmdb_id) or {"imdb_id": None, "tvdb_id": None}))
+    assets = [
+        {"file_path": Path(f"/tmp/1883 (2021) - {part}.jpg"), "title": "1883", "year": 2021, "type": "show", "tmdb_id": None, "tvdb_id": None, "imdb_id": None, "has_id": False}
+        for part in ("Season 1", "Specials")
+    ]
+
+    runner._enrich_assets_with_tmdb(assets, "fake-api-key", frequency_days=30, tvdb_frequency=7)
+
+    assert asked == [118357, 118357]
+
+
 def test_idarr_runner_enrich_uses_cached_canonical_title_for_filename_generation_without_network_lookup(test_db, tmp_path, monkeypatch):
     runner = IdarrRunner(test_db)
 
@@ -424,6 +441,28 @@ def test_idarr_runner_corrects_wrong_imdb_tag_against_fresh_cache(test_db, tmp_p
 
     assert external_calls == 1
     assert assets[0]["imdb_id"] == "tt0056751"  # corrected from the authoritative source
+
+
+def test_idarr_runner_reads_a_titles_other_ids_by_the_clients_rule(test_db, tmp_path, monkeypatch):
+    """The file's IMDb tag disagrees with the cache, so TMDB is asked: an id in an odd shape is tidied, and an empty one leaves the file's own."""
+    cases = [  # what TMDB gives as other ids -> the IMDb id the file ends up with
+        ({"imdb_id": " tt0056751 ", "tvdb_id": "76107"}, "tt0056751"),
+        ({"imdb_id": "", "tvdb_id": 0}, "tt0167261"),
+    ]
+    for number, (other_ids, imdb_id) in enumerate(cases, start=121):
+        runner = IdarrRunner(test_db)
+        key = runner._asset_key(asset_type="show", title="Doctor Who", year=1963, tmdb_id=number)
+        test_db.add(IdarrAssetCache(asset_key=key, title="Doctor Who", year=1963, asset_type="show", tmdb_id=number, tvdb_id=76107,
+                                    imdb_id="tt0056751", matched=True, last_checked_at=datetime.now(timezone.utc)))
+        test_db.commit()
+        monkeypatch.setattr(IdarrRunner, "_tmdb_external_ids", staticmethod(lambda *, api_key, tmdb_id, asset_type: other_ids))
+        art = tmp_path / f"Doctor Who (1963) {{tmdb-{number}}} {{tvdb-76107}} {{imdb-tt0167261}} - background.jpg"
+        art.write_bytes(b"img")
+        assets = [{"file_path": art, "title": "Doctor Who", "year": 1963, "type": "show", "tmdb_id": number, "tvdb_id": 76107, "imdb_id": "tt0167261", "has_id": True}]
+
+        runner._enrich_assets_with_tmdb(assets, "fake-api-key", frequency_days=30, tvdb_frequency=7)
+
+        assert (assets[0]["imdb_id"], assets[0]["tvdb_id"]) == (imdb_id, 76107)
 
 
 def test_idarr_runner_enrichment_emits_progress_callback_updates(test_db, tmp_path, monkeypatch):

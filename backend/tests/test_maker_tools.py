@@ -2951,6 +2951,21 @@ def test_check_show_status_reads_the_shows_other_ids_in_the_one_request_for_the_
     assert (result.imdb_id, result.tvdb_id) == ("tt0000001", 81189)
 
 
+def test_check_show_status_reads_the_shows_other_ids_by_the_clients_rule():
+    cases = [  # what TMDB adds as other ids -> the ids of the show; a show with no IMDb id is listed with an empty one
+        ({"imdb_id": " tt0000001 ", "tvdb_id": "81189"}, ("tt0000001", 81189)),
+        ({"imdb_id": None, "tvdb_id": 0}, ("", None)),
+    ]
+    for other_ids, read in cases:
+        with patch("api.maker_tools.requests.get", return_value=_tmdb_resp({**_shark_week_payload(), "external_ids": other_ids})), \
+             patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
+             patch("services.tvdb.fetch_series_outline", return_value=None), \
+             patch("services.tvdb.fetch_series_seasons", return_value=_tvdb_year_rows(1988, 1989, 2025, 2026)):
+            result = _check_show_status("3959", {1988}, "tmdb-key", 21, ("tvdb-key", ""))
+
+        assert (result.imdb_id, result.tvdb_id) == read
+
+
 def test_check_show_status_matches_year_numbered_drive_files():
     existing = {1988, 1989, 2025, 2026}
     with patch("api.maker_tools._tmdb_fetch_json", return_value=_shark_week_payload()), \
@@ -4170,6 +4185,18 @@ def test_other_ids_are_read_with_their_own_short_timeout():
         assert _fetch_external_ids(603, "movie", "k") == ("tt1", 7)
     assert get.call_args[0] == ("https://api.themoviedb.org/3/movie/603/external_ids",)
     assert get.call_args[1] == {"params": {"api_key": "k"}, "timeout": 8}
+
+
+def test_other_ids_are_read_by_the_clients_rule():
+    from api.maker_tools import _fetch_external_ids
+
+    cases = [  # what TMDB gives -> the IMDb id and the TVDB id read from it
+        ({"imdb_id": " tt1375666 ", "tvdb_id": "121361"}, ("tt1375666", 121361)),
+        ({"imdb_id": "", "tvdb_id": 0}, (None, None)),
+    ]
+    for other_ids, read in cases:
+        with patch("api.maker_tools.requests.get", return_value=_tmdb_resp(other_ids)):
+            assert _fetch_external_ids(603, "movie", "k") == read
 
 
 def test_a_premiere_card_links_to_the_shows_tmdb_page_and_small_poster():

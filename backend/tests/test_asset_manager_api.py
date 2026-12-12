@@ -526,6 +526,34 @@ def test_unmatched_tmdb_search_lists_a_title_found_as_the_other_kind_as_that_kin
         assert [(c["tmdb_id"], c["media_type"]) for c in listed if not c["auto_matched"]] == [same_number]
 
 
+def test_unmatched_tmdb_search_reads_a_titles_other_ids_by_the_clients_rule(client, test_db):
+    """Ids TMDB gives in an odd shape are tidied, and empty ones are none: the pinned title then keeps the ids that were sent."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
+    test_db.commit()
+    cases = [  # what TMDB gives as other ids -> the ids of the pinned title, the ids of the searched one
+        ({"imdb_id": " tt1375666 ", "tvdb_id": "121361"}, ("tt1375666", 121361), ("tt1375666", 121361)),
+        ({"imdb_id": "", "tvdb_id": 0}, ("tt0000001", 555), (None, None)),
+    ]
+    for other_ids, pinned, searched in cases:
+        answers = {
+            "/search/movie": {"results": [{"id": 200, "title": "Zzz", "release_date": "1999-01-01"}]},
+            "/find/tt0000001": {"movie_results": [{"id": 100, "title": "Zzz", "release_date": "1999-01-01"}], "tv_results": []},
+            "/movie/100/external_ids": other_ids,
+            "/movie/200/external_ids": other_ids,
+        }
+
+        def fake_get(url, params=None, timeout=None):
+            resp = MagicMock()
+            resp.json.return_value = answers.get(url.removeprefix("https://api.themoviedb.org/3"), {})
+            return resp
+
+        with patch("services.tmdb.requests.get", side_effect=fake_get):
+            response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Zzz", "year": 1999, "type": "movie", "imdb_id": "tt0000001", "tvdb_id": 555})
+
+        assert response.status_code == 200
+        assert {c["tmdb_id"]: (c["imdb_id"], c["tvdb_id"]) for c in response.json()["candidates"]} == {100: pinned, 200: searched}
+
+
 def test_unmatched_tmdb_search_pins_id_match_and_dedupes(client, test_db):
     """A carried tmdb_id should pin the exact entity first and drop its fuzzy duplicate."""
     test_db.add(Setting(key="tmdb_api_key", value="fake_key"))

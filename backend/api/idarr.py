@@ -2226,10 +2226,7 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
             if tmdb_id is None or (tmdb_lookup_type, tmdb_id) in seen_tmdb_ids:
                 continue
             seen_tmdb_ids.add((tmdb_lookup_type, tmdb_id))
-            external_ids_payload = fetch_tmdb_external_ids(tmdb_id, tmdb_lookup_type)
-            imdb_id = external_ids_payload.get("imdb_id") if isinstance(external_ids_payload.get("imdb_id"), str) else None
-            tvdb_raw = external_ids_payload.get("tvdb_id")
-            tvdb_id = tvdb_raw if isinstance(tvdb_raw, int) else (int(tvdb_raw) if isinstance(tvdb_raw, str) and tvdb_raw.isdigit() else None)
+            imdb_id, tvdb_id = tmdb.other_ids(fetch_tmdb_external_ids(tmdb_id, tmdb_lookup_type))
             candidate_title = str(item.get("title") or item.get("name") or "").strip()
             release_text = str(item.get("release_date") or item.get("first_air_date") or "").strip()
             release_year = int(release_text[:4]) if len(release_text) >= 4 and release_text[:4].isdigit() else None

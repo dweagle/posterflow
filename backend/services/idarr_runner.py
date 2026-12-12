@@ -2824,13 +2824,14 @@ class IdarrRunner:
                             tmdb_id=int(asset["tmdb_id"]),
                             asset_type=str(asset.get("type") or "movie"),
                         )
-                        if external_ids.get("imdb_id") or external_ids.get("tvdb_id"):
+                        if any(tmdb.other_ids(external_ids)):
                             external_ids_memo[_memo_key] = external_ids
                     network_lookup_performed = True
-                    if isinstance(external_ids.get("imdb_id"), str) and (not asset.get("imdb_id") or _imdb_tag_conflicts or _stale_reverify):
-                        asset["imdb_id"] = external_ids["imdb_id"]
-                    if is_show_asset and isinstance(external_ids.get("tvdb_id"), int) and (not asset.get("tvdb_id") or _tvdb_tag_conflicts or _stale_reverify):
-                        asset["tvdb_id"] = external_ids["tvdb_id"]
+                    tmdb_imdb_id, tmdb_tvdb_id = tmdb.other_ids(external_ids)
+                    if tmdb_imdb_id and (not asset.get("imdb_id") or _imdb_tag_conflicts or _stale_reverify):
+                        asset["imdb_id"] = tmdb_imdb_id
+                    if is_show_asset and tmdb_tvdb_id and (not asset.get("tvdb_id") or _tvdb_tag_conflicts or _stale_reverify):
+                        asset["tvdb_id"] = tmdb_tvdb_id
                     if is_show_asset and not before_tvdb and isinstance(asset.get("tvdb_id"), int):
                         enrichment_stats["tvdb_rehydrate_calls"] += 1
                     if bool(app_settings.debug):

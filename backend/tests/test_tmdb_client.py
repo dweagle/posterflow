@@ -403,6 +403,23 @@ def test_a_titles_other_ids_are_asked_for_under_the_kind_tmdb_has_it_as():
     assert tmdb.OTHER_IDS == "external_ids"
 
 
+@pytest.mark.parametrize("answer, ids", [
+    ({"imdb_id": "tt0944947", "tvdb_id": 121361}, ("tt0944947", 121361)),
+    ({"imdb_id": "tt1375666"}, ("tt1375666", None)),  # a movie has no TVDB id
+    ({"imdb_id": None, "tvdb_id": None}, (None, None)),
+    ({"imdb_id": "", "tvdb_id": 0}, (None, None)),  # an empty one is none
+    ({"imdb_id": "   ", "tvdb_id": -5}, (None, None)),
+    ({"imdb_id": " tt0944947 ", "tvdb_id": "121361"}, ("tt0944947", 121361)),  # tidied: trimmed, digits read as the number
+    ({"imdb_id": 944947, "tvdb_id": "12a"}, (None, None)),
+    ({"imdb_id": "tt0944947", "tvdb_id": True}, ("tt0944947", None)),
+    ({"imdb_id": "tt0944947", "tvdb_id": 121361.0}, ("tt0944947", None)),
+    (None, (None, None)),
+    ([{"imdb_id": "tt0944947"}], (None, None)),
+])
+def test_a_titles_other_ids_are_read_by_one_rule(answer, ids):
+    assert tmdb.other_ids(answer) == ids
+
+
 def test_image_and_page_addresses():
     assert tmdb.image_url("/abc.jpg") == "https://image.tmdb.org/t/p/original/abc.jpg"
     assert tmdb.image_url("/abc.jpg", "w185") == "https://image.tmdb.org/t/p/w185/abc.jpg"
@@ -455,6 +472,11 @@ def test_no_other_file_asks_a_find_or_reads_its_answer_itself():
 def test_no_other_file_spells_out_where_a_titles_other_ids_are():
     found = _lines_with(r"""/external_ids\b|["']external_ids\b""")
     assert not found, f"Use tmdb.other_ids_path and tmdb.OTHER_IDS from {CLIENT}"
+
+
+def test_no_other_file_reads_a_titles_other_ids_itself():
+    found = _lines_with(r"""\bext\w*(?:\.get\(|\[)\s*["'](?:imdb|tvdb)_id\b""")
+    assert not found, f"Read the answer with tmdb.other_ids from {CLIENT}"
 
 
 def test_no_other_file_blanks_the_tmdb_key_itself():

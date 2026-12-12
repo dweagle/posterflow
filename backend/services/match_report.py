@@ -590,9 +590,7 @@ def _tmdb_reference(db: Session, item: Dict[str, Any]) -> Dict[str, Any]:
     release = str(detail.get("release_date") or detail.get("first_air_date") or "")
     resolved["year"] = int(release[:4]) if len(release) >= 4 and release[:4].isdigit() else None
 
-    ext_data = detail.get(tmdb.OTHER_IDS) or {}
-    resolved["imdb_id"] = ext_data.get("imdb_id") if isinstance(ext_data.get("imdb_id"), str) else None
-    resolved["tvdb_id"] = ext_data.get("tvdb_id") if isinstance(ext_data.get("tvdb_id"), int) else None
+    resolved["imdb_id"], resolved["tvdb_id"] = tmdb.other_ids(detail.get(tmdb.OTHER_IDS))
 
     # Movies use "titles", TV uses "results"; either way, names only, primary excluded.
     # TMDB keeps original_title OFF the alternative-titles list, so prepend it here —

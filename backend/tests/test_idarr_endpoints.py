@@ -994,6 +994,26 @@ def test_idarr_candidates_search_again_without_the_year_when_it_finds_nothing(cl
     assert (candidate["tmdb_id"], candidate["tvdb_id"], candidate["media_type"], candidate["poster_url"]) == (1399, 121361, "show", None)
 
 
+def test_idarr_candidates_read_a_titles_other_ids_by_the_clients_rule(client, test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="tmdb-key"))
+    test_db.commit()
+    cases = [  # what TMDB gives as other ids -> the ids the candidate is listed with
+        ({"imdb_id": " tt0944947 ", "tvdb_id": "121361"}, ("tt0944947", 121361)),
+        ({"imdb_id": "", "tvdb_id": 0}, (None, None)),
+    ]
+    for other_ids, listed in cases:
+        _fake_tmdb(monkeypatch, {
+            "/search/tv": {"results": [{"id": 1399, "name": "Game of Thrones", "first_air_date": "2011-04-17"}]},
+            "/tv/1399/external_ids": other_ids,
+        })
+
+        response = client.post("/api/idarr/pending-matches/candidates", json={"title": "Game of Thrones", "year": 2011, "type": "show", "sync_target_index": 0})
+
+        assert response.status_code == 200
+        candidate = response.json()["candidates"][0]
+        assert (candidate["imdb_id"], candidate["tvdb_id"]) == listed
+
+
 def test_idarr_candidates_say_so_when_tmdb_does_not_answer(client, test_db, monkeypatch):
     test_db.add(Setting(key="tmdb_api_key", value="tmdb-key"))
     test_db.commit()

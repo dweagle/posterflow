@@ -1457,10 +1457,10 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
             return None
 
         resolved_id = int(detail["id"])
-        ext = fetch_external_ids(resolved_id, found_as)
-        imdb_out = ext.get("imdb_id") if isinstance(ext.get("imdb_id"), str) else req_imdb
+        imdb_out, tvdb_out = tmdb.other_ids(fetch_external_ids(resolved_id, found_as))
+        imdb_out = imdb_out or req_imdb
         # The TVDB id the request carried is the asked kind's: a title found as the other kind does not take it
-        tvdb_out = ext.get("tvdb_id") if isinstance(ext.get("tvdb_id"), int) else req_tvdb if found_as == tmdb_entity else None
+        tvdb_out = tvdb_out or (req_tvdb if found_as == tmdb_entity else None)
         candidate_title = str(detail.get("title") or detail.get("name") or "").strip()
         release_text = str(detail.get("release_date") or detail.get("first_air_date") or "").strip()
         release_year = int(release_text[:4]) if len(release_text) >= 4 and release_text[:4].isdigit() else None
@@ -1491,10 +1491,7 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         tmdb_id = item.get("id")
         if not isinstance(tmdb_id, int):
             continue
-        ext = fetch_external_ids(tmdb_id)
-        imdb_id = ext.get("imdb_id") if isinstance(ext.get("imdb_id"), str) else None
-        tvdb_raw = ext.get("tvdb_id")
-        tvdb_id = tvdb_raw if isinstance(tvdb_raw, int) else None
+        imdb_id, tvdb_id = tmdb.other_ids(fetch_external_ids(tmdb_id))
         candidate_title = str(item.get("title") or item.get("name") or "").strip()
         release_text = str(item.get("release_date") or item.get("first_air_date") or "").strip()
         release_year = int(release_text[:4]) if len(release_text) >= 4 and release_text[:4].isdigit() else None

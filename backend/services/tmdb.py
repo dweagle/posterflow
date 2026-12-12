@@ -142,6 +142,21 @@ def other_ids_path(kind: str, tmdb_id: Any) -> str:
     return f"/{kind}/{tmdb_id}/{OTHER_IDS}"
 
 
+def other_ids(answer: Any) -> tuple[Optional[str], Optional[int]]:
+    """The IMDb id and the TVDB id in an answer about a title's other ids, None for one the title does not have.
+
+    An IMDb id is text that is not empty; a TVDB id is a whole number above zero, also when it came as digits."""
+    if not isinstance(answer, dict):
+        return None, None
+    imdb, tvdb = answer.get("imdb_id"), answer.get("tvdb_id")
+    if isinstance(tvdb, str) and tvdb.isdecimal():
+        tvdb = int(tvdb)
+    return (
+        imdb.strip() or None if isinstance(imdb, str) else None,
+        tvdb if isinstance(tvdb, int) and not isinstance(tvdb, bool) and tvdb > 0 else None,
+    )
+
+
 def find_request(source: str, value: Any) -> tuple[str, dict[str, str]]:
     """The path and the parameters that ask which titles carry another service's id, "imdb" or "tvdb"."""
     return f"/find/{value}", {"external_source": f"{source}_id"}
