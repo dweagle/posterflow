@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 import requests
+from fastapi import HTTPException
 from PIL import Image
 
 import services.gemini_image as gi
@@ -297,7 +298,7 @@ def test_route_returns_inline_jpeg_with_textless_name(client, test_db):
     upsert_setting(test_db, "gemini_api_key", "k")
     test_db.commit()
     jpeg = _jpg((20, 30))
-    with patch("api.maker_tools._fetch_tmdb_image_bytes", return_value=_jpg((20, 30))), \
+    with patch("api.maker_gemini._fetch_tmdb_image_bytes", return_value=_jpg((20, 30))), \
          patch("services.gemini_image.remove_text", return_value=_result(jpeg, "image/jpeg", 20, 30)) as rt:
         resp = client.post("/api/maker-tools/gemini-image", json={
             "path": "/p.jpg", "role": "poster", "title": "Fight Club", "year": 1999, "tmdb_id": 550,
@@ -317,7 +318,7 @@ def test_route_makes_logos_with_the_canonical_logo_name(client, test_db):
     upsert_setting(test_db, "gemini_api_key", "k")
     test_db.commit()
     png = _png((10, 4))
-    with patch("api.maker_tools._fetch_tmdb_image_bytes", return_value=_jpg()), \
+    with patch("api.maker_gemini._fetch_tmdb_image_bytes", return_value=_jpg()), \
          patch("services.gemini_image.extract_logo", return_value=_result(png, "image/png", 1166, 424)) as el:
         resp = client.post("/api/maker-tools/gemini-image", json={
             "path": "/p.jpg", "operation": "extract_logo", "role": "poster", "season": 2, "prompt": "White on black.",
@@ -336,7 +337,7 @@ def test_route_makes_logos_with_the_canonical_logo_name(client, test_db):
 def test_route_names_backdrops_like_gallery_downloads(client, test_db):
     upsert_setting(test_db, "gemini_api_key", "k")
     test_db.commit()
-    with patch("api.maker_tools._fetch_tmdb_image_bytes", return_value=_jpg()), \
+    with patch("api.maker_gemini._fetch_tmdb_image_bytes", return_value=_jpg()), \
          patch("services.gemini_image.remove_text", return_value=_result(_jpg(), "image/jpeg", 200, 300)) as rt:
         resp = client.post("/api/maker-tools/gemini-image", json={
             "path": "/b.jpg", "role": "backdrop", "title": "Dune", "year": 2021, "tmdb_id": 438631, "media_type": "movie"})
@@ -348,7 +349,7 @@ def test_route_names_backdrops_like_gallery_downloads(client, test_db):
 def test_route_turns_unexpected_crashes_into_502(client, test_db):
     upsert_setting(test_db, "gemini_api_key", "k")
     test_db.commit()
-    with patch("api.maker_tools._fetch_tmdb_image_bytes", return_value=_jpg()), \
+    with patch("api.maker_gemini._fetch_tmdb_image_bytes", return_value=_jpg()), \
          patch("services.gemini_image.remove_text", side_effect=AttributeError("'list' object has no attribute 'get'")):
         resp = client.post("/api/maker-tools/gemini-image", json={"path": "/p.jpg", "title": "X"})
     assert resp.status_code == 502
@@ -358,7 +359,7 @@ def test_route_turns_unexpected_crashes_into_502(client, test_db):
 def test_route_maps_gemini_errors(client, test_db):
     upsert_setting(test_db, "gemini_api_key", "k")
     test_db.commit()
-    with patch("api.maker_tools._fetch_tmdb_image_bytes", return_value=_jpg()), \
+    with patch("api.maker_gemini._fetch_tmdb_image_bytes", return_value=_jpg()), \
          patch("services.gemini_image.extract_logo", side_effect=gi.GeminiError("quota", status=429)):
         resp = client.post("/api/maker-tools/gemini-image", json={"path": "/p.jpg", "operation": "extract_logo", "title": "X"})
     assert resp.status_code == 429 and resp.json()["detail"] == "quota"
@@ -396,7 +397,7 @@ def test_route_parks_the_result_and_keep_makes_it_a_gallery_tile(client, test_db
     upsert_setting(test_db, "gemini_api_key", "k")
     test_db.commit()
     jpeg = _jpg((20, 30))
-    with patch("api.maker_tools._fetch_tmdb_image_bytes", return_value=_jpg()), \
+    with patch("api.maker_gemini._fetch_tmdb_image_bytes", return_value=_jpg()), \
          patch("services.gemini_image.remove_text", return_value=_result(jpeg, "image/jpeg", 20, 30)):
         data = client.post("/api/maker-tools/gemini-image", json=_kept_item_json()).json()
     ref = data["ref"]
@@ -426,7 +427,7 @@ def test_route_parks_the_result_and_keep_makes_it_a_gallery_tile(client, test_db
 def test_route_logo_results_park_as_png_without_a_season(client, test_db):
     upsert_setting(test_db, "gemini_api_key", "k")
     test_db.commit()
-    with patch("api.maker_tools._fetch_tmdb_image_bytes", return_value=_jpg()), \
+    with patch("api.maker_gemini._fetch_tmdb_image_bytes", return_value=_jpg()), \
          patch("services.gemini_image.extract_logo", return_value=_result(_png((10, 4)), "image/png", 10, 4)):
         data = client.post("/api/maker-tools/gemini-image", json=_kept_item_json(operation="extract_logo")).json()
     assert data["ref"].startswith("gemini:tmdb-550/logo-") and data["ref"].endswith(".png")
@@ -481,3 +482,181 @@ def test_psd_export_rejects_a_gemini_ref_that_no_longer_exists(client, test_db):
     resp = client.post("/api/maker-tools/tmdb/psd-export", json={
         "title": "Fight Club", "year": "1999", "poster_paths": ["gemini:tmdb-550/poster-aaaaaaaaaaaa.jpg"]})
     assert resp.status_code == 400 and "invalid image path" in resp.json()["detail"].lower()
+
+
+# ---------------------------------------------------------------- more of what the routes promise
+
+
+def _save_key(test_db) -> None:
+    upsert_setting(test_db, "gemini_api_key", "k")
+    test_db.commit()
+
+
+def _edit(client, **body):
+    """An edit with the image download and Gemini faked: the response, and the fake redraw and logo calls."""
+    with patch("api.maker_gemini._fetch_tmdb_image_bytes", return_value=_jpg()), \
+         patch("services.gemini_image.remove_text", return_value=_result(_jpg((20, 30)), "image/jpeg", 20, 30)) as redraw, \
+         patch("services.gemini_image.extract_logo", return_value=_result(_png((10, 4)), "image/png", 10, 4)) as logo:
+        resp = client.post("/api/maker-tools/gemini-image", json={"path": "/p.jpg", **body})
+    return resp, redraw, logo
+
+
+def _keep(client, ref: str) -> dict:
+    return client.post("/api/maker-tools/gemini-image/keep", json={"ref": ref}).json()
+
+
+def test_an_edit_that_names_only_the_image_is_a_2k_redraw_of_a_movie_poster_from_the_tmdb_tab(client, test_db):
+    _save_key(test_db)
+    resp, redraw, logo = _edit(client, title="Dune", tvdb_id=5)
+    assert resp.status_code == 200 and not logo.called
+    assert redraw.call_args.kwargs == {"api_key": "k", "model": gi.DEFAULT_MODEL, "image_size": "2K", "prompt": None,
+                                       "min_size": gi.POSTER_MIN_SIZE}
+    data = resp.json()
+    # a movie's name carries no TVDB id
+    assert (data["operation"], data["filename"]) == ("remove_text", "Dune - textless.jpg")
+    tile = _keep(client, data["ref"])
+    assert (tile["role"], tile["source"], tile["season"], tile["operation"]) == ("poster", "tmdb", None, "remove_text")
+
+
+def test_an_edit_takes_its_operation_size_model_kind_and_tab_written_with_spaces_or_capitals(client, test_db):
+    _save_key(test_db)
+    resp, redraw, logo = _edit(client, operation=" Extract_Logo ", image_size=" 4k ", model=" gemini-nano-banana-3 ",
+                               media_type=" TV ", source=" FANART ", title="Severance", year=2022, tvdb_id=371980)
+    assert resp.status_code == 200 and not redraw.called
+    assert logo.call_args.kwargs == {"api_key": "k", "model": "gemini-nano-banana-3", "image_size": "4K", "prompt": None}
+    data = resp.json()
+    assert (data["model"], data["image_size"]) == ("gemini-nano-banana-3", "4K")
+    assert data["filename"] == "Severance (2022) {tvdb-371980} - logo.png"
+    tile = _keep(client, data["ref"])
+    assert (tile["source"], tile["operation"]) == ("fanart", "extract_logo")
+
+
+def test_an_edit_says_what_it_refuses_and_a_bad_path_or_operation_before_a_missing_key(client, test_db):
+    refused = lambda **body: client.post("/api/maker-tools/gemini-image", json={"path": "/p.jpg", **body}).json()["detail"]
+    assert refused(path="/../p.jpg") == "Invalid image path"
+    assert refused(operation="inpaint") == "operation must be remove_text or extract_logo"
+    assert refused(image_size="8K") == "Gemini API key not configured. Set it in Settings → General → API Keys."
+
+    _save_key(test_db)
+    assert refused(image_size="8K") == "image_size must be 1K, 2K, or 4K"
+    assert refused(model="gemini-ultra") == "Unknown Gemini image model"
+    assert refused(prompt="x" * (gi.MAX_PROMPT_CHARS + 1)) == f"prompt must be at most {gi.MAX_PROMPT_CHARS} characters"
+
+
+def test_an_edit_takes_a_prompt_of_exactly_the_most_characters(client, test_db):
+    _save_key(test_db)
+    longest = "x" * gi.MAX_PROMPT_CHARS
+    resp, redraw, _ = _edit(client, prompt=f"  {longest}  ")
+    assert resp.status_code == 200 and redraw.call_args.kwargs["prompt"] == longest
+
+
+def test_an_edit_asked_as_a_background_is_named_and_sized_as_a_backdrop(client, test_db):
+    _save_key(test_db)
+    resp, redraw, _ = _edit(client, role="background", title="Dune", year=2021, tmdb_id=438631)
+    assert resp.json()["filename"] == "Dune (2021) {tmdb-438631} - background - textless.jpg"
+    assert redraw.call_args.kwargs["min_size"] is None
+
+
+def test_an_edit_whose_image_cannot_be_fetched_says_so_and_asks_gemini_nothing(client, test_db):
+    _save_key(test_db)
+
+    def edit(**fetch):
+        with patch("api.maker_gemini._fetch_tmdb_image_bytes", **fetch), patch("services.gemini_image.remove_text") as redraw:
+            resp = client.post("/api/maker-tools/gemini-image", json={"path": "/p.jpg"})
+        assert not redraw.called
+        return resp.status_code, resp.json()["detail"]
+
+    # a refusal the download made is passed on as it is
+    assert edit(side_effect=HTTPException(status_code=404, detail="Not on TMDB")) == (404, "Not on TMDB")
+    status, detail = edit(side_effect=requests.ConnectionError("down"))
+    assert status == 502 and detail.startswith("Couldn't reach TMDB for image download")
+    assert edit(return_value=b"") == (502, "Failed to fetch the image.")
+
+
+def test_an_edit_without_a_title_gets_the_plain_name(client, test_db):
+    _save_key(test_db)
+    assert _edit(client)[0].json()["filename"] == "textless.jpg"
+    assert _edit(client, title="   ", tmdb_id=7)[0].json()["filename"] == "textless.jpg"
+    assert _edit(client, operation="extract_logo")[0].json()["filename"] == "logo.png"
+
+
+def test_an_edit_names_a_movie_with_its_imdb_id(client, test_db):
+    _save_key(test_db)
+    data = _edit(client, title="Dune", year=2021, tmdb_id=438631, imdb_id="tt1160419")[0].json()
+    assert data["filename"] == "Dune (2021) {tmdb-438631} {imdb-tt1160419} - textless.jpg"
+
+
+def test_an_edit_answers_with_the_result_its_sizes_and_where_to_fetch_it(client, test_db):
+    _save_key(test_db)
+    data = _edit(client, title="Dune", year=2021, tmdb_id=438631)[0].json()
+    assert data["ref"].startswith("gemini:tmdb-438631/poster-")
+    assert data == {
+        "operation": "remove_text", "ref": data["ref"], "file_url": gk.file_url(data["ref"]),
+        "image_base64": base64.b64encode(_jpg((20, 30))).decode("ascii"), "mime_type": "image/jpeg",
+        "width": 20, "height": 30, "output_width": 1365, "output_height": 2048,
+        "model": gi.DEFAULT_MODEL, "image_size": "2K", "elapsed_seconds": 12.3,
+        "filename": "Dune (2021) {tmdb-438631} - textless.jpg",
+    }
+
+
+def test_an_edit_parks_a_title_without_a_tmdb_id_under_its_tvdb_id(client, test_db):
+    _save_key(test_db)
+    assert _edit(client, title="Educating", tvdb_id=252106)[0].json()["ref"].startswith("gemini:tvdb-252106/poster-")
+
+
+def test_an_edit_from_an_unknown_tab_goes_back_onto_the_tmdb_tab(client, test_db):
+    _save_key(test_db)
+    data = _edit(client, source="gracenote", title="Dune", tmdb_id=438631)[0].json()
+    assert _keep(client, data["ref"])["source"] == "tmdb"
+
+
+def test_an_edit_clears_out_a_result_parked_over_an_hour_ago(client, test_db):
+    _save_key(test_db)
+    stale = gk.save_pending(b"\xff\xd8stale", ext="jpg", key="tmdb-9", meta={"role": "poster"})
+    path = gk.ref_path(stale)
+    meta = gk.read_meta(path)
+    gk._write_meta(path, {**meta, "created": meta["created"] - gk.PENDING_TTL - 60})
+    assert _edit(client)[0].status_code == 200
+    assert not gk.is_valid_ref(stale)
+
+
+def test_an_edit_whose_result_cannot_be_parked_still_returns_it_without_a_ref(client, test_db):
+    _save_key(test_db)
+    with patch("services.gemini_kept.save_pending", side_effect=OSError("disk full")):
+        resp, _, _ = _edit(client, title="Dune")
+    data = resp.json()
+    assert resp.status_code == 200 and (data["ref"], data["file_url"]) == ("", "")
+    assert base64.b64decode(data["image_base64"]) == _jpg((20, 30))
+
+
+def test_kept_results_are_listed_by_tvdb_id_or_by_title_when_there_is_no_tmdb_id(client):
+    def kept(key: str) -> str:
+        ref = gk.save_pending(key.encode(), ext="jpg", key=key, meta={"role": "poster"})
+        gk.keep(ref)
+        return ref
+
+    by_tvdb, by_title = kept("tvdb-252106"), kept("title-dune-part-two")
+    listed = lambda **params: [tile["ref"] for tile in client.get("/api/maker-tools/gemini-image/kept", params=params).json()]
+    assert listed(tvdb_id=252106, title="Educating") == [by_tvdb]
+    assert listed(title="Dune: Part Two") == [by_title]
+
+
+def test_a_kept_logo_is_served_as_a_png_and_only_a_download_names_a_file(client):
+    ref = gk.save_pending(_png((10, 4)), ext="png", key="tmdb-550",
+                          meta={"role": "logo", "download_name": "Fight Club (1999) {tmdb-550} - logo.png"})
+    file = lambda **params: client.get("/api/maker-tools/gemini-image/file", params={"ref": ref, **params})
+    shown = file()
+    assert shown.headers["content-type"] == "image/png" and "content-disposition" not in shown.headers
+    assert file(download=1).headers["content-disposition"] == 'attachment; filename="Fight Club (1999) {tmdb-550} - logo.png"'
+    # without its note, a download is named as the stored file
+    gk._meta_path(gk.ref_path(ref)).unlink()
+    assert file(download=1).headers["content-disposition"] == f'attachment; filename="{ref.split("/")[1]}"'
+
+
+def test_a_ref_that_does_not_start_with_gemini_is_not_kept_served_or_removed(client):
+    ref = gk.save_pending(b"\xff\xd8kept", ext="jpg", key="tmdb-550", meta={"role": "poster"})
+    disguised = "x" * len(gk.REF_PREFIX) + ref.removeprefix(gk.REF_PREFIX)
+    assert client.post("/api/maker-tools/gemini-image/keep", json={"ref": disguised}).status_code == 404
+    assert client.get("/api/maker-tools/gemini-image/file", params={"ref": disguised}).status_code == 404
+    assert client.delete("/api/maker-tools/gemini-image/kept", params={"ref": disguised}).json() == {"deleted": False}
+    assert gk.is_valid_ref(ref)

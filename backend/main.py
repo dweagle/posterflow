@@ -37,6 +37,7 @@ from api.maker_images import router as maker_images_router
 from api.maker_export import router as maker_export_router
 from api.maker_search import router as maker_search_router
 from api.maker_poster_check import router as maker_poster_check_router
+from api.maker_gemini import router as maker_gemini_router
 from api.artwork_finder import router as artwork_finder_router
 from api.poster_reminders import router as poster_reminders_router
 from api.stats import router as stats_router
@@ -549,6 +550,7 @@ app.include_router(maker_images_router)
 app.include_router(maker_export_router)
 app.include_router(maker_search_router)
 app.include_router(maker_poster_check_router)
+app.include_router(maker_gemini_router)
 app.include_router(artwork_finder_router)
 app.include_router(poster_reminders_router)
 app.include_router(stats_router)
