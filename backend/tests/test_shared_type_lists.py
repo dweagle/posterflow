@@ -120,10 +120,10 @@ KNOWN_SERVER_TYPE_LISTS = {
     # what a community request can be for, which a season and a person are too
     "api/community.py": [("collection", "movie", "season", "show"), ("collection", "movie", "season", "show")],
     "api/community_maker.py": [("collection", "movie", "season", "show"), ("season", "show")],
-    # a title's export, as against a person's
-    "api/maker_tools.py": [("movie", "season", "show")],
     # titles with no seasons or episodes of their own, and a filter where the title found can be of another kind
     "services/asset_upload.py": [("collection", "movie"), ("collection", "movie"), ("collection", "show")],
+    # a title's export, as against a person's
+    "services/maker_export_picker.py": [("movie", "season", "show")],
     # TheTVDB's own record types
     "services/tvdb.py": [("episode", "season")],
     # items that hold a video file, and items that hold episodes

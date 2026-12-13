@@ -1521,30 +1521,6 @@ def test_poster_exports_list_tags_files_by_request(client, test_db):
         assert by_name[names[4]]["match"] is None
 
 
-def test_export_requested_slots_follow_the_request_type_season_and_notes():
-    slots = maker_tools_module._export_requested_slots
-    assert slots("movie", None, None) == [None]
-    assert slots("collection", None, None) == [None]
-    assert slots("person", None, None) == [None]
-    assert slots("", None, None) == [None]
-    assert slots("show", None, "Seasons: 1") is None
-    assert slots("season", 0, None) == [0]
-    assert slots("season", None, "Seasons: 3, 1\nplease") == [3, 1]     # the order they were asked in
-    assert slots("season", None, "Seasons: x") is None
-    assert slots("season", None, "any style") is None
-
-
-def test_export_slots_keep_a_collection_poster_apart():
-    slot, asked = maker_tools_module._export_slot, maker_tools_module._export_slot_requested
-    assert slot("Alien (1979) {tmdb-348}") is None
-    assert slot("Alien (1979) {tmdb-348} - Collection") == "collection"
-    assert slot("Alien (1979) {tmdb-348} - Collection (2)") == "collection"
-    assert slot("Dark (2017) {tmdb-1} - Season 3") == 3 and slot("Dark (2017) {tmdb-1} - Specials") == 0
-    assert slot("Alien {tmdb-8091} - Collection", "collection") is None   # for a collection request it is the poster
-    assert not asked("collection", [None]) and not asked("collection", None)   # a movie request, and a whole show
-    assert asked(None, None) and asked(4, None) and asked(2, [2]) and not asked(1, [2])
-
-
 def test_poster_exports_select_the_newest_export_of_each_requested_poster(client, test_db):
     base = "Dark (2017) {tmdb-70523} {tvdb-1}"
     names = [base + ".jpg", base + " (1).jpg", base + " - Season 1.jpg", base + " - Season 2.jpg",
@@ -1697,6 +1673,38 @@ def test_poster_exports_serve_rejects_bad_requests(client, test_db):
         assert client.get("/api/maker-tools/poster-exports/missing.jpg").status_code == 404
         assert client.get("/api/maker-tools/poster-exports/missing.jpg", params={"source": "nope"}).status_code == 400
         assert client.get("/api/maker-tools/poster-exports/missing.jpg", params={"source": "cl2k"}).status_code == 400
+
+
+def test_poster_exports_list_hands_the_rule_the_whole_request(client):
+    listing = {"folders": [], "files": [], "truncated": False, "seasons": [3]}
+
+    with patch("api.maker_tools.list_request_exports", return_value=listing) as listed:
+        response = client.get("/api/maker-tools/poster-exports", params={
+            "tmdb_id": 1, "tvdb_id": 2, "title": "Dark", "year": 2017, "media_type": "season", "season_number": 3, "notes": "Seasons: 3"})
+
+    assert response.json() == listing
+    assert listed.call_args.kwargs == {
+        "tmdb_id": 1, "tvdb_id": 2, "title": "Dark", "year": 2017, "media_type": "season", "season_number": 3, "notes": "Seasons: 3"}
+
+
+def test_poster_exports_serve_refuses_a_kind_of_file_the_picker_never_lists(client, test_db):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        _seed_export_folder(test_db, tmpdir)
+        (Path(tmpdir) / "moving.gif").write_bytes(b"GIF89a")
+
+        response = client.get("/api/maker-tools/poster-exports/moving.gif")
+
+    assert (response.status_code, response.json()["detail"]) == (400, "Invalid filename.")
+
+
+def test_poster_exports_serve_finds_a_folder_however_its_name_is_written(client, test_db):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        _seed_export_folder(test_db, tmpdir, "psd_image_export_folder")
+        (Path(tmpdir) / "Dune (2021).jpg").write_bytes(b"jpg")
+
+        response = client.get("/api/maker-tools/poster-exports/Dune (2021).jpg", params={"source": " CL2K "})
+
+    assert (response.status_code, response.content) == (200, b"jpg")
 
 
 # ---------------------------------------------------------------- the addresses TMDB is asked at and linked to

@@ -6,7 +6,7 @@ for the PSD they have open.
 An upload does what the web app's Upload is set to do (Maker Tools settings): post to the request's
 Discord thread, add to IDarr, or both. The web app says which posters to send. A panel sends only
 the posters the request asks for, chosen by the upload picker's rule
-(api.maker_tools.list_request_exports).
+(services.maker_export_picker.list_request_exports).
 
 The web app sends its own Discord login with each call, so a server shared by several makers acts
 as the one who pressed the button. It sends a large upload in parts of ten posters, a request each,
@@ -32,12 +32,13 @@ from sqlalchemy.orm import Session
 from api.community import SETTING_DISCORD_IDENTITY, SUPABASE_HEADERS, SUPABASE_URL, _cache_clear
 from api.idarr import load_runtime_config, store_idarr_uploads
 from api.jobs import StartIdarrRequest, start_idarr_job
-from api.maker_tools import (_EXPORT_COLLECTION, _export_looks_like_person, _export_requested_slots, _export_slot,
-                             _export_slot_requested, _resolve_export_file, list_request_exports)
+from api.maker_tools import _resolve_export_file
 from core.logging import LogTags, log_error, log_user_action
 from database import get_db
 from models.setting import get_setting_value
 from services.community_reconcile import _load_json_setting, _token_exp
+from services.maker_export_picker import (_EXPORT_COLLECTION, _export_looks_like_person, _export_requested_slots, _export_slot,
+                                          _export_slot_requested, list_request_exports)
 from util.constants import year_regex
 from util.data.extract import extract_ids
 from util.image_types import IMAGE_CONTENT_TYPES
