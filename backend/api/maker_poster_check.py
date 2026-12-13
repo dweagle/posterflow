@@ -9,12 +9,12 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models.drive import Drive
+from util.constants import illegal_chars_regex
 from util.data.extract import TMDB_TAG_RE, TVDB_TAG_RE
 from util.poster_styles import drive_style
 
 router = APIRouter(prefix="/api/maker-tools", tags=["maker-tools"])
 
-_LIKE_UNSAFE_RE = re.compile(r'[<>:"/\\|?*%\x00-\x1f]')
 _SEASON_RE = re.compile(r"[-\u2013]\s*season\s+(\d+)", re.IGNORECASE)
 _SPECIALS_RE = re.compile(r"[-\u2013]\s*specials\b", re.IGNORECASE)
 _TVDB_RE = re.compile(r"\{tvdb-", re.IGNORECASE)
@@ -167,7 +167,7 @@ def tmdb_poster_check(
         if style_seasons:
             _emit(key, style_seasons)
             continue
-        safe_title = " ".join(_LIKE_UNSAFE_RE.sub("", item.title.strip()).split()).strip()
+        safe_title = " ".join(illegal_chars_regex.sub("", item.title.strip()).split()).strip()
         if safe_title or item.tvdb_id > 0:
             unmatched.append((key, item, safe_title))
 
@@ -175,7 +175,9 @@ def tmdb_poster_check(
         clauses = []
         for _, item, safe_title in unmatched:
             if safe_title:
-                clauses.append(Poster.file_name.ilike(safe_title.replace("_", r"\_") + " (%", escape="\\"))
+                # A percent sign or an underscore in a title stands for itself
+                as_written = safe_title.replace("%", r"\%").replace("_", r"\_")
+                clauses.append(Poster.file_name.ilike(as_written + " (%", escape="\\"))
             if item.tvdb_id > 0:
                 clauses.append(Poster.file_name.ilike(f"%{{tvdb-{item.tvdb_id}}}%"))
         fallback_rows = (

@@ -224,3 +224,14 @@ def test_poster_check_does_not_give_a_title_the_files_of_a_longer_title_that_sta
                    {"tmdb_id": 2, "title": "Dune Part Two", "year": "2024", "media_type": "movie"})
 
     assert found == {"tmdb-2": [{"style": "CL2K", "seasons": []}]}
+
+
+def test_poster_check_looks_a_title_up_by_name_with_its_percent_sign(client, test_db):
+    # The sign is part of the name: "100% Wolf" is not "100 Wolf", and it stands for no other letters
+    _seed_drive_posters(test_db, "100% Wolf (2020).jpg", "The 1% Club (2022) - Season 1.jpg")
+    _seed_drive(test_db, "mm-check", "MM2K", "100 Wolf (2020).jpg", "100 Bad Wolf (2020).jpg")
+
+    found = _check(client, {"tmdb_id": 520946, "title": "100% Wolf", "year": "2020", "media_type": "movie"},
+                   {"tmdb_id": 1011, "title": "The 1% Club", "year": "2022", "media_type": "tv"})
+
+    assert found == {"tmdb-520946": [{"style": "CL2K", "seasons": []}], "tmdb-1011": [{"style": "CL2K", "seasons": [1]}]}
