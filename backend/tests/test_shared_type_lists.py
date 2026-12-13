@@ -56,7 +56,7 @@ KNOWN_PARTIAL_LISTS = {
         "api/asset_manager.py": [("background", "logo")],
         "services/overlays/server.py": [("background", "logo")],
         # one value for each per-title type
-        "api/maker_tools.py": [ITEM],
+        "api/maker_export.py": [ITEM],
         "services/artwork_finder.py": [ITEM, ITEM],
         "services/match_report.py": [ITEM],
         "util/posters/scanner.py": [ITEM],

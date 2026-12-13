@@ -2,7 +2,7 @@
 import pytest
 
 import services.fanart as fanart
-from api.maker_tools import _is_export_ref_valid
+from api.maker_export import _is_export_ref_valid
 from models.setting import Setting
 
 FANART_URL = "https://assets.fanart.tv/fanart/breaking-bad-503d6f03d4bfe.png"

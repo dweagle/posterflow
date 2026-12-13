@@ -2,7 +2,7 @@
 import pytest
 
 import services.tvdb as tvdb
-from api.maker_tools import _is_export_ref_valid
+from api.maker_export import _is_export_ref_valid
 from models.setting import Setting
 
 TVDB_URL = "https://artworks.thetvdb.com/banners/posters/1-2.jpg"

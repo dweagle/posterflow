@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 from api.community import SETTING_DISCORD_IDENTITY, SUPABASE_HEADERS, SUPABASE_URL, _cache_clear
 from api.idarr import load_runtime_config, store_idarr_uploads
 from api.jobs import StartIdarrRequest, start_idarr_job
-from api.maker_tools import _resolve_export_file
+from api.maker_export import _resolve_export_file
 from core.logging import LogTags, log_error, log_user_action
 from database import get_db
 from models.setting import get_setting_value
