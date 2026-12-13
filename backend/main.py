@@ -31,7 +31,7 @@ from api.asset_upload import router as asset_upload_router
 from api.backup import router as backup_router
 from api.database import router as database_router
 from api.idarr import router as idarr_router
-from api.maker_tools import router as maker_tools_router
+from api.maker_photoshop import router as maker_photoshop_router
 from api.maker_monitor import router as maker_monitor_router
 from api.maker_images import router as maker_images_router
 from api.maker_export import router as maker_export_router
@@ -544,7 +544,7 @@ app.include_router(asset_upload_router)
 app.include_router(backup_router)
 app.include_router(database_router)
 app.include_router(idarr_router)
-app.include_router(maker_tools_router)
+app.include_router(maker_photoshop_router)
 app.include_router(maker_monitor_router)
 app.include_router(maker_images_router)
 app.include_router(maker_export_router)

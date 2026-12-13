@@ -1,3 +1,4 @@
+"""The maker tools' Photoshop routes: the panel's plugin as a download, and the queue of exported PSDs the panel opens."""
 import threading
 import time
 import zipfile

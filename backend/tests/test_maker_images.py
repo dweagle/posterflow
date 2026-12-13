@@ -1222,3 +1222,18 @@ def test_the_apple_storefronts_are_planned_with_the_saved_tmdb_key(test_db, monk
 
     assert maker_images._apple_plan(test_db, "tv", 92588) == (["US"], ["JP"])
     assert seen == [(92588, "tv", "apple-key")]
+
+
+# ---------------------------------------------------------------- what a failed TMDB read tells the page
+
+
+def test_a_title_tmdb_does_not_have_is_told_as_missing(client, test_db):
+    _seed_tmdb_key(test_db)
+    missing = MagicMock()
+    missing.status_code = 404
+    missing.raise_for_status.side_effect = requests.HTTPError("404 Error")  # as the requests library does
+
+    with patch("services.tmdb.requests.get", return_value=missing):
+        response = client.get("/api/maker-tools/tmdb/overview?tmdb_id=999&media_type=movie")
+
+    assert (response.status_code, response.json()["detail"]) == (502, "TMDB returned HTTP 404 loading overview. It is not on TMDB.")
