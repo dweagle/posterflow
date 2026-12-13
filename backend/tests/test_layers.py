@@ -1,7 +1,10 @@
-"""Which layer leans on which: the routes in api/ call the code below them, and that code does not reach back up."""
+"""Which layer leans on which: the routes in api/ call the code below them, and that code does not reach back up.
+And each address has one route."""
 import ast
 import re
 from pathlib import Path
+
+from fastapi import APIRouter
 
 BACKEND = Path(__file__).resolve().parent.parent
 BELOW_THE_ROUTES = ("core", "models", "modules", "services", "util")
@@ -47,3 +50,17 @@ def test_only_a_route_answers_with_an_http_error():
     found = [str(path.relative_to(BACKEND)) for path in _files_below_the_routes() if re.search(r"\bHTTPException\b", path.read_text())]
 
     assert not found, f"Code below the routes raises its own error; the route turns it into the HTTP answer: {found}"
+
+
+def test_no_address_is_answered_by_two_routes():
+    import main
+
+    routers = [value for value in vars(main).values() if isinstance(value, APIRouter)]
+    assert len(routers) == (BACKEND / "main.py").read_text().count("app.include_router("), "main.py mounts a router this test cannot see"
+    answered: dict[str, list[str]] = {}
+    for route in (route for router in routers for route in router.routes):
+        for method in getattr(route, "methods", None) or ():
+            answered.setdefault(f"{method} {route.path}", []).append(f"{route.endpoint.__module__}.{route.endpoint.__name__}")
+    twice = {address: by for address, by in answered.items() if len(by) > 1}
+
+    assert not twice, f"Two routes answer one address and only the first is ever reached: {twice}"

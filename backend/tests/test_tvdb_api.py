@@ -1,4 +1,4 @@
-"""Tests for the TheTVDB image-browser endpoints in api/maker_tools.py."""
+"""Tests for the TheTVDB image-browser endpoints in api/maker_images.py."""
 import pytest
 
 import services.tvdb as tvdb
@@ -182,6 +182,24 @@ def test_tvdb_image_proxy_rejects_a_foreign_host(client):
     response = client.get("/api/maker-tools/tvdb/image-proxy",
                           params={"url": "https://evil.com/x.jpg"})
     assert response.status_code == 400
+
+
+def test_tvdb_image_proxy_offers_the_image_as_a_file_to_save(client, monkeypatch):
+    class _Image:
+        status_code = 200
+        headers = {"content-type": "image/jpeg"}
+
+        def iter_content(self, chunk_size):
+            return [b"jpg"]
+
+    asked = []
+    monkeypatch.setattr("api.maker_images.requests.get", lambda url, **kwargs: asked.append(url) or _Image())
+
+    response = client.get("/api/maker-tools/tvdb/image-proxy", params={"url": TVDB_URL})
+
+    assert (response.status_code, response.content) == (200, b"jpg")
+    assert response.headers["content-disposition"] == 'attachment; filename="1-2.jpg"'
+    assert asked == [TVDB_URL]
 
 
 # ---------------------------------------------------------------- export refs

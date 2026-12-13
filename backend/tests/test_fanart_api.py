@@ -1,4 +1,4 @@
-"""Tests for the fanart.tv image-browser endpoints in api/maker_tools.py."""
+"""Tests for the fanart.tv image-browser endpoints in api/maker_images.py."""
 import pytest
 
 import services.fanart as fanart

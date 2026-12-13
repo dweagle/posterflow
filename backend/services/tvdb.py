@@ -1,6 +1,6 @@
 """TheTVDB v4 — a second image source for the maker card / artwork finder browsers.
 
-Deliberately shaped to mirror the TMDB image path in api/maker_tools.py so both sources can
+Deliberately shaped to mirror the TMDB image path in api/maker_images.py so both sources can
 feed the same gallery, the same PSD roles, and the same {source, ref} candidates:
   - artwork is categorised into poster / background / logo only (TVDB's banner, icon and
     clearart types are fetched but dropped, since they don't map onto those roles)
