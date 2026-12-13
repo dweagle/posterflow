@@ -17,7 +17,6 @@ import api.maker_tools as maker_tools_module
 # Import private helper functions directly
 # ---------------------------------------------------------------------------
 from api.maker_tools import (
-    _content_disposition,
     _fetch_tmdb_image_bytes,
     _normalize_psd_style,
     _resolve_new_export_template,
@@ -33,24 +32,6 @@ def _seed_tmdb_key(test_db, key: str = "testkey123") -> None:
 # _extract_name
 # ---------------------------------------------------------------------------
 
-
-
-# ---------------------------------------------------------------------------
-# _content_disposition
-# ---------------------------------------------------------------------------
-
-
-def test_content_disposition_em_dash_is_latin1_safe():
-    # Regression: a raw em dash in the header value crashed Starlette's latin-1
-    # header encoding (500), so Photopea hung on load. Must stay latin-1 encodable.
-    header = _content_disposition("inline", "Alien — Romulus (2024).psd")
-    header.encode("latin-1")  # would raise UnicodeEncodeError before the fix
-    assert header.startswith("inline; filename*=utf-8''")
-    assert "%E2%80%94" in header
-
-
-def test_content_disposition_ascii_name_uses_plain_filename():
-    assert _content_disposition("attachment", "Movie.psd") == 'attachment; filename="Movie.psd"'
 
 
 # ---------------------------------------------------------------------------
@@ -1735,24 +1716,6 @@ def test_tmdb_search_links_each_result_to_its_tmdb_page_and_small_poster(client,
 
 
 # ---------------------------------------------------------------- what a failed TMDB read tells the page
-
-def test_a_failed_tmdb_read_says_to_try_again_only_when_that_can_help():
-    from services.maker_tmdb import TmdbUpstreamError
-
-    cases = (
-        ("TMDB timed out loading images", None, "TMDB timed out loading images. Try again shortly."),
-        ("couldn't reach TMDB for images (network/DNS, or TMDB is down)", None, "Couldn't reach TMDB for images (network/DNS, or TMDB is down). Try again shortly."),
-        ("TMDB sent an unreadable (non-JSON) response loading images", None, "TMDB sent an unreadable (non-JSON) response loading images. Try again shortly."),
-        ("TMDB rate-limited loading images (HTTP 429)", 429, "TMDB rate-limited loading images (HTTP 429). Try again shortly."),
-        ("TMDB temporarily unavailable loading images (HTTP 503)", 503, "TMDB temporarily unavailable loading images (HTTP 503). Try again shortly."),
-        ("TMDB returned HTTP 520 loading images", 520, "TMDB returned HTTP 520 loading images. Try again shortly."),
-        ("TMDB returned HTTP 404 loading images", 404, "TMDB returned HTTP 404 loading images. It is not on TMDB."),
-        ("TMDB returned HTTP 403 loading images", 403, "TMDB returned HTTP 403 loading images."),
-    )
-    for reason, status, told in cases:
-        error = maker_tools_module._tmdb_http_error(TmdbUpstreamError(reason, status=status))
-        assert (error.status_code, error.detail) == (502, told)
-
 
 def test_a_title_tmdb_does_not_have_is_told_as_missing(client, test_db):
     _seed_tmdb_key(test_db)

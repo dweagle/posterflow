@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from api.maker_tools import _content_disposition, _tmdb_get_json, _tmdb_http_error, _tmdb_raise_http
+from api.maker_shared import _content_disposition, _tmdb_get_json, _tmdb_http_error, _tmdb_raise_http
 from core.logging import LogTags, log_warning
 from database import get_db
 from services import apple_tv
