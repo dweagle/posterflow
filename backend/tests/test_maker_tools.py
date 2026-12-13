@@ -959,34 +959,6 @@ def test_cache_is_keyed_per_title(client, test_db):
     assert len(calls) == 3   # different id, and different media type, are different reads
 
 
-def test_scan_paths_are_not_cached(client, test_db):
-    """The monitor must see fresh air dates, so its fetches pass no cache_ttl."""
-    from api.maker_tools import _tmdb_fetch_json
-
-    calls = []
-
-    def counting_get(*args, **kwargs):
-        calls.append(1)
-        resp = MagicMock()
-        resp.status_code = 200
-        resp.json.return_value = {"name": "Show"}
-        return resp
-
-    with patch("api.maker_tools.requests.get", side_effect=counting_get):
-        _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status")
-        _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status")
-
-    assert len(calls) == 2
-
-
-def test_cache_key_ignores_the_api_key(test_db):
-    from api.maker_tools import _tmdb_cache_key
-
-    a = _tmdb_cache_key("https://x/y", {"api_key": "one", "language": "en-US"})
-    b = _tmdb_cache_key("https://x/y", {"api_key": "two", "language": "en-US"})
-    assert a == b
-
-
 # --- GET /api/maker-tools/tmdb/overview -------------------------------------------------
 # Unmatched cards carry ids but no TMDB text, so they look the description up on render.
 
@@ -2998,7 +2970,7 @@ def test_check_show_status_reads_the_shows_other_ids_by_the_clients_rule():
 
 def test_check_show_status_matches_year_numbered_drive_files():
     existing = {1988, 1989, 2025, 2026}
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_shark_week_payload()), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_shark_week_payload()), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=None), \
          patch("services.tvdb.fetch_series_seasons",
@@ -3012,7 +2984,7 @@ def test_check_show_status_matches_year_numbered_drive_files():
 
 def test_check_show_status_reports_year_season_as_needed_when_missing():
     existing = {1988, 1989, 2025}
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_shark_week_payload()), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_shark_week_payload()), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=None), \
          patch("services.tvdb.fetch_series_seasons",
@@ -3025,7 +2997,7 @@ def test_check_show_status_reports_year_season_as_needed_when_missing():
 
 
 def test_check_show_status_keeps_tmdb_number_without_tvdb_key():
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_shark_week_payload()), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_shark_week_payload()), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", side_effect=AssertionError("should not be called")), \
          patch("services.tvdb.fetch_series_seasons",
@@ -3063,7 +3035,7 @@ def _monitor_payload(next_season=2, next_air_date="2026-07-27"):
 def test_check_show_status_takes_the_premiere_from_tvdb():
     """TVDB's newest season decides, even when TMDB's next episode says a different season."""
     episodes = MagicMock(return_value=_tvdb_episodes("2026-08-01", "2026-08-08"))
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload(next_season=2)), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload(next_season=2)), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=_tvdb_outline(0, 1, 2, 3, next_aired="2026-08-01")), \
          patch("services.tvdb.fetch_season_episodes", episodes), \
@@ -3078,7 +3050,7 @@ def test_check_show_status_takes_the_premiere_from_tvdb():
 
 def test_check_show_status_tvdb_catches_a_daily_show_mid_run():
     """General Hospital: the next episode is S64E03, but the season opened yesterday, inside the grace day."""
-    with patch("api.maker_tools._tmdb_fetch_json", return_value={**_monitor_payload(), "next_episode_to_air": None}), \
+    with patch("services.maker_tmdb.fetch_json", return_value={**_monitor_payload(), "next_episode_to_air": None}), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 9, 9)), \
          patch("services.tvdb.fetch_series_outline",
                return_value=_tvdb_outline(63, 64, last_aired="2026-09-10", next_aired="2026-09-10")), \
@@ -3091,7 +3063,7 @@ def test_check_show_status_tvdb_catches_a_daily_show_mid_run():
 
 
 def test_check_show_status_tvdb_reports_an_existing_poster():
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload()), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload()), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=_tvdb_outline(1, 2, next_aired="2026-08-01")), \
          patch("services.tvdb.fetch_season_episodes", return_value=_tvdb_episodes("2026-08-01")):
@@ -3103,7 +3075,7 @@ def test_check_show_status_tvdb_reports_an_existing_poster():
 
 def test_check_show_status_tvdb_steps_past_an_undated_placeholder_season():
     episodes = MagicMock(side_effect=[_tvdb_episodes(None), _tvdb_episodes("2026-08-01")])
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload()), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload()), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=_tvdb_outline(1, 2, 3, next_aired="2026-08-01")), \
          patch("services.tvdb.fetch_season_episodes", episodes):
@@ -3116,7 +3088,7 @@ def test_check_show_status_tvdb_steps_past_an_undated_placeholder_season():
 
 def test_check_show_status_tvdb_gives_up_after_the_probe_limit():
     episodes = MagicMock(return_value=_tvdb_episodes(None))
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload()), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload()), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=_tvdb_outline(1, 2, 3, 4, 5, next_aired="2026-08-01")), \
          patch("services.tvdb.fetch_season_episodes", episodes):
@@ -3127,7 +3099,7 @@ def test_check_show_status_tvdb_gives_up_after_the_probe_limit():
 
 def test_check_show_status_tvdb_quiet_show_skips_the_season_lookup():
     """Nothing aired near the window: TVDB is trusted without a second call, and TMDB doesn't get a vote."""
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload()), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload()), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=_tvdb_outline(1, 2, last_aired="2025-12-01")), \
          patch("services.tvdb.fetch_season_episodes", side_effect=AssertionError("should not be called")):
@@ -3135,7 +3107,7 @@ def test_check_show_status_tvdb_quiet_show_skips_the_season_lookup():
 
 
 def test_check_show_status_tvdb_mid_season_show_is_not_a_premiere():
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload()), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload()), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=_tvdb_outline(1, 2, next_aired="2026-08-01")), \
          patch("services.tvdb.fetch_season_episodes", return_value=_tvdb_episodes("2026-05-01", "2026-08-01")):
@@ -3144,7 +3116,7 @@ def test_check_show_status_tvdb_mid_season_show_is_not_a_premiere():
 
 def test_check_show_status_falls_back_to_tmdb_when_tvdb_fails():
     import services.tvdb as tvdb_service
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload(next_season=2)), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload(next_season=2)), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", side_effect=tvdb_service.TvdbError("down")), \
          patch("services.tvdb.fetch_series_seasons", side_effect=tvdb_service.TvdbError("down")):
@@ -3155,7 +3127,7 @@ def test_check_show_status_falls_back_to_tmdb_when_tvdb_fails():
 
 
 def test_check_show_status_falls_back_to_tmdb_when_tvdb_lists_no_seasons():
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload(next_season=2)), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload(next_season=2)), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=_tvdb_outline(0, next_aired="2026-08-01")), \
          patch("services.tvdb.fetch_season_episodes", side_effect=AssertionError("should not be called")), \
@@ -3169,7 +3141,7 @@ def test_check_show_status_falls_back_to_tmdb_when_tvdb_lists_no_seasons():
 def test_check_show_status_uses_tmdb_when_the_show_has_no_tvdb_id():
     payload = _monitor_payload(next_season=2)
     payload["external_ids"] = {"imdb_id": "tt1", "tvdb_id": None}
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=payload), \
+    with patch("services.maker_tmdb.fetch_json", return_value=payload), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", side_effect=AssertionError("should not be called")):
         result = _check_show_status("1", {1}, "tmdb-key", 21, ("tvdb-key", ""))
@@ -3180,7 +3152,7 @@ def test_check_show_status_uses_tmdb_when_the_show_has_no_tvdb_id():
 
 def test_check_show_status_quiet_show_with_a_drive_tag_never_calls_tmdb():
     tally = SourceTally()
-    with patch("api.maker_tools._tmdb_fetch_json", side_effect=AssertionError("TMDB must not be called")), \
+    with patch("services.maker_tmdb.fetch_json", side_effect=AssertionError("TMDB must not be called")), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=_tvdb_outline(1, 2, last_aired="2025-12-01")) as outline:
         assert _check_show_status("1", {1}, "tmdb-key", 21, ("tvdb-key", ""), tally, tvdb_id=4242) is None
@@ -3191,7 +3163,7 @@ def test_check_show_status_quiet_show_with_a_drive_tag_never_calls_tmdb():
 
 def test_check_show_status_premiere_with_a_drive_tag_fetches_tmdb_once_for_the_card():
     fetch = MagicMock(return_value=_monitor_payload())
-    with patch("api.maker_tools._tmdb_fetch_json", fetch), \
+    with patch("services.maker_tmdb.fetch_json", fetch), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=_tvdb_outline(1, 2, next_aired="2026-08-01")) as outline, \
          patch("services.tvdb.fetch_season_episodes", return_value=_tvdb_episodes("2026-08-01")):
@@ -3207,7 +3179,7 @@ def test_check_show_status_tries_tmdbs_tvdb_id_when_the_drive_tag_is_unknown_to_
     """A stale drive tag TVDB has no record of: TMDB's own tvdb id gets one try before TMDB decides."""
     outline = MagicMock(side_effect=lambda *, tvdb_id, api_key, pin:
                         _tvdb_outline(1, 2, next_aired="2026-08-01") if tvdb_id == 4242 else None)
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload()), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload()), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", outline), \
          patch("services.tvdb.fetch_season_episodes", return_value=_tvdb_episodes("2026-08-01")):
@@ -3221,7 +3193,7 @@ def test_check_show_status_tries_tmdbs_tvdb_id_when_the_drive_tag_is_unknown_to_
 def test_check_show_status_does_not_retry_the_same_tvdb_id_after_a_failure():
     import services.tvdb as tvdb_service
     outline = MagicMock(side_effect=tvdb_service.TvdbError("down"))
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload(next_season=2)), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload(next_season=2)), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", outline), \
          patch("services.tvdb.fetch_series_seasons", side_effect=tvdb_service.TvdbError("down")):
@@ -3347,7 +3319,7 @@ def test_check_show_status_recheck_catches_a_revival_that_premiered_while_skippe
     """Cached Ended on Jul 20 and due again: TVDB now lists a season that opened Aug 1, before yesterday."""
     cache = StatusCache({"tvdb:4242": _cached("Ended", recheck="2026-08-10")})
     outline = {**_tvdb_outline(1, 2, last_aired="2026-08-08", next_aired="2026-08-15"), "status": "Continuing"}
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload()), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload()), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 8, 10)), \
          patch("services.tvdb.fetch_series_outline", return_value=outline), \
          patch("services.tvdb.fetch_season_episodes", return_value=_tvdb_episodes("2026-08-01", "2026-08-08", "2026-08-15")):
@@ -3361,7 +3333,7 @@ def test_check_show_status_recheck_catches_a_revival_that_premiered_while_skippe
 def test_check_show_status_lookback_does_not_widen_a_daily_check():
     """A show cached Continuing is checked daily, so a premiere older than the grace day stays out."""
     cache = StatusCache({"tvdb:4242": _cached("Continuing")})
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload()), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload()), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 8, 10)), \
          patch("services.tvdb.fetch_series_outline", return_value=_tvdb_outline(1, 2, next_aired="2026-08-15")), \
          patch("services.tvdb.fetch_season_episodes", return_value=_tvdb_episodes("2026-08-01", "2026-08-15")):
@@ -3376,7 +3348,7 @@ def test_check_show_status_tmdb_recheck_uses_the_last_aired_episode():
         "next_episode_to_air": {"air_date": "2026-08-15", "season_number": 2, "episode_number": 3},
         "last_episode_to_air": {"air_date": "2026-08-01", "season_number": 2, "episode_number": 1},
     }
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=payload), \
+    with patch("services.maker_tmdb.fetch_json", return_value=payload), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 8, 10)):
         result = _check_show_status("1", {1}, "tmdb-key", 21, status_cache=cache)
 
@@ -3387,7 +3359,7 @@ def test_check_show_status_tmdb_recheck_uses_the_last_aired_episode():
 def test_check_show_status_skips_a_cached_ended_show_without_any_call():
     cache = StatusCache({"tvdb:4242": _cached("Ended")})
     tally = SourceTally()
-    with patch("api.maker_tools._tmdb_fetch_json", side_effect=AssertionError("no TMDB call")), \
+    with patch("services.maker_tmdb.fetch_json", side_effect=AssertionError("no TMDB call")), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", side_effect=AssertionError("no TVDB call")):
         result = _check_show_status("1", {1}, "tmdb-key", 21, ("tvdb-key", ""), tally, tvdb_id=4242, status_cache=cache)
@@ -3399,7 +3371,7 @@ def test_check_show_status_skips_a_cached_ended_show_without_any_call():
 def test_check_show_status_tmdb_ended_never_skips_a_tvdb_checked_show():
     """TMDB splits some anthologies into ended one-season shows; TheTVDB decides when it's configured."""
     cache = StatusCache({"tmdb:1": _cached("Ended")})
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload()), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload()), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=_tvdb_outline(1, 2, next_aired="2026-08-01")), \
          patch("services.tvdb.fetch_season_episodes", return_value=_tvdb_episodes("2026-08-01")):
@@ -3411,7 +3383,7 @@ def test_check_show_status_tmdb_ended_never_skips_a_tvdb_checked_show():
 
 def test_check_show_status_skips_by_tmdb_status_without_a_tvdb_key():
     cache = StatusCache({"tmdb:1": _cached("Canceled")})
-    with patch("api.maker_tools._tmdb_fetch_json", side_effect=AssertionError("no TMDB call")), \
+    with patch("services.maker_tmdb.fetch_json", side_effect=AssertionError("no TMDB call")), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)):
         assert _check_show_status("1", {1}, "tmdb-key", 21, status_cache=cache) is None
 
@@ -3420,7 +3392,7 @@ def test_check_show_status_records_the_status_from_both_sources():
     cache = StatusCache()
     payload = {**_monitor_payload(next_season=2), "status": "Returning Series"}
     outline = {**_tvdb_outline(1, 2, last_aired="2025-12-01"), "status": "Ended"}
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=payload), \
+    with patch("services.maker_tmdb.fetch_json", return_value=payload), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=outline):
         assert _check_show_status("1", {1}, "tmdb-key", 21, ("tvdb-key", ""), tvdb_id=4242, status_cache=cache) is None
@@ -3736,7 +3708,7 @@ def _season(number, name=None):
 
 def test_tv_details_serves_tvdb_only_show_without_tmdb_id(client):
     with patch("api.maker_tools._tvdb_season_list", return_value=[_season(0, "Specials"), _season(1), _season(2)]), \
-         patch("api.maker_tools._tmdb_fetch_json") as tmdb:
+         patch("services.maker_tmdb.fetch_json") as tmdb:
         response = client.get("/api/maker-tools/tv-details", params={"tvdb_id": 83294})
 
     assert response.status_code == 200
@@ -3752,10 +3724,10 @@ def test_tv_details_serves_tvdb_only_show_without_tmdb_id(client):
 
 def test_tv_details_falls_back_to_tvdb_when_tmdb_id_is_not_a_tv_entry(client):
     # TheTVDB's remote id for P90X2 points at a TMDB *movie*; /tv/<id> is a 404 there.
-    from api.maker_tools import TmdbUpstreamError
+    from services.maker_tmdb import TmdbUpstreamError
 
     with patch("api.maker_tools.tmdb.saved_key", return_value="key"), \
-         patch("api.maker_tools._tmdb_fetch_json", side_effect=TmdbUpstreamError("not found", status=404)), \
+         patch("services.maker_tmdb.fetch_json", side_effect=TmdbUpstreamError("not found", status=404)), \
          patch("api.maker_tools._tvdb_season_list", return_value=[_season(1), _season(2), _season(3)]):
         response = client.get("/api/maker-tools/tv-details", params={"tmdb_id": 498801, "tvdb_id": 394871})
 
@@ -3768,10 +3740,10 @@ def test_tv_details_falls_back_to_tvdb_when_tmdb_id_is_not_a_tv_entry(client):
 
 
 def test_tv_details_dead_tmdb_id_without_tvdb_still_errors(client):
-    from api.maker_tools import TmdbUpstreamError
+    from services.maker_tmdb import TmdbUpstreamError
 
     with patch("api.maker_tools.tmdb.saved_key", return_value="key"), \
-         patch("api.maker_tools._tmdb_fetch_json", side_effect=TmdbUpstreamError("not found", status=404)):
+         patch("services.maker_tmdb.fetch_json", side_effect=TmdbUpstreamError("not found", status=404)):
         response = client.get("/api/maker-tools/tv-details", params={"tmdb_id": 498801})
 
     assert response.status_code == 502
@@ -4172,39 +4144,6 @@ def test_poster_exports_serve_rejects_bad_requests(client, test_db):
         assert client.get("/api/maker-tools/poster-exports/missing.jpg", params={"source": "cl2k"}).status_code == 400
 
 
-def test_tmdb_fetch_json_warns_once_about_a_rejected_key():
-    import pytest
-    from unittest.mock import MagicMock, patch
-    import services.rejected_keys as rk
-    from api.maker_tools import TmdbUpstreamError, _tmdb_fetch_json
-
-    rk._logged_at.clear()
-    lines = []
-    resp = MagicMock()
-    resp.status_code = 401
-    resp.raise_for_status.side_effect = maker_tools_module.requests.HTTPError("401 Error")  # as the requests library does
-    with patch("api.maker_tools.requests.get", return_value=resp), \
-         patch("services.rejected_keys.log_warning", side_effect=lambda tag, msg, **kw: lines.append(msg)):
-        for _ in range(2):
-            with pytest.raises(TmdbUpstreamError):
-                _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status")
-
-    assert len(lines) == 1
-    assert lines[0].startswith("TMDB rejected the API key.")
-
-
-def test_tmdb_fetch_json_keeps_the_key_out_of_the_log_when_tmdb_is_not_reached(monkeypatch):
-    import requests
-    from api.maker_tools import TmdbUpstreamError, _tmdb_fetch_json
-
-    logged = []
-    failure = "Max retries exceeded with url: /3/tv/1?api_key=s3cret (Caused by NameResolutionError)"
-    monkeypatch.setattr(maker_tools_module, "log_error", lambda tag, text, **context: logged.append(text))
-    with patch("api.maker_tools.requests.get", side_effect=requests.ConnectionError(failure)), pytest.raises(TmdbUpstreamError):
-        _tmdb_fetch_json("/tv/1", {"api_key": "s3cret"}, "show status")
-    assert logged == ["couldn't reach TMDB for show status (network/DNS, or TMDB is down): " + failure.replace("s3cret", "***")]
-
-
 # ---------------------------------------------------------------- the addresses TMDB is asked at and linked to
 
 
@@ -4230,7 +4169,7 @@ def test_other_ids_are_read_by_the_clients_rule():
 
 
 def test_a_premiere_card_links_to_the_shows_tmdb_page_and_small_poster():
-    with patch("api.maker_tools._tmdb_fetch_json", return_value=_monitor_payload()), \
+    with patch("services.maker_tmdb.fetch_json", return_value=_monitor_payload()), \
          patch("api.maker_tools._monitor_today_local", return_value=date(2026, 7, 26)), \
          patch("services.tvdb.fetch_series_outline", return_value=_tvdb_outline(1, 2, next_aired="2026-08-01")), \
          patch("services.tvdb.fetch_season_episodes", return_value=_tvdb_episodes("2026-08-01")):
@@ -4314,90 +4253,6 @@ def test_tmdb_search_links_each_result_to_its_tmdb_page_and_small_poster(client,
     assert [r["poster_url"] for r in results] == ["https://image.tmdb.org/t/p/w185/p100.jpg", "https://image.tmdb.org/t/p/w185/p200.jpg"]
 
 
-# ---------------------------------------------------------------- how the maker tools ask TMDB again
-
-class _TmdbReply:
-    """TMDB's answer as the requests library hands it over."""
-
-    def __init__(self, status=200, body=None, headers=None, readable=True):
-        self.status_code, self._body, self.headers, self._readable = status, body, headers or {}, readable
-
-    def raise_for_status(self):
-        if self.status_code >= 400:
-            import requests
-
-            raise requests.HTTPError(f"{self.status_code} Error", response=self)
-
-    def json(self):
-        if not self._readable:
-            import requests
-
-            raise requests.exceptions.JSONDecodeError("Expecting value", "", 0)
-        return self._body
-
-
-def _tmdb_replies(monkeypatch, *replies):
-    """TMDB answers with these in turn (an exception is raised). Returns the sends made, the pauses taken and what was logged."""
-    left, sends, pauses, logged = list(replies), [], [], []
-
-    def fake_get(url, params=None, timeout=None):
-        sends.append(url)
-        reply = left.pop(0)
-        if isinstance(reply, Exception):
-            raise reply
-        return reply
-
-    monkeypatch.setattr("api.maker_tools.requests.get", fake_get)
-    monkeypatch.setattr("core.rate_limiter.tmdb_bucket.acquire", lambda: None)  # its own waits are not the pauses looked at here
-    monkeypatch.setattr("api.maker_tools.time.sleep", pauses.append)
-    monkeypatch.setattr(maker_tools_module, "log_error", lambda tag, text, **context: logged.append(("error", text)))
-    monkeypatch.setattr(maker_tools_module, "log_warning", lambda tag, text, **context: logged.append(("warning", text)))
-    return sends, pauses, logged
-
-
-def test_tmdb_fetch_json_asks_again_when_tmdb_is_busy_waiting_as_long_as_it_asks(monkeypatch):
-    from api.maker_tools import _tmdb_fetch_json
-
-    sends, pauses, logged = _tmdb_replies(monkeypatch, _TmdbReply(429, headers={"Retry-After": "3"}), _TmdbReply(429), _TmdbReply(body={"id": 1}))
-    assert _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status") == {"id": 1}
-    assert len(sends) == 3 and pauses == [3.0, 1.0] and logged == []
-    sends, pauses, logged = _tmdb_replies(monkeypatch, _TmdbReply(429, headers={"Retry-After": "60"}), _TmdbReply(429, headers={"Retry-After": "soon"}), _TmdbReply(body=["a"]))
-    assert _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status") == {}  # an answer that is not an object reads as empty
-    assert len(sends) == 3 and pauses == [10.0, 1.0] and logged == []
-
-
-def test_tmdb_fetch_json_gives_up_on_a_busy_tmdb_after_three_tries(monkeypatch):
-    from api.maker_tools import TmdbUpstreamError, _tmdb_fetch_json
-
-    sends, pauses, logged = _tmdb_replies(monkeypatch, _TmdbReply(429), _TmdbReply(429), _TmdbReply(429))
-    with pytest.raises(TmdbUpstreamError) as caught:
-        _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status")
-    assert (caught.value.reason, caught.value.status) == ("TMDB rate-limited loading show status (HTTP 429)", 429)
-    assert len(sends) == 3 and pauses == [0.5, 1.0] and logged == [("warning", "TMDB rate-limited loading show status (HTTP 429)")]
-
-
-def test_tmdb_fetch_json_does_not_ask_again_for_anything_else_and_says_what_went_wrong(monkeypatch):
-    import requests
-    from api.maker_tools import TmdbUpstreamError, _tmdb_fetch_json
-
-    cases = (
-        (_TmdbReply(500), "TMDB temporarily unavailable loading show status (HTTP 500)", 500, [("error", "TMDB temporarily unavailable loading show status (HTTP 500)")]),
-        (_TmdbReply(401), "TMDB rejected the API key (HTTP 401)", 401, [("warning", "TMDB rejected the API key (HTTP 401)")]),
-        (_TmdbReply(404), "TMDB returned HTTP 404 loading show status", 404, []),
-        (_TmdbReply(readable=False), "TMDB sent an unreadable (non-JSON) response loading show status", None, [("error", "TMDB sent an unreadable (non-JSON) response loading show status")]),
-        (requests.exceptions.ReadTimeout("timed out"), "TMDB timed out loading show status", None, [("error", "TMDB timed out loading show status: timed out")]),
-        (requests.ConnectionError("down"), "couldn't reach TMDB for show status (network/DNS, or TMDB is down)", None,
-         [("error", "couldn't reach TMDB for show status (network/DNS, or TMDB is down): down")]),
-        (requests.exceptions.ChunkedEncodingError("cut off"), "TMDB request for show status failed: cut off", None, [("error", "TMDB request for show status failed: cut off: cut off")]),
-    )
-    for reply, reason, status, lines in cases:
-        sends, pauses, logged = _tmdb_replies(monkeypatch, reply)
-        with pytest.raises(TmdbUpstreamError) as caught:
-            _tmdb_fetch_json("/tv/1", {"api_key": "k"}, "show status")
-        assert (caught.value.reason, caught.value.status) == (reason, status)
-        assert len(sends) == 1 and pauses == [] and logged == lines
-
-
 def test_the_apple_storefronts_are_planned_with_the_saved_tmdb_key(test_db, monkeypatch):
     _seed_tmdb_key(test_db, "  apple-key\n")
     seen = []
@@ -4425,3 +4280,47 @@ def test_a_monitor_run_needs_the_saved_tmdb_key(test_db):
     assert refused() == (400, "TMDB API key is not configured. Add it in Settings → General → API Keys.")
     _seed_tmdb_key(test_db)
     assert refused() == (400, "At least one monitor drive is required")
+
+
+# ---------------------------------------------------------------- what a failed TMDB read tells the page
+
+def test_a_failed_tmdb_read_says_to_try_again_only_when_that_can_help():
+    from services.maker_tmdb import TmdbUpstreamError
+
+    cases = (
+        ("TMDB timed out loading images", None, "TMDB timed out loading images. Try again shortly."),
+        ("couldn't reach TMDB for images (network/DNS, or TMDB is down)", None, "Couldn't reach TMDB for images (network/DNS, or TMDB is down). Try again shortly."),
+        ("TMDB sent an unreadable (non-JSON) response loading images", None, "TMDB sent an unreadable (non-JSON) response loading images. Try again shortly."),
+        ("TMDB rate-limited loading images (HTTP 429)", 429, "TMDB rate-limited loading images (HTTP 429). Try again shortly."),
+        ("TMDB temporarily unavailable loading images (HTTP 503)", 503, "TMDB temporarily unavailable loading images (HTTP 503). Try again shortly."),
+        ("TMDB returned HTTP 520 loading images", 520, "TMDB returned HTTP 520 loading images. Try again shortly."),
+        ("TMDB returned HTTP 404 loading images", 404, "TMDB returned HTTP 404 loading images. It is not on TMDB."),
+        ("TMDB returned HTTP 403 loading images", 403, "TMDB returned HTTP 403 loading images."),
+    )
+    for reason, status, told in cases:
+        error = maker_tools_module._tmdb_http_error(TmdbUpstreamError(reason, status=status))
+        assert (error.status_code, error.detail) == (502, told)
+
+
+def test_a_title_tmdb_does_not_have_is_told_as_missing(client, test_db):
+    _seed_tmdb_key(test_db)
+    missing = MagicMock()
+    missing.status_code = 404
+    missing.raise_for_status.side_effect = maker_tools_module.requests.HTTPError("404 Error")  # as the requests library does
+
+    with patch("api.maker_tools.requests.get", return_value=missing):
+        response = client.get("/api/maker-tools/tmdb/overview?tmdb_id=999&media_type=movie")
+
+    assert (response.status_code, response.json()["detail"]) == (502, "TMDB returned HTTP 404 loading overview. It is not on TMDB.")
+
+
+def test_an_image_tmdb_does_not_have_is_told_as_missing():
+    from fastapi import HTTPException
+
+    missing = MagicMock()
+    missing.status_code = 404
+
+    with patch("api.maker_tools.requests.get", return_value=missing), pytest.raises(HTTPException) as caught:
+        _fetch_tmdb_image_bytes("/missing.jpg", "apikey")
+
+    assert (caught.value.status_code, caught.value.detail) == (502, "TMDB returned HTTP 404 loading image download. It is not on TMDB.")

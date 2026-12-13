@@ -81,13 +81,13 @@ def _clear_upstream_caches():
 
     Real runs want the cache; tests each set up their own mocked responses.
     """
-    from api.maker_tools import _tmdb_cache
+    import services.maker_tmdb as _maker_tmdb
     import services.tvdb as _tvdb
 
-    _tmdb_cache.clear()
+    _maker_tmdb._cache.clear()
     _tvdb._seasons_cache.clear()
     yield
-    _tmdb_cache.clear()
+    _maker_tmdb._cache.clear()
     _tvdb._seasons_cache.clear()
 
 

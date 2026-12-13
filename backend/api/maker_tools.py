@@ -43,6 +43,7 @@ from models.job import (
 from models.setting import get_setting, get_setting_value, upsert_setting
 from services import apple_tv
 from services import fanart
+from services import maker_tmdb
 from services import tmdb
 from services import tvdb
 from services import gemini_kept
@@ -176,12 +177,12 @@ def _parse_iso_date(value: str | None) -> date | None:
 def _fetch_first_air_year(tmdb_id: str, tmdb_api_key: str) -> str:
     """Fetch the first air year for a TV show from TMDB (lightweight, best-effort fallback)."""
     try:
-        payload = _tmdb_fetch_json(
+        payload = maker_tmdb.fetch_json(
             f"/tv/{tmdb_id}",
             {"api_key": tmdb_api_key, "language": "en-US"},
             "first air year",
         )
-    except TmdbUpstreamError:
+    except maker_tmdb.TmdbUpstreamError:
         return ""
     first_air_date = str(payload.get("first_air_date") or "")
     return first_air_date[:4] if len(first_air_date) >= 4 else ""
@@ -771,7 +772,7 @@ def _check_show_status(
     # append_to_response=external_ids folds the IMDb/TVDB ids into this same call
     # (free — no extra request) so the card can show them like the request cards.
     # Raises TmdbUpstreamError on failure so the run's circuit breaker can count it (vs. a legit no-premiere None).
-    payload = _tmdb_fetch_json(
+    payload = maker_tmdb.fetch_json(
         path,
         {"api_key": tmdb_api_key, "language": "en-US", "append_to_response": tmdb.OTHER_IDS},
         "show status",
@@ -943,8 +944,8 @@ def _fetch_discovery_items(
         max_pop_seen = 0.0
 
         try:
-            payload = _tmdb_fetch_json(path, params, f"discovery ({category}/{lang_key})")
-        except TmdbUpstreamError as err:
+            payload = maker_tmdb.fetch_json(path, params, f"discovery ({category}/{lang_key})")
+        except maker_tmdb.TmdbUpstreamError as err:
             if breaker is not None:
                 breaker.record_failure(err.reason)
                 if breaker.tripped:
@@ -1113,8 +1114,8 @@ def _fetch_external_ids(tmdb_id: int, media_type: str, api_key: str) -> tuple[st
     if media_type not in TMDB_LIBRARY_TYPES:
         return None, None
     try:
-        data = _tmdb_fetch_json(tmdb.other_ids_path(media_type, tmdb_id), {"api_key": api_key}, "external IDs", timeout=8)
-    except TmdbUpstreamError:
+        data = maker_tmdb.fetch_json(tmdb.other_ids_path(media_type, tmdb_id), {"api_key": api_key}, "external IDs", timeout=8)
+    except maker_tmdb.TmdbUpstreamError:
         return None, None
     return tmdb.other_ids(data)
 
@@ -1123,15 +1124,6 @@ _YEAR_SUFFIX_RE = re.compile(r"\s+\(?(\d{4})\)?$")
 
 
 MAKER_MONITOR_TMDB_ABORT_THRESHOLD = 8  # consecutive TMDB failures before a run gives up
-
-
-class TmdbUpstreamError(Exception):
-    """A TMDB call failed (timeout / unreachable / non-200 / bad JSON). `.reason` is human-readable; `.status` is the HTTP code, if any."""
-
-    def __init__(self, reason: str, status: int | None = None) -> None:
-        super().__init__(reason)
-        self.reason = reason
-        self.status = status
 
 
 class MonitorAborted(Exception):
@@ -1166,138 +1158,32 @@ class TmdbCircuitBreaker:
         )
 
 
-# Shared TMDB error layer: name the real cause (timeout/unreachable/5xx/429) in both the log and the toast.
-# `context` is a short human label (e.g. "images", "TV details") spliced into the message.
-def _tmdb_failure_reason(context: str, *, exc: Exception | None = None, status: int | None = None) -> str:
-    """Short, specific cause for a failed TMDB call — shared by the toast endpoints and the background scans."""
-    if exc is not None:
-        if isinstance(exc, requests.exceptions.Timeout):
-            return f"TMDB timed out loading {context}"
-        if isinstance(exc, requests.exceptions.ConnectionError):
-            return f"couldn't reach TMDB for {context} (network/DNS, or TMDB is down)"
-        return f"TMDB request for {context} failed: {exc}"
-    if status == 401:
-        return "TMDB rejected the API key (HTTP 401)"
-    if status == 429:
-        return f"TMDB rate-limited loading {context} (HTTP 429)"
-    if status in (500, 502, 503, 504):
-        return f"TMDB temporarily unavailable loading {context} (HTTP {status})"
-    return f"TMDB returned HTTP {status} loading {context}"
-
-
-def _tmdb_log_level(*, exc: Exception | None = None, status: int | None = None):
-    """Pick the log fn for a failed TMDB call, or None to skip logging.
-
-    404 just means the resource isn't on TMDB (stale/missing id) — benign and handled by the caller,
-    so it isn't logged (it was spamming the console as a MONITOR warning during normal Maker card use).
-    Outage-class failures (transport error / 5xx) log as ERROR; the rest (401/429/other 4xx) as WARNING."""
-    if status == 404:
-        return None
-    if exc is not None or status in (500, 502, 503, 504):
-        return log_error
-    return log_warning
-
-
-def _log_tmdb_failure(reason: str, *, level, exc: Exception | None = None) -> None:
-    if level is None:
-        return
-    detail = f"{reason}: {exc}" if exc is not None else reason
-    level(LogTags.MONITOR, detail)
-
-
-def _tmdb_http_error(err: TmdbUpstreamError) -> HTTPException:
+def _tmdb_http_error(err: maker_tmdb.TmdbUpstreamError) -> HTTPException:
     """Convert a TmdbUpstreamError into the user-facing HTTPException for an endpoint (401 → bad-key 400)."""
     if err.status == 401:
         return HTTPException(status_code=400, detail="Invalid TMDB API key. Check it in Settings → General → API Keys.")
-    return HTTPException(status_code=502, detail=f"{err.reason[:1].upper()}{err.reason[1:]} — try again shortly.")
-
-
-# Short-lived cache for TMDB reads that a page repeats. Maker cards fetch details and an
-# overview each, so a 50-card list is ~100 calls — and revisiting the page repeated every one.
-# Opt-in per call site (cache_ttl): scan paths that must see fresh data don't pass one.
-_TMDB_DETAIL_TTL = 10 * 60      # details/overviews/artwork lists
-_TMDB_OVERVIEW_TTL = 24 * 60 * 60   # description text rarely changes; unmatched tabs fetch it in bulk
-_TMDB_STATIC_TTL = 12 * 60 * 60  # facts that don't change (country of origin)
-_TMDB_PROVIDERS_TTL = 24 * 60 * 60  # store availability moves slowly
-_TMDB_CACHE_MAX = 512
-_tmdb_cache: dict[str, tuple[float, dict[str, Any]]] = {}
-_tmdb_cache_lock = threading.Lock()
-
-
-def _tmdb_cache_key(path: str, params: dict[str, Any]) -> str:
-    # The api_key is constant per install and shouldn't sit in a cache key.
-    rest = sorted((k, str(v)) for k, v in params.items() if k != "api_key")
-    return f"{path}?{rest}"
-
-
-def _tmdb_cache_get(key: str) -> dict[str, Any] | None:
-    with _tmdb_cache_lock:
-        hit = _tmdb_cache.get(key)
-        if not hit:
-            return None
-        if hit[0] <= time.monotonic():
-            _tmdb_cache.pop(key, None)
-            return None
-        return hit[1]
-
-
-def _tmdb_cache_put(key: str, value: dict[str, Any], ttl: float) -> None:
-    with _tmdb_cache_lock:
-        if len(_tmdb_cache) >= _TMDB_CACHE_MAX:
-            now = time.monotonic()
-            for stale in [k for k, v in _tmdb_cache.items() if v[0] <= now]:
-                _tmdb_cache.pop(stale, None)
-            while len(_tmdb_cache) >= _TMDB_CACHE_MAX:
-                _tmdb_cache.pop(next(iter(_tmdb_cache)))   # oldest insert first
-        _tmdb_cache[key] = (time.monotonic() + ttl, value)
-
-
-def _tmdb_fetch_json(path: str, params: dict[str, Any], context: str, timeout: int = 10, cache_ttl: float = 0) -> dict[str, Any]:
-    """Low-level TMDB GET: logs + raises TmdbUpstreamError on any failure, else returns the parsed JSON dict.
-
-    A 429 (rate limit) is asked again by the client's rule for a busy TMDB before giving up, so
-    a brief throttle doesn't fail the request outright.
-
-    ``cache_ttl`` > 0 serves a recent identical response instead of calling out again."""
-    cache_key = _tmdb_cache_key(path, params) if cache_ttl else ""
-    if cache_key:
-        cached = _tmdb_cache_get(cache_key)
-        if cached is not None:
-            return cached
-
-    try:
-        data = tmdb.read(path, params, timeout=timeout, retry=tmdb.RETRY_WHEN_BUSY)
-    except tmdb.TmdbError as err:
-        if err.status is None:
-            reason = _tmdb_failure_reason(context, exc=err.__cause__)
-            _log_tmdb_failure(reason, level=log_error, exc=err.__cause__)
-            raise TmdbUpstreamError(reason)
-        if err.status != 200:
-            reason = _tmdb_failure_reason(context, status=err.status)
-            _log_tmdb_failure(reason, level=_tmdb_log_level(status=err.status))
-            raise TmdbUpstreamError(reason, status=err.status)
-        reason = f"TMDB sent an unreadable (non-JSON) response loading {context}"
-        _log_tmdb_failure(reason, level=log_error)
-        raise TmdbUpstreamError(reason)
-    result = data if isinstance(data, dict) else {}
-    if cache_key:
-        _tmdb_cache_put(cache_key, result, cache_ttl)
-    return result
+    told = f"{err.reason[:1].upper()}{err.reason[1:]}."
+    # Asking again only helps when TMDB was out of reach, busy or down
+    if err.status is None or err.status == 429 or err.status >= 500:
+        told += " Try again shortly."
+    elif err.status == 404:
+        told += " It is not on TMDB."
+    return HTTPException(status_code=502, detail=told)
 
 
 def _tmdb_get_json(path: str, params: dict[str, Any], context: str, timeout: int = 10, cache_ttl: float = 0) -> dict[str, Any]:
-    """Endpoint wrapper around _tmdb_fetch_json that surfaces failures as a user-facing HTTPException."""
+    """Endpoint wrapper around maker_tmdb.fetch_json that surfaces failures as a user-facing HTTPException."""
     try:
-        return _tmdb_fetch_json(path, params, context, timeout, cache_ttl=cache_ttl)
-    except TmdbUpstreamError as err:
+        return maker_tmdb.fetch_json(path, params, context, timeout, cache_ttl=cache_ttl)
+    except maker_tmdb.TmdbUpstreamError as err:
         raise _tmdb_http_error(err)
 
 
 def _tmdb_raise_http(context: str, *, exc: Exception | None = None, status: int | None = None) -> HTTPException:
     """Log + build the user-facing HTTPException for a non-JSON TMDB call (image streams)."""
-    reason = _tmdb_failure_reason(context, exc=exc, status=status)
-    _log_tmdb_failure(reason, level=_tmdb_log_level(exc=exc, status=status), exc=exc)
-    return _tmdb_http_error(TmdbUpstreamError(reason, status=status))
+    reason = maker_tmdb.failure_reason(context, exc=exc, status=status)
+    maker_tmdb.log_failure(reason, level=maker_tmdb.log_level(exc=exc, status=status), exc=exc)
+    return _tmdb_http_error(maker_tmdb.TmdbUpstreamError(reason, status=status))
 
 
 def _tmdb_result_from_detail(detail: dict[str, Any], media_type: str, api_key: str,
@@ -1349,7 +1235,7 @@ def _resolve_tmdb_by_id(filter_type: str, tmdb_id: int | None, tvdb_id: int | No
     entity = filter_type if filter_type in TMDB_TYPES else None
     try:
         if tmdb_id and entity:
-            detail = _tmdb_fetch_json(
+            detail = maker_tmdb.fetch_json(
                 f"/{entity}/{tmdb_id}",
                 {"api_key": api_key}, "id lookup", timeout=8,
             )
@@ -1357,12 +1243,12 @@ def _resolve_tmdb_by_id(filter_type: str, tmdb_id: int | None, tvdb_id: int | No
         # /find supports movie/tv only (not collections); needs a known entity to pick a side.
         if (tvdb_id or imdb_id) and entity in TMDB_LIBRARY_TYPES:
             path, asked = tmdb.find_request(*tmdb.id_to_find_by(imdb_id, tvdb_id))
-            find_data = _tmdb_fetch_json(path, {"api_key": api_key, **asked}, "id lookup", timeout=8)
+            find_data = maker_tmdb.fetch_json(path, {"api_key": api_key, **asked}, "id lookup", timeout=8)
             kind, hit = tmdb.first_found_of_any_kind(find_data, entity)
             if hit is not None:
                 # A title TMDB has as the other kind is listed as that kind, without the asked kind's TVDB id
                 return _tmdb_result_from_detail(hit, kind, api_key, imdb_id, tvdb_id if kind == entity else None)
-    except TmdbUpstreamError:
+    except maker_tmdb.TmdbUpstreamError:
         return None
     return None
 
@@ -1522,7 +1408,7 @@ def tmdb_collection_movies(tmdb_id: int, db: Session = Depends(get_db)) -> list[
     if not api_key:
         raise HTTPException(status_code=400, detail="TMDB API key not configured. Add it in Settings → General → API Keys.")
     detail = _tmdb_get_json(f"/collection/{tmdb_id}",
-                            {"api_key": api_key, "language": "en-US"}, "collection movies", cache_ttl=_TMDB_DETAIL_TTL)
+                            {"api_key": api_key, "language": "en-US"}, "collection movies", cache_ttl=maker_tmdb.DETAIL_TTL)
     parts = [p for p in (detail.get("parts") or []) if isinstance(p, dict)]
     parts.sort(key=lambda p: str(p.get("release_date") or "9999"))
     results = [r for r in (_search_result_from_item(p, "movie") for p in parts) if r]
@@ -1794,19 +1680,19 @@ def _collection_member_logos(collection_id: int, api_key: str, img_lang: str | N
 
     lang_params = {"include_image_language": img_lang} if img_lang else {}
     try:
-        detail = _tmdb_fetch_json(f"/collection/{collection_id}",
-                                  {"api_key": api_key}, "collection members", cache_ttl=_TMDB_DETAIL_TTL)
+        detail = maker_tmdb.fetch_json(f"/collection/{collection_id}",
+                                       {"api_key": api_key}, "collection members", cache_ttl=maker_tmdb.DETAIL_TTL)
         parts = [p for p in (detail.get("parts") or []) if isinstance(p, dict) and p.get("id")]
         parts.sort(key=lambda p: str(p.get("release_date") or "9999"))
         out: list[TmdbImage] = []
         for part in parts[:COLLECTION_LOGO_MOVIE_CAP]:
-            images = _tmdb_fetch_json(f"/movie/{part['id']}/images",
-                                      {"api_key": api_key, **lang_params}, "collection member logos",
-                                      cache_ttl=_TMDB_DETAIL_TTL)
+            images = maker_tmdb.fetch_json(f"/movie/{part['id']}/images",
+                                           {"api_key": api_key, **lang_params}, "collection member logos",
+                                           cache_ttl=maker_tmdb.DETAIL_TTL)
             title = str(part.get("title") or "").strip() or None
             out.extend(_build_tmdb_images(images.get("logos", []), origin=title))
         return out
-    except TmdbUpstreamError:
+    except maker_tmdb.TmdbUpstreamError:
         return []   # already logged by the fetch
 
 
@@ -1836,7 +1722,7 @@ def tmdb_images(tmdb_id: int, media_type: str, language: str = "en", db: Session
         params["include_image_language"] = img_lang
 
     # Galleries get reopened; artwork lists barely move minute to minute.
-    data = _tmdb_get_json(path, params, "images", cache_ttl=_TMDB_DETAIL_TTL)
+    data = _tmdb_get_json(path, params, "images", cache_ttl=maker_tmdb.DETAIL_TTL)
 
     if mt == "person":
         posters = _build_tmdb_images(data.get("profiles", []))
@@ -1863,9 +1749,9 @@ def _tmdb_season_poster_numbers(tmdb_id: int, api_key: str) -> list[int] | None:
     """Seasons TMDB holds a poster for, per the show record's per-season primary poster (any
     language; same cached call as tv-details). None when the record can't be read."""
     try:
-        data = _tmdb_fetch_json(f"/tv/{tmdb_id}", {"api_key": api_key, "language": "en-US"},
-                                "TV details", cache_ttl=_TMDB_DETAIL_TTL)
-    except TmdbUpstreamError:
+        data = maker_tmdb.fetch_json(f"/tv/{tmdb_id}", {"api_key": api_key, "language": "en-US"},
+                                     "TV details", cache_ttl=maker_tmdb.DETAIL_TTL)
+    except maker_tmdb.TmdbUpstreamError:
         return None
     return sorted({int(s.get("season_number") or 0) for s in (data.get("seasons") or [])
                    if isinstance(s, dict) and s.get("poster_path")})
@@ -1994,7 +1880,7 @@ def tmdb_overview(tmdb_id: int, media_type: str, response: Response, db: Session
     # Keywords ride the same read (TMDB ignores the request on collections and people)
     data = _tmdb_get_json(f"/{mt}/{tmdb_id}",
                           {"api_key": api_key, "language": "en-US", "append_to_response": "keywords"}, "overview",
-                          cache_ttl=_TMDB_OVERVIEW_TTL)
+                          cache_ttl=maker_tmdb.OVERVIEW_TTL)
     response.headers["Cache-Control"] = "public, max-age=86400"
     # A person record has a biography and a profile photo instead of an overview and poster.
     poster_path = str(data.get("poster_path") or data.get("profile_path") or "").strip()
@@ -2025,9 +1911,9 @@ def tv_details(tmdb_id: int = 0, tvdb_id: int = 0, db: Session = Depends(get_db)
             raise HTTPException(status_code=400, detail="TMDB API key not configured.")
         path = f"/tv/{tmdb_id}"
         try:
-            data = _tmdb_fetch_json(path, {"api_key": api_key, "language": "en-US"}, "TV details",
-                                    cache_ttl=_TMDB_DETAIL_TTL)
-        except TmdbUpstreamError as err:
+            data = maker_tmdb.fetch_json(path, {"api_key": api_key, "language": "en-US"}, "TV details",
+                                         cache_ttl=maker_tmdb.DETAIL_TTL)
+        except maker_tmdb.TmdbUpstreamError as err:
             if err.status != 404 or tvdb_id <= 0:
                 raise _tmdb_http_error(err)
 
@@ -2120,7 +2006,7 @@ def tmdb_season_images(tmdb_id: int, season_number: int, language: str = "en+tex
     if img_lang:
         params["include_image_language"] = img_lang
 
-    data = _tmdb_get_json(path, params, "season images", cache_ttl=_TMDB_DETAIL_TTL)
+    data = _tmdb_get_json(path, params, "season images", cache_ttl=maker_tmdb.DETAIL_TTL)
 
     posters = _build_tmdb_images(data.get("posters", []))
     posters.sort(key=lambda x: (0 if x.language is None else 1, -x.vote_average))
@@ -4209,7 +4095,7 @@ def run_maker_monitor_scan_internal(
                     try:
                         show_result = future.result()
                         breaker.record_success()
-                    except TmdbUpstreamError as err:
+                    except maker_tmdb.TmdbUpstreamError as err:
                         # A 429 is rate-limiting, not an outage — skip this show but
                         # don't let it trip the abort (the fetch already backed off).
                         if err.status == 429:
