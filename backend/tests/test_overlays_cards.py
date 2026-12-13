@@ -7,7 +7,7 @@ import json
 import time
 import zipfile
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date
 from xml.etree.ElementTree import Element
 
 import pytest
@@ -23,7 +23,7 @@ from services.overlays.metadata import NAMES_RETRY_SECONDS, MetadataProvider, st
 from services.overlays.registry import all_types, get_type
 from services.overlays.render import _badge_geometry, measure_badge, render_badge, render_badges
 from services.overlays.rules import Unavailable
-from services.overlays.types.episode_info import UNDECIDED_DAYS, _short, _two_rows, original_languages
+from services.overlays.types.episode_info import _short, _two_rows, original_languages
 from services.overlays.server import ServerOverlayEngine
 from services.plex_bundles import plex_bundle_dir, plex_uploads_dir, prune_plex_uploads, save_plex_metadata_paths
 from services.poster_tools import IMAGE_KINDS, RESET_DEFAULT_KINDS, PosterTools, kind_applies, server_kind
@@ -289,26 +289,20 @@ def test_episode_info_adds_the_episodes_name():
     assert _shown(info.resolve(_ctx(), {**opts, "name": "below"}, {})) == "S02E05\n[The One]"
     assert _shown(info.resolve(_ctx(), {**opts, "name": "above", "separator": "dash"}, {})) == "[The One]\nS02E05"
     assert _shown(info.resolve_variant("", {**opts, "name": "below"})) == "S02E05\n[Episode Title]"
-    assert info.resolve(_ctx(episode_title="TBA"), {**opts, "name": "above"}, {}).text == "S02E05"
-    # A name the server made up stands for no name: the number goes alone.
-    for stand_in in ("Episode 5", "episode #5", "TBA", ""):
-        assert info.resolve(_ctx(episode_title=stand_in), opts, {}).text == "S02E05"
-    assert info.resolve(_ctx(episode_title="TBA"), {**opts, "number": "none"}, {}) is None
-    # Some shows really name their episodes "Episode 5": an episode still called that once it has aired has it as its name.
-    aired, coming = {"release_date": "2013-09-12"}, {"release_date": "2999-01-01"}
-    assert _shown(info.resolve(_ctx(episode_title="Episode 5", **aired), opts, {})) == "S02E05 · [Episode 5]"
-    assert info.resolve(_ctx(episode_title="Episode 5", **coming), opts, {}).text == "S02E05"
-    for stand_in in ("episode #5", "Episode #2.5"):                                   # these are nobody's name, aired or not
-        assert info.resolve(_ctx(episode_title=stand_in, **aired), opts, {}).text == "S02E05"
-    # TBA and TBD wait longer: a fresh episode is still getting its name, one long out is really called that.
-    lately = {"release_date": (date.today() - timedelta(days=UNDECIDED_DAYS - 1)).isoformat()}
-    for undecided in ("TBA", "tbd"):
-        assert info.resolve(_ctx(episode_title=undecided, **lately), opts, {}).text == "S02E05"
-        assert info.resolve(_ctx(episode_title=undecided, **coming), opts, {}).text == "S02E05"
-        assert _shown(info.resolve(_ctx(episode_title=undecided, **aired), opts, {})) == f"S02E05 · [{undecided}]"
-    assert _shown(info.resolve(_ctx(episode_title="Episode 5", **lately), opts, {})) == "S02E05 · [Episode 5]"
+    # The name is the server's as it stands, made up or not, whenever the episode airs: out long ago, still to come, or with no air date.
+    aired, coming, undated = {"release_date": "2013-09-12"}, {"release_date": "2999-01-01"}, {}
+    for when in (aired, {"release_date": date.today().isoformat()}, coming, undated):
+        for current in ("Episode 5", "episode #5", "Episode #2.5", "TBA", "tbd"):
+            assert _shown(info.resolve(_ctx(episode_title=current, **when), opts, {})) == f"S02E05 · [{current}]"
+    assert _shown(info.resolve(_ctx(episode_title="TBA", **coming), {**opts, "name": "above"}, {})) == "[TBA]\nS02E05"
+    # An episode with no number on its badge and no air date still gets one: its name.
+    for name_only in ("none", "date"):
+        assert _shown(info.resolve(_ctx(episode_title="TBA"), {**opts, "number": name_only}, {})) == "[TBA]"
+    # No name on the server: the number goes alone, and with no number there is no badge.
+    assert info.resolve(_ctx(episode_title=""), opts, {}).text == "S02E05"
+    assert info.resolve(_ctx(episode_title=""), {**opts, "number": "none"}, {}) is None
     # Written as the number too, it is there once, with the air date beside it or not.
-    assert info.resolve(_ctx(episode_title="Episode 5", **aired), {**opts, "number": "episode"}, {}).text == "Episode 5"
+    assert info.resolve(_ctx(episode_title="Episode 5", **coming), {**opts, "number": "episode"}, {}).text == "Episode 5"
     assert info.resolve(_ctx(episode_title="Episode 5", **aired), {**opts, "number": "episode_date"}, {}).text == "Episode 5 · Sep 12, 2013"
     assert _shown(info.resolve(_ctx(episode_title="Episode 5", **aired), {**opts, "number": "words"}, {})) == "Season 2 · Episode 5 · [Episode 5]"
     # A name is never cut unless asked; then it is cut at a word's end.
@@ -316,6 +310,40 @@ def test_episode_info_adds_the_episodes_name():
     one_row = {**opts, "name_split": 0}
     assert info.default_options()["name_limit"] == 0 and _shown(info.resolve(long, one_row, {})) == "S02E05 · [The One Where Everybody Finds Out About It]"
     assert _shown(info.resolve(long, {**one_row, "name_limit": 24}, {})) == "S02E05 · [The One Where Everybody…]"
+
+
+def test_a_card_with_a_made_up_name_is_drawn_again_when_its_server_renames_the_episode(test_db, isolated_overlay_files):
+    info = get_type("episode_info")
+    cfg = _config({"episode_info": [_card("episode_info", options={**info.default_options(), "name": "after"})]})
+    client = CardClient()  # its episodes have no air date, and the names their server made up
+
+    def run():
+        engine = _engine(test_db, client, FakeMetadata({}), cfg)
+        stats = engine.run()
+        engine.flush()
+        return stats, {key: ServerOverlayEngine._texts(entry["sig"]) for key, entry in _state_items(test_db).items()}
+
+    stats, texts = run()
+    assert stats["applied"] == 3
+    assert texts == {"srv|201": "S01E01 · Episode 1", "srv|202": "S01E02 · Episode 2", "srv|203": "S00E01 · Episode 1"}
+    # Nothing new on the server: no card goes up again.
+    uploaded = len(client.uploads)
+    stats, _texts = run()
+    assert (stats["current"], stats["refreshed"]) == (3, 0) and len(client.uploads) == uploaded
+    # The server has a name for one of them now: the next run writes it on that card.
+    client.episodes["2"][0].title = "Pilot"
+    stats, texts = run()
+    assert (stats["current"], stats["refreshed"]) == (2, 1) and [iid for iid, _raw in client.uploads[uploaded:]] == ["201"]
+    assert texts["srv|201"] == "S01E01 · Pilot" and texts["srv|202"] == "S01E02 · Episode 2"
+    # An air date still to come changes nothing: the name stays as the server has it, and the card is not sent again.
+    client.episodes["2"][1].release_date = "2999-01-01"
+    uploaded = len(client.uploads)
+    stats, texts = run()
+    assert (stats["current"], stats["refreshed"]) == (3, 0) and len(client.uploads) == uploaded and texts["srv|202"] == "S01E02 · Episode 2"
+    # The episode it got early is renamed: that card is drawn again.
+    client.episodes["2"][1].title = "The One Where It Rains"
+    stats, texts = run()
+    assert stats["refreshed"] == 1 and texts["srv|202"] == "S01E02 · The One Where It Rains"
 
 
 def test_episode_info_puts_a_long_name_over_two_rows():
@@ -349,7 +377,7 @@ def test_episode_info_spaces_the_number_and_the_name():
     assert _shown(info.resolve(_ctx(), {**opts, "name_gap": 30, "separator": "colon", "name": "before"}, {})) == f"[The One]:{TEXT_GAP}S02E05"
     stacked = info.resolve(_ctx(), {**opts, "name": "below", "name_gap": -10}, {})
     assert _shown(stacked) == f"S02E05{TEXT_GAP_BREAK}[The One]" and stacked.gap == -10 and stacked.plain_text == "S02E05 ⏎ The One"
-    assert info.resolve(_ctx(episode_title="TBA"), {**opts, "name_gap": 30}, {}).gap == 0   # the number alone: nothing to space
+    assert info.resolve(_ctx(episode_title=""), {**opts, "name_gap": 30}, {}).gap == 0      # the number alone: nothing to space
 
     # Drawn: on one line the spacing goes on each side of the separator, stacked it goes between the lines.
     placement = normalize_placement({"horizontal_align": "left", "horizontal_offset": 40, "vertical_align": "top", "vertical_offset": 30}, canvas=CANVAS_CARD)
@@ -468,7 +496,7 @@ def test_episode_info_gives_the_name_a_size_of_its_own():
     assert sized.text == plain.text and sized.sizes == (30, 0) and sized.signature == plain.signature + "|sizes=30,0"
     # No name on the card: nothing to size.
     assert info.resolve(_ctx(), {**opts, "name": "off", "name_size": 30}, {}).sizes == ()
-    assert info.resolve(_ctx(episode_title="TBA"), {**opts, "name_size": 30}, {}).sizes == ()
+    assert info.resolve(_ctx(episode_title=""), {**opts, "name_size": 30}, {}).sizes == ()
     assert info.resolve(_ctx(), {**opts, "name": "after", "number": "none", "name_size": 30}, {}).sizes == (30, 0)
     limits = info.normalize_options({"name_size": 9999, "second_size": "-4"})
     assert (limits["name_size"], limits["second_size"]) == (400, 0) and info.default_options()["name_size"] == 0
@@ -535,9 +563,10 @@ def test_episode_info_writes_the_name_in_a_second_language():
     assert _shown(info.resolve(ctx(), {**opts, "second_language": "fr", "second_name": "instead"}, _JAPANESE_SHOW)) == "[The One]\nS02E05"
     # A name that reads the same in both is written once.
     assert _shown(info.resolve(_ctx(metadata=_Names({(2, 5, "ja"): "the one!"})), opts, _JAPANESE_SHOW)) == "[The One]\nS02E05"
-    # The server has no name for the episode yet, TMDB has one in the second language: that is the name.
-    assert _shown(info.resolve(_ctx(metadata=names, episode_title="TBA"), opts, _JAPANESE_SHOW)) == "[ザ・ワン]\nS02E05"
-    # An aired episode really called "Episode 5" keeps that name, with the second one under it.
+    # The server has no name for the episode, TMDB has one in the second language: that is the name.
+    assert _shown(info.resolve(_ctx(metadata=names, episode_title=""), opts, _JAPANESE_SHOW)) == "[ザ・ワン]\nS02E05"
+    # A name the server made up is written as it stands, with the second one under it.
+    assert _shown(info.resolve(_ctx(metadata=names, episode_title="TBA", release_date="2999-01-01"), opts, _JAPANESE_SHOW)) == "[TBA]\n{ザ・ワン}\nS02E05"
     assert _shown(info.resolve(ctx(episode_title="Episode 5"), opts, _JAPANESE_SHOW)) == "[Episode 5]\n{ザ・ワン}\nS02E05"
     # A script the renderer cannot write is left out.
     arabic = {"tmdb_id": 1, "tmdb": {"original_language": "ar", "countries": ["EG"]}}

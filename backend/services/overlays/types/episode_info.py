@@ -11,7 +11,6 @@ Posterflow card can be left out: a card made with its number on it needs no badg
 
 from __future__ import annotations
 
-import re
 import unicodedata
 from dataclasses import replace
 from datetime import date
@@ -67,13 +66,6 @@ DATE_STYLES: Dict[str, Callable[[date], str]] = {
 NAME_PLACES = {"off": "Not shown", "after": "After the number", "before": "Before the number", "above": "Above the number", "below": "Below the number"}
 _SAME_LINE = ["after", "before"]
 SEPARATORS = {"dot": (" · ", "Dot ( · )"), "dash": (" - ", "Dash ( - )"), "colon": (": ", "Colon ( : )"), "bar": (" | ", "Bar ( | )"), "space": (" ", "Space")}
-# What a server calls an episode that has no name yet.
-_STAND_IN_NAME = re.compile(r"(episode\s*#?\d+(\.\d+)?|tba|tbd)", re.IGNORECASE)
-# The ones of those that can be an episode's real name: some shows name theirs "Episode 5", and a few are called TBA or TBD.
-_NUMBERED_NAME = re.compile(r"episode\s*\d+", re.IGNORECASE)
-_UNDECIDED_NAME = re.compile(r"tba|tbd", re.IGNORECASE)
-UNDECIDED_DAYS = 7  # how long after it aired an episode called TBA may still be waiting for its name
-
 # The name in a second language: where it goes.
 SECOND_PLACES = {"off": "Not shown", "below": "Below the name", "above": "Above the name", "instead": "In place of the name"}
 _STACKED = ["below", "above"]
@@ -137,18 +129,6 @@ def _aired(ctx: ItemContext) -> Optional[date]:
         return date.fromisoformat(str(ctx.release_date or "")[:10])
     except ValueError:
         return None
-
-
-def _name(ctx: ItemContext) -> str:
-    """The episode's name, '' for one its server made up. "Episode 5" is made up until the
-    episode has aired, "TBA" and "TBD" until UNDECIDED_DAYS after: a server that still calls
-    it that by then has it as its name. "Episode #5" is nobody's name."""
-    name = str(ctx.episode_title or "").strip()
-    if not _STAND_IN_NAME.fullmatch(name):
-        return name
-    aired = _aired(ctx)
-    wait = 0 if _NUMBERED_NAME.fullmatch(name) else UNDECIDED_DAYS if _UNDECIDED_NAME.fullmatch(name) else None
-    return name if aired is not None and wait is not None and (date.today() - aired).days >= wait else ""
 
 
 def _length(text: str) -> int:
@@ -287,8 +267,7 @@ class EpisodeInfoOverlay(OverlayType):
             {"kind": "select", "key": "name", "label": "Position", "section": "Episode name", **own,
              "options": [{"value": key, "label": label} for key, label in NAME_PLACES.items()],
              "help": "Where the episode's name goes: on the number's line, or on a line of its own above or below it. "
-                     "A name the server made up is left out: Episode 5 until the episode has aired, TBA or TBD until 7 days after. "
-                     "Past that, it is taken as the episode's real name. "
+                     "The name is the one your server has now, Episode 5 or TBA included. A later run redraws the card when the server has a new one. "
                      "A name too wide for the card gets smaller so the badge stays 35 px in from the sides. "
                      "On Jellyfin it stays 35 px inside the dotted lines."},
             {"kind": "select", "key": "separator", "label": "Between them", "section": "Episode name", **own,
@@ -497,7 +476,8 @@ class EpisodeInfoOverlay(OverlayType):
         def written(style: str) -> str:
             return text_vars.render(style, ctx, meta) or ""
 
-        number, name, choice = self._number_part(options, written, _aired(ctx)), _name(ctx), str(options.get("number"))
+        # The name is the server's as it stands, made up or not ("Episode 5", "TBA"): a run that finds another writes that one.
+        number, name, choice = self._number_part(options, written, _aired(ctx)), str(ctx.episode_title or "").strip(), str(options.get("number"))
         if _same_name(name, written(NUMBER_STYLES.get(DATED.get(choice, choice), ""))):
             name = ""  # the number already says it: "Episode 5" is written once
         return self._cased(self._picked(options, number, name, *self._second(ctx, options, meta)), options)
