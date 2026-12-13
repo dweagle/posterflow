@@ -111,6 +111,13 @@ def _collect_style_seasons(
     return style_seasons
 
 
+def _names_to_look_for(title: str) -> list[str]:
+    """How a file may be named for a title: as written, and without the signs not every drive can hold."""
+    as_written = " ".join(title.split())
+    without_signs = " ".join(illegal_chars_regex.sub("", title).split())
+    return [name for name in dict.fromkeys((as_written, without_signs)) if name]
+
+
 @router.post("/tmdb/poster-check")
 def tmdb_poster_check(
     payload: PosterCheckRequest,
@@ -161,23 +168,21 @@ def tmdb_poster_check(
             rows_by_id.setdefault(poster.tmdb_id, []).append((poster, drive))
 
     # ── Fallback: {tvdb-N} tag or title + year, batched into one scan ───────
-    unmatched: list[tuple[str, PosterCheckItem, str]] = []
+    unmatched: list[tuple[str, PosterCheckItem, list[str]]] = []
     for key, item in items:
         style_seasons = _collect_style_seasons(rows_by_id.get(item.tmdb_id, []), item.media_type, item.year)
         if style_seasons:
             _emit(key, style_seasons)
             continue
-        safe_title = " ".join(illegal_chars_regex.sub("", item.title.strip()).split()).strip()
-        if safe_title or item.tvdb_id > 0:
-            unmatched.append((key, item, safe_title))
+        unmatched.append((key, item, _names_to_look_for(item.title)))
 
     if unmatched:
         clauses = []
-        for _, item, safe_title in unmatched:
-            if safe_title:
-                # A percent sign or an underscore in a title stands for itself
-                as_written = safe_title.replace("%", r"\%").replace("_", r"\_")
-                clauses.append(Poster.file_name.ilike(as_written + " (%", escape="\\"))
+        for _, item, names in unmatched:
+            for name in names:
+                # A backslash, a percent sign or an underscore in a title stands for itself
+                exact = name.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+                clauses.append(Poster.file_name.ilike(exact + " (%", escape="\\"))
             if item.tvdb_id > 0:
                 clauses.append(Poster.file_name.ilike(f"%{{tvdb-{item.tvdb_id}}}%"))
         fallback_rows = (
@@ -186,12 +191,12 @@ def tmdb_poster_check(
             .filter(or_(*clauses), Drive.last_synced.isnot(None))
             .all()
         )
-        for key, item, safe_title in unmatched:
-            prefix = f"{safe_title} (".lower() if safe_title else None
+        for key, item, names in unmatched:
+            prefixes = tuple(f"{name} (".lower() for name in names)
             tag = f"{{tvdb-{item.tvdb_id}}}" if item.tvdb_id > 0 else None
             item_rows = [
                 (p, d) for (p, d) in fallback_rows
-                if (prefix and p.file_name.lower().startswith(prefix))
+                if p.file_name.lower().startswith(prefixes)
                 or (tag and tag in p.file_name.lower())
             ]
             _emit(key, _collect_style_seasons(item_rows, item.media_type, item.year,

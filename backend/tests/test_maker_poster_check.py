@@ -235,3 +235,20 @@ def test_poster_check_looks_a_title_up_by_name_with_its_percent_sign(client, tes
                    {"tmdb_id": 1011, "title": "The 1% Club", "year": "2022", "media_type": "tv"})
 
     assert found == {"tmdb-520946": [{"style": "CL2K", "seasons": []}], "tmdb-1011": [{"style": "CL2K", "seasons": [1]}]}
+
+
+def test_poster_check_finds_a_file_named_with_the_titles_colon_or_question_mark_or_without(client, test_db):
+    # Not every drive can hold these signs, so a maker's file may keep them or leave them out
+    _seed_drive_posters(test_db, "Ghostbusters: Afterlife (2021).jpg", "Who Is Martin Mull? (2026).jpg",
+                        "Law & Order: Special Victims Unit (1999) - Season 28.jpg", "AC\\DC (1980).jpg")
+    _seed_drive(test_db, "mm-check", "MM2K", "Ghostbusters Afterlife (2021).jpg")
+
+    found = _check(client, {"tmdb_id": 425909, "title": "Ghostbusters: Afterlife", "year": "2021", "media_type": "movie"},
+                   {"tmdb_id": 1012, "title": "Who Is Martin Mull?", "year": "2026", "media_type": "movie"},
+                   {"tmdb_id": 2734, "title": "Law & Order: Special Victims Unit", "year": "1999", "media_type": "tv"},
+                   {"tmdb_id": 1013, "title": "AC\\DC", "year": "1980", "media_type": "movie"})
+
+    assert found == {"tmdb-425909": [{"style": "CL2K", "seasons": []}, {"style": "MM2K", "seasons": []}],
+                     "tmdb-1012": [{"style": "CL2K", "seasons": []}],
+                     "tmdb-2734": [{"style": "CL2K", "seasons": [28]}],
+                     "tmdb-1013": [{"style": "CL2K", "seasons": []}]}
