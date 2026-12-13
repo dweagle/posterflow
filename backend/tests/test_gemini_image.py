@@ -454,7 +454,7 @@ def test_psd_export_uses_kept_gemini_refs_and_clears_them(client, test_db):
     test_db.commit()
     ref = _keep_poster()
     other = _keep_poster(b"\xff\xd8other")
-    with patch("api.maker_tools._build_psd", return_value=b"PSD") as build:
+    with patch("services.maker_psd.build_psd", return_value=b"PSD") as build:
         resp = client.post("/api/maker-tools/tmdb/psd-export", json={
             "title": "Fight Club", "year": "1999", "poster_paths": [ref], "poster_layer_names": ["main"]})
     assert resp.status_code == 200 and resp.content == b"PSD"
@@ -468,7 +468,7 @@ def test_psd_export_to_a_folder_reports_cleared_refs(client, test_db, tmp_path):
     upsert_setting(test_db, "psd_export_folder", str(tmp_path / "psd"))
     test_db.commit()
     ref = _keep_poster()
-    with patch("api.maker_tools._build_psd", return_value=b"PSD"):
+    with patch("services.maker_psd.build_psd", return_value=b"PSD"):
         resp = client.post("/api/maker-tools/tmdb/psd-export", json={"title": "Fight Club", "year": "1999", "poster_paths": [ref]})
     assert resp.status_code == 200
     assert resp.json()["cleared_refs"] == [ref]

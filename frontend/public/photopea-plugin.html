@@ -743,7 +743,7 @@
   // The panel runs over http inside HTTPS Photopea, so it CANNOT fetch Posterflow's http API
   // (the browser blocks it as mixed content). So the formula is ported to JS below — it must
   // stay in sync with compute_logo_geometry / compute_poster_fit_geometry in
-  // backend/api/maker_tools.py (the PSD export's path; the backend tests pin those values).
+  // backend/services/maker_psd.py (the PSD export's path; the backend tests pin those values).
   // Flow: read the layer + canvas size from Photopea → compute geometry here → resize the
   // layer and re-measure its bounds → translate it into place. Place Logo also needs the
   // layer's pixels for the transparency ("density") term, so it first exports the layer to a
@@ -772,7 +772,7 @@
     return d;
   };
 
-  // --- the formula (mirror of backend/api/maker_tools.py) ---
+  // --- the formula (mirror of backend/services/maker_psd.py) ---
   // rnd = round-half-to-even, matching Python's round() so the JS result is pixel-identical
   // to the PSD export (JS Math.round would differ by 1px on exact .5 cases).
   const rnd = (x) => { const f = Math.floor(x); return (Math.abs(x - f - 0.5) < 1e-9) ? (f % 2 === 0 ? f : f + 1) : Math.round(x); };
@@ -811,7 +811,7 @@
   const BOTTOM_GUIDE = { CL2K: 1375, MM2K: 1415.65625 };
   // Cover-fit into the bordered box (25px sides, top y=25, bottom at bottomY): the larger
   // width/height ratio wins so the art always reaches the bottom bound; centered horizontally
-  // (may overhang the sides). Mirrors compute_poster_fit_geometry in backend/api/maker_tools.py.
+  // (may overhang the sides). Mirrors compute_poster_fit_geometry in backend/services/maker_psd.py.
   const computePosterFitGeometry = (srcW, srcH, cw, bottomY) => {
     const border = 25, boxW = Math.max(1, cw - border * 2), boxH = Math.max(1, bottomY - border);
     const scale = Math.max(boxW / srcW, boxH / srcH);

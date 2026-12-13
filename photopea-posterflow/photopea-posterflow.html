@@ -674,7 +674,7 @@
   const BOTTOM_GUIDE = { CL2K: 1375, MM2K: 1415.65625 };
   // Cover-fit into the bordered box (25px sides, top y=25, bottom at bottomY): the larger
   // width/height ratio wins so the art always reaches the bottom bound; centered horizontally
-  // (may overhang the sides). Mirrors compute_poster_fit_geometry in backend/api/maker_tools.py.
+  // (may overhang the sides). Mirrors compute_poster_fit_geometry in backend/services/maker_psd.py.
   const computePosterFitGeometry = (srcW, srcH, cw, bottomY) => {
     const border = 25, boxW = Math.max(1, cw - border * 2), boxH = Math.max(1, bottomY - border);
     const scale = Math.max(boxW / srcW, boxH / srcH);

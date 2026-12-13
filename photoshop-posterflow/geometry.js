@@ -1,5 +1,5 @@
 // Pixel-exact placement math — mirror of compute_logo_geometry / compute_poster_fit_geometry in
-// backend/api/maker_tools.py (pinned by backend tests). Ported verbatim from the Photopea panel.
+// backend/services/maker_psd.py (pinned by backend tests). Ported verbatim from the Photopea panel.
 // rnd = round-half-to-even (matches Python round()), so results are pixel-identical to the PSD export.
 'use strict';
 
