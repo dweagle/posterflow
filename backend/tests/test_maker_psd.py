@@ -416,6 +416,42 @@ def test_build_psd_puts_each_image_in_its_group_under_its_name():
     assert [layer.name for layer in one.find("LOGO")] == ["Test Show (2026) - Logo"]
 
 
+@pytest.mark.parametrize("template_name", ["default_template.psd", "default_template_mm2k.psd"])
+def test_build_psd_stacks_the_last_picked_poster_on_top_and_backdrops_above_the_posters(template_name):
+    from pathlib import Path
+    from psd_tools import PSDImage
+    import services.maker_psd as _mt
+
+    built = PSDImage.open(BytesIO(build_psd(
+        [_png_bytes((200, 0, 0), (200, 300)), _png_bytes((0, 200, 0), (250, 500))], [],
+        backdrop_bytes_list=[_png_bytes((0, 0, 200), (1920, 1080)), _png_bytes((0, 0, 90), (1000, 750))],
+        template_path=Path(_mt.__file__).parent.parent / "assets" / template_name, title="Test Show", year="2026")))
+
+    # a group is listed from the bottom of the stack up
+    assert [(layer.name, layer.size) for layer in built.find("POSTER")] == [
+        ("Test Show (2026) 1", (1000, 1500)),
+        ("Test Show (2026) 2", (1000, 2000)),
+        ("Test Show (2026) - Backdrop 2", (2000, 1500)),
+        ("Test Show (2026) - Backdrop 1", (2667, 1500)),
+    ]
+
+
+def test_build_psd_stacks_the_last_picked_logo_on_top():
+    from pathlib import Path
+    from psd_tools import PSDImage
+    import services.maker_psd as _mt
+
+    built = PSDImage.open(BytesIO(build_psd(
+        [], [_png_bytes((10, 20, 30, 255), (400, 100), mode="RGBA"), _png_bytes((90, 0, 0, 255), (300, 300), mode="RGBA")],
+        template_path=Path(_mt.__file__).parent.parent / "assets" / "default_template.psd", title="Test Show", year="2026")))
+
+    # a group is listed from the bottom of the stack up
+    assert [(layer.name, layer.size) for layer in built.find("LOGO")] == [
+        ("Test Show (2026) - Logo 1", (404, 101)),
+        ("Test Show (2026) - Logo 2", (101, 101)),
+    ]
+
+
 def test_build_psd_repairs_a_templates_smart_objects_and_leaves_a_blank_canvas_alone():
     from pathlib import Path
     from unittest.mock import patch

@@ -650,7 +650,7 @@ class PsdExportRequest(BaseModel):
     style: str = ""                  # "CL2K" | "MM2K" (from the request's style tag) — picks the
                                      # template + export/image folder; blank/unknown defaults to CL2K
     poster_paths: list[str] = []     # TMDB file_paths e.g. ["/abc.jpg"] — each becomes a separate pixel layer
-    backdrop_paths: list[str] = []   # TMDB backdrop file_paths — fit-to-height, no crop, placed below posters
+    backdrop_paths: list[str] = []   # TMDB backdrop file_paths — fit-to-height, no crop, placed above the posters
     logo_paths: list[str] = []       # TMDB file_paths — each becomes a separate logo layer
     use_existing: bool = False       # When True: open existing PSD in export folder and inject layers into it
     confirm_overwrite: bool = False  # When True: proceed with a New Export even if a PSD for this title exists

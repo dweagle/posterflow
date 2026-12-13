@@ -187,9 +187,9 @@ def build_psd(
 
     Template mode (when *template_path* is set):
       - Opens the user's existing PSD template file.
-      - Injects each poster image as a separate pixel layer inside the "POSTER" group.
-      - Injects each backdrop image at the bottom of the "POSTER" group (fit-to-height, no crop).
-      - Injects the logo image as a new PixelLayer inside the group named "LOGO".
+      - Injects each poster image as a separate pixel layer at the bottom of the "POSTER" group, the last-picked on top.
+      - Injects each backdrop image at the top of the "POSTER" group, above the posters (fit-to-height, no crop).
+      - Injects each logo image as a new PixelLayer at the bottom of the group named "LOGO", the last-picked on top.
       - All other groups/layers in the template (borders, gradients, effects) are preserved.
 
     Scratch mode (fallback when no template):
@@ -222,7 +222,7 @@ def build_psd(
     base_name = f"{title} ({year})" if title and year else title or "Poster"
 
     # ── POSTER(S) ─────────────────────────────────────────────────────────────
-    # Insert in reverse order so first-selected ends up on top of the group stack
+    # Inserted in reverse, each at the bottom of the group (index 0), so the first-picked is lowest and the last-picked on top
     _names = poster_layer_names or []
     for idx, poster_bytes in enumerate(reversed(poster_bytes_list)):
         # A per-poster tag (poster_layer_names[i], aligned to the original order) names the layer for the
@@ -254,7 +254,7 @@ def build_psd(
 
     # ── BACKDROP(S) ───────────────────────────────────────────────────────────
     # Fit to canvas height (no crop), centred horizontally.
-    # Placed below all poster layers inside the POSTER group (or at root bottom).
+    # Placed above all poster layers, at the top of the POSTER group (or of the document); the first-picked ends up on top.
     _bd_names = backdrop_layer_names or []
     for idx, backdrop_bytes in enumerate(reversed(backdrop_bytes_list or [])):
         bd_count = len(backdrop_bytes_list or [])
@@ -270,7 +270,7 @@ def build_psd(
         if template_path is not None:
             poster_group = psd.find("POSTER")
             if poster_group is not None:
-                poster_group.append(bg_layer)   # append = bottom of group, below posters
+                poster_group.append(bg_layer)   # append = top of the group, above the posters
             else:
                 log_warning(LogTags.API, "POSTER group not found in template; appending backdrop at root")
                 psd.append(bg_layer)
@@ -281,7 +281,8 @@ def build_psd(
         log_info(LogTags.API, f"Injected {len(backdrop_bytes_list)} backdrop(s) into PSD (fit-to-height, no crop)")
 
     # ── LOGO(S) ───────────────────────────────────────────────────────────────
-    # Insert in reverse order so first-selected ends up on top of the group stack.
+    # Inserted in reverse, each at the bottom of the LOGO group, so the last-picked ends up on top.
+    # Without a LOGO group they go to the top of the document, the first-picked on top.
     valid_logo_count = 0
     for logo_idx, logo_bytes in enumerate(reversed(logo_bytes_list)):
         if not logo_bytes:
@@ -314,7 +315,7 @@ def build_psd(
         logo_layer = PixelLayer.frompil(logo_pil, parent, name=layer_name, top=logo_top, left=logo_left)
         logo_layer.name = layer_name  # macroman guard for non-latin titles (see poster note)
         if insert_front:
-            # frompil appends at the end; logos belong at the front of the group
+            # frompil appends at the top; logos go to the bottom of the group
             parent.remove(logo_layer)
             parent.insert(0, logo_layer)
 
