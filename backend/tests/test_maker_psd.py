@@ -452,6 +452,37 @@ def test_build_psd_stacks_the_last_picked_logo_on_top():
     ]
 
 
+def test_build_psd_on_a_blank_canvas_makes_one_layer_of_each_image():
+    from psd_tools import PSDImage
+
+    built = PSDImage.open(BytesIO(build_psd(
+        [_png_bytes((200, 0, 0), (200, 300)), _png_bytes((0, 200, 0), (250, 500))],
+        [_png_bytes((10, 20, 30, 255), (400, 100), mode="RGBA"), _png_bytes((90, 0, 0, 255), (300, 300), mode="RGBA")],
+        backdrop_bytes_list=[_png_bytes((0, 0, 200), (1920, 1080)), _png_bytes((0, 0, 90), (1000, 750))],
+        title="Test Show", year="2026")))
+
+    # from the bottom of the stack up, in the order a template build stacks them
+    assert [(layer.name, layer.size) for layer in built] == [
+        ("Test Show (2026) 1", (1000, 1500)),
+        ("Test Show (2026) 2", (1000, 2000)),
+        ("Test Show (2026) - Backdrop 2", (2000, 1500)),
+        ("Test Show (2026) - Backdrop 1", (2667, 1500)),
+        ("Test Show (2026) - Logo 2", (101, 101)),
+        ("Test Show (2026) - Logo 1", (404, 101)),
+    ]
+
+
+@pytest.mark.parametrize("posters,logos,backdrops", [(1, 1, 0), (2, 0, 0), (1, 0, 1), (0, 1, 2)])
+def test_build_psd_on_a_blank_canvas_never_writes_a_layer_twice(posters, logos, backdrops):
+    from psd_tools import PSDImage
+
+    built = PSDImage.open(BytesIO(build_psd(
+        [_png_bytes((200, 0, 0), (200, 300))] * posters, [_png_bytes((10, 20, 30, 255), (400, 100), mode="RGBA")] * logos,
+        backdrop_bytes_list=[_png_bytes((0, 0, 200), (1920, 1080))] * backdrops, title="Test Show", year="2026")))
+
+    assert len(list(built)) == posters + logos + backdrops
+
+
 def test_build_psd_repairs_a_templates_smart_objects_and_leaves_a_blank_canvas_alone():
     from pathlib import Path
     from unittest.mock import patch

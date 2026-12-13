@@ -247,7 +247,7 @@ def build_psd(
                 log_warning(LogTags.API, "POSTER group not found in template; inserting at root")
                 psd.insert(0, poster_layer)
         else:
-            psd._layers.insert(0, poster_layer)
+            psd.insert(0, poster_layer)   # frompil already added the layer; this moves it to the bottom
 
     if poster_bytes_list:
         log_info(LogTags.API, f"Injected {len(poster_bytes_list)} poster(s) into PSD")
@@ -275,7 +275,7 @@ def build_psd(
                 log_warning(LogTags.API, "POSTER group not found in template; appending backdrop at root")
                 psd.append(bg_layer)
         else:
-            psd._layers.append(bg_layer)
+            psd.append(bg_layer)
 
     if backdrop_bytes_list:
         log_info(LogTags.API, f"Injected {len(backdrop_bytes_list)} backdrop(s) into PSD (fit-to-height, no crop)")
