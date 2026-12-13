@@ -1183,6 +1183,36 @@ class _CollectionsClient:
         return [MediaServerItem(item_id=str(n), item_type="collection", title=title) for n, title in enumerate(self.titles)]
 
 
+def test_a_librarys_collection_carries_the_language_of_the_library_it_was_listed_under(test_db):
+    """Plex keys a collection to its library's uuid, which names no language."""
+    from util.media_server.types import CAP_PER_LIBRARY_COLLECTIONS, MediaServerItem, MediaServerLibrary
+
+    class PerLibrary:
+        failed_requests = 0
+        languages = {"1": "en-US", "3": "de-DE"}
+
+        def supports(self, capability):
+            return capability == CAP_PER_LIBRARY_COLLECTIONS
+
+        def get_libraries(self):
+            return [MediaServerLibrary(key=key, title=f"Library {key}", type="movie", language=language) for key, language in self.languages.items()]
+
+        def library_language(self, library_key):
+            return self.languages.get(library_key, "")
+
+        def get_collections(self, library_key=None):
+            title = {"1": "The Godfather Collection", "3": "Der Pate Filmreihe"}[library_key]
+            return [MediaServerItem(item_id=library_key, item_type="collection", title=title, library_key=f"server:uuid-of-{library_key}")]
+
+    media_dict = {"movies": [], "shows": [], "collections": []}
+    AssetRenamerService(test_db)._fetch_media_server_collections({"name": "Plex", "url": "http://p", "api_key": "k"}, media_dict, client=PerLibrary())
+
+    assert [(c["server_title"], c["language"], c["instance"]) for c in media_dict["collections"]] == [
+        ("The Godfather Collection", "en-US", "Plex (Library 1)"),
+        ("Der Pate Filmreihe", "de-DE", "Plex (Library 3)"),
+    ]
+
+
 def _collection_servers(test_db, monkeypatch, clients, instances=None):
     """Run the media fetch with the arrs out of the picture: only collections are asked for."""
     import util.media_server as media_server_module

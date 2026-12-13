@@ -12,7 +12,7 @@ from services.match_report import (
     report_filename,
 )
 from util.posters.index import build_search_index, create_new_empty_index
-from util.posters.match import ID_CONFLICT, NO_SHARED_ID, YEAR_MISMATCH
+from util.posters.match import COLLECTION_ID, ID_CONFLICT, NO_SHARED_ID, YEAR_MISMATCH
 
 
 def _base_report(**overrides: Any) -> Dict[str, Any]:
@@ -67,6 +67,40 @@ class TestRecordMatchesItem:
     def test_no_ids_falls_back_to_title_year(self):
         assert _record_matches_item({"title": "The Show", "year": 2020}, {"title": "The Show", "year": 2020}) is True
         assert _record_matches_item({"title": "The Show", "year": 2020}, {"title": "The Show", "year": 2021}) is False
+
+
+class TestCollectionCandidates:
+    """The report replays the pipeline: a collection is matched by name first, by its own TMDB id after."""
+
+    def _index(self, *assets):
+        index = create_new_empty_index()
+        for asset in assets:
+            build_search_index(index, asset["title"], asset)
+        return index
+
+    def _poster(self, title, **extra):
+        return {"type": "collections", "title": title, "year": None, "tmdb_id": 1241, "tvdb_id": None, "imdb_id": None,
+                "normalized_title": title.replace(" ", "").lower(), "files": [f"/p/{title}.jpg"], **extra}
+
+    MEDIA = {"type": "collections", "title": "Harry Potter Filmreihe", "year": None, "tmdb_id_ref": 1241,
+             "normalized_title": "harrypotterfilmreihe"}
+
+    def test_a_poster_under_another_name_is_a_candidate_and_matches_by_the_collections_id(self):
+        poster = self._poster("Wizarding World")
+        pairs, id_pool = match_report._collect_candidates(dict(self.MEDIA), self._index(poster), "collections")
+        assert [(asset["title"], found_by) for asset, found_by in pairs] == [("Wizarding World", "id")]
+        assert id_pool == 0  # the name search is not skipped for a collection
+        assert match_report._replay(poster, dict(self.MEDIA)) == (True, COLLECTION_ID)
+
+    def test_a_movie_with_the_same_number_is_no_candidate(self):
+        movie = self._poster("Wizarding World", type="movies", year=2001)
+        pairs, _ = match_report._collect_candidates(dict(self.MEDIA), self._index(movie), "collections")
+        assert pairs == []
+        assert match_report._replay(movie, dict(self.MEDIA))[0] is False
+
+    def test_a_name_that_fits_is_reported_as_the_name_match_it_is(self):
+        poster = self._poster("Harry Potter Filmreihe")
+        assert match_report._replay(poster, dict(self.MEDIA)) == (True, "by exact title")
 
 
 class TestVerdicts:
@@ -300,14 +334,6 @@ class TestVerdicts:
                                              "files": ["Rocky 2 (1979).jpg"]}])
         codes = [v["code"] for v in _build_verdicts(report)]
         assert "close_title" in codes
-
-    def test_collection_ids_ignored(self):
-        report = _base_report(collection_id_note={"title": "Wrong Name Collection",
-                                                  "files": ["Wrong Name Collection {tmdb-1}.jpg"]})
-        report["item"]["media_type"] = "collections"
-        verdicts = _build_verdicts(report)
-        note = next(v for v in verdicts if v["code"] == "collection_ids_ignored")
-        assert "TITLE only" in note["message"]
 
     def test_sources_disagree_on_year(self):
         report = _base_report()

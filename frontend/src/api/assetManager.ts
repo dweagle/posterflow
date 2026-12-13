@@ -448,7 +448,6 @@ export interface MatchReport {
   nonpriority_hits?: { title: string | null; year: number | null; drive: string | null; reason: string; files: string[] }[]
   unscannable?: { file: string; drive_dir: string; reason: string }[]
   close_titles?: { title: string | null; year: number | null; similarity: number; files: string[] }[]
-  collection_id_note?: { title: string | null; files: string[] } | null
   // null = nothing placed for this title (or an artwork report, which skips the check).
   placed?: MatchReportPlaced | null
 }

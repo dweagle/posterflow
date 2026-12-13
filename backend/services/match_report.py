@@ -29,10 +29,13 @@ from util.data.normalization import normalize_titles
 from util.posters.assets import get_assets_files
 from util.posters.index import build_search_index, create_new_empty_index, search_matches
 from util.posters.match import (
+    COLLECTION_ID,
     ID_CONFLICT,
     NO_SHARED_ID,
     YEAR_MISMATCH,
     _title_criteria,
+    carries_collection_id,
+    collection_assets_by_id,
     collection_title_variants,
     is_match,
 )
@@ -325,7 +328,11 @@ def _fetch_library_records(db: Session, item: Dict[str, Any]) -> List[Dict[str, 
     else:
         media_dict["collections"] = service._merge_duplicate_collections(media_dict["collections"], LogTags.UNMATCHED)
 
-    return [r for r in media_dict[media_type] if _record_matches_item(r, item)]
+    records = [r for r in media_dict[media_type] if _record_matches_item(r, item)]
+    if media_type == "collections" and records:
+        # The pipeline matches a collection with its TMDB id and English name attached
+        service._enrich_collections_with_tmdb({"collections": records}, LogTags.UNMATCHED)
+    return records
 
 
 def _manual_entry_for(db: Session, item: Dict[str, Any]) -> Optional[ManualMediaEntry]:
@@ -473,7 +480,20 @@ def _collect_candidates(
             if id(asset) not in seen:
                 seen.add(id(asset))
                 out.append((asset, "title"))
+    # Not counted in the id pool: a collection is matched by name first, and by its id after
+    for asset in collection_assets_by_id(prefix_index, media):
+        if id(asset) not in seen:
+            seen.add(id(asset))
+            out.append((asset, "id"))
     return out, id_pool
+
+
+def _replay(asset: Dict[str, Any], media: Dict[str, Any]) -> Tuple[bool, str]:
+    """The pipeline's answer for one candidate: the shared matcher, then a collection's own id."""
+    matched, reason = is_match(dict(asset), media)
+    if not matched and carries_collection_id(asset, media):
+        return True, COLLECTION_ID
+    return matched, reason
 
 
 def _nonpriority_matches(
@@ -506,7 +526,7 @@ def _nonpriority_matches(
     hits: List[Dict[str, Any]] = []
     pairs, _ = _collect_candidates(media, index, media_type)
     for asset, _found_by in pairs:
-        matched, reason = is_match(dict(asset), media)
+        matched, reason = _replay(asset, media)
         if not matched:
             continue
         files = asset.get("files") or []
@@ -1101,7 +1121,7 @@ def build_match_report(
         considered = len(pairs)
         evaluated = []
         for asset, found_by in pairs:
-            matched, reason = is_match(dict(asset), media)
+            matched, reason = _replay(asset, media)
             if not matched and not reason and _ids_mismatch(asset, media):
                 reason = IDS_MISMATCH
             if matched or reason:
@@ -1161,26 +1181,6 @@ def build_match_report(
         _close_titles(pairs, media.get("title") or "")
         if not any_matched and not candidates_out else []
     )
-
-    # Collections deliberately match by TITLE only (tmdb sits on the ref key, off the
-    # matcher) — an id-tagged collection poster with a different name is a silent miss.
-    # Look the id up in the index directly: a differently-named poster never enters the
-    # title-searched pool.
-    # (Artwork boxes are type-less and DO id-match collections via the ref, so the note
-    # only applies to poster reports.)
-    report["collection_id_note"] = None
-    if (media_type == "collections" and not artwork_type and not any_matched
-            and effective_ids.get("tmdb_id") and prefix_index is not None):
-        agreeing = next(
-            (asset for asset in prefix_index.get(f"tmdb:{effective_ids['tmdb_id']}", [])
-             if asset.get("tmdb_id") == effective_ids["tmdb_id"]),
-            None,
-        )
-        if agreeing is not None:
-            report["collection_id_note"] = {
-                "title": agreeing.get("title"),
-                "files": [os.path.basename(f) for f in (agreeing.get("files") or [])[:3]],
-            }
 
     tick("Building the verdict", 96)
     report["verdicts"] = _build_verdicts(report)
@@ -1511,13 +1511,6 @@ def _build_verdicts(report: Dict[str, Any]) -> List[Dict[str, str]]:
             + (f" ({close['year']})" if close.get("year") else "")
             + " — not equal under any matching rule (spelling/numerals differ). "
             "Rename it or tag it with the item's id.")
-
-    if report.get("collection_id_note"):
-        note = report["collection_id_note"]
-        add("problem", "collection_ids_ignored",
-            f"A poster tagged with this collection's TMDB id exists ('{note['title']}'), but "
-            "collection posters match by TITLE only — id tags are deliberately ignored for them. "
-            "Rename the poster to match the collection name.")
 
     # The sources themselves disagreeing on the year explains stubborn year mismatches.
     if not matched:

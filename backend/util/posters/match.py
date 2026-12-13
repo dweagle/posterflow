@@ -22,6 +22,9 @@ YEAR_MISMATCH = "year mismatch"
 # lock rejects the pair completely silently.
 ID_CONFLICT = "id conflict"
 
+# Match reason: no name of the collection fits, but the asset carries the collection's own TMDB id.
+COLLECTION_ID = "by collection tmdb_id"
+
 # Cap the per-item near-miss detail in the summary; the rest stay at debug level.
 _NEAR_MISS_DETAIL_LIMIT = 15
 
@@ -95,6 +98,27 @@ def collection_title_variants(title: str) -> List[str]:
     # No suffix present — add the "Collection" variant
     variants.append(f"{title} Collection")
     return variants
+
+
+def carries_collection_id(asset: Dict[str, Any], media: Dict[str, Any]) -> bool:
+    """True when an asset carries a collection's own TMDB id, whatever it is named.
+
+    A collection's id is from a set of numbers of its own, which a movie can share, so only a
+    collection poster or artwork with no year counts."""
+    wanted = media.get("tmdb_id_ref")
+    return bool(
+        media.get("type") == "collections"
+        and wanted
+        and asset.get("tmdb_id") == wanted
+        and (asset.get("type") or "collections") == "collections"
+        and asset.get("year") is None
+        and not asset.get("tvdb_id")
+    )
+
+
+def collection_assets_by_id(prefix_index: Dict[str, Any], media: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The indexed assets that carry a collection's own TMDB id."""
+    return [asset for asset in prefix_index.get(f"tmdb:{media.get('tmdb_id_ref')}", []) if carries_collection_id(asset, media)]
 
 
 def match_tmdb_collection(
@@ -523,6 +547,18 @@ def match_assets_to_media(
                                     )
                                 break
                         near_miss = _keep_near_miss(near_miss, search_asset, reason)
+
+                # A collection is matched by name first; its own TMDB id is the fallback.
+                if not found_match and asset_type == "collections" and not strict_folder_match:
+                    by_id = collection_assets_by_id(prefix_index, media)
+                    if by_id:
+                        search_asset, found_match, match_reason = by_id[0], True, COLLECTION_ID
+                        log_debug(LogTags.MATCH,
+                            f"✓ Matched {match_reason} ({media.get('tmdb_id_ref')}): {media['title']} <-> {search_asset['title']}",
+                            media_title=media['title'],
+                            asset_title=search_asset['title'],
+                            reason=match_reason
+                        )
 
                 if not found_match and near_miss is not None:
                     near_misses.append((media, near_miss[0], near_miss[1]))

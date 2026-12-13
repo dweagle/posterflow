@@ -254,6 +254,41 @@ def test_renamer_collections_from_jellyfin(test_db, monkeypatch):
     assert entry["added"] == "2026-08-01T00:00:00"
 
 
+def test_a_collection_carries_its_servers_own_name_language_and_tmdb_id(test_db, monkeypatch):
+    class German(_FakeJellyfinWithCollections):
+        def __init__(self, url, api_key, logger=None, app_version=""):
+            super().__init__(url, api_key, logger=logger, app_version=app_version)
+            self.boxset.title = "Fünf Freunde Filmreihe"
+            self.boxset.library_key = "jf1:lib1"
+            self.boxset.provider_ids = {"tmdb": "181283"}
+
+        def get_libraries(self):
+            return [MediaServerLibrary(key="lib1", title="Filme", type="movie", language="de")]
+
+    import util.media_server.jellyfin as jf_mod
+
+    monkeypatch.setattr(jf_mod, "JellyfinClient", German)
+    from services.asset_renamer import AssetRenamerService
+
+    media_dict = {"movies": [], "shows": [], "collections": []}
+    AssetRenamerService(test_db)._fetch_media_server_collections({"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"}, media_dict)
+
+    entry = media_dict["collections"][0]
+    assert (entry["title"], entry["folder"]) == ("Funf Freunde Filmreihe", "Funf Freunde Filmreihe")  # kept in ASCII, as before
+    assert (entry["server_title"], entry["language"], entry["tmdb_id_ref"]) == ("Fünf Freunde Filmreihe", "de", 181283)
+
+
+def test_a_collection_its_server_names_no_tmdb_id_of_carries_none(test_db, monkeypatch):
+    _patch_jellyfin_with_collections(monkeypatch)
+    from services.asset_renamer import AssetRenamerService
+
+    media_dict = {"movies": [], "shows": [], "collections": []}
+    AssetRenamerService(test_db)._fetch_media_server_collections({"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"}, media_dict)
+
+    entry = media_dict["collections"][0]
+    assert "tmdb_id_ref" not in entry and (entry["server_title"], entry["language"]) == ("Fast Saga", "")
+
+
 def test_renamer_collections_jellyfin_skipped_when_no_libraries_selected(test_db, monkeypatch):
     _patch_jellyfin_with_collections(monkeypatch)
     from services.asset_renamer import AssetRenamerService

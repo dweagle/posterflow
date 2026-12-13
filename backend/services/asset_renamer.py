@@ -644,6 +644,25 @@ def sourced_poster_slots_by_media(db: Session, media_dict: MediaDict) -> Dict[in
     return sourced_poster_slots_from_matched(matched)
 
 
+def _tmdb_language(language: Any) -> str:
+    """The language to ask TMDB for a library's collections in: '' for an English library and
+    for one whose server names no language, since TMDB answers in English by itself."""
+    code = str(language or "").strip().replace("_", "-")  # TMDB reads "de_DE" as no language at all
+    return "" if code.lower().split("-")[0] in ("", "en") else code
+
+
+def _add_collection_titles(collection: Dict[str, Any], name: str) -> None:
+    """Add another name of a collection, and that name's own variants, to its other titles."""
+    name = unidecode(html.unescape(name))
+    titles = collection.setdefault("alternate_titles", [])
+    normalized = collection.setdefault("normalized_alternate_titles", [])
+    for title in [name, *generate_title_variants(name)["alternate_titles"]]:
+        if title not in titles:
+            titles.append(title)
+        if normalize_titles(title) not in normalized:
+            normalized.append(normalize_titles(title))
+
+
 class AssetRenamerService:
     """Service for renaming posters to Plex-compatible format."""
 
@@ -820,12 +839,14 @@ class AssetRenamerService:
                     return
             given_up = getattr(client, "failed_requests", 0)  # a listing a client gave up on comes back empty
 
-            def add_collection(collection, library_title: Optional[str], library_type: str) -> None:
+            def add_collection(collection, library_title: Optional[str], library_type: str, language: str) -> None:
                 if collection.smart:
                     log_debug(log_tag, f"Including smart collection: {collection.title}")
 
-                title = unidecode(html.unescape(collection.title))
+                server_title = html.unescape(collection.title)
+                title = unidecode(server_title)
                 normalized_title = normalize_titles(title)
+                own_tmdb_id = str(collection.provider_ids.get("tmdb") or "")
 
                 # Generate alternate title variants (like DAPS does)
                 title_variants = generate_title_variants(title)
@@ -844,6 +865,11 @@ class AssetRenamerService:
                     "normalized_alternate_titles": title_variants["normalized_alternate_titles"],
                     "instance": f"{instance_name} ({library_title})" if library_title else instance_name,
                     "library_type": library_type,  # 'movie' or 'show'
+                    # For the TMDB lookup: the name as the server writes it, in the language its library is in
+                    "server_title": server_title,
+                    "language": language,
+                    # Jellyfin and Tofa name the TMDB collection themselves; Plex does not
+                    **({"tmdb_id_ref": int(own_tmdb_id)} if own_tmdb_id.isdigit() and int(own_tmdb_id) > 0 else {}),
                 })
 
             if client.supports(CAP_PER_LIBRARY_COLLECTIONS):
@@ -857,8 +883,9 @@ class AssetRenamerService:
 
                         log_info(log_tag, f"Fetching collections from {server_label} library: {library.title}")
                         collections = client.get_collections(library.key)
+                        language = client.library_language(library.key)
                         for collection in collections:
-                            add_collection(collection, library.title, library.type)
+                            add_collection(collection, library.title, library.type, language)
 
                         log_info(log_tag, f"Found {len(collections)} collections in '{library.title}' ({server_label})")
             else:
@@ -874,7 +901,7 @@ class AssetRenamerService:
                 for collection in collections:
                     # Box sets aren't library-scoped; keyed as movie to match the
                     # yearless/token-less collection poster folder convention
-                    add_collection(collection, None, "movie")
+                    add_collection(collection, None, "movie", client.library_language(collection.library_key) if collection.library_key else "")
 
                 log_info(log_tag, f"Found {len(collections)} collections on {server_label}")
 
@@ -1926,23 +1953,27 @@ class AssetRenamerService:
     def _enrich_collections_with_tmdb(
         self, media_dict: MediaDict, log_tag: str = LogTags.RENAMER
     ) -> None:
-        """Attach a TMDB id + poster to Plex collections via exact-title matching.
+        """Attach a TMDB id, a poster and TMDB's English name to media-server collections.
 
-        Plex exposes no TMDB id for collections, so unlike movies/series they reach
-        the community Lists tab id-less. For each collection without one we query
-        TMDB's collection search and accept only an exact normalized-title match
-        (``match_tmdb_collection``); matches gain a ``poster_url`` plus the id on
-        ``tmdb_id_ref`` — deliberately NOT ``tmdb_id`` — so the poster matcher (which
-        branches on ``media.get("tmdb_id")`` and would switch collections from
-        title-based to ID-based matching) is untouched, while ``media_source_refs``
-        still surfaces the id for lists/requests via its ``tmdb_id_ref`` fallback.
-        This mirrors how series keep their TMDB id off the matcher. Everything else
-        stays a "custom" collection. Results (matches and non-matches) are cached so
-        scheduled runs don't re-query TMDB every time. A non-match stays cached until
-        the collection is renamed in Plex (which changes the title-keyed cache entry).
+        A collection its server names the TMDB id of keeps that id. Any other is looked up
+        in TMDB's collection search under the name the server gives it, asked in its
+        library's language (a German library has "Harry Potter Filmreihe") and then in
+        English (one made by hand or by a tool can be "Harry Potter" in any library). Only
+        an exact normalized-title match counts (``match_tmdb_collection``). Everything else
+        stays a "custom" collection.
+
+        The id goes on ``tmdb_id_ref`` — deliberately NOT ``tmdb_id`` — so the poster matcher
+        (which branches on ``media.get("tmdb_id")`` and would lock collections to their id)
+        keeps matching a collection by name first, while ``media_source_refs`` still surfaces
+        the id for lists/requests. TMDB's English name joins the collection's other titles,
+        because that is how the drives name a collection poster.
+
+        Answers are cached so scheduled runs don't re-query TMDB every time. A non-match
+        stays cached until the collection is renamed or its library's language changes; a
+        search TMDB did not answer is not a non-match and is asked again on the next run.
         """
         collections = media_dict.get("collections", [])
-        pending = [c for c in collections if not c.get("tmdb_id") and not c.get("tmdb_id_ref")]
+        pending = [c for c in collections if not c.get("tmdb_id")]
         if not pending:
             return
 
@@ -1955,8 +1986,9 @@ class AssetRenamerService:
             )
             return
 
-        # Load the persistent cache: normalized title -> {tmdb_id, poster_url}.
-        # A null tmdb_id is a remembered non-match (custom collection).
+        # Load the persistent cache: normalized title, or "tmdb:<id>" for a collection its
+        # server gave the id of -> {tmdb_id, poster_url, name, asked}. A null tmdb_id is a
+        # remembered non-match (custom collection); "asked" is the language it was asked in.
         cache: Dict[str, Dict[str, Any]] = {}
         cache_setting = get_setting(self.db, "poster_collection_tmdb_cache")
         if cache_setting and cache_setting.value:
@@ -1968,51 +2000,65 @@ class AssetRenamerService:
                 cache = {}
 
         matched = 0
+        unanswered = 0
         cache_dirty = False
-        # De-dup TMDB lookups within this run (same collection across libraries).
-        run_seen: Dict[str, Optional[Dict[str, Any]]] = {}
 
         for collection in pending:
             title = str(collection.get("title") or "").strip()
             if not title:
                 continue
-            norm = normalize_titles(title)
+            known = collection.get("tmdb_id_ref")
+            asked = "" if known else _tmdb_language(collection.get("language"))
+            key = f"tmdb:{known}" if known else normalize_titles(title)
 
-            entry = cache.get(norm)
-            if entry is not None:
-                if entry.get("tmdb_id"):
-                    # tmdb_id_ref (not tmdb_id) keeps this off the poster matcher.
-                    collection["tmdb_id_ref"] = entry["tmdb_id"]
-                    if entry.get("poster_url"):
-                        collection["poster_url"] = entry["poster_url"]
-                    matched += 1
+            entry = cache.get(key)
+            if entry is None or (not entry.get("tmdb_id") and entry.get("asked", "") != asked):
+                if known:
+                    entry = {"tmdb_id": known, "poster_url": None}
+                else:
+                    server_title = str(collection.get("server_title") or title)
+                    found_in = asked
+                    try:
+                        result = self._search_tmdb_collection(server_title, api_key, asked)
+                        if result is None and asked:
+                            # A collection made by hand or by a tool can carry TMDB's English name in any library
+                            result = self._search_tmdb_collection(server_title, api_key)
+                            found_in = "" if result else asked
+                    except tmdb.TmdbError as e:
+                        log_debug(log_tag, f"TMDB collection search failed for '{title}': {e}", title=title, error=str(e))
+                        unanswered += 1
+                        continue
+                    raw_id = (result or {}).get("id")
+                    poster_path = (result or {}).get("poster_path")
+                    entry = {
+                        "tmdb_id": int(raw_id) if isinstance(raw_id, int) else None,
+                        "poster_url": tmdb.image_url(poster_path, "w185") if isinstance(poster_path, str) and poster_path else None,
+                    }
+                    if found_in:
+                        entry["asked"] = found_in
+                cache[key] = entry
+                cache_dirty = True
+
+            if not entry.get("tmdb_id"):
                 continue
 
-            if norm in run_seen:
-                result = run_seen[norm]
-            else:
-                result = self._search_tmdb_collection(title, api_key, log_tag)
-                run_seen[norm] = result
+            # A name found in another language, or an id from the server, says nothing of the English name
+            if (known or entry.get("asked")) and "name" not in entry:
+                english = self._tmdb_collection_in_english(entry["tmdb_id"], api_key, log_tag)
+                if english is not None:
+                    entry["name"] = str(english.get("name") or "")
+                    poster_path = english.get("poster_path")
+                    if not entry.get("poster_url") and isinstance(poster_path, str) and poster_path:
+                        entry["poster_url"] = tmdb.image_url(poster_path, "w185")
+                    cache_dirty = True
 
-            tmdb_id: Optional[int] = None
-            poster_url: Optional[str] = None
-            if result:
-                raw_id = result.get("id")
-                tmdb_id = int(raw_id) if isinstance(raw_id, int) else None
-                poster_path = result.get("poster_path")
-                if isinstance(poster_path, str) and poster_path:
-                    poster_url = tmdb.image_url(poster_path, "w185")
-
-            if tmdb_id:
-                # tmdb_id_ref (not tmdb_id) keeps this off the poster matcher.
-                collection["tmdb_id_ref"] = tmdb_id
-                if poster_url:
-                    collection["poster_url"] = poster_url
-                cache[norm] = {"tmdb_id": tmdb_id, "poster_url": poster_url}
-                matched += 1
-            else:
-                cache[norm] = {"tmdb_id": None, "poster_url": None}
-            cache_dirty = True
+            # tmdb_id_ref (not tmdb_id) keeps this off the poster matcher.
+            collection["tmdb_id_ref"] = entry["tmdb_id"]
+            if entry.get("poster_url"):
+                collection["poster_url"] = entry["poster_url"]
+            if entry.get("name"):
+                _add_collection_titles(collection, entry["name"])
+            matched += 1
 
         if cache_dirty:
             try:
@@ -2022,27 +2068,33 @@ class AssetRenamerService:
                 self.db.rollback()
                 log_warning(log_tag, f"Could not persist collection TMDB cache: {e}", error=str(e))
 
+        not_answered = f"; TMDB did not answer for {unanswered}, asked again on the next run" if unanswered else ""
         log_info(
             log_tag,
-            f"TMDB collection matching: {matched}/{len(pending)} collection(s) matched to a TMDB collection",
-            matched=matched, total=len(pending),
+            f"TMDB collection matching: {matched}/{len(pending)} collection(s) matched to a TMDB collection{not_answered}",
+            matched=matched, total=len(pending), unanswered=unanswered,
         )
 
-    def _search_tmdb_collection(
-        self, title: str, api_key: str, log_tag: str = LogTags.RENAMER
-    ) -> Optional[Dict[str, Any]]:
-        """Query TMDB's collection search and return the exact-title match, if any."""
-        path, asked = tmdb.search_request("collection", title, include_adult="false")
-        try:
-            data = tmdb.read(path, {"api_key": api_key, **asked}, timeout=20)
-        except tmdb.TmdbError as e:
-            log_debug(log_tag, f"TMDB collection search failed for '{title}': {e}", title=title, error=str(e))
-            return None
+    def _search_tmdb_collection(self, title: str, api_key: str, language: str = "") -> Optional[Dict[str, Any]]:
+        """Query TMDB's collection search and return the exact-title match, None when it has
+        none. TMDB answers with names in ``language``, so that must be the language the title
+        is in. Raises ``tmdb.TmdbError`` when TMDB did not answer."""
+        path, asked = tmdb.search_request("collection", title, include_adult="false", **({"language": language} if language else {}))
+        data = tmdb.read(path, {"api_key": api_key, **asked}, timeout=20)
 
         results = data.get("results") if isinstance(data, dict) else None
         if not isinstance(results, list):
             return None
         return match_tmdb_collection(title, results)
+
+    def _tmdb_collection_in_english(self, tmdb_id: int, api_key: str, log_tag: str = LogTags.RENAMER) -> Optional[Dict[str, Any]]:
+        """What TMDB says of a collection in English, None when it did not answer."""
+        try:
+            data = tmdb.read(f"/collection/{tmdb_id}", {"api_key": api_key, "language": "en-US"}, timeout=20)
+        except tmdb.TmdbError as e:
+            log_debug(log_tag, f"TMDB did not answer for collection {tmdb_id}: {e}", tmdb_id=tmdb_id, error=str(e))
+            return None
+        return data if isinstance(data, dict) else None
 
     def rename_posters(
         self,

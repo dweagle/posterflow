@@ -1,6 +1,7 @@
 """Tests for util/posters/match.py"""
 from util.posters.index import build_search_index, create_new_empty_index
 from util.posters.match import (
+    COLLECTION_ID,
     ID_CONFLICT,
     NO_SHARED_ID,
     YEAR_MISMATCH,
@@ -477,6 +478,63 @@ class TestCollectionRefIsArtworkOnly:
         matched, reason = is_match(artwork, media)
         assert matched is True
         assert "alternate title" in reason
+
+
+# ---------------------------------------------------------------------------
+# a collection is matched by name first, by its own TMDB id after
+# ---------------------------------------------------------------------------
+
+class TestCollectionIdIsTheFallback:
+    """A library in another language names a collection "Harry Potter Filmreihe" where the
+    drives have "Harry Potter Collection". When no name fits, an asset that carries the
+    collection's own TMDB id is taken."""
+
+    def _media(self, **extra):
+        return {"type": "collections", "title": "Harry Potter Filmreihe", "year": None, "tmdb_id_ref": 1241,
+                "folder": "Harry Potter Filmreihe", "normalized_title": "harrypotterfilmreihe", **extra}
+
+    def _asset(self, title, asset_type="collections", tmdb_id=1241, year=None):
+        return {"type": asset_type, "title": title, "year": year, "tmdb_id": tmdb_id, "tvdb_id": None, "imdb_id": None,
+                "normalized_title": title.replace(" ", "").lower(), "files": [f"/p/{title}.jpg"]}
+
+    def _match(self, media, *assets, **options):
+        index = create_new_empty_index()
+        for asset in assets:
+            build_search_index(index, asset["title"], asset)
+        return match_assets_to_media({"collections": [media]}, index, **options)["collections"]
+
+    def test_a_poster_under_another_name_is_matched_by_the_collections_id(self):
+        matched = self._match(self._media(), self._asset("Wizarding World"))
+        assert [(m["files"], m["match_reason"]) for m in matched] == [(["/p/Wizarding World.jpg"], COLLECTION_ID)]
+
+    def test_a_name_that_fits_is_taken_before_the_id(self):
+        by_id, by_name = self._asset("Wizarding World"), self._asset("Harry Potter Filmreihe", tmdb_id=None)
+        matched = self._match(self._media(), by_id, by_name)
+        assert [(m["files"], m["match_reason"]) for m in matched] == [(["/p/Harry Potter Filmreihe.jpg"], "by exact title")]
+
+    def test_the_shared_matcher_itself_still_matches_a_collection_poster_by_name_only(self):
+        assert is_match(self._asset("Wizarding World"), self._media()) == (False, "")
+
+    def test_a_movie_with_the_same_number_is_not_the_collection(self):
+        # TMDB numbers movies and collections apart: movie 1241 is another title altogether
+        assert self._match(self._media(), self._asset("Wizarding World", asset_type="movies", year=2001)) == []
+
+    def test_artwork_with_no_year_is_matched_by_the_collections_id(self):
+        # The rename pass sees a collection's artwork inside its poster's box, the cleanup pass
+        # sees it alone and type-less: both have to find it, or cleanup prunes what was placed
+        matched = self._match(self._media(), self._asset("Wizarding World", asset_type=None))
+        assert [m["match_reason"] for m in matched] == [COLLECTION_ID]
+
+    def test_artwork_with_a_year_is_a_movies_and_is_left(self):
+        assert self._match(self._media(), self._asset("Wizarding World", asset_type=None, year=2001)) == []
+
+    def test_a_collection_with_no_id_is_matched_by_name_only(self):
+        media = self._media()
+        del media["tmdb_id_ref"]
+        assert self._match(media, self._asset("Wizarding World")) == []
+
+    def test_a_strict_folder_match_takes_no_id(self):
+        assert self._match(self._media(), self._asset("Wizarding World"), strict_folder_match=True) == []
 
 
 # ---------------------------------------------------------------------------

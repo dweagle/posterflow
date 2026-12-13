@@ -1,6 +1,8 @@
 import json
 import os
 
+import pytest
+
 from models.setting import Setting, get_setting
 from services.asset_renamer import AssetRenamerService
 
@@ -720,6 +722,250 @@ def test_enrich_collections_with_tmdb_matches_and_skips(test_db, monkeypatch):
     assert cache_setting is not None and cache_setting.value
 
 
+def _tmdb_collections(monkeypatch, answers):
+    """Answer TMDB from ``answers`` ({(path, the query or None): payload}); returns what was asked."""
+    asked = []
+
+    def fake_get(url, params=None, timeout=None):
+        path = url.split("/3", 1)[1]
+        sent = {k: v for k, v in (params or {}).items() if k != "api_key"}
+        asked.append((path, sent))
+        return _FakeTmdbResponse(answers.get((path, sent.get("query")), {"results": []}))
+
+    monkeypatch.setattr("services.tmdb.requests.get", fake_get)
+    return asked
+
+
+def _german_collection(**extra):
+    return {"type": "collections", "title": "Der Pate Filmreihe", "server_title": "Der Pate Filmreihe", "language": "de-DE",
+            "alternate_titles": ["Pate Filmreihe", "Der Pate Filmreihe Collection"],
+            "normalized_alternate_titles": ["patefilmreihe", "derpatefilmreihecollection"], **extra}
+
+
+def test_a_collection_is_looked_up_in_its_librarys_language_and_gains_tmdbs_english_name(test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    asked = _tmdb_collections(monkeypatch, {
+        ("/search/collection", "Der Pate Filmreihe"): {"results": [{"id": 230, "name": "Der Pate Filmreihe", "poster_path": "/de.jpg"}]},
+        ("/collection/230", None): {"id": 230, "name": "The Godfather Collection", "poster_path": "/en.jpg"},
+    })
+    collection = _german_collection()
+
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": [collection]})
+
+    assert asked == [
+        ("/search/collection", {"query": "Der Pate Filmreihe", "include_adult": "false", "language": "de-DE"}),
+        ("/collection/230", {"language": "en-US"}),
+    ]
+    assert collection["tmdb_id_ref"] == 230 and not collection.get("tmdb_id")
+    assert collection["poster_url"] == "https://image.tmdb.org/t/p/w185/de.jpg"
+    # The drives name the poster TMDB's English way, with or without "The" and "Collection"
+    assert collection["alternate_titles"][2:] == ["The Godfather Collection", "Godfather Collection", "The Godfather", "Godfather"]
+    assert collection["normalized_alternate_titles"][2:] == ["thegodfathercollection", "godfathercollection", "thegodfather", "godfather"]
+    cache = json.loads(get_setting(test_db, "poster_collection_tmdb_cache").value)
+    assert cache == {"derpatefilmreihe": {"tmdb_id": 230, "poster_url": "https://image.tmdb.org/t/p/w185/de.jpg",
+                                          "asked": "de-DE", "name": "The Godfather Collection"}}
+
+    # The next run takes all of it from the cache
+    asked.clear()
+    again = _german_collection()
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": [again]})
+    assert asked == []
+    assert again["tmdb_id_ref"] == 230 and "The Godfather Collection" in again["alternate_titles"]
+
+
+def test_a_collection_is_looked_up_under_the_name_its_server_writes(test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    asked = _tmdb_collections(monkeypatch, {
+        ("/search/collection", "ゴッドファーザー シリーズ"): {"results": [{"id": 230, "name": "ゴッドファーザー シリーズ"}]},
+        ("/collection/230", None): {"id": 230, "name": "The Godfather Collection", "poster_path": "/en.jpg"},
+    })
+    collection = {"type": "collections", "title": "gotsudohuaza shirizu", "server_title": "ゴッドファーザー シリーズ", "language": "ja-JP"}
+
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": [collection]})
+
+    assert asked[0] == ("/search/collection", {"query": "ゴッドファーザー シリーズ", "include_adult": "false", "language": "ja-JP"})
+    assert collection["tmdb_id_ref"] == 230
+    assert collection["poster_url"] == "https://image.tmdb.org/t/p/w185/en.jpg"  # the search named no poster
+    assert "The Godfather Collection" in collection["alternate_titles"]
+
+
+def test_a_collection_named_in_english_in_a_library_of_another_language_is_still_found(test_db, monkeypatch):
+    """Made by hand or by a tool such as Kometa: "Harry Potter" in a German library. Asked in German,
+    TMDB answers "Harry Potter Filmreihe", which is not its name."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    asked = []
+
+    def fake_get(url, params=None, timeout=None):
+        sent = {k: v for k, v in (params or {}).items() if k != "api_key"}
+        asked.append((url.split("/3", 1)[1], sent))
+        name = "Harry Potter Filmreihe" if sent.get("language") == "de-DE" else "Harry Potter Collection"
+        return _FakeTmdbResponse({"results": [{"id": 1241, "name": name, "poster_path": "/hp.jpg"}]})
+
+    monkeypatch.setattr("services.tmdb.requests.get", fake_get)
+    collection = {"type": "collections", "title": "Harry Potter", "server_title": "Harry Potter", "language": "de-DE",
+                  "alternate_titles": ["Harry Potter Collection"], "normalized_alternate_titles": ["harrypottercollection"]}
+
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": [collection]})
+
+    assert asked == [
+        ("/search/collection", {"query": "Harry Potter", "include_adult": "false", "language": "de-DE"}),
+        ("/search/collection", {"query": "Harry Potter", "include_adult": "false"}),
+    ]  # its name is the English one already, so no third request for that
+    assert collection["tmdb_id_ref"] == 1241
+    assert collection["alternate_titles"] == ["Harry Potter Collection"]
+    assert json.loads(get_setting(test_db, "poster_collection_tmdb_cache").value) == {
+        "harrypotter": {"tmdb_id": 1241, "poster_url": "https://image.tmdb.org/t/p/w185/hp.jpg"}}
+
+
+def test_the_language_tmdb_is_asked_in_is_the_librarys_unless_that_is_english_or_unknown():
+    from services.asset_renamer import _tmdb_language
+
+    assert [_tmdb_language(code) for code in ("de-DE", "de", "ja-JP", "de_DE", " zh-TW ")] == ["de-DE", "de", "ja-JP", "de-DE", "zh-TW"]
+    assert [_tmdb_language(code) for code in ("", None, "en", "en-US", "EN-gb", "en_GB")] == [""] * 6
+
+
+@pytest.mark.parametrize("language", ["", "en", "en-US", "en_GB"])
+def test_an_english_librarys_collection_is_asked_for_and_cached_as_before(test_db, monkeypatch, language):
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    asked = _tmdb_collections(monkeypatch, {
+        ("/search/collection", "John Wick"): {"results": [{"id": 404, "name": "John Wick Collection", "poster_path": "/jw.jpg"}]},
+    })
+    collection = {"type": "collections", "title": "John Wick", "server_title": "John Wick", "language": language,
+                  "alternate_titles": ["John Wick Collection"], "normalized_alternate_titles": ["johnwickcollection"]}
+
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": [collection]})
+
+    assert asked == [("/search/collection", {"query": "John Wick", "include_adult": "false"})]
+    assert collection["tmdb_id_ref"] == 404
+    assert collection["alternate_titles"] == ["John Wick Collection"]
+    assert json.loads(get_setting(test_db, "poster_collection_tmdb_cache").value) == {
+        "johnwick": {"tmdb_id": 404, "poster_url": "https://image.tmdb.org/t/p/w185/jw.jpg"}}
+
+
+def test_a_remembered_miss_is_asked_again_once_in_the_librarys_language(test_db, monkeypatch):
+    """Before the lookup sent a language, every collection of a German library was remembered as not found."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.add(Setting(key="poster_collection_tmdb_cache", value=json.dumps({
+        "derpatefilmreihe": {"tmdb_id": None, "poster_url": None},
+        "meinefavoriten": {"tmdb_id": None, "poster_url": None},
+        "myfavorites": {"tmdb_id": None, "poster_url": None},
+    })))
+    test_db.commit()
+    asked = _tmdb_collections(monkeypatch, {
+        ("/search/collection", "Der Pate Filmreihe"): {"results": [{"id": 230, "name": "Der Pate Filmreihe"}]},
+        ("/collection/230", None): {"id": 230, "name": "The Godfather Collection"},
+    })
+
+    def collections():
+        return [_german_collection(),
+                {"type": "collections", "title": "Meine Favoriten", "server_title": "Meine Favoriten", "language": "de-DE"},
+                {"type": "collections", "title": "My Favorites", "server_title": "My Favorites", "language": "en-US"}]
+
+    first = collections()
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": first})
+    assert asked == [
+        ("/search/collection", {"query": "Der Pate Filmreihe", "include_adult": "false", "language": "de-DE"}),
+        ("/collection/230", {"language": "en-US"}),
+        ("/search/collection", {"query": "Meine Favoriten", "include_adult": "false", "language": "de-DE"}),
+        ("/search/collection", {"query": "Meine Favoriten", "include_adult": "false"}),
+    ]  # the English library's miss stands
+    assert [c.get("tmdb_id_ref") for c in first] == [230, None, None]
+
+    asked.clear()
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": collections()})
+    assert asked == []  # a miss in the library's language is remembered too
+
+
+def test_a_collection_its_server_names_the_tmdb_id_of_keeps_that_id(test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    asked = _tmdb_collections(monkeypatch, {
+        ("/collection/230", None): {"id": 230, "name": "The Godfather Collection", "poster_path": "/en.jpg"},
+    })
+    collection = _german_collection(tmdb_id_ref=230)
+
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": [collection]})
+
+    assert asked == [("/collection/230", {"language": "en-US"})]  # no search by name
+    assert collection["tmdb_id_ref"] == 230
+    assert collection["poster_url"] == "https://image.tmdb.org/t/p/w185/en.jpg"
+    assert "The Godfather Collection" in collection["alternate_titles"]
+    assert json.loads(get_setting(test_db, "poster_collection_tmdb_cache").value) == {
+        "tmdb:230": {"tmdb_id": 230, "poster_url": "https://image.tmdb.org/t/p/w185/en.jpg", "name": "The Godfather Collection"}}
+
+
+def test_an_english_name_tmdb_did_not_give_is_asked_for_again_on_the_next_run(test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    import requests
+
+    answers = {("/search/collection", "Der Pate Filmreihe"): {"results": [{"id": 230, "name": "Der Pate Filmreihe"}]}}
+    asked = []
+
+    def fake_get(url, params=None, timeout=None):
+        path = url.split("/3", 1)[1]
+        asked.append(path)
+        if (path, (params or {}).get("query")) not in answers:
+            raise requests.ConnectionError("down")
+        return _FakeTmdbResponse(answers[(path, (params or {}).get("query"))])
+
+    monkeypatch.setattr("services.tmdb.requests.get", fake_get)
+    collection = _german_collection()
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": [collection]})
+    assert collection["tmdb_id_ref"] == 230 and len(collection["alternate_titles"]) == 2
+
+    answers[("/collection/230", None)] = {"id": 230, "name": "The Godfather Collection"}
+    asked.clear()
+    again = _german_collection()
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": [again]})
+    assert asked == ["/collection/230"]
+    assert "The Godfather Collection" in again["alternate_titles"]
+
+
+def test_a_search_tmdb_did_not_answer_is_not_remembered_as_a_miss(test_db, monkeypatch):
+    """A timeout used to be kept as "not on TMDB" until the collection was renamed."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.add(Setting(key="poster_collection_tmdb_cache", value=json.dumps({"derpatefilmreihe": {"tmdb_id": None, "poster_url": None}})))
+    test_db.commit()
+    import requests
+
+    down = True
+    asked = []
+
+    def fake_get(url, params=None, timeout=None):
+        asked.append((params or {}).get("query"))
+        if down:
+            raise requests.ConnectionError("down")
+        return _FakeTmdbResponse({"results": [{"id": 404, "name": "John Wick Collection", "poster_path": "/jw.jpg"}]} if "John Wick" in asked[-1] else {"results": []})
+
+    monkeypatch.setattr("services.tmdb.requests.get", fake_get)
+
+    def collections():
+        return [{"type": "collections", "title": "John Wick", "server_title": "John Wick", "language": "en-US"}, _german_collection()]
+
+    first = collections()
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": first})
+    assert asked == ["John Wick", "Der Pate Filmreihe"]
+    assert [c.get("tmdb_id_ref") for c in first] == [None, None]
+    # Nothing new is kept, and the miss from before the lookup sent a language still waits for its one retry
+    assert json.loads(get_setting(test_db, "poster_collection_tmdb_cache").value) == {"derpatefilmreihe": {"tmdb_id": None, "poster_url": None}}
+
+    down = False
+    asked.clear()
+    again = collections()
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": again})
+    assert asked == ["John Wick", "Der Pate Filmreihe", "Der Pate Filmreihe"]  # the German one in German, then in English
+    assert [c.get("tmdb_id_ref") for c in again] == [404, None]
+    assert json.loads(get_setting(test_db, "poster_collection_tmdb_cache").value) == {
+        "johnwick": {"tmdb_id": 404, "poster_url": "https://image.tmdb.org/t/p/w185/jw.jpg"},
+        "derpatefilmreihe": {"tmdb_id": None, "poster_url": None, "asked": "de-DE"},
+    }
+
+
 def test_enrich_collections_with_tmdb_noops_without_api_key(test_db, monkeypatch):
     service = AssetRenamerService(test_db)
 
@@ -1416,7 +1662,7 @@ def test_a_collection_is_looked_up_in_tmdbs_collection_search(test_db, monkeypat
     assert asked == [("https://api.themoviedb.org/3/search/collection", {"api_key": "fake-key", "query": "John Wick", "include_adult": "false"}, 20)]
 
 
-def test_a_collection_search_that_fails_finds_nothing(test_db, monkeypatch):
+def test_a_collection_search_that_fails_says_so(test_db, monkeypatch):
     import requests
 
     failure = ""
@@ -1435,5 +1681,8 @@ def test_a_collection_search_that_fails_finds_nothing(test_db, monkeypatch):
         return Answer()
 
     monkeypatch.setattr("services.tmdb.requests.get", fake_get)
+    from services import tmdb
+
     for failure in ("no answer", "an error status", "an unreadable answer"):
-        assert AssetRenamerService(test_db)._search_tmdb_collection("John Wick", "fake-key") is None, failure
+        with pytest.raises(tmdb.TmdbError):  # a failure is not "TMDB has no such collection"
+            AssetRenamerService(test_db)._search_tmdb_collection("John Wick", "fake-key")
