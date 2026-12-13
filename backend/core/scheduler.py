@@ -41,10 +41,10 @@ from modules.unmatched import run_unmatched_detection_background_job
 from modules.border import run_border_replacer_background_job
 from modules.overlays import run_overlays_background_job
 from modules.idarr import run_idarr_background_job
+from modules.maker_monitor import run_maker_monitor_scan_for_schedule
 from modules.tools import group_instance_names, remember_tool_job, TOOLS, run_tool_background_job
 from services.tool_profiles import run_settings
 from models.job import JOB_TYPE_TOOLS
-from api.maker_tools import run_maker_monitor_scan_for_schedule
 from services.backup import run_backup_to_location
 from core.app_timezone import get_app_timezone
 

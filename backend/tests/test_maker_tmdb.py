@@ -133,3 +133,22 @@ def test_fetch_json_does_not_ask_again_for_anything_else_and_says_what_went_wron
             maker_tmdb.fetch_json("/tv/1", {"api_key": "k"}, "show status")
         assert (caught.value.reason, caught.value.status) == (reason, status)
         assert len(sends) == 1 and pauses == [] and logged == lines
+
+
+# ---------------------------------------------------------------- a title's other ids
+
+def test_other_ids_are_read_with_their_own_short_timeout():
+    with patch("services.tmdb.requests.get", return_value=_TmdbReply(body={"imdb_id": "tt1", "tvdb_id": 7})) as get:
+        assert maker_tmdb.fetch_other_ids(603, "movie", "k") == ("tt1", 7)
+    assert get.call_args[0] == ("https://api.themoviedb.org/3/movie/603/external_ids",)
+    assert get.call_args[1] == {"params": {"api_key": "k"}, "timeout": 8}
+
+
+def test_other_ids_are_read_by_the_clients_rule():
+    cases = [  # what TMDB gives -> the IMDb id and the TVDB id read from it
+        ({"imdb_id": " tt1375666 ", "tvdb_id": "121361"}, ("tt1375666", 121361)),
+        ({"imdb_id": "", "tvdb_id": 0}, (None, None)),
+    ]
+    for other_ids, read in cases:
+        with patch("services.tmdb.requests.get", return_value=_TmdbReply(body=other_ids)):
+            assert maker_tmdb.fetch_other_ids(603, "movie", "k") == read

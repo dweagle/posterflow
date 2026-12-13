@@ -1,4 +1,4 @@
-from util.data.extract import extract_ids, extract_year
+from util.data.extract import TMDB_TAG_RE, TVDB_TAG_RE, extract_ids, extract_year
 
 
 # ---------------------------------------------------------------------------
@@ -79,3 +79,14 @@ def test_extract_ids_empty_string():
     assert tmdb is None
     assert tvdb is None
     assert imdb is None
+
+
+# ---------------------------------------------------------------------------
+# The strict {tmdb-N} and {tvdb-N} tags
+# ---------------------------------------------------------------------------
+
+
+def test_the_strict_id_tags_match_in_any_case_and_only_whole_numbers():
+    assert TMDB_TAG_RE.search("Show (2020) {tmdb-12}.jpg").group(1) == "12" and TMDB_TAG_RE.search("Show {TMDB-12}").group(1) == "12"
+    assert TVDB_TAG_RE.search("Show (2020) {tvdb-34} - Season 1.jpg").group(1) == "34" and TVDB_TAG_RE.search("Show {TVDB-34}").group(1) == "34"
+    assert TMDB_TAG_RE.search("Show {tmdb-422-8}") is None and TVDB_TAG_RE.search("Show {tvdb-x}") is None and TMDB_TAG_RE.search("Show {tvdb-34}") is None

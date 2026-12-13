@@ -6,7 +6,9 @@ from util.constants import imdb_id_regex, tmdb_id_regex, tvdb_id_regex, year_reg
 # Strict "{tmdb-<digits>}" tag, matching how the poster-check lookup identifies a file
 # (equivalent to the old `file_name ILIKE '%{tmdb-<id>}%'`). A malformed tag such as
 # "{tmdb-422-8}" is intentionally not matched, so it falls through to the title fallback.
-_TMDB_TAG_RE = re.compile(r"\{tmdb-(\d+)\}", re.IGNORECASE)
+TMDB_TAG_RE = re.compile(r"\{tmdb-(\d+)\}", re.IGNORECASE)
+# The same strict tag for a TheTVDB id
+TVDB_TAG_RE = re.compile(r"\{tvdb-(\d+)\}", re.IGNORECASE)
 
 
 def extract_year(text: str) -> Optional[int]:
@@ -26,7 +28,7 @@ def extract_year(text: str) -> Optional[int]:
 
 def extract_tmdb_id(text: str) -> Optional[int]:
     """Extract the TMDB ID from a poster filename's "{tmdb-<id>}" tag, or None."""
-    m = _TMDB_TAG_RE.search(text)
+    m = TMDB_TAG_RE.search(text)
     return int(m.group(1)) if m else None
 
 

@@ -7,6 +7,7 @@ import requests
 
 from core.logging import LogTags, log_error, log_warning
 from services import tmdb
+from util.media_types import TMDB_LIBRARY_TYPES
 
 
 class TmdbUpstreamError(Exception):
@@ -126,3 +127,14 @@ def fetch_json(path: str, params: dict[str, Any], context: str, timeout: int = 1
     if cache_key:
         _cache_put(cache_key, result, cache_ttl)
     return result
+
+
+def fetch_other_ids(tmdb_id: int, media_type: str, api_key: str) -> tuple[str | None, int | None]:
+    """Fetch IMDB and TVDB IDs from TMDB external_ids endpoint (best-effort). Returns (imdb_id, tvdb_id)."""
+    if media_type not in TMDB_LIBRARY_TYPES:
+        return None, None
+    try:
+        data = fetch_json(tmdb.other_ids_path(media_type, tmdb_id), {"api_key": api_key}, "external IDs", timeout=8)
+    except TmdbUpstreamError:
+        return None, None
+    return tmdb.other_ids(data)

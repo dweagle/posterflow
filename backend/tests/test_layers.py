@@ -8,7 +8,6 @@ BELOW_THE_ROUTES = ("core", "models", "modules", "services", "util")
 
 # What still reaches up into the routes; an entry goes when its code moves down
 KNOWN_IMPORTS_OF_THE_ROUTES = {
-    "core/scheduler.py": ["api.maker_tools"],  # the maker monitor's scheduled run
     "modules/artwork_pull.py": ["api.idarr"],  # the name the IDarr settings are saved under
     "services/artwork_finder.py": ["api.idarr"],  # the same name
     "util/api_contract.py": ["api"],  # the writer of the typed API contract reads the routes on purpose
