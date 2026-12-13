@@ -205,7 +205,7 @@ def build_psd(
         from psd_tools import PSDImage
         from psd_tools.api.layers import PixelLayer
     except ImportError as exc:
-        raise PsdToolsMissing("501: PSD export requires psd-tools, which is not installed.") from exc
+        raise PsdToolsMissing("PSD export requires psd-tools, which is not installed.") from exc
 
     # ── Open template or create blank canvas ─────────────────────────────────
     if template_path is not None:

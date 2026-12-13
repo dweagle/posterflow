@@ -195,7 +195,7 @@ def test_psd_export_without_psd_tools_says_so(client, test_db, monkeypatch):
         response = client.post("/api/maker-tools/tmdb/psd-export", json={"title": "Test", "year": "2026", "poster_paths": ["/p1.jpg"]})
 
     assert (response.status_code, response.json()["detail"]) == (
-        500, "Failed to build PSD: 501: PSD export requires psd-tools, which is not installed.")
+        500, "Failed to build PSD: PSD export requires psd-tools, which is not installed.")
 
 
 def test_psd_export_hands_the_builder_everything_it_was_asked_for(client, test_db):
