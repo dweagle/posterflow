@@ -6,6 +6,32 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-13
+### Added
+- Maker Tools: Remove Text and Make Logo can run on Nano Banana 3, Google's newest image model. Pick it in the Model list. Nano Banana 2.1 stays the default.
+
+### Changed
+- Overlays: Episode Info always writes the episode name its server has, whatever the air date. "Episode 5", "TBA" and "TBD" are no longer left off.
+- Names: a show is now "show" everywhere in logs and saved data, where it was "series" or "tv_series" before. Existing installs are converted on upgrade. The upgrade is one-way, so back up first.
+
+### Fixed
+- Collections: a collection in a non-English library gets its poster. It is looked up on TMDB in the library's language, then in English, then by its TMDB id.
+- Asset Upload: a Single Poster run now badges the server's own poster, season posters and episode cards, like a full run and a webhook.
+- Asset Upload: a Single Poster run finds the files of a title the server shows under another name, such as a translated title or "Seven" for the folder "Se7en (1995)".
+- Asset Upload: a folder with a year no longer takes the ids of a same-named title from Radarr or Sonarr unless the year matches or is one off, so a poster no longer lands on a remake.
+- Asset Upload: a failed upload no longer reads "failed complete".
+- Webhooks: a look-alike title, such as a sequel or a remake, no longer makes a server look ready, so its poster or badge is not skipped.
+- Overlays: a dry run's summary says what it would do, and a title looked at twice in one job is counted once.
+- Overlays: a run stops asking TMDB at the first rejected key and says the key was rejected.
+- TMDB: every TMDB request takes its turn on the shared rate limit.
+- TMDB: the TMDB key no longer shows in the text of a failed request.
+- TMDB: Asset Manager and Maker Tools searches try again without the year when nothing is found.
+- TMDB: a title found as the other kind, such as a show's IMDb id on a movie, is listed as the kind TMDB has it as.
+- Jobs: a stopped job counts as finished everywhere, so lists refresh and Run Workflow and Detect Unmatched are released.
+- Dashboard: your own custom drive is no longer counted twice.
+- Maker Tools: a PSD built on a blank canvas holds each image once.
+- Maker Tools: the poster check finds an untagged file whose title has a percent sign, a colon or a question mark.
+
 ## [0.22.0] - 2026-12-10
 ### Added
 - Artwork Drives: added the LionCityGaming drive (logos, backgrounds and squareart).
