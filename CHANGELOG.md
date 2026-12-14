@@ -6,6 +6,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.22.2] - 2026-12-14
+### Fixed
+- Collections: when TMDB has two collections under one name, the one that holds the collection's movies is used, so the right poster is placed. Saved collection lookups are cleared on upgrade and asked again on the next run.
+
 ## [0.22.1] - 2026-12-13
 ### Added
 - Maker Tools: Remove Text and Make Logo can run on Nano Banana 3, Google's newest image model. Pick it in the Model list. Nano Banana 2.1 stays the default.
