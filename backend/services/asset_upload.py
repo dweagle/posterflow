@@ -44,7 +44,7 @@ from util.posters.scanner import artwork_type_of, artwork_flat_base, card_flat_b
 from util.fs_scan import iter_file_entries
 from util.side_by_side import WORKERS, SideBySide
 from util.id_providers import ID_PROVIDERS
-from util.media_types import LIBRARY_TYPES, MEDIA_GROUPS, SHOW_PART_TYPES
+from util.media_types import LIBRARY_TYPES, MEDIA_GROUPS, SHOW_PART_TYPES, TITLE_GROUPS
 
 
 AssetUploadProgressCallback = Callable[[int, int, Dict[str, int], str], None]
@@ -1308,7 +1308,7 @@ class AssetUploadService:
             id_matched_assets = [
                 asset
                 for asset in all_assets
-                if bool(target_id_keys & set(self._extract_asset_id_keys(asset)))
+                if self._is_the_titles_folder(asset, media_type, target_id_keys, index)
             ]
             if index is not None and media_type in LIBRARY_TYPES:
                 id_matched_assets = [a for a in id_matched_assets if not self._is_other_items_folder(a, media_type, index)]
@@ -1351,6 +1351,40 @@ class AssetUploadService:
             ]
 
         return local_assets
+
+    def _is_the_titles_folder(
+        self,
+        asset: Dict[str, Any],
+        media_type: str,
+        target_id_keys: set[str],
+        index: Optional[Dict[str, Dict[str, List[Any]]]] = None,
+    ) -> bool:
+        """A placed file is the wanted title's by its folder's ids. A folder with none, in its name
+        or from an Arr, is the title's when the server keeps an item with the wanted ids in a folder
+        of that name and year, which is how a full run finds it."""
+        own_ids = self._folder_id_keys(asset, media_type)
+        if own_ids:
+            return bool(target_id_keys & set(own_ids))
+        if media_type not in LIBRARY_TYPES:
+            return False
+        if index is None:
+            context = self._preflight_context_cache  # the job's last search
+            index = context[2] if context else None
+        media_key = str(asset.get("media_key") or "")
+        filed = (index or {}).get(TITLE_GROUPS[media_type]) or {}
+        if not filed.get(media_key):
+            return False
+        items = self._resolve_index_candidates(filed, media_key, [], asset.get("folder_year"))
+        return any(target_id_keys & set(self._extract_plex_id_keys(item)) for item in items)
+
+    def _folder_id_keys(self, asset: Dict[str, Any], media_type: str) -> List[str]:
+        """The ids a placed file has: those in its name, else those its Arr holds for its folder, as in a
+        full run. The server may show the title under another name than the folder's (a translated one)."""
+        id_keys = self._extract_asset_id_keys(asset)
+        if id_keys or media_type not in LIBRARY_TYPES:
+            return id_keys
+        arr_availability = self._get_arr_availability_index(media_type_filter=media_type)  # kept for the job
+        return self._arr_id_keys_for_asset(asset, arr_availability, inferred_filter=media_type)
 
     def _own_instance_folder_assets(self, assets: List[Dict[str, Any]], media_type: str) -> List[Dict[str, Any]]:
         """A job for one Arr instance keeps to that instance's own placed folder when the title has several."""
@@ -4446,6 +4480,27 @@ class AssetUploadService:
                 id_keys.add(f"id:{source}:{value}")
         return sorted(id_keys)
 
+    @staticmethod
+    def _arr_title_of_folder(titles: Dict[str, Any], asset: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """What the Arr holds for a placed folder. A folder with a year is the title of that year,
+        or the one a year off when the Arr has just one such; never a same-named title further away
+        (a remake the Arr does not hold). A folder with no year is looked up by name."""
+        media_key = str(asset.get("media_key", "")).strip()
+        if not media_key:
+            return None
+        folder_year = asset.get("folder_year")
+        if folder_year is None:
+            record = titles.get(media_key)
+            return record if isinstance(record, dict) else None
+        record = titles.get(f"{media_key}::{folder_year}")
+        if isinstance(record, dict):
+            return record
+        a_year_off = [titles.get(f"{media_key}::{folder_year + step}") for step in (-1, 1)]
+        found = [entry for entry in a_year_off if isinstance(entry, dict)]
+        if len(found) == 2 and found[0] is found[1]:
+            found = found[:1]
+        return found[0] if len(found) == 1 else None
+
     def _arr_id_keys_for_asset(
         self,
         asset: Dict[str, Any],
@@ -4462,23 +4517,12 @@ class AssetUploadService:
         if not media_key:
             return []
 
-        # Build lookup keys in priority order: year-qualified key first (avoids same-title/
-        # different-year collision), then plain key as fallback.
-        folder_year = asset.get("folder_year")
-        year_qualified_key = f"{media_key}::{folder_year}" if folder_year is not None else None
-        lookup_keys = ([year_qualified_key] if year_qualified_key else []) + [media_key]
-
         id_keys: set[str] = set()
         check_shows = inferred_filter in {None, "show"}
         check_movies = inferred_filter in {None, "movie"}
 
         if check_shows:
-            record = None
-            for lk in lookup_keys:
-                r = arr_availability.get("shows", {}).get(lk)
-                if isinstance(r, dict):
-                    record = r
-                    break
+            record = self._arr_title_of_folder(arr_availability.get("shows", {}), asset)
             if isinstance(record, dict):
                 tvdb_id = record.get("tvdb_id")
                 imdb_id = record.get("imdb_id")
@@ -4488,12 +4532,7 @@ class AssetUploadService:
                     id_keys.add(f"id:imdb:{imdb_id}")
 
         if check_movies:
-            record = None
-            for lk in lookup_keys:
-                r = arr_availability.get("movies", {}).get(lk)
-                if isinstance(r, dict):
-                    record = r
-                    break
+            record = self._arr_title_of_folder(arr_availability.get("movies", {}), asset)
             if isinstance(record, dict):
                 tmdb_id = record.get("tmdb_id")
                 imdb_id = record.get("imdb_id")
@@ -4600,14 +4639,13 @@ class AssetUploadService:
             return True, None
 
         asset_type = str(asset.get("asset_type", "")).lower()
-        media_key = str(asset.get("media_key", "")).strip()
         season_number = asset.get("season_number")
 
         if inferred_filter == "collection":
             return True, None
 
         if asset_type == "season" or inferred_filter == "show":
-            show_record = arr_availability.get("shows", {}).get(media_key)
+            show_record = self._arr_title_of_folder(arr_availability.get("shows", {}), asset)
             if not isinstance(show_record, dict):
                 return True, None
 
@@ -4623,21 +4661,13 @@ class AssetUploadService:
 
         if inferred_filter == "movie":
             movies_idx = arr_availability.get("movies", {})
-            # Build candidate lookup keys in priority order:
-            # 1. Asset ID keys (tmdb/imdb) — most specific, unambiguous
-            # 2. Year-qualified title key — rules out same-name future remakes
-            # 3. Plain title key — broadest fallback
+            # The movie's own ids first, then the folder's name and year.
             if asset_id_keys is None:
                 asset_id_keys = self._extract_asset_id_keys(asset)
-            year_key = f"{media_key}::{asset['folder_year']}" if asset.get("folder_year") else None
-            candidate_keys = list(asset_id_keys)
-            if year_key:
-                candidate_keys.append(year_key)
-            candidate_keys.append(media_key)
             movie_record = next(
-                (movies_idx[k] for k in candidate_keys if k in movies_idx),
+                (movies_idx[k] for k in asset_id_keys if k in movies_idx),
                 None,
-            )
+            ) or self._arr_title_of_folder(movies_idx, asset)
             if not isinstance(movie_record, dict):
                 return True, None
             if not bool(movie_record.get("has_file", False)):

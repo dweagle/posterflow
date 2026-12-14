@@ -493,6 +493,190 @@ def test_select_local_assets_for_target_id_match_ignores_year_mismatch(test_db):
     assert result[0]["path"] == "/assets/Michael (2025) {tmdb-936075} {imdb-tt11378946}/poster.jpg"
 
 
+def _arr_knows(service, monkeypatch, *, movies=(), shows=()):
+    """An Arr index holding these (folder, title, year, ids) titles, keyed as the real one keys them."""
+    index = {"movies": {}, "shows": {}}
+    for group, titles in (("movies", movies), ("shows", shows)):
+        for folder, title, year, ids in titles:
+            entry = {name: ids.get(name) for name in ("tmdb_id", "tvdb_id", "imdb_id")}
+            for key in service._availability_keys_for_item(title=title, year=year, folder=f"/media/{folder}", **ids):
+                index[group][key] = entry
+    monkeypatch.setattr(service, "_build_arr_availability_index", lambda *args, **kwargs: index)
+
+
+def _placed_files(service, *paths):
+    return [service._parse_asset_folder_file(Path("/assets") / path) for path in paths]
+
+
+def _picked(assets):
+    return [str(Path(asset["path"]).relative_to("/assets")) for asset in assets]
+
+
+def test_single_upload_finds_a_folder_whose_title_the_server_shows_translated(test_db, monkeypatch):
+    """A German library shows 'Die Verurteilten'; the folder is Radarr's 'The Shawshank Redemption (1994)'
+    with no ids in its name. Radarr's ids for that folder are the server's, so the file is the title's."""
+    service = AssetUploadService(test_db)
+    _arr_knows(service, monkeypatch, movies=[
+        ("The Shawshank Redemption (1994)", "The Shawshank Redemption", 1994, {"tmdb_id": 278, "imdb_id": "tt0111161"}),
+    ])
+    files = _placed_files(service, "The Shawshank Redemption (1994)/poster.jpg", "The Green Mile (1999)/poster.jpg")
+
+    picked = service._select_local_assets_for_target(
+        files, media_type="movie", title="Die Verurteilten", year=1994, tmdb_id=278, imdb_id="tt0111161",
+    )
+
+    assert _picked(picked) == ["The Shawshank Redemption (1994)/poster.jpg"]
+
+
+def test_single_upload_finds_a_translated_show_in_a_folder_with_no_year(test_db, monkeypatch):
+    """Sonarr names a show's folder without a year unless the title has one."""
+    service = AssetUploadService(test_db)
+    _arr_knows(service, monkeypatch, shows=[("Money Heist", "Money Heist", 2017, {"tvdb_id": 327417, "imdb_id": "tt6468322"})])
+    files = _placed_files(service, "Money Heist/poster.jpg", "Money Heist/Season01.jpg", "Dark/poster.jpg")
+    target = dict(media_type="show", title="Haus des Geldes", year=2017, tvdb_id=327417, tmdb_id=71446)
+
+    assert _picked(service._select_local_assets_for_target(files, **target)) == ["Money Heist/poster.jpg", "Money Heist/Season01.jpg"]
+    assert _picked(service._select_local_assets_for_target(files, season_number=1, **target)) == ["Money Heist/Season01.jpg"]
+
+
+def test_a_same_named_folder_of_another_year_is_not_taken_through_the_arr(test_db, monkeypatch):
+    """Radarr holds the 2007 Hairspray only. The 1988 folder has no title of its own year there,
+    so it does not borrow the 2007 one's ids and stays out of the 2007 movie's upload."""
+    service = AssetUploadService(test_db)
+    _arr_knows(service, monkeypatch, movies=[("Hairspray (2007)", "Hairspray", 2007, {"tmdb_id": 2976, "imdb_id": "tt0427327"})])
+    files = _placed_files(service, "Hairspray (1988)/poster.jpg", "Hairspray (2007)/poster.jpg")
+
+    picked = service._select_local_assets_for_target(files, media_type="movie", title="Hairspray", year=2007, tmdb_id=2976)
+
+    assert _picked(picked) == ["Hairspray (2007)/poster.jpg"]
+
+
+def test_full_run_folder_keeps_to_its_own_movie_when_the_arr_holds_only_a_namesake(test_db, monkeypatch, tmp_path):
+    """Both Hairsprays are on the server, Radarr holds the 2007 one only. The 1988 folder has no ids
+    in its name: it takes neither the 2007 movie's ids nor its download status from Radarr, so its
+    poster goes to the 1988 movie."""
+    service = AssetUploadService(test_db)
+    _arr_knows(service, monkeypatch, movies=[("Hairspray (2007)", "Hairspray", 2007, {"tmdb_id": 2976, "imdb_id": "tt0427327"})])
+    arr = service._get_arr_availability_index()
+    arr["movies"]["hairspray::2007"]["has_file"] = False   # not downloaded: says nothing about the 1988 movie
+    (tmp_path / "Hairspray (1988)").mkdir()
+    (tmp_path / "Hairspray (1988)" / "poster.jpg").write_bytes(b"x")
+    asset = service._parse_asset_folder_file(tmp_path / "Hairspray (1988)" / "poster.jpg")
+    first, remake = _FakePlexItem("movie", "Hairspray", 1988, "Movies"), _FakePlexItem("movie", "Hairspray", 2007, "Movies")
+    first.provider_ids, remake.provider_ids = {"tmdb": "11054"}, {"tmdb": "2976"}
+    index = {"movies": {"hairspray": [first, remake], "id:tmdb:11054": [first], "id:tmdb:2976": [remake]}, "shows": {}, "collections": {}}
+
+    ids = service._arr_id_keys_for_asset(asset, arr)
+    outcome = service._upload_asset(asset, index, dry_run=True, arr_availability=arr)
+
+    assert ids == []
+    assert service._resolve_index_candidates(index["movies"], asset["media_key"], ids, 1988, asset["folder_name"]) == [first]
+    assert (outcome.uploaded, outcome.media_counts["movies"]) == (1, 1)
+    assert service._year_discrepancies == []   # nothing was matched by an id of another year
+
+
+def test_a_folder_one_year_off_its_arr_title_is_still_that_title(test_db, monkeypatch):
+    """Radarr has Michael as 2026, the placed folder says 2025: one year off is the same movie.
+    Two years off is not, and neither is a year with a namesake on each side of it."""
+    service = AssetUploadService(test_db)
+    _arr_knows(service, monkeypatch, movies=[
+        ("Michael (2026)", "Michael", 2026, {"tmdb_id": 936075, "imdb_id": "tt11378946"}),
+        ("Twins (1988)", "Twins", 1988, {"tmdb_id": 9493}),
+        ("Twins (1990)", "Twins", 1990, {"tmdb_id": 111}),
+    ])
+    movies = service._get_arr_availability_index()["movies"]
+    off_by_one, off_by_two, between_two = _placed_files(
+        service, "Michael (2025)/poster.jpg", "Michael (2024)/poster.jpg", "Twins (1989)/poster.jpg")
+
+    assert service._arr_title_of_folder(movies, off_by_one)["tmdb_id"] == 936075
+    assert service._arr_title_of_folder(movies, off_by_two) is None
+    assert service._arr_title_of_folder(movies, between_two) is None
+    picked = service._select_local_assets_for_target(
+        [off_by_one, off_by_two], media_type="movie", title="Michael – Der Film", year=2026, tmdb_id=936075,
+    )
+    assert _picked(picked) == ["Michael (2025)/poster.jpg"]
+
+
+def _filed_on_server(kind, title, year, folder, **ids):
+    """A server item with these ids, kept on disk in this folder, and the index a job holds for it."""
+    item = _FakePlexItem(kind, title, year, "Filme")
+    item.provider_ids = {name: str(value) for name, value in ids.items()}
+    item.paths = [f"/media/{folder}/file.mkv" if kind == "movie" else f"/media/{folder}"]
+    group = {"movie": "movies", "show": "shows"}[kind]
+    index = {"movies": {}, "shows": {}, "collections": {}}
+    service_key = AssetUploadService._movie_folder_key if kind == "movie" else AssetUploadService._show_folder_key
+    index[group][service_key(None, item)] = [item]
+    for name, value in ids.items():
+        index[group][f"id:{name}:{value}"] = [item]
+    return index
+
+
+def test_single_upload_finds_a_translated_title_that_is_in_no_arr(test_db):
+    """No Radarr at all. The server shows 'Der Pate' and keeps it in 'The Godfather (1972)', the
+    placed folder's name: the file is the title's, as a full run has it."""
+    service = AssetUploadService(test_db)
+    files = _placed_files(service, "The Godfather (1972)/poster.jpg", "The Godfather Part II (1974)/poster.jpg")
+    index = _filed_on_server("movie", "Der Pate", 1972, "The Godfather (1972)", tmdb=238, imdb="tt0068646")
+    target = dict(media_type="movie", title="Der Pate", year=1972, tmdb_id=238, imdb_id="tt0068646")
+
+    assert _picked(service._select_local_assets_for_target(files, index=index, **target)) == ["The Godfather (1972)/poster.jpg"]
+    # a caller that hands over no index reads the job's last search, so every step of a job agrees
+    service._preflight_context_cache = (None, Path("/assets"), index, [])
+    assert _picked(service._select_local_assets_for_target(files, **target)) == ["The Godfather (1972)/poster.jpg"]
+
+
+def test_a_namesake_folder_of_another_year_is_not_the_servers_folder_for_the_title(test_db):
+    """Both Hairsprays are kept in folders that share a name once the year is off. The server's
+    folder for the 2007 one is 'Hairspray (2007)', so the 1988 folder stays out."""
+    service = AssetUploadService(test_db)
+    files = _placed_files(service, "Hairspray (1988)/poster.jpg", "Hairspray (2007)/poster.jpg")
+    index = _filed_on_server("movie", "Hairspray - Haare krause, Liebe pur", 2007, "Hairspray (2007)", tmdb=2976)
+    first = _FakePlexItem("movie", "Hairspray", 1988, "Filme")
+    first.provider_ids, first.paths = {"tmdb": "11054"}, ["/media/Hairspray (1988)/file.mkv"]
+    index["movies"]["hairspray"].append(first)
+
+    picked = service._select_local_assets_for_target(
+        files, media_type="movie", title="Hairspray - Haare krause, Liebe pur", year=2007, tmdb_id=2976, index=index,
+    )
+
+    assert _picked(picked) == ["Hairspray (2007)/poster.jpg"]
+
+
+def test_a_folder_with_ids_of_its_own_is_not_taken_by_its_name(test_db):
+    """A folder whose own ids are another title's stays that title's, whatever the server's folder is called."""
+    service = AssetUploadService(test_db)
+    files = _placed_files(service, "The Godfather (1972) {tmdb-999}/poster.jpg")
+    index = _filed_on_server("movie", "Der Pate", 1972, "The Godfather (1972) {tmdb-999}", tmdb=238)
+
+    picked = service._select_local_assets_for_target(files, media_type="movie", title="Der Pate", year=1972, tmdb_id=238, index=index)
+
+    assert picked == []
+
+
+def test_run_single_upload_sends_the_file_of_a_translated_title(test_db, monkeypatch):
+    """The whole single upload, picked from a German library: the file is found and sent on."""
+    service = AssetUploadService(test_db)
+    monkeypatch.setattr(service, "_get_destination_dir", lambda: "/assets")
+    monkeypatch.setattr(service, "_get_plex_instances", lambda: [{"name": "Plex", "url": "http://plex", "api_key": "token"}])
+    monkeypatch.setattr(service, "_get_selected_libraries", lambda instances: ({"Plex": [{"key": "1", "type": "movie", "title": "Filme"}]}, None))
+    monkeypatch.setattr(service, "_build_plex_index", lambda instances, selected: (
+        {"movies": {}, "shows": {}, "collections": {}},
+        [{"instance": "Plex", "library": "Filme", "section_type": "movie", "items": 0, "collections": 0}],
+    ))
+    _arr_knows(service, monkeypatch, movies=[("The Godfather (1972)", "The Godfather", 1972, {"tmdb_id": 238, "imdb_id": "tt0068646"})])
+    files = _placed_files(service, "The Godfather (1972)/poster.jpg", "The Godfather Part II (1974)/poster.jpg")
+    monkeypatch.setattr(service, "_discover_local_assets", lambda destination: files)
+    sent = []
+    monkeypatch.setattr(service, "_upload_asset", lambda asset, index, dry_run, **kwargs: (
+        sent.append(asset["path"]) or AssetOutcome(1, True, 1, service._empty_media_upload_counts())
+    ))
+
+    result = service.run_single_upload(media_type="movie", title="Der Pate", year=1972, tmdb_id=238, imdb_id="tt0068646", dry_run=True)
+
+    assert result["success"] is True
+    assert sent == ["/assets/The Godfather (1972)/poster.jpg"]
+
+
 def test_select_local_assets_for_target_title_match_still_year_filtered(test_db):
     """Without an ID match, the year filter must still reject a folder whose year
     differs from the target (e.g. 'Hairspray (1988)' should not satisfy a 2007 lookup)."""
@@ -1055,7 +1239,7 @@ def test_season_poster_of_undownloaded_show_reports_not_downloaded(test_db):
         "folder_year": 2014,
     }
     index = {"movies": {}, "shows": {}, "collections": {}}
-    arr_availability = {"shows": {"gracepoint2014": {"has_episodes": False, "seasons": {}}}}
+    arr_availability = {"shows": dict.fromkeys(("gracepoint2014", "gracepoint2014::2014"), {"has_episodes": False, "seasons": {}})}
 
     outcome = service._upload_asset(asset, index, dry_run=True, arr_availability=arr_availability)
 
@@ -1075,7 +1259,7 @@ def test_season_poster_of_downloaded_show_missing_from_plex_still_reports_no_mat
         "folder_year": 2020,
     }
     index = {"movies": {}, "shows": {}, "collections": {}}
-    arr_availability = {"shows": {"someshow2020": {"has_episodes": True, "seasons": {1: True}}}}
+    arr_availability = {"shows": dict.fromkeys(("someshow2020", "someshow2020::2020"), {"has_episodes": True, "seasons": {1: True}})}
 
     outcome = service._upload_asset(asset, index, dry_run=True, arr_availability=arr_availability)
 

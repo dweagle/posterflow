@@ -612,7 +612,7 @@ def _art_asset(tmp_path, media_key="inception", year=2010):
 def test_artwork_for_undownloaded_movie_reports_not_downloaded(test_db, tmp_path):
     svc = _svc(test_db)
     idx = {"movies": {}, "shows": {}, "collections": {}}
-    arr = {"movies": {"inception": {"has_file": False}}}
+    arr = {"movies": dict.fromkeys(("inception", "inception::2010"), {"has_file": False})}
 
     outcome = svc._upload_artwork_asset(
         _art_asset(tmp_path), idx, dry_run=True, arr_availability=arr,
@@ -626,7 +626,7 @@ def test_artwork_for_downloaded_movie_missing_from_plex_still_reports_no_match(t
     """*arr has the file, so a Plex miss really is a match problem — keep saying so."""
     svc = _svc(test_db)
     idx = {"movies": {}, "shows": {}, "collections": {}}
-    arr = {"movies": {"inception": {"has_file": True}}}
+    arr = {"movies": dict.fromkeys(("inception", "inception::2010"), {"has_file": True})}
 
     outcome = svc._upload_artwork_asset(
         _art_asset(tmp_path), idx, dry_run=True, arr_availability=arr,
@@ -741,7 +741,7 @@ def test_unavailable_artwork_line_matches_the_poster_wording(test_db, tmp_path, 
     monkeypatch.setattr("services.asset_upload.log_info", lambda _t, m, **_k: messages.append(m))
 
     idx = {"movies": {}, "shows": {}, "collections": {}}
-    arr = {"movies": {"muppet": {"has_file": False}}}
+    arr = {"movies": dict.fromkeys(("muppet", "muppet::1987"), {"has_file": False})}
     d = tmp_path / "A Muppet Family Christmas (1987) {tmdb-13247}"
     d.mkdir()
     (d / "background.jpg").write_bytes(b"b")
@@ -773,7 +773,7 @@ def test_unavailable_artwork_uses_sonarr_wording_for_shows(test_db, tmp_path, mo
         "path": str(d / "logo.png"), "media_key": "gracepoint", "display_name": "Gracepoint (2014)",
         "asset_type": "main", "season_number": None, "folder_year": 2014, "artwork_type": "logo",
     }
-    arr = {"shows": {"gracepoint": {"has_episodes": False, "seasons": {}}}}
+    arr = {"shows": dict.fromkeys(("gracepoint", "gracepoint::2014"), {"has_episodes": False, "seasons": {}})}
 
     svc._upload_artwork_asset(asset, {"movies": {}, "shows": {}, "collections": {}},
                               dry_run=True, arr_availability=arr)
@@ -797,7 +797,7 @@ def test_arr_answer_never_overrides_a_real_plex_match(test_db, tmp_path, monkeyp
         "path": str(d / "logo.png"), "media_key": "snorks", "display_name": "Snorks Bubbles of Fun",
         "asset_type": "main", "season_number": None, "folder_year": 1987, "artwork_type": "logo",
     }
-    arr = {"movies": {"snorks": {"has_file": False}}}
+    arr = {"movies": dict.fromkeys(("snorks", "snorks::1987"), {"has_file": False})}
 
     outcome = svc._upload_artwork_asset(asset, idx, dry_run=True, arr_availability=arr)
 
