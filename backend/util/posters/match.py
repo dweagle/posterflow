@@ -121,39 +121,40 @@ def collection_assets_by_id(prefix_index: Dict[str, Any], media: Dict[str, Any])
     return [asset for asset in prefix_index.get(f"tmdb:{media.get('tmdb_id_ref')}", []) if carries_collection_id(asset, media)]
 
 
-def match_tmdb_collection(
+def tmdb_collections_named(
     plex_title: str, tmdb_results: List[Dict[str, Any]]
-) -> Optional[Dict[str, Any]]:
-    """Exact-name match a Plex collection against TMDB /search/collection results.
+) -> List[Dict[str, Any]]:
+    """The TMDB /search/collection results that carry a Plex collection's exact name.
 
     Plex names collections inconsistently ("Star Wars" vs "Star Wars Collection")
     while TMDB always uses the "X Collection" form. Normalize both sides and try
     each naming variant so either convention matches, but only on an exact
-    normalized title — anything uncertain returns None so it stays a custom
-    collection (no TMDB id).
+    normalized title, so anything uncertain stays a custom collection (no TMDB id).
+
+    TMDB can hold more than one collection under a name: in zh-CN "木乃伊（系列）" is
+    both "The Mummy Collection" and "The Mummy (Universal) Collection". All of them
+    are returned, in TMDB's order, and the caller tells them apart.
 
     Args:
         plex_title: The collection title as it appears in Plex.
         tmdb_results: The "results" list from TMDB's /search/collection response.
-
-    Returns:
-        The matching TMDB result dict, or None if no exact match.
     """
     if not plex_title:
-        return None
+        return []
     variants = {
         normalize_titles(v) for v in collection_title_variants(plex_title) if v
     }
     variants.discard("")
     if not variants:
-        return None
+        return []
+    named = []
     for result in tmdb_results:
         if not isinstance(result, dict):
             continue
         name = result.get("name") or result.get("original_name") or ""
         if name and normalize_titles(name) in variants:
-            return result
-    return None
+            named.append(result)
+    return named
 
 
 def is_match(

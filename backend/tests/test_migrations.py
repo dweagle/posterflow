@@ -481,3 +481,13 @@ def test_the_ignore_list_and_manual_entries_name_a_show_as_the_server_does(tmp_p
     assert json.loads(after["unmatched_ignore_items"]) == [movie, {**show, "media_type": "show"}]
     assert "plex_webhook_dedupe_cache" not in after
     assert [tuple(row) for row in entries] == [("Heat", "movie"), ("Andor", "show")]
+
+
+def test_saved_tmdb_answers_for_collections_are_dropped_so_they_are_asked_for_again(tmp_path, monkeypatch):
+    engine = _database_at("0029_one_name_per_title_kind", tmp_path, monkeypatch)
+    _save_settings(engine, {
+        "poster_collection_tmdb_cache": {"munaiyixilie": {"tmdb_id": 221544, "poster_url": None, "asked": "zh-CN", "name": "The Mummy (Universal) Collection"}},
+        "tmdb_api_key": "kept",
+    })
+
+    assert _settings_after_upgrade(engine) == {"tmdb_api_key": "kept"}

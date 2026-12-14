@@ -820,6 +820,143 @@ def test_a_collection_named_in_english_in_a_library_of_another_language_is_still
         "harrypotter": {"tmdb_id": 1241, "poster_url": "https://image.tmdb.org/t/p/w185/hp.jpg"}}
 
 
+_MUMMY_SEARCH = {"results": [{"id": 221544, "name": "木乃伊（系列）", "poster_path": "/universal.jpg"},
+                             {"id": 1733, "name": "木乃伊（系列）", "poster_path": "/mummy.jpg"},
+                             {"id": 138965, "name": "木乃伊（Hammer系列）"}]}
+_MUMMY_COLLECTIONS = {
+    ("/collection/221544", None): {"id": 221544, "name": "The Mummy (Universal) Collection", "parts": [{"id": 15849}, {"id": 31498}]},
+    ("/collection/1733", None): {"id": 1733, "name": "The Mummy Collection", "parts": [{"id": 564}, {"id": 1734}, {"id": 1735}]},
+}
+
+
+def _mummy_collection(service, movies, language="zh-CN"):
+    """A collection named as two TMDB collections are, on a server that lists ``movies`` in it."""
+    def listed():
+        if isinstance(movies, Exception):
+            raise movies
+        return set(movies)
+
+    service._collection_movies[("Plex (Movies)", "munaiyixilie")] = listed
+    return {"type": "collections", "title": "Mu Nai Yi (Xi Lie )", "normalized_title": "munaiyixilie", "server_title": "木乃伊（系列）",
+            "language": language, "instance": "Plex (Movies)"}
+
+
+def test_of_two_tmdb_collections_under_one_name_the_one_its_movies_are_part_of_is_taken(test_db, monkeypatch):
+    """TMDB lists "The Mummy (Universal) Collection" first; the library holds the 1999 films."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    asked = _tmdb_collections(monkeypatch, {("/search/collection", "木乃伊（系列）"): _MUMMY_SEARCH, **_MUMMY_COLLECTIONS})
+    service = AssetRenamerService(test_db)
+    collection = _mummy_collection(service, {564, 1734, 1735})
+
+    service._enrich_collections_with_tmdb({"collections": [collection]})
+
+    assert asked == [
+        ("/search/collection", {"query": "木乃伊（系列）", "include_adult": "false", "language": "zh-CN"}),
+        ("/collection/221544", {"language": "en-US"}),
+        ("/collection/1733", {"language": "en-US"}),
+    ]  # the English name came with the second of them
+    assert collection["tmdb_id_ref"] == 1733
+    assert collection["poster_url"] == "https://image.tmdb.org/t/p/w185/mummy.jpg"
+    assert "The Mummy Collection" in collection["alternate_titles"]
+    assert "The Mummy (Universal) Collection" not in collection["alternate_titles"]
+    assert json.loads(get_setting(test_db, "poster_collection_tmdb_cache").value) == {
+        "munaiyixilie": {"tmdb_id": 1733, "poster_url": "https://image.tmdb.org/t/p/w185/mummy.jpg", "asked": "zh-CN", "name": "The Mummy Collection"}}
+
+    # The next run asks neither TMDB nor the server
+    asked.clear()
+    again = AssetRenamerService(test_db)
+    collection = _mummy_collection(again, AssertionError("the server must not be asked"))
+    again._enrich_collections_with_tmdb({"collections": [collection]})
+    assert asked == [] and collection["tmdb_id_ref"] == 1733
+
+
+def test_the_other_library_gets_the_other_collection_of_that_name(test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    _tmdb_collections(monkeypatch, {("/search/collection", "木乃伊（系列）"): _MUMMY_SEARCH, **_MUMMY_COLLECTIONS})
+    service = AssetRenamerService(test_db)
+    collection = _mummy_collection(service, {15849, 31498})
+
+    service._enrich_collections_with_tmdb({"collections": [collection]})
+
+    assert collection["tmdb_id_ref"] == 221544
+    assert "The Mummy (Universal) Collection" in collection["alternate_titles"]
+
+
+@pytest.mark.parametrize("movies", [set(), {603}, {564, 15849}])
+def test_a_shared_name_its_movies_do_not_settle_stays_a_custom_collection(test_db, monkeypatch, movies):
+    """No movie with a TMDB id, none that either collection holds, or movies of both."""
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    asked = _tmdb_collections(monkeypatch, {("/search/collection", "木乃伊（系列）"): _MUMMY_SEARCH, **_MUMMY_COLLECTIONS})
+    service = AssetRenamerService(test_db)
+    collection = _mummy_collection(service, movies)
+
+    service._enrich_collections_with_tmdb({"collections": [collection]})
+
+    assert not collection.get("tmdb_id_ref") and not collection.get("alternate_titles")
+    assert json.loads(get_setting(test_db, "poster_collection_tmdb_cache").value) == {"munaiyixilie": {"tmdb_id": None, "poster_url": None, "asked": "zh-CN"}}
+
+    asked.clear()
+    again = AssetRenamerService(test_db)
+    again._enrich_collections_with_tmdb({"collections": [_mummy_collection(again, movies)]})
+    assert asked == []  # remembered, like any other miss
+
+
+def test_a_shared_name_is_not_settled_while_the_server_does_not_list_the_movies(test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    asked = _tmdb_collections(monkeypatch, {("/search/collection", "木乃伊（系列）"): _MUMMY_SEARCH, **_MUMMY_COLLECTIONS})
+    service = AssetRenamerService(test_db)
+    collection = _mummy_collection(service, ConnectionError("down"))
+
+    service._enrich_collections_with_tmdb({"collections": [collection]})
+
+    assert not collection.get("tmdb_id_ref")
+    assert [path for path, _ in asked] == ["/search/collection"]  # neither collection is read: there is nothing to compare
+    assert get_setting(test_db, "poster_collection_tmdb_cache") is None  # nothing is remembered, so the next run asks again
+
+    again = AssetRenamerService(test_db)
+    collection = _mummy_collection(again, {564})
+    again._enrich_collections_with_tmdb({"collections": [collection]})
+    assert collection["tmdb_id_ref"] == 1733
+
+
+def test_a_shared_name_is_not_settled_for_a_collection_no_server_listed(test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    _tmdb_collections(monkeypatch, {("/search/collection", "木乃伊（系列）"): _MUMMY_SEARCH, **_MUMMY_COLLECTIONS})
+    collection = {"type": "collections", "title": "Mu Nai Yi (Xi Lie )", "normalized_title": "munaiyixilie", "server_title": "木乃伊（系列）", "language": "zh-CN"}
+
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": [collection]})
+
+    assert not collection.get("tmdb_id_ref")
+    assert get_setting(test_db, "poster_collection_tmdb_cache") is None
+
+
+def test_a_shared_english_name_is_settled_the_same_way(test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    asked = _tmdb_collections(monkeypatch, {
+        ("/search/collection", "Fall"): {"results": [{"id": 1, "name": "Fall Collection", "poster_path": "/one.jpg"}, {"id": 2, "name": "Fall Collection"}]},
+        ("/collection/1", None): {"id": 1, "name": "Fall Collection", "parts": [{"id": 10}]},
+        ("/collection/2", None): {"id": 2, "name": "Fall Collection", "poster_path": "/two.jpg", "parts": [{"id": 985939}, {"id": 1101412}]},
+    })
+    service = AssetRenamerService(test_db)
+    service._collection_movies[("Plex (Movies)", "fall")] = lambda: {985939, 1101412}
+    collection = {"type": "collections", "title": "Fall", "normalized_title": "fall", "server_title": "Fall", "language": "en-US", "instance": "Plex (Movies)",
+                  "alternate_titles": ["Fall Collection"], "normalized_alternate_titles": ["fallcollection"]}
+
+    service._enrich_collections_with_tmdb({"collections": [collection]})
+
+    assert [path for path, _ in asked] == ["/search/collection", "/collection/1", "/collection/2"]
+    assert collection["tmdb_id_ref"] == 2 and collection["alternate_titles"] == ["Fall Collection"]
+    # Kept in the shape an English library's answer always had; its search result named no poster
+    assert json.loads(get_setting(test_db, "poster_collection_tmdb_cache").value) == {
+        "fall": {"tmdb_id": 2, "poster_url": "https://image.tmdb.org/t/p/w185/two.jpg"}}
+
+
 def test_the_language_tmdb_is_asked_in_is_the_librarys_unless_that_is_english_or_unknown():
     from services.asset_renamer import _tmdb_language
 
@@ -1658,7 +1795,7 @@ def test_a_collection_is_looked_up_in_tmdbs_collection_search(test_db, monkeypat
 
     monkeypatch.setattr("services.tmdb.requests.get", fake_get)
     found = AssetRenamerService(test_db)._search_tmdb_collection("John Wick", "fake-key")
-    assert found["id"] == 404
+    assert [collection["id"] for collection in found] == [404]
     assert asked == [("https://api.themoviedb.org/3/search/collection", {"api_key": "fake-key", "query": "John Wick", "include_adult": "false"}, 20)]
 
 

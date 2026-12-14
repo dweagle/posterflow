@@ -7,7 +7,7 @@ import shutil
 import traceback
 
 from unidecode import unidecode
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from pathvalidate import is_valid_filename, sanitize_filename
 
@@ -34,7 +34,7 @@ from util.media_server.types import CAP_PER_LIBRARY_COLLECTIONS, IDLESS_DETAIL_L
 from util.poster_settings import media_server_media_source_enabled
 from util.posters.assets import get_assets_files, merge_assets
 from util.posters.index import build_search_index, create_new_empty_index
-from util.posters.match import match_assets_to_media, match_tmdb_collection
+from util.posters.match import match_assets_to_media, tmdb_collections_named
 from util.posters.scanner import card_numbers
 from util.id_providers import ID_FIELDS
 from util.media_types import GROUP_TITLE_TYPES, LIBRARY_GROUPS, LIBRARY_TYPES, MEDIA_GROUPS
@@ -663,6 +663,18 @@ def _add_collection_titles(collection: Dict[str, Any], name: str) -> None:
             normalized.append(normalize_titles(title))
 
 
+def _movie_tmdb_ids(items: List[Any]) -> Set[int]:
+    """The TMDB ids of the movies among a collection's members."""
+    return {
+        int(item.provider_ids["tmdb"]) for item in items
+        if item.item_type == "movie" and str(item.provider_ids.get("tmdb") or "").isdigit()
+    }
+
+
+class _NoAnswer(Exception):
+    """TMDB or a server did not answer, so a collection's lookup is asked again on the next run."""
+
+
 class AssetRenamerService:
     """Service for renaming posters to Plex-compatible format."""
 
@@ -670,6 +682,8 @@ class AssetRenamerService:
         self.db = db
         self.logger = logger
         self._media_fetch_failed_types: set[str] = set()
+        # (instance, normalized title) -> asks the collection's server for its movies' TMDB ids
+        self._collection_movies: Dict[Tuple[str, str], Callable[[], Set[int]]] = {}
 
     @property
     def media_fetch_failed_types(self) -> set[str]:
@@ -854,6 +868,12 @@ class AssetRenamerService:
                 # Pre-sanitize folder name to remove illegal chars (matches DAPS behavior)
                 folder = illegal_chars_regex.sub("", title)
 
+                listed_under = f"{instance_name} ({library_title})" if library_title else instance_name
+                # Asked only when TMDB holds more than one collection under this one's name
+                self._collection_movies.setdefault(
+                    (listed_under, normalized_title), lambda: _movie_tmdb_ids(client.get_collection_items(collection))
+                )
+
                 media_dict["collections"].append({
                     "type": "collections",
                     "title": title,
@@ -863,7 +883,7 @@ class AssetRenamerService:
                     "normalized_title": normalized_title,
                     "alternate_titles": title_variants["alternate_titles"],
                     "normalized_alternate_titles": title_variants["normalized_alternate_titles"],
-                    "instance": f"{instance_name} ({library_title})" if library_title else instance_name,
+                    "instance": listed_under,
                     "library_type": library_type,  # 'movie' or 'show'
                     # For the TMDB lookup: the name as the server writes it, in the language its library is in
                     "server_title": server_title,
@@ -1828,6 +1848,7 @@ class AssetRenamerService:
         """
         media_dict: MediaDict = {group: [] for group in MEDIA_GROUPS}
         self._media_fetch_failed_types = set()
+        self._collection_movies = {}
 
         # Load selected libraries setting
         selected_libraries_setting = get_setting(self.db, setting_key)
@@ -1959,8 +1980,9 @@ class AssetRenamerService:
         in TMDB's collection search under the name the server gives it, asked in its
         library's language (a German library has "Harry Potter Filmreihe") and then in
         English (one made by hand or by a tool can be "Harry Potter" in any library). Only
-        an exact normalized-title match counts (``match_tmdb_collection``). Everything else
-        stays a "custom" collection.
+        an exact normalized-title match counts (``tmdb_collections_named``). When TMDB holds
+        more than one collection under that name, the one this collection's movies are part
+        of is taken, never the first listed. Everything else stays a "custom" collection.
 
         The id goes on ``tmdb_id_ref`` — deliberately NOT ``tmdb_id`` — so the poster matcher
         (which branches on ``media.get("tmdb_id")`` and would lock collections to their id)
@@ -1970,7 +1992,8 @@ class AssetRenamerService:
 
         Answers are cached so scheduled runs don't re-query TMDB every time. A non-match
         stays cached until the collection is renamed or its library's language changes; a
-        search TMDB did not answer is not a non-match and is asked again on the next run.
+        lookup TMDB or the server did not answer is not a non-match and is asked again on
+        the next run.
         """
         collections = media_dict.get("collections", [])
         pending = [c for c in collections if not c.get("tmdb_id")]
@@ -2016,26 +2039,12 @@ class AssetRenamerService:
                 if known:
                     entry = {"tmdb_id": known, "poster_url": None}
                 else:
-                    server_title = str(collection.get("server_title") or title)
-                    found_in = asked
                     try:
-                        result = self._search_tmdb_collection(server_title, api_key, asked)
-                        if result is None and asked:
-                            # A collection made by hand or by a tool can carry TMDB's English name in any library
-                            result = self._search_tmdb_collection(server_title, api_key)
-                            found_in = "" if result else asked
-                    except tmdb.TmdbError as e:
-                        log_debug(log_tag, f"TMDB collection search failed for '{title}': {e}", title=title, error=str(e))
+                        entry = self._look_up_collection(collection, asked, api_key)
+                    except (tmdb.TmdbError, _NoAnswer) as e:
+                        log_debug(log_tag, f"TMDB collection lookup got no answer for '{title}': {e}", title=title, error=str(e))
                         unanswered += 1
                         continue
-                    raw_id = (result or {}).get("id")
-                    poster_path = (result or {}).get("poster_path")
-                    entry = {
-                        "tmdb_id": int(raw_id) if isinstance(raw_id, int) else None,
-                        "poster_url": tmdb.image_url(poster_path, "w185") if isinstance(poster_path, str) and poster_path else None,
-                    }
-                    if found_in:
-                        entry["asked"] = found_in
                 cache[key] = entry
                 cache_dirty = True
 
@@ -2068,33 +2077,89 @@ class AssetRenamerService:
                 self.db.rollback()
                 log_warning(log_tag, f"Could not persist collection TMDB cache: {e}", error=str(e))
 
-        not_answered = f"; TMDB did not answer for {unanswered}, asked again on the next run" if unanswered else ""
+        not_answered = f"; no answer for {unanswered}, asked again on the next run" if unanswered else ""
         log_info(
             log_tag,
             f"TMDB collection matching: {matched}/{len(pending)} collection(s) matched to a TMDB collection{not_answered}",
             matched=matched, total=len(pending), unanswered=unanswered,
         )
 
-    def _search_tmdb_collection(self, title: str, api_key: str, language: str = "") -> Optional[Dict[str, Any]]:
-        """Query TMDB's collection search and return the exact-title match, None when it has
-        none. TMDB answers with names in ``language``, so that must be the language the title
-        is in. Raises ``tmdb.TmdbError`` when TMDB did not answer."""
+    def _look_up_collection(self, collection: Dict[str, Any], asked: str, api_key: str) -> Dict[str, Any]:
+        """What to remember of a collection looked up on TMDB by its name: its cache entry,
+        with no TMDB id when TMDB has no such collection. Raises ``tmdb.TmdbError`` or
+        ``_NoAnswer`` when the lookup got no answer."""
+        server_title = str(collection.get("server_title") or collection.get("title") or "")
+        found_in = asked
+        named = self._search_tmdb_collection(server_title, api_key, asked)
+        if not named and asked:
+            # A collection made by hand or by a tool can carry TMDB's English name in any library
+            named = self._search_tmdb_collection(server_title, api_key)
+            found_in = "" if named else asked
+
+        result = named[0] if len(named) == 1 else None
+        english: Dict[str, Any] = {}
+        if len(named) > 1:
+            result, english = self._tmdb_collection_of_its_movies(named, collection, api_key)
+
+        raw_id = (result or {}).get("id")
+        poster_path = (result or {}).get("poster_path") or english.get("poster_path")
+        entry: Dict[str, Any] = {
+            "tmdb_id": int(raw_id) if isinstance(raw_id, int) else None,
+            "poster_url": tmdb.image_url(poster_path, "w185") if isinstance(poster_path, str) and poster_path else None,
+        }
+        if found_in:
+            entry["asked"] = found_in
+            if result and english:
+                entry["name"] = str(english.get("name") or "")
+        return entry
+
+    def _tmdb_collection_of_its_movies(
+        self, named: List[Dict[str, Any]], collection: Dict[str, Any], api_key: str
+    ) -> Tuple[Optional[Dict[str, Any]], Dict[str, Any]]:
+        """Of the TMDB collections under one name, the one a server's collection is: the only
+        one any of its movies is part of, as its search result and what TMDB says of it in
+        English. (None, {}) when its movies do not settle it."""
+        ask_server = self._collection_movies.get((str(collection.get("instance") or ""), str(collection.get("normalized_title") or "")))
+        if ask_server is None:
+            raise _NoAnswer("its movies are not known")
+        try:
+            movies = ask_server()
+        except Exception as e:
+            raise _NoAnswer(f"its server did not list its movies: {e}") from e
+
+        holding = []
+        for result in named:
+            english = self._tmdb_collection(result.get("id"), api_key)
+            parts = {part.get("id") for part in english.get("parts") or [] if isinstance(part, dict)}
+            if movies & parts:
+                holding.append((result, english))
+        return holding[0] if len(holding) == 1 else (None, {})
+
+    def _search_tmdb_collection(self, title: str, api_key: str, language: str = "") -> List[Dict[str, Any]]:
+        """Query TMDB's collection search and return every exact-title match. TMDB answers
+        with names in ``language``, so that must be the language the title is in. Raises
+        ``tmdb.TmdbError`` when TMDB did not answer."""
         path, asked = tmdb.search_request("collection", title, include_adult="false", **({"language": language} if language else {}))
         data = tmdb.read(path, {"api_key": api_key, **asked}, timeout=20)
 
         results = data.get("results") if isinstance(data, dict) else None
         if not isinstance(results, list):
-            return None
-        return match_tmdb_collection(title, results)
+            return []
+        return tmdb_collections_named(title, results)
+
+    def _tmdb_collection(self, tmdb_id: Any, api_key: str) -> Dict[str, Any]:
+        """What TMDB says of a collection in English, its movies included. Raises
+        ``tmdb.TmdbError`` when TMDB did not answer."""
+        data = tmdb.read(f"/collection/{tmdb_id}", {"api_key": api_key, "language": "en-US"}, timeout=20)
+        return data if isinstance(data, dict) else {}
 
     def _tmdb_collection_in_english(self, tmdb_id: int, api_key: str, log_tag: str = LogTags.RENAMER) -> Optional[Dict[str, Any]]:
         """What TMDB says of a collection in English, None when it did not answer."""
         try:
-            data = tmdb.read(f"/collection/{tmdb_id}", {"api_key": api_key, "language": "en-US"}, timeout=20)
+            return self._tmdb_collection(tmdb_id, api_key) or None
         except tmdb.TmdbError as e:
             log_debug(log_tag, f"TMDB did not answer for collection {tmdb_id}: {e}", tmdb_id=tmdb_id, error=str(e))
             return None
-        return data if isinstance(data, dict) else None
 
     def rename_posters(
         self,

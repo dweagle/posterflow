@@ -1204,13 +1204,28 @@ def test_a_librarys_collection_carries_the_language_of_the_library_it_was_listed
             title = {"1": "The Godfather Collection", "3": "Der Pate Filmreihe"}[library_key]
             return [MediaServerItem(item_id=library_key, item_type="collection", title=title, library_key=f"server:uuid-of-{library_key}")]
 
+        def get_collection_items(self, collection):
+            self.listed.append(collection.item_id)
+            return [MediaServerItem(item_id="10", item_type="movie", title="The Godfather", provider_ids={"tmdb": "238"}),
+                    MediaServerItem(item_id="11", item_type="movie", title="The Godfather Part II", provider_ids={"tmdb": "240", "imdb": "tt0071562"}),
+                    MediaServerItem(item_id="12", item_type="movie", title="A home movie"),
+                    MediaServerItem(item_id="13", item_type="show", title="The Offer", provider_ids={"tmdb": "117821"})]
+
+    client = PerLibrary()
+    client.listed = []
     media_dict = {"movies": [], "shows": [], "collections": []}
-    AssetRenamerService(test_db)._fetch_media_server_collections({"name": "Plex", "url": "http://p", "api_key": "k"}, media_dict, client=PerLibrary())
+    service = AssetRenamerService(test_db)
+    service._fetch_media_server_collections({"name": "Plex", "url": "http://p", "api_key": "k"}, media_dict, client=client)
 
     assert [(c["server_title"], c["language"], c["instance"]) for c in media_dict["collections"]] == [
         ("The Godfather Collection", "en-US", "Plex (Library 1)"),
         ("Der Pate Filmreihe", "de-DE", "Plex (Library 3)"),
     ]
+    # Each one's movies can be asked for, and are not until a lookup needs them
+    assert client.listed == []
+    german = media_dict["collections"][1]
+    assert service._collection_movies[(german["instance"], german["normalized_title"])]() == {238, 240}
+    assert client.listed == ["3"]
 
 
 def _collection_servers(test_db, monkeypatch, clients, instances=None):

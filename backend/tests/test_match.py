@@ -10,7 +10,7 @@ from util.posters.match import (
     handle_series_match,
     is_match,
     match_assets_to_media,
-    match_tmdb_collection,
+    tmdb_collections_named,
 )
 
 
@@ -69,47 +69,48 @@ class TestCollectionTitleVariants:
 
 
 # ---------------------------------------------------------------------------
-# match_tmdb_collection
+# tmdb_collections_named
 # ---------------------------------------------------------------------------
 
-class TestMatchTmdbCollection:
+class TestTmdbCollectionsNamed:
     def test_plex_plain_title_matches_tmdb_collection_suffix(self):
         # Plex names it "Star Wars"; TMDB always uses "X Collection".
         results = [{"id": 10, "name": "Star Wars Collection", "poster_path": "/a.jpg"}]
-        match = match_tmdb_collection("Star Wars", results)
-        assert match is not None
-        assert match["id"] == 10
+        assert tmdb_collections_named("Star Wars", results) == results
 
     def test_plex_collection_suffix_matches(self):
         results = [{"id": 404, "name": "John Wick Collection", "poster_path": "/jw.jpg"}]
-        match = match_tmdb_collection("John Wick Collection", results)
-        assert match is not None
-        assert match["id"] == 404
+        assert tmdb_collections_named("John Wick Collection", results) == results
 
     def test_picks_exact_match_among_several(self):
         results = [
             {"id": 1, "name": "The Avengers (1998) Collection"},
             {"id": 2, "name": "The Avengers Collection"},
         ]
-        match = match_tmdb_collection("The Avengers", results)
-        assert match is not None
-        assert match["id"] == 2
+        assert [found["id"] for found in tmdb_collections_named("The Avengers", results)] == [2]
 
-    def test_no_match_returns_none(self):
+    def test_every_collection_under_the_name_is_returned(self):
+        # In zh-CN this is both "The Mummy (Universal) Collection" and "The Mummy Collection"
+        results = [
+            {"id": 221544, "name": "木乃伊（系列）"},
+            {"id": 1733, "name": "木乃伊（系列）"},
+            {"id": 138965, "name": "木乃伊（Hammer系列）"},
+        ]
+        assert [found["id"] for found in tmdb_collections_named("木乃伊（系列）", results)] == [221544, 1733]
+
+    def test_no_match_returns_nothing(self):
         results = [{"id": 99, "name": "Star Wars Collection"}]
-        assert match_tmdb_collection("My Favorite Movies", results) is None
+        assert tmdb_collections_named("My Favorite Movies", results) == []
 
-    def test_empty_results_returns_none(self):
-        assert match_tmdb_collection("Star Wars", []) is None
+    def test_empty_results_returns_nothing(self):
+        assert tmdb_collections_named("Star Wars", []) == []
 
-    def test_empty_title_returns_none(self):
-        assert match_tmdb_collection("", [{"id": 1, "name": "Star Wars Collection"}]) is None
+    def test_empty_title_returns_nothing(self):
+        assert tmdb_collections_named("", [{"id": 1, "name": "Star Wars Collection"}]) == []
 
     def test_falls_back_to_original_name(self):
         results = [{"id": 7, "original_name": "James Bond Collection"}]
-        match = match_tmdb_collection("James Bond", results)
-        assert match is not None
-        assert match["id"] == 7
+        assert tmdb_collections_named("James Bond", results) == results
 
 
 # ---------------------------------------------------------------------------
