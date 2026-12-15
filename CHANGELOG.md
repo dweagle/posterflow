@@ -6,6 +6,11 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.22.3] - 2026-12-14
+### Fixed
+- Asset Upload: a title Plex re-matched gets its poster, season posters and artwork again on the next run. A title re-matched before this update needs one Single Poster run with Reapply on.
+- Collections: a collection whose TMDB lookup got no answer keeps its poster and artwork instead of having them removed by cleanup. A run stops asking TMDB for collections after 8 failed requests in a row.
+
 ## [0.22.2] - 2026-12-14
 ### Fixed
 - Collections: when TMDB has two collections under one name, the one that holds the collection's movies is used, so the right poster is placed. Saved collection lookups are cleared on upgrade and asked again on the next run.
