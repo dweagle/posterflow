@@ -1872,3 +1872,160 @@ def test_cached_poster_is_reuploaded_when_its_overlay_badge_changes(test_db, tmp
     save_config(test_db, {"enabled": False, "types": {"rating": {"enabled": True}}})
     assert service()._upload_asset(asset, index, dry_run=False)[0] == 1
     assert uploads("100")[-1][2] == poster.read_bytes() and test_db.query(OverlayItem).count() == 0
+
+
+def _keys(test_db, file_path):
+    return json.loads(test_db.query(AssetUploadRecord).filter(AssetUploadRecord.file_path == str(file_path)).one().uploaded_to_rating_keys)
+
+
+def _rematch_movie(tmp_path, monkeypatch):
+    """A placed movie poster, its asset, an index with the one movie (id rk-1) and that movie."""
+    from asset_upload_fakes import _WRAP_CLIENT
+    monkeypatch.setattr(_WRAP_CLIENT, "server_id", "plex-a")
+    file_path = tmp_path / "Dual Lib Movie (2026)" / "poster.jpg"
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    file_path.write_bytes(b"poster")
+    asset = {"media_key": "duallibmovie", "path": str(file_path), "display_name": "Dual Lib Movie", "asset_type": "main", "season_number": None, "folder_year": 2026}
+    index = _readded_movie_index("rk-1")
+    return file_path, asset, index, index["movies"]["duallibmovie"][0]
+
+
+def test_a_rematched_movie_keeps_its_id_and_gets_its_poster_again(test_db, tmp_path, monkeypatch):
+    """Plex re-matching a title keeps its rating key and the poster field's lock but gives it a
+    new guid, and the bundle folder is named after the guid: the uploads stay in the old one.
+    The guid is recorded beside the id; the first sight is the baseline."""
+    file_path, asset, index, movie = _rematch_movie(tmp_path, monkeypatch)
+    _seed_movie_record(test_db, file_path, rating_keys=["rk-1"])  # uploaded before guids were recorded
+
+    def run(dry_run=False):
+        return AssetUploadService(test_db)._upload_asset(asset, index, dry_run=dry_run, media_type_filter="movie")[0]
+
+    movie.guid = "plex://movie/old"
+    movie.thumb_locked = True  # as after a real re-match: the lock alone says "a chosen poster, leave it"
+    hashed = []
+    with monkeypatch.context() as patch:
+        patch.setattr(AssetUploadService, "_compute_file_hash", lambda self, path: hashed.append(path))
+        assert run() == 0 and _keys(test_db, file_path) == ["bundle:plex-a:rk-1:plex://movie/old", "rk-1"]  # baseline: noted, not re-sent
+    assert hashed == []  # the note is a write of the key list, the file is not read again
+    assert run() == 0
+
+    movie.guid = "plex://movie/new"
+    assert run(dry_run=True) == 1 and _keys(test_db, file_path) == ["bundle:plex-a:rk-1:plex://movie/old", "rk-1"]  # a dry run reports, records nothing
+    assert run() == 1 and _keys(test_db, file_path) == ["bundle:plex-a:rk-1:plex://movie/new", "rk-1"]
+    assert run() == 0
+
+    movie.guid = "plex://movie/old"  # matched back: the guid it had before is not kept
+    assert run() == 1 and run() == 0
+
+
+def test_webhook_cache_gate_sees_a_rematched_movie(test_db, tmp_path, monkeypatch):
+    file_path, asset, index, movie = _rematch_movie(tmp_path, monkeypatch)
+    _seed_movie_record(test_db, file_path, rating_keys=["bundle:plex-a:rk-1:plex://movie/old", "rk-1"])
+
+    def cached():
+        return AssetUploadService(test_db)._is_asset_fully_cached_for_targets(
+            asset, index=index, media_type_filter="movie", arr_availability={"movies": {}, "shows": {}})
+
+    movie.guid = "plex://movie/old"
+    assert cached() is True
+    movie.guid = "plex://movie/new"
+    assert cached() is False
+    movie.guid = None  # Plex gave no guid: nothing to compare, nothing re-sent
+    assert cached() is True
+
+
+def test_a_rematched_show_gets_its_season_posters_again(test_db, tmp_path, monkeypatch):
+    """A season's uploads sit in its show's bundle, so its record keeps the show's guid."""
+    from asset_upload_fakes import _WRAP_CLIENT
+    monkeypatch.setattr(_WRAP_CLIENT, "server_id", "plex-a")
+    file_path = tmp_path / "Chicago Fire (2012)" / "Season01.jpg"
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    file_path.write_bytes(b"poster")
+    asset = _season_asset(file_path)
+    _seed_season_record(test_db, file_path, rating_keys=["rk-SHOW", "season:rk-SHOW:s-1"])
+    index = _season_index("rk-SHOW", "s-1")
+    show = index["shows"]["chicagofire"][0]
+
+    def run():
+        return AssetUploadService(test_db)._upload_asset(asset, index, dry_run=False, media_type_filter="show")[0]
+
+    def cached():
+        return AssetUploadService(test_db)._is_asset_fully_cached_for_targets(
+            asset, index=index, media_type_filter="show", arr_availability={"movies": {}, "shows": {}})
+
+    show.guid = "plex://show/old"
+    assert run() == 0 and _keys(test_db, file_path) == ["bundle:plex-a:rk-SHOW:plex://show/old", "rk-SHOW", "season:rk-SHOW:s-1"]
+    assert cached() is True
+
+    show.guid = "plex://show/new"
+    assert cached() is False
+    assert run() == 1 and _keys(test_db, file_path) == ["bundle:plex-a:rk-SHOW:plex://show/new", "rk-SHOW", "season:rk-SHOW:s-1"]
+    assert run() == 0
+
+
+def test_a_rematched_title_gets_its_artwork_again(test_db, tmp_path, monkeypatch):
+    """Backgrounds, logos and square art sit in the same bundle as the poster, and on Plex the
+    guid is the only thing that says they are gone. The job says so once per title."""
+    folder = tmp_path / "Plexy (2021)"
+    folder.mkdir()
+    (folder / "poster.jpg").write_bytes(b"plexy-poster")
+    (folder / "background.jpg").write_bytes(b"plexy-background")
+    from asset_upload_fakes import _WRAP_CLIENT
+    monkeypatch.setattr(_WRAP_CLIENT, "server_id", "plex-a")
+    item = _SimplePlex("movie", "Plexy", key="310")
+    item.guid = "plex://movie/old"
+    service, index = _cached_movie_service(test_db, monkeypatch, item)
+    poster = {"media_key": "plexy", "path": str(folder / "poster.jpg"), "asset_type": "main", "display_name": "Plexy", "folder_year": 2021}
+    background = {**poster, "path": str(folder / "background.jpg"), "artwork_type": "background"}
+
+    def run(svc):
+        return svc._upload_asset(poster, index, dry_run=False)[0], svc._upload_artwork_asset(background, index, dry_run=False).uploaded
+
+    assert run(service()) == (1, 1)  # a fresh upload records the guid with it
+    assert _keys(test_db, folder / "background.jpg") == ["310", "bundle:plex-a:310:plex://movie/old"]
+    assert run(service()) == (0, 0)
+    assert service()._is_artwork_cached_for_targets(background, index=index, arr_availability=None) is True
+
+    item.guid = "plex://movie/new"
+    moved = service()
+    assert moved._is_artwork_cached_for_targets(background, index=index, arr_availability=None) is False
+    assert run(moved) == (1, 1)
+    assert _keys(test_db, folder / "background.jpg") == ["310", "bundle:plex-a:310:plex://movie/new"]
+    assert sum(key.startswith("rematched|") for key in moved._said_reupload) == 1
+    assert run(service()) == (0, 0)
+
+
+def test_only_a_plex_item_has_a_bundle_tag(monkeypatch):
+    """The tag names the server, the item and the guid of its bundle. Jellyfin and Tofa keep no
+    bundles: nothing is recorded or compared for their items."""
+    from asset_upload_fakes import _WRAP_CLIENT
+    monkeypatch.setattr(_WRAP_CLIENT, "server_id", "plex-a")
+    item = _SimplePlex("movie", "Plexy", key="45")
+    assert AssetUploadService._bundle_tag(item) is None  # Plex gave no guid
+    item.guid = "plex://movie/a"
+    assert AssetUploadService._bundle_tag(item) == "bundle:plex-a:45:plex://movie/a"
+    item.edition_title = "Extended"  # an edition is an item with a bundle of its own
+    assert AssetUploadService._bundle_tag(item) == "bundle:plex-a:45:plex://movie/a/edition/Extended"
+    item.client = _FakeJellyfin()
+    assert AssetUploadService._bundle_tag(item) is None
+
+
+def test_a_bundle_tag_is_compared_only_with_its_own_item_on_its_own_server():
+    """Two Plex servers can give one file's title the same item id: each keeps its own guid."""
+    moved = AssetUploadService._bundle_moved
+    on_record = {"45", "bundle:plex-a:45:plex://movie/a"}
+    assert moved("bundle:plex-a:45:plex://movie/a", on_record) is False
+    assert moved("bundle:plex-a:45:plex://movie/b", on_record) is True
+    assert moved("bundle:plex-b:45:plex://movie/b", on_record) is False  # another server: its first sight
+    assert moved("bundle:plex-a:450:plex://movie/b", on_record) is False  # another item
+    assert moved(None, on_record) is False
+
+
+def test_mark_uploaded_keeps_one_bundle_tag_per_item_and_server(test_db, tmp_path):
+    file_path = tmp_path / "The Matrix (1999)" / "poster.jpg"
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    file_path.write_bytes(b"poster")
+    service = AssetUploadService(test_db)
+    for tag in ("bundle:plex-a:45:plex://movie/a", "bundle:plex-b:45:plex://movie/x", "bundle:plex-a:45:plex://movie/b"):
+        service._mark_uploaded(str(file_path), library_name="Movies", library_key="plex-a:1", media_type="movies", rating_key="45", bundle_tag=tag)
+    assert _keys(test_db, file_path) == ["45", "bundle:plex-a:45:plex://movie/b", "bundle:plex-b:45:plex://movie/x"]

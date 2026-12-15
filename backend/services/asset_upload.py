@@ -223,7 +223,7 @@ class AssetUploadService:
         self._overlay_hook: Any = _UNSET  # the overlay engine for this run, built on first poster upload
         self._by_instance: Dict[str, Dict[str, Any]] = {}  # per media server: posters/artwork uploaded or already current this run
         self._server_posters: Optional[Dict[str, Dict[str, Any]]] = None  # what we last put on each Jellyfin item, loaded on first use
-        self._server_posters_pending = 0  # ledger rows flushed but not yet committed (committed in batches)
+        self._server_posters_pending = 0  # ledger rows and bundle notes flushed but not yet committed (committed in batches)
         self._season_libraries_loaded: Set[str] = set()  # libraries whose seasons were listed in one request
         self._lock_groups: Dict[str, List[MediaServerItem]] = {}  # "server:library:kind" → indexed Plex items, for batched lock fetches
         self._lock_group_of: Dict[str, str] = {}  # "server:item id" → that group key
@@ -392,7 +392,7 @@ class AssetUploadService:
         self.commit_server_posters()
 
     def commit_server_posters(self) -> None:
-        """Commit ledger rows written since the last batch (the jobs call this when they finish)."""
+        """Commit ledger rows and bundle notes written since the last batch (the jobs call this when they finish)."""
         if self._server_posters_pending:
             try:
                 self.db.commit()
@@ -1172,6 +1172,9 @@ class AssetUploadService:
                 # Show re-added since last upload (new ratingKey) — re-apply.
                 if self._rating_key_indicates_change(self._item_rating_key(show), uploaded_rating_keys):
                     return False
+                # Show re-matched since (same id, new Plex guid): its uploads stayed in the old bundle.
+                if self._bundle_moved(self._bundle_tag(show), uploaded_rating_keys):
+                    return False
                 # The season's own id unseen on a record that has ids: the server re-added this
                 # season (Jellyfin keys items by folder path). The event is the evidence, so no
                 # baseline here; the webhook job clears the season's record and re-sends.
@@ -1214,6 +1217,9 @@ class AssetUploadService:
             item_type = str(item.item_type or "").lower()
             # Item removed and re-added (fresh ratingKey) — not cached, re-apply.
             if self._rating_key_indicates_change(self._item_rating_key(item), uploaded_rating_keys):
+                return False
+            # Item re-matched since (same id, new Plex guid): its uploads stayed in the old bundle.
+            if self._bundle_moved(self._bundle_tag(item), uploaded_rating_keys):
                 return False
             library_name = self._item_library_name(item)
             library_key = self._item_library_key(item)
@@ -2922,7 +2928,9 @@ class AssetUploadService:
                 season_key = self._item_rating_key(season_obj) if season_obj else None
                 season_tag = self._season_tag(rating_key, season_key)
                 season_changed = self._season_key_indicates_change(rating_key, season_key, uploaded_rating_keys)
-                if not rating_key_changed and not season_changed and self._is_item_cached_for_library(
+                bundle_tag = self._bundle_tag(show)
+                bundle_moved = self._bundle_moved(bundle_tag, uploaded_rating_keys)
+                if not rating_key_changed and not season_changed and not bundle_moved and self._is_item_cached_for_library(
                     library_name=library_name,
                     library_key=library_key,
                     uploaded_to_libraries=uploaded_to_libraries,
@@ -2938,6 +2946,7 @@ class AssetUploadService:
                             library_key=library_key,
                             media_type="seasons",
                         )
+                    self._note_bundle(file_path, bundle_tag, uploaded_rating_keys, dry_run=dry_run)
                     cached_skips += 1
                     self._tally_target(show, "posters", "current")
                     log_debug(
@@ -2954,6 +2963,8 @@ class AssetUploadService:
                         f"{self._describe_show_with_season(show.title, season_number)} was re-added on {self._item_target_label(show)} (new id) — applying its poster again",
                         file=file_path,
                     )
+                if bundle_moved:
+                    self._said_rematched(show, self._describe_plex_item(show), file_path)
                 if dry_run:
                     log_info(
                         LogTags.UPLOADER,
@@ -2989,6 +3000,7 @@ class AssetUploadService:
                     media_type="seasons",
                     rating_key=rating_key,
                     season_key=season_key,
+                    bundle_tag=bundle_tag,
                 )
                 log_info(
                     LogTags.UPLOADER,
@@ -3140,7 +3152,9 @@ class AssetUploadService:
             )
             rating_key = self._item_rating_key(item)
             rating_key_changed = self._rating_key_indicates_change(rating_key, uploaded_rating_keys)
-            item_already_applied = item_cached_for_library and not rating_key_changed
+            bundle_tag = self._bundle_tag(item)
+            bundle_moved = self._bundle_moved(bundle_tag, uploaded_rating_keys)
+            item_already_applied = item_cached_for_library and not rating_key_changed and not bundle_moved
 
             if item_type == "movie":
                 edition_title = self._movie_edition_title(item)
@@ -3155,6 +3169,7 @@ class AssetUploadService:
                         edition_title=edition_title,
                         media_type="movies",
                     )
+                    self._note_bundle(file_path, bundle_tag, uploaded_rating_keys, dry_run=dry_run)
                     self._tally_target(item, "posters", "current")
                     log_debug(
                         LogTags.UPLOADER,
@@ -3178,6 +3193,7 @@ class AssetUploadService:
                         edition_title=edition_title,
                         media_type="movies",
                         rating_key=rating_key,
+                        bundle_tag=bundle_tag,
                     )
                     uploaded_editions.add(edition_title)
                     self._tally_target(item, "posters", "current")
@@ -3198,6 +3214,7 @@ class AssetUploadService:
                         library_key=library_key,
                         media_type=item_media_type,
                     )
+                    self._note_bundle(file_path, bundle_tag, uploaded_rating_keys, dry_run=dry_run)
                     log_debug(
                         LogTags.UPLOADER,
                         f"Skipping cached upload for {item_label} → {self._item_target_label(item)}",
@@ -3206,6 +3223,8 @@ class AssetUploadService:
                     self._tally_target(item, "posters", "current")
                     continue
 
+            if bundle_moved:
+                self._said_rematched(item, item_label, file_path)
             if dry_run:
                 log_info(
                     LogTags.UPLOADER,
@@ -3242,6 +3261,7 @@ class AssetUploadService:
                     edition_title=edition_title,
                     media_type="movies",
                     rating_key=rating_key,
+                    bundle_tag=bundle_tag,
                 )
             else:
                 self._mark_uploaded(
@@ -3250,6 +3270,7 @@ class AssetUploadService:
                     library_key=library_key,
                     media_type=item_media_type,
                     rating_key=rating_key,
+                    bundle_tag=bundle_tag,
                 )
             log_info(LogTags.UPLOADER, f"Uploaded Poster for {item_label} → {self._item_target_label(item)}", file=file_path, asset=asset_label)
 
@@ -3362,7 +3383,11 @@ class AssetUploadService:
                 uploaded_to_library_keys=uploaded_to_library_keys,
             ):
                 return False
-            if self._rating_key_indicates_change(self._item_rating_key(item), uploaded_rating_keys) or self._server_lost(item):
+            if (
+                self._rating_key_indicates_change(self._item_rating_key(item), uploaded_rating_keys)
+                or self._bundle_moved(self._bundle_tag(item), uploaded_rating_keys)
+                or self._server_lost(item)
+            ):
                 return False
         return True
 
@@ -3452,6 +3477,8 @@ class AssetUploadService:
                 uploaded_to_libraries=uploaded_to_libraries,
                 uploaded_to_library_keys=uploaded_to_library_keys,
             )
+            bundle_tag = self._bundle_tag(item)
+            bundle_moved = self._bundle_moved(bundle_tag, uploaded_rating_keys)
             server_lost = cached and not rating_key_changed and self._server_lost(item)
             if server_lost:
                 log_debug(
@@ -3459,14 +3486,17 @@ class AssetUploadService:
                     f"{self._item_target_label(item)} had lost our poster for {item_label}, so its {artwork_type} goes up again too",
                     file=file_path,
                 )
-            if cached and not rating_key_changed and not server_lost:
+            if cached and not rating_key_changed and not bundle_moved and not server_lost:
                 self._record_rating_key_if_new(
                     file_path, rating_key, uploaded_rating_keys, dry_run=dry_run,
                     library_name=library_name, library_key=library_key, media_type=item_media_type,
                 )
+                self._note_bundle(file_path, bundle_tag, uploaded_rating_keys, dry_run=dry_run)
                 log_debug(LogTags.UPLOADER, f"Skipping cached {artwork_type} for {item_label} → {self._item_target_label(item)}", file=file_path)
                 self._tally_target(item, "artwork", "current")
                 continue
+            if cached and bundle_moved:
+                self._said_rematched(item, item_label, file_path)
             if dry_run:
                 log_info(LogTags.UPLOADER, f"Dry run: Uploaded {artwork_type} for {item_label} → {self._item_target_label(item)}", file=file_path, asset=asset_label)
                 self._tally_target(item, "artwork", "uploaded")
@@ -3486,7 +3516,7 @@ class AssetUploadService:
                 uploaded_rating_keys.add(rating_key)
             self._mark_uploaded(
                 file_path, library_name=library_name, library_key=library_key,
-                media_type=item_media_type, rating_key=rating_key,
+                media_type=item_media_type, rating_key=rating_key, bundle_tag=bundle_tag,
             )
             log_info(LogTags.UPLOADER, f"Uploaded {artwork_type} for {item_label} → {self._item_target_label(item)}", file=file_path, asset=asset_label)
 
@@ -4150,6 +4180,10 @@ class AssetUploadService:
     def _save_server_poster(self, key: str, *, hint: str, sha1: Optional[str], file_path: str) -> None:
         instance, item_id = key.split("|", 1)
         self._server_posters_map()[key] = upsert_server_poster(self.db, instance, item_id, hint=hint, sha1=sha1, file_path=file_path, commit=False)
+        self._count_pending_write()
+
+    def _count_pending_write(self) -> None:
+        """A small write (a ledger row, a bundle note) waits for its commit with the others."""
         self._server_posters_pending += 1
         if self._server_posters_pending >= 100:  # short transactions: SQLite has one writer
             self.commit_server_posters()
@@ -5109,6 +5143,67 @@ class AssetUploadService:
             return False
         return tag not in uploaded_rating_keys
 
+    @staticmethod
+    def _bundle_tag(item: Optional[MediaServerItem]) -> Optional[str]:
+        """Plex: 'bundle:<server id>:<item id>:<guid>', riding in the record's key list. The guid
+        names the bundle folder that holds the item's uploads (a season's are in its show's, so
+        the show is the item to ask about). A re-match gives the same item a new guid and an
+        empty folder, and its uploads stay in the old one. None on other servers and when the
+        guid is unknown."""
+        client = getattr(item, "client", None)
+        if item is None or not item.item_id or getattr(client, "server_type", "") != "plex":
+            return None
+        identity = bundle_identity(item)
+        if not identity:
+            return None
+        return f"bundle:{getattr(client, 'server_id', '') or ''}:{item.item_id}:{identity[1]}"
+
+    @staticmethod
+    def _bundle_tag_owner(tag: str) -> str:
+        """'bundle:<server id>:<item id>:', the part of a bundle tag that names the item."""
+        return ":".join(tag.split(":", 3)[:3]) + ":"
+
+    @classmethod
+    def _bundle_moved(cls, tag: Optional[str], uploaded_rating_keys: set[str]) -> bool:
+        """True when the item of this bundle tag has a guid on record and its guid is another
+        one now. None on record yet is the baseline: record it, no re-upload."""
+        if not tag:
+            return False
+        owner = cls._bundle_tag_owner(tag)
+        if not any(k.startswith(owner) for k in uploaded_rating_keys):
+            return False
+        return tag not in uploaded_rating_keys
+
+    def _note_bundle(self, file_path: str, tag: Optional[str], uploaded_rating_keys: set[str], *, dry_run: bool) -> None:
+        """Record the bundle tag of an already-applied item (no re-upload), so a later re-match
+        is noticed. Only the key list is written: the file is not read again."""
+        if not tag or tag in uploaded_rating_keys:
+            return
+        uploaded_rating_keys.add(tag)
+        cached = self._record_cache.get(file_path)
+        if dry_run or not cached:
+            return
+        keys = sorted(set(cached.get("uploaded_to_rating_keys", [])) | {tag})
+        try:
+            self.db.query(AssetUploadRecord).filter(AssetUploadRecord.file_path == file_path).update(
+                {AssetUploadRecord.uploaded_to_rating_keys: json.dumps(keys)}
+            )
+        except SQLAlchemyError as e:
+            self.db.rollback()
+            log_debug(LogTags.UPLOADER, f"Could not record the Plex ID of an uploaded image: {e}", file=file_path)
+            return
+        cached["uploaded_to_rating_keys"] = keys
+        self._count_pending_write()
+
+    def _said_rematched(self, item: MediaServerItem, label: str, file_path: str) -> None:
+        """One line per title and job: every image of a re-matched title goes up again."""
+        if self._first_time_said("rematched", item, ""):
+            log_info(
+                LogTags.UPLOADER,
+                f"{label} was re-matched on {self._item_target_label(item)} (new Plex ID): its uploaded images stayed with the old one, uploading them again",
+                file=file_path,
+            )
+
     def _record_rating_key_if_new(
         self,
         file_path: str,
@@ -5176,6 +5271,7 @@ class AssetUploadService:
         media_type: Optional[str] = None,
         rating_key: Optional[str] = None,
         season_key: Optional[str] = None,
+        bundle_tag: Optional[str] = None,
     ) -> None:
         existing_record = self._get_uploaded_record(file_path)
         libraries = set(existing_record["uploaded_to_libraries"])
@@ -5192,6 +5288,9 @@ class AssetUploadService:
             rating_keys.add(str(rating_key))
         if rating_key and season_key:
             rating_keys.add(self._season_tag(str(rating_key), str(season_key)))
+        if bundle_tag:  # the item has one bundle: the guid it had before goes
+            owner = self._bundle_tag_owner(bundle_tag)
+            rating_keys = {k for k in rating_keys if not k.startswith(owner)} | {bundle_tag}
         if edition_title:
             editions.add(edition_title)
         if media_type:

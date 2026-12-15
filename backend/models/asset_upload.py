@@ -19,7 +19,7 @@ class AssetUploadRecord(Base):
     file_mtime = Column(Float, nullable=True)    # st_mtime at upload time; used as fast pre-check
     uploaded_to_libraries = Column(String, nullable=True)       # JSON list of library names
     uploaded_to_library_keys = Column(String, nullable=True)    # JSON list of stable library keys
-    uploaded_to_rating_keys = Column(String, nullable=True)     # JSON list of Plex ratingKeys; an unseen key = item re-added → re-upload
+    uploaded_to_rating_keys = Column(String, nullable=True)     # JSON list of Plex ratingKeys; an unseen key = item re-added → re-upload. Also 'season:<show>:<season>' and 'bundle:<server>:<item>:<plex guid>' tags
     uploaded_editions = Column(String, nullable=True)           # JSON list of edition titles
     uploaded_media_types = Column(String, nullable=True)        # JSON list of media types
     created_at = Column(UTCDateTime, server_default=func.now())
