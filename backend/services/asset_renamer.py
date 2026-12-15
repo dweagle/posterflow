@@ -682,6 +682,8 @@ class AssetRenamerService:
         self.db = db
         self.logger = logger
         self._media_fetch_failed_types: set[str] = set()
+        # A run's collection requests in a row that TMDB did not answer
+        self._tmdb_failed_in_a_row = 0
         # (instance, normalized title) -> asks the collection's server for its movies' TMDB ids
         self._collection_movies: Dict[Tuple[str, str], Callable[[], Set[int]]] = {}
 
@@ -1993,7 +1995,9 @@ class AssetRenamerService:
         Answers are cached so scheduled runs don't re-query TMDB every time. A non-match
         stays cached until the collection is renamed or its library's language changes; a
         lookup TMDB or the server did not answer is not a non-match and is asked again on
-        the next run.
+        the next run. Such a collection is marked ``tmdb_unanswered``: without TMDB's name
+        for it the drives cannot be matched to it, so cleanup keeps what it has. Once TMDB
+        is taken to be down (``_read_tmdb``) the rest are marked the same without being sent.
         """
         collections = media_dict.get("collections", [])
         pending = [c for c in collections if not c.get("tmdb_id")]
@@ -2024,12 +2028,15 @@ class AssetRenamerService:
 
         matched = 0
         unanswered = 0
+        not_asked = 0
         cache_dirty = False
+        self._tmdb_failed_in_a_row = 0
 
         for collection in pending:
             title = str(collection.get("title") or "").strip()
             if not title:
                 continue
+            down = self._tmdb_failed_in_a_row >= tmdb.DOWN_AFTER_FAILURES_IN_A_ROW
             known = collection.get("tmdb_id_ref")
             asked = "" if known else _tmdb_language(collection.get("language"))
             key = f"tmdb:{known}" if known else normalize_titles(title)
@@ -2043,7 +2050,9 @@ class AssetRenamerService:
                         entry = self._look_up_collection(collection, asked, api_key)
                     except (tmdb.TmdbError, _NoAnswer) as e:
                         log_debug(log_tag, f"TMDB collection lookup got no answer for '{title}': {e}", title=title, error=str(e))
+                        collection["tmdb_unanswered"] = True
                         unanswered += 1
+                        not_asked += down
                         continue
                 cache[key] = entry
                 cache_dirty = True
@@ -2060,6 +2069,10 @@ class AssetRenamerService:
                     if not entry.get("poster_url") and isinstance(poster_path, str) and poster_path:
                         entry["poster_url"] = tmdb.image_url(poster_path, "w185")
                     cache_dirty = True
+                else:
+                    collection["tmdb_unanswered"] = True
+                    unanswered += 1
+                    not_asked += down
 
             # tmdb_id_ref (not tmdb_id) keeps this off the poster matcher.
             collection["tmdb_id_ref"] = entry["tmdb_id"]
@@ -2077,6 +2090,13 @@ class AssetRenamerService:
                 self.db.rollback()
                 log_warning(log_tag, f"Could not persist collection TMDB cache: {e}", error=str(e))
 
+        if not_asked:
+            log_warning(
+                log_tag,
+                f"TMDB did not answer {tmdb.DOWN_AFTER_FAILURES_IN_A_ROW} requests in a row, "
+                f"so {not_asked} collection(s) were not asked about this run",
+                not_asked=not_asked,
+            )
         not_answered = f"; no answer for {unanswered}, asked again on the next run" if unanswered else ""
         log_info(
             log_tag,
@@ -2140,7 +2160,7 @@ class AssetRenamerService:
         with names in ``language``, so that must be the language the title is in. Raises
         ``tmdb.TmdbError`` when TMDB did not answer."""
         path, asked = tmdb.search_request("collection", title, include_adult="false", **({"language": language} if language else {}))
-        data = tmdb.read(path, {"api_key": api_key, **asked}, timeout=20)
+        data = self._read_tmdb(path, {"api_key": api_key, **asked})
 
         results = data.get("results") if isinstance(data, dict) else None
         if not isinstance(results, list):
@@ -2150,8 +2170,24 @@ class AssetRenamerService:
     def _tmdb_collection(self, tmdb_id: Any, api_key: str) -> Dict[str, Any]:
         """What TMDB says of a collection in English, its movies included. Raises
         ``tmdb.TmdbError`` when TMDB did not answer."""
-        data = tmdb.read(f"/collection/{tmdb_id}", {"api_key": api_key, "language": "en-US"}, timeout=20)
+        data = self._read_tmdb(f"/collection/{tmdb_id}", {"api_key": api_key, "language": "en-US"})
         return data if isinstance(data, dict) else {}
+
+    def _read_tmdb(self, path: str, params: Dict[str, Any]) -> Any:
+        """One of a run's collection requests to TMDB, sent again when it fails. Once
+        ``tmdb.DOWN_AFTER_FAILURES_IN_A_ROW`` of them in a row got no answer, TMDB is taken
+        to be down and is not asked again this run. Raises ``tmdb.TmdbError`` when TMDB did
+        not answer or was not asked."""
+        if self._tmdb_failed_in_a_row >= tmdb.DOWN_AFTER_FAILURES_IN_A_ROW:
+            raise tmdb.TmdbError("TMDB is not asked again this run")
+        try:
+            data = tmdb.read(path, params, timeout=20, retry=tmdb.RETRY_IN_A_RUN)
+        except tmdb.TmdbError as error:
+            # Only a failure the rule sends again says TMDB may be down; a 404 is an answer
+            self._tmdb_failed_in_a_row = self._tmdb_failed_in_a_row + 1 if tmdb.RETRY_IN_A_RUN.covers(error) else 0
+            raise
+        self._tmdb_failed_in_a_row = 0
+        return data
 
     def _tmdb_collection_in_english(self, tmdb_id: int, api_key: str, log_tag: str = LogTags.RENAMER) -> Optional[Dict[str, Any]]:
         """What TMDB says of a collection in English, None when it did not answer."""

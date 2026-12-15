@@ -163,7 +163,7 @@ class IdarrRunner:
         self._scope_token: str | None = None
         self._pending_resolved_mid_run: int = 0
 
-    TMDB_ABORT_AFTER_CONSECUTIVE_FAILURES = 8  # give up the run if TMDB fails this many times in a row
+    TMDB_ABORT_AFTER_CONSECUTIVE_FAILURES = tmdb.DOWN_AFTER_FAILURES_IN_A_ROW  # give up the run if TMDB fails this many times in a row
     _tmdb_failure_lock = threading.Lock()
     _tmdb_consecutive_failures = 0
     _tmdb_last_failure_reason = ""

@@ -265,6 +265,12 @@ def test_the_idarr_run_rule_also_asks_again_when_tmdb_is_not_reached_or_is_down(
     assert [rule.wait(tries, _error(429, retry_after=30.0)) for tries in (0, 1)] == [0.5, 1.0]  # whatever TMDB asks
 
 
+def test_an_idarr_run_and_the_collection_lookups_take_tmdb_to_be_down_after_the_same_failures_in_a_row():
+    from services.idarr_runner import IdarrRunner
+
+    assert IdarrRunner.TMDB_ABORT_AFTER_CONSECUTIVE_FAILURES == tmdb.DOWN_AFTER_FAILURES_IN_A_ROW == 8
+
+
 def test_the_artwork_finder_rule_asks_again_after_any_failed_send_and_any_error_status_but_a_404():
     rule = tmdb.RETRY_UNLESS_MISSING
     assert rule.sends == 3

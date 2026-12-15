@@ -736,6 +736,14 @@ def _tmdb_collections(monkeypatch, answers):
     return asked
 
 
+def _tmdb_waits(monkeypatch):
+    """Skip the waits before a TMDB request is sent again, and return them."""
+    waits = []
+    monkeypatch.setattr("core.rate_limiter.tmdb_bucket.acquire", lambda: None)  # its own waits are not the ones looked at here
+    monkeypatch.setattr("services.tmdb.time.sleep", waits.append)
+    return waits
+
+
 def _german_collection(**extra):
     return {"type": "collections", "title": "Der Pate Filmreihe", "server_title": "Der Pate Filmreihe", "language": "de-DE",
             "alternate_titles": ["Pate Filmreihe", "Der Pate Filmreihe Collection"],
@@ -1051,16 +1059,19 @@ def test_an_english_name_tmdb_did_not_give_is_asked_for_again_on_the_next_run(te
         return _FakeTmdbResponse(answers[(path, (params or {}).get("query"))])
 
     monkeypatch.setattr("services.tmdb.requests.get", fake_get)
+    _tmdb_waits(monkeypatch)
     collection = _german_collection()
     AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": [collection]})
+    assert asked == ["/search/collection", *["/collection/230"] * 3]
     assert collection["tmdb_id_ref"] == 230 and len(collection["alternate_titles"]) == 2
+    assert collection["tmdb_unanswered"] is True  # without that name the drives may not match it
 
     answers[("/collection/230", None)] = {"id": 230, "name": "The Godfather Collection"}
     asked.clear()
     again = _german_collection()
     AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": [again]})
     assert asked == ["/collection/230"]
-    assert "The Godfather Collection" in again["alternate_titles"]
+    assert "The Godfather Collection" in again["alternate_titles"] and "tmdb_unanswered" not in again
 
 
 def test_a_search_tmdb_did_not_answer_is_not_remembered_as_a_miss(test_db, monkeypatch):
@@ -1080,14 +1091,16 @@ def test_a_search_tmdb_did_not_answer_is_not_remembered_as_a_miss(test_db, monke
         return _FakeTmdbResponse({"results": [{"id": 404, "name": "John Wick Collection", "poster_path": "/jw.jpg"}]} if "John Wick" in asked[-1] else {"results": []})
 
     monkeypatch.setattr("services.tmdb.requests.get", fake_get)
+    _tmdb_waits(monkeypatch)
 
     def collections():
         return [{"type": "collections", "title": "John Wick", "server_title": "John Wick", "language": "en-US"}, _german_collection()]
 
     first = collections()
     AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": first})
-    assert asked == ["John Wick", "Der Pate Filmreihe"]
+    assert asked == [*["John Wick"] * 3, *["Der Pate Filmreihe"] * 3]
     assert [c.get("tmdb_id_ref") for c in first] == [None, None]
+    assert [c.get("tmdb_unanswered") for c in first] == [True, True]
     # Nothing new is kept, and the miss from before the lookup sent a language still waits for its one retry
     assert json.loads(get_setting(test_db, "poster_collection_tmdb_cache").value) == {"derpatefilmreihe": {"tmdb_id": None, "poster_url": None}}
 
@@ -1097,10 +1110,108 @@ def test_a_search_tmdb_did_not_answer_is_not_remembered_as_a_miss(test_db, monke
     AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": again})
     assert asked == ["John Wick", "Der Pate Filmreihe", "Der Pate Filmreihe"]  # the German one in German, then in English
     assert [c.get("tmdb_id_ref") for c in again] == [404, None]
+    assert not any("tmdb_unanswered" in c for c in again)  # "not on TMDB" is an answer
     assert json.loads(get_setting(test_db, "poster_collection_tmdb_cache").value) == {
         "johnwick": {"tmdb_id": 404, "poster_url": "https://image.tmdb.org/t/p/w185/jw.jpg"},
         "derpatefilmreihe": {"tmdb_id": None, "poster_url": None, "asked": "de-DE"},
     }
+
+
+@pytest.mark.parametrize("failing", ["/search/collection", "/collection/230"])
+def test_a_collection_lookup_tmdb_fails_once_is_sent_again_in_the_same_run(test_db, monkeypatch, failing):
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    import requests
+
+    answers = {"/search/collection": {"results": [{"id": 230, "name": "Der Pate Filmreihe"}]},
+               "/collection/230": {"id": 230, "name": "The Godfather Collection"}}
+    asked, waits = [], _tmdb_waits(monkeypatch)
+
+    def fake_get(url, params=None, timeout=None):
+        path = url.split("/3", 1)[1]
+        asked.append(path)
+        if path == failing and asked.count(path) == 1:
+            raise requests.exceptions.ReadTimeout("slow")
+        return _FakeTmdbResponse(answers[path])
+
+    monkeypatch.setattr("services.tmdb.requests.get", fake_get)
+    collection = _german_collection()
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": [collection]})
+
+    assert asked.count(failing) == 2 and len(asked) == 3 and waits == [0.5]
+    assert collection["tmdb_id_ref"] == 230 and "The Godfather Collection" in collection["alternate_titles"]
+    assert "tmdb_unanswered" not in collection
+
+
+def _sagas(count):
+    return [{"type": "collections", "title": f"Saga {n}", "server_title": f"Saga {n}", "language": "en-US"} for n in range(count)]
+
+
+def test_once_tmdb_did_not_answer_eight_requests_in_a_row_the_rest_of_the_run_is_not_sent(test_db, monkeypatch):
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.add(Setting(key="poster_collection_tmdb_cache", value=json.dumps({"saga11": {"tmdb_id": 11, "poster_url": None}})))
+    test_db.commit()
+    import requests
+
+    down = True
+    sends, warned = [], []
+
+    def fake_get(url, params=None, timeout=None):
+        sends.append((params or {}).get("query"))
+        if down:
+            raise requests.exceptions.ConnectTimeout("no route")
+        return _FakeTmdbResponse({"results": []})
+
+    monkeypatch.setattr("services.tmdb.requests.get", fake_get)
+    monkeypatch.setattr("services.asset_renamer.log_warning", lambda tag, text, **context: warned.append(text))
+    _tmdb_waits(monkeypatch)
+    service = AssetRenamerService(test_db)
+
+    first = _sagas(12)
+    service._enrich_collections_with_tmdb({"collections": first})
+    assert sends == [f"Saga {n}" for n in range(8) for _ in range(3)]  # eight lookups, each sent three times
+    assert [c.get("tmdb_unanswered") for c in first] == [True] * 11 + [None]
+    assert first[11]["tmdb_id_ref"] == 11  # an answer saved earlier needs no TMDB
+    assert warned == ["TMDB did not answer 8 requests in a row, so 3 collection(s) were not asked about this run"]
+    assert list(json.loads(get_setting(test_db, "poster_collection_tmdb_cache").value)) == ["saga11"]
+
+    down = False
+    sends.clear()
+    warned.clear()
+    again = _sagas(12)
+    service._enrich_collections_with_tmdb({"collections": again})
+    assert sends == [f"Saga {n}" for n in range(11)] and not warned  # the next run starts counting again
+    assert not any("tmdb_unanswered" in c for c in again)
+
+
+@pytest.mark.parametrize("answer", ["not on TMDB", "a 404"])
+def test_an_answer_from_tmdb_starts_the_count_of_failures_again(test_db, monkeypatch, answer):
+    test_db.add(Setting(key="tmdb_api_key", value="fake-key"))
+    test_db.commit()
+    import requests
+
+    class Missing:
+        status_code = 404
+
+        def raise_for_status(self):
+            raise requests.HTTPError("404 Not Found")
+
+    sends = []
+
+    def fake_get(url, params=None, timeout=None):
+        sends.append((params or {}).get("query"))
+        if sends[-1] != "Saga 7":
+            raise requests.ConnectionError("down")
+        return _FakeTmdbResponse({"results": []}) if answer == "not on TMDB" else Missing()
+
+    monkeypatch.setattr("services.tmdb.requests.get", fake_get)
+    _tmdb_waits(monkeypatch)
+    collections = _sagas(15)
+    AssetRenamerService(test_db)._enrich_collections_with_tmdb({"collections": collections})
+
+    # Seven without an answer, one answer, seven more: never eight in a row, so every one is sent
+    assert sorted(set(sends), key=sends.index) == [f"Saga {n}" for n in range(15)]
+    assert sends.count("Saga 6") == 3 and sends.count("Saga 7") == 1 and sends.count("Saga 14") == 3
 
 
 def test_enrich_collections_with_tmdb_noops_without_api_key(test_db, monkeypatch):
@@ -1818,6 +1929,7 @@ def test_a_collection_search_that_fails_says_so(test_db, monkeypatch):
         return Answer()
 
     monkeypatch.setattr("services.tmdb.requests.get", fake_get)
+    _tmdb_waits(monkeypatch)
     from services import tmdb
 
     for failure in ("no answer", "an error status", "an unreadable answer"):

@@ -95,7 +95,7 @@ RETRY_WHEN_BUSY = Retry(
     sends=3, no_answer=(), statuses=frozenset({429}),
     wait=lambda tries, error: min(max(error.retry_after or 0.0, 0.5 * (tries + 1)), 10.0),
 )
-# An IDarr run: also when TMDB is not reached or is down, waiting half a second, then one
+# An IDarr run and a run's collection lookups: also when TMDB is not reached or is down, waiting half a second, then one
 RETRY_IN_A_RUN = Retry(
     sends=3, no_answer=(requests.exceptions.Timeout, requests.exceptions.ConnectionError),
     statuses=frozenset({429, 500, 502, 503, 504}),
@@ -108,6 +108,10 @@ RETRY_UNLESS_MISSING = Retry(
     wait=lambda tries, error: (min(max(2.0 if error.retry_after is None else error.retry_after, 1.0), 10.0)
                                if error.status == 429 else 0.5 * (tries + 1)),
 )
+
+
+# A run takes TMDB to be down once this many of its requests in a row failed, each after its tries
+DOWN_AFTER_FAILURES_IN_A_ROW = 8
 
 
 def _retry_after(response: Any) -> Optional[float]:

@@ -314,6 +314,14 @@ class AssetCleanupService:
                 )
             result["skipped_types"] = sorted(unsafe_types)
 
+        waiting = sum(1 for collection in media_dict.get("collections") or [] if collection.get("tmdb_unanswered"))
+        if waiting:
+            log_info(
+                LogTags.CLEANUP,
+                f"{waiting} collection(s) got no answer to their TMDB lookup this run, so their posters and artwork are left as they are",
+                count=waiting,
+            )
+
         ignore_set = {self._normalize_for_ignore(name) for name in self._get_list_setting("asset_cleanup_ignore")}
 
         # Artwork types the drives still source per item, so orphaned artwork in matched folders
@@ -532,6 +540,13 @@ class AssetCleanupService:
                     result["counts"]["removed_orphans"] += 1
 
         result["counts"]["kept"] += len(keepers)
+
+        # A collection whose TMDB lookup got no answer could not be matched to the drives this run, so its files stay
+        waiting = {id(asset) for group in groups if group["media"].get("tmdb_unanswered") for asset in group["assets"]}
+        groups = [
+            {**group, "assets": [asset for asset in group["assets"] if id(asset) not in waiting]}
+            for group in groups if not group["media"].get("tmdb_unanswered")
+        ]
 
         if globally_sourced_artwork:
             self._prune_orphaned_artwork(
