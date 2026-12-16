@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import io
 import pytest
 
-from services.rclone import RcloneService, google_token_problem
+from services.rclone import RcloneService, _file_stats, google_token_problem
 from core.config import Settings, settings
 
 
@@ -365,6 +365,148 @@ class TestSyncFolder:
             "drive: failed when making oauth client: bad token"
         )
         assert result["auth_failed"] is True
+
+    def test_sync_drops_a_silent_connection_after_a_minute(self, monkeypatch, tmp_path):
+        svc = self._service(monkeypatch, tmp_path)
+        captured = {}
+
+        def _fake_popen(args, **_kwargs):
+            captured["args"] = args
+            return SimpleNamespace(stdout=iter([]), returncode=0, wait=lambda: None)
+
+        monkeypatch.setattr("services.rclone.subprocess.Popen", _fake_popen)
+        svc.sync_folder("drive-123", tmp_path / "dest")
+        args = captured["args"]
+        assert args[args.index("--timeout") + 1] == "60s"
+
+    def _waiting_lines(self, monkeypatch, tmp_path, blocks):
+        """Run a sync over stats blocks one second apart; return its waiting lines."""
+        svc = self._service(monkeypatch, tmp_path)
+        clock = SimpleNamespace(now=0.0)
+        monkeypatch.setattr("services.rclone.time", SimpleNamespace(monotonic=lambda: clock.now))
+
+        def _output():
+            for block in blocks:
+                clock.now += 1
+                yield from (f"{line}\n" for line in block)
+
+        monkeypatch.setattr(
+            "services.rclone.subprocess.Popen",
+            lambda *_args, **_kwargs: SimpleNamespace(stdout=_output(), returncode=0, wait=lambda: None),
+        )
+        infos = []
+        monkeypatch.setattr("services.rclone.log_info", lambda tag, message, **_context: infos.append(message.strip()))
+        svc.sync_folder("drive-123", tmp_path / "dest")
+        return [message for message in infos if message.startswith("Waiting")]
+
+    @staticmethod
+    def _stats_block(moved, speed, done):
+        """One rclone 1.76 stats block, as printed while a transfer is in flight."""
+        return [
+            "2026/12/16 00:31:59 NOTICE: ",
+            f"Transferred:   \t    {moved} / 4.168 MiB, 97%, {speed}, ETA 0s",
+            "Checks:                 0 / 0, -, Listed 19",
+            f"Transferred:           {done} / 19, 95%",
+            "Elapsed time:         3.0s",
+            "Transferring:",
+            f" * Monster Ships (2019) - Season 1.jpg: 42% / 224.609 KiB, {speed}, 1s",
+            "",
+        ]
+
+    def test_stalled_download_says_it_is_waiting(self, monkeypatch, tmp_path):
+        # the speed keeps falling during a stall, so it must not count as progress
+        stalled = [self._stats_block("4.042 MiB", f"{900 - second}.5 KiB/s", 18) for second in range(50)]
+        finished = [
+            ["2026/12/16 00:32:52 INFO  : Monster Ships (2019) - Season 1.jpg: Copied (new)"],
+            self._stats_block("4.168 MiB", "80.1 KiB/s", 19),
+        ]
+        still_done = [self._stats_block("4.168 MiB", "80.1 KiB/s", 19) for _ in range(5)]
+
+        assert self._waiting_lines(monkeypatch, tmp_path, stalled + finished + still_done) == [
+            "Waiting on Google Drive, no data for 15s (18 of 19 files downloaded)",
+            "Waiting on Google Drive, no data for 30s (18 of 19 files downloaded)",
+            "Waiting on Google Drive, no data for 45s (18 of 19 files downloaded)",
+        ]
+
+    def test_wait_past_a_minute_reads_in_minutes(self, monkeypatch, tmp_path):
+        stalled = [self._stats_block("4.042 MiB", "0 B/s", 18) for _ in range(80)]
+        assert self._waiting_lines(monkeypatch, tmp_path, stalled)[3:] == [
+            "Waiting on Google Drive, no data for 1m0s (18 of 19 files downloaded)",
+            "Waiting on Google Drive, no data for 1m15s (18 of 19 files downloaded)",
+        ]
+
+    def test_slow_large_download_is_not_called_waiting(self, monkeypatch, tmp_path):
+        moving = [self._stats_block(f"{second}.5 MiB", "1.0 MiB/s", 18) for second in range(60)]
+        assert self._waiting_lines(monkeypatch, tmp_path, moving) == []
+
+    def test_silence_before_any_transfer_is_named_without_counts(self, monkeypatch, tmp_path):
+        listing = [[
+            "2026/12/16 00:31:57 NOTICE: ",
+            "Transferred:   \t          0 B / 0 B, -, 0 B/s, ETA -",
+            "Elapsed time:         1.0s",
+            "",
+        ] for _ in range(20)]
+        assert self._waiting_lines(monkeypatch, tmp_path, listing) == ["Waiting on Google Drive, no answer for 15s"]
+
+    def _finished_sync(self, monkeypatch, tmp_path, output):
+        """Run a sync over rclone output; return its result, its Completed line and its progress calls."""
+        svc = self._service(monkeypatch, tmp_path)
+        done = []
+        monkeypatch.setattr("services.rclone.log_success", lambda tag, message, **_context: done.append(message.strip()))
+        self._make_popen(monkeypatch, output)
+        calls = []
+        result = svc.sync_folder("drive-123", tmp_path / "dest", progress_callback=lambda *a: calls.append(a))
+        return result, done, calls
+
+    def test_whole_number_byte_total_is_not_a_file_count(self, monkeypatch, tmp_path):
+        # until a first file finishes, rclone's byte total is a whole number of KiB
+        result, done, calls = self._finished_sync(monkeypatch, tmp_path, [
+            "2026/12/15 19:19:26 NOTICE: ",
+            "Transferred:   \t       96 KiB / 1.844 MiB, 5%, 0 B/s, ETA -",
+            "Checks:               897 / 897, 100%, Listed 1799",
+            "Transferred:            0 / 5, 0%",
+            "Elapsed time:         4.0s",
+            *(f"2026/12/15 19:19:27 INFO  : poster{number}.jpg: Copied (new)" for number in range(5)),
+            "2026/12/15 19:19:27 NOTICE: ",
+            "Transferred:   \t    1.844 MiB / 1.844 MiB, 100%, 461.2 KiB/s, ETA 0s",
+            "Checks:               897 / 897, 100%, Listed 1799",
+            "Transferred:            5 / 5, 100%",
+            "Elapsed time:         5.4s",
+        ])
+        assert result["files_transferred"] == 5
+        assert done == ["Completed: 5 files downloaded (1.844 MiB), 897 already up to date in 5.4s"]
+        assert max(call[2] for call in calls) == 5
+
+    def test_first_sync_into_an_empty_folder_calls_nothing_up_to_date(self, monkeypatch, tmp_path):
+        result, done, calls = self._finished_sync(monkeypatch, tmp_path, [
+            "2026/12/16 00:50:52 NOTICE: ",
+            "Transferred:   \t      160 KiB / 1.844 MiB, 8%, 0 B/s, ETA -",
+            "Checks:                 0 / 0, -, Listed 5",
+            "Transferred:            0 / 5, 0%",
+            "Elapsed time:         1.0s",
+            *(f"2026/12/16 00:51:05 INFO  : poster{number}.jpg: Copied (new)" for number in range(5)),
+            "2026/12/16 00:51:05 NOTICE: ",
+            "Transferred:   \t    1.844 MiB / 1.844 MiB, 100%, 154.098 KiB/s, ETA 0s",
+            "Checks:                 0 / 0, -, Listed 5",
+            "Transferred:            5 / 5, 100%",
+            "Elapsed time:        13.7s",
+        ])
+        assert result["files_transferred"] == 5
+        assert done == ["Completed: 5 files downloaded (1.844 MiB) in 13.7s"]
+        assert any(call[0] == "Listing remote and local files..." for call in calls)
+
+    @pytest.mark.parametrize("line, expected", [
+        ("Transferred:            0 / 5, 0%", (0, 5)),
+        ("Transferred:            5 / 5, 100%\n", (5, 5)),
+        ("Transferred:            0 / 0, -", (0, 0)),
+        ("Transferred:   \t       96 KiB / 1.844 MiB, 5%, 0 B/s, ETA -", None),
+        ("Transferred:   \t          0 B / 0 B, -, 0 B/s, ETA -", None),
+        ("Transferred:   \t    1.844 MiB / 1.844 MiB, 100%, 461.2 KiB/s, ETA 0s", None),
+        ("Transferred:   \t        512 / 1024 Bytes, 50%, 128 Bytes/s, ETA 4s", None),
+        ("Checks:               897 / 897, 100%, Listed 1799", None),
+    ])
+    def test_only_the_file_count_line_gives_file_counts(self, line, expected):
+        assert _file_stats(line) == expected
 
 
 # ---------------------------------------------------------------------------

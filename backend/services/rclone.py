@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from collections import deque
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -35,6 +36,12 @@ SYNC_ALLOWED_EXTENSIONS = tuple(ext.lstrip(".") for ext in SOURCE_EXTENSIONS)
 SYNC_INCLUDE_REGEX = "{{(?i).*\\.(" + "|".join(SYNC_ALLOWED_EXTENSIONS) + ")$}}"
 
 SYNC_MAX_FILE_SIZE = "250M"
+
+# rclone drops a connection that carries no data for this long and asks again
+SYNC_IDLE_TIMEOUT = "60s"
+
+# A sync that gets no further for this long says so in the log, and again each time it passes
+SYNC_QUIET_LOG_SECONDS = 15
 
 # NAS/OS metadata that must never ride along in a folder transfer. Synology's @eaDir
 # thumbnails are real .jpgs, so the image-extension filter alone can't keep them out.
@@ -72,9 +79,9 @@ JUNK_FILTER_ARGS = tuple(arg for pattern in JUNK_PATTERNS for arg in ("--filter"
 # same regardless of the tag/icon prefix width in the log viewer.
 SYNC_RESULT_INDENT = "    "
 
-# Each rclone stats block has two "Transferred:" lines: a byte total carrying a size
-# unit, and a bare file count. Only the count may drive progress.
-BYTE_STATS_RE = re.compile(r"(?:Bytes|[KMGTP]iB)")
+# The file count line of an rclone stats block, "Transferred: 5 / 20, 25%". The byte total line starts
+# the same way but has a unit after each number, whole numbers too ("96 KiB / 1.844 MiB").
+FILE_STATS_RE = re.compile(r"Transferred:\s*([\d,]+)\s*/\s*([\d,]+)\s*(?:,|$)")
 
 # rclone output meaning the credentials themselves were refused, so every drive would fail alike
 AUTH_FAILURE_RE = re.compile(r"failed when making oauth client|invalid_grant|invalid_client|unauthorized_client|deleted_client")
@@ -141,6 +148,55 @@ def _failure_reason(lines: Deque[str]) -> Optional[str]:
         if "NOTICE: Failed to" in line:
             return line.split("NOTICE:", 1)[1].strip()
     return None
+
+
+# (done, total) from a stats block's file count line; None for the byte total or any other line
+def _file_stats(line: str) -> Optional[Tuple[int, int]]:
+    match = FILE_STATS_RE.search(line)
+    if not match:
+        return None
+    return int(match.group(1).replace(",", "")), int(match.group(2).replace(",", ""))
+
+
+# The part of an rclone stats line that changes only when the sync gets further, and which line it is
+def _progress_mark(line: str) -> Optional[Tuple[str, str]]:
+    if 'Transferred:' in line:
+        value = line.split('Transferred:', 1)[1].strip()
+        # the byte line ends in a speed and an ETA, which change while no data arrives
+        return ('files', value) if _file_stats(line) else ('bytes', value.rsplit(',', 2)[0])
+    if 'Checks:' in line:
+        return ('checks', line.split('Checks:', 1)[1].strip())
+    return None
+
+
+# Fed every line of a sync's rclone output; gives the line to log when the sync has stood still
+class _QuietWatch:
+    def __init__(self) -> None:
+        self._marks: Dict[str, str] = {}
+        self._files = (0, 0)
+        self._moved_at = time.monotonic()
+        self._due = SYNC_QUIET_LOG_SECONDS
+
+    def waiting_line(self, line: str) -> Optional[str]:
+        now = time.monotonic()
+        self._files = _file_stats(line) or self._files
+        mark = _progress_mark(line)
+        if 'INFO  :' in line or (mark and self._marks.get(mark[0]) != mark[1]):
+            if mark:
+                self._marks[mark[0]] = mark[1]
+            self._moved_at = now
+            self._due = SYNC_QUIET_LOG_SECONDS
+            return None
+        # rclone's stats arrive a second apart, so rounding keeps the lines on the interval
+        quiet = round(now - self._moved_at)
+        if quiet < self._due:
+            return None
+        self._due = (quiet // SYNC_QUIET_LOG_SECONDS + 1) * SYNC_QUIET_LOG_SECONDS
+        waited = f"{quiet // 60}m{quiet % 60}s" if quiet >= 60 else f"{quiet}s"
+        done, total = self._files
+        if done < total:
+            return f"Waiting on Google Drive, no data for {waited} ({done} of {total} files downloaded)"
+        return f"Waiting on Google Drive, no answer for {waited}"
 
 
 class RcloneService:
@@ -396,6 +452,7 @@ scope = drive.readonly
                     '--filter', f'+ {SYNC_INCLUDE_REGEX}',  # Only pull poster/PSD file types...
                     '--filter', '- **',  # ...and nothing else
                     '--max-size', SYNC_MAX_FILE_SIZE,  # Skip oversized files (disk-fill protection)
+                    '--timeout', SYNC_IDLE_TIMEOUT,  # A download that goes silent is dropped and asked for again
                     '--fast-list',  # Faster for large folders
                     f'--tpslimit={settings.rclone_tps_limit}',  # Cap Drive API calls/sec to avoid rate limits
                     f'--drive-pacer-min-sleep={settings.rclone_pacer_min_sleep}',  # Lift rclone's own 10/sec pacer ceiling
@@ -417,30 +474,28 @@ scope = drive.readonly
             recent_lines: Deque[str] = deque(maxlen=50)
             files_transferred = 0
             files_checked = 0
+            files_compared = 0  # files rclone checked against a local copy; a listing count is not one
             transfer_total = 0
             _stat_transferred = 0
             _stat_transfer_size = ""
             _stat_elapsed = ""
+            quiet_watch = _QuietWatch()
             
             # Stream output and log rclone messages
             for line in process.stdout:
                 recent_lines.append(line)
                 line_stripped = line.strip()
 
+                waiting = quiet_watch.waiting_line(line)
+                if waiting:
+                    log_info(LogTags.RCLONE, f"{SYNC_RESULT_INDENT}{waiting}")
+
                 # Track summary stats inline (avoids buffering all output lines)
-                if 'Transferred:' in line and '/' in line:
-                    if any(u in line for u in ('MiB', 'KiB', 'GiB')):
-                        try:
-                            _stat_transfer_size = line.split('Transferred:')[1].strip().split('/')[0].strip()
-                        except Exception:  # nosec B110
-                            pass
-                    else:
-                        try:
-                            parts = line.split('Transferred:')[1].strip().split('/')[0].strip().split()[0]
-                            if parts.isdigit():
-                                _stat_transferred = int(parts)
-                        except Exception:  # nosec B110
-                            pass
+                file_stats = _file_stats(line)
+                if file_stats:
+                    _stat_transferred = file_stats[0]
+                elif 'Transferred:' in line and '/' in line:
+                    _stat_transfer_size = line.split('Transferred:', 1)[1].split('/')[0].strip()
                 elif 'Elapsed time:' in line:
                     try:
                         _stat_elapsed = line.split('Elapsed time:')[1].strip()
@@ -505,7 +560,7 @@ scope = drive.readonly
                                         
                                         if current.isdigit() and total.isdigit() and int(total) > 0:
                                             # Actual checking phase
-                                            files_checked = int(current)
+                                            files_checked = files_compared = int(current)
                                             filename = f"Checking files: {current}/{total}"
                                             phase = 'checking'
                                             update_progress = True
@@ -543,28 +598,16 @@ scope = drive.readonly
                             log_debug(LogTags.RCLONE, f"Progress parse error: {e}")
                     
                     # Parse stats line for transfer count
-                    elif 'Transferred:' in line and '/' in line:
-                        try:
-                            # Stats line format: "Transferred: 5 / 20, 25%"
-                            if '/' in line:
-                                parts = line.split('Transferred:')[1].strip()
-                                # Extract current count before '/'
-                                current = parts.split('/')[0].strip().split()[0]
-                                if current.isdigit():
-                                    new_count = int(current)
-                                    if new_count > files_transferred:
-                                        files_transferred = new_count
-                                        filename = f"{files_transferred} files transferred"
-                                        phase = 'transferring'
-                                        update_progress = True
-                                    # Also extract the total (Y from "X / Y, %")
-                                    # This is the real number of files to transfer, not total in drive
-                                    after_slash = parts.split('/')[1].strip()
-                                    total_token = after_slash.split(',')[0].strip()
-                                    if total_token.isdigit() and int(total_token) > 0:
-                                        transfer_total = int(total_token)
-                        except Exception as e:
-                            log_debug(LogTags.RCLONE, f"Stats parse error: {e}")
+                    elif file_stats:
+                        new_count, new_total = file_stats
+                        if new_count > files_transferred:
+                            files_transferred = new_count
+                            filename = f"{files_transferred} files transferred"
+                            phase = 'transferring'
+                            update_progress = True
+                        # the files this run has to move, not the total in the drive
+                        if new_total > 0:
+                            transfer_total = new_total
                     
                     if update_progress:
                         progress_callback(filename or 'Processing...', files_checked, files_transferred, phase, transfer_total)
@@ -575,7 +618,7 @@ scope = drive.readonly
                 # Use stats tracked inline during streaming
                 # Prefer the rclone stats summary count; fall back to per-file INFO count
                 transferred = max(files_transferred, _stat_transferred)
-                checked = files_checked
+                checked = files_compared
                 transfer_size = _stat_transfer_size
                 elapsed_time = _stat_elapsed
 
@@ -726,7 +769,6 @@ scope = drive.readonly
             total_files = sum(1 for path in local_path.rglob("*") if path.is_file())
             checks_re = re.compile(r"Checks:\s*([\d,]+)\s*/\s*([\d,]+)")
             listed_re = re.compile(r"Listed\s+([\d,]+)")
-            transferred_re = re.compile(r"Transferred:\s*([\d,]+)\s*/\s*([\d,]+)")
             max_listed = 0
             transfers_started = False
 
@@ -779,12 +821,10 @@ scope = drive.readonly
                     except Exception as callback_error:
                         log_warning(LogTags.RCLONE, f"Upload progress callback error: {callback_error}")
 
-                # Skip the byte-total line; its "0 / 0 Bytes" would read as a file count.
-                transferred_match = None if BYTE_STATS_RE.search(line) else transferred_re.search(line)
-                if transferred_match and progress_callback:
+                file_stats = _file_stats(line)
+                if file_stats and progress_callback:
                     try:
-                        transferred_count = int(transferred_match.group(1).replace(",", ""))
-                        transferred_total = int(transferred_match.group(2).replace(",", ""))
+                        transferred_count, transferred_total = file_stats
                         # Nothing transferred yet means we're still listing/checking. --check-first
                         # prints "0 / 0" every second; emitting an uploading phase here pins the
                         # bar at the uploading floor for the rest of the run.
