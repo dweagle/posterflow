@@ -1080,7 +1080,8 @@ class ServerOverlayEngine:
             was = self._texts(entry.get("sig") or "")
             source_changed = (f"{instance_name} has a {noun} of its own now" if from_frame and not on_frame
                               else "the frame from the video changed" if from_frame
-                              else f"{instance_name}'s own {noun} changed" if on_server and ref is not None else f"{noun} file changed")
+                              else f"{instance_name}'s own {noun} changed" if on_server and ref is not None
+                              else f"its Posterflow {noun} is gone, so {instance_name}'s own is badged" if on_server else f"{noun} file changed")
             why = (f"{noun} replaced on the server" if replaced else lost_why if lost
                    else source_changed if entry.get("source_sha1") != source_sha else "settings changed" if was == text else f"was {was}")
             if lost:
@@ -1259,7 +1260,8 @@ class ServerOverlayEngine:
             return
         self._count_states(pending["resolved"])
         self.stats["applied" if not entry else "refreshed"] += 1
-        self._log_item(f"{label} → {self._texts(pending['sig'])} | badged at upload")
+        edition = str(getattr(item, "edition_title", None) or "")
+        self._log_item(f"{label} → {self._texts(pending['sig'])} | badged at upload to {instance_name}" + (f" ({edition})" if edition else ""))
         record = {k: v for k, v in pending.items() if k not in ("tmp", "resolved")}
         record["library"] = self._library_of(item)
         record["server_key"] = self._server_key_after_upload(getattr(item, "client", None), item)

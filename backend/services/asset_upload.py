@@ -120,9 +120,11 @@ def format_outcome_breakdown(
     *,
     dry_run: bool,
     scanned_detail: str = "",
+    final: bool = True,
 ) -> List[str]:
     """Per-file outcome block as lines, shared by posters and artwork. Lines rather
-    than log calls so each caller emits through its own logger."""
+    than log calls so each caller emits through its own logger. `final` is off for a
+    single-item pass: a webhook job may log several."""
     scanned = int(stats.get("scanned", 0))
     uploaded_files = int(stats.get("uploaded_files", 0))
     already_current = int(stats.get("already_current", 0))
@@ -132,7 +134,7 @@ def format_outcome_breakdown(
     reasons = stats.get("unmatched_reasons") if isinstance(stats.get("unmatched_reasons"), dict) else {}
 
     lines = [
-        f"Outcome per {kind} file (final): {scanned:,} scanned{scanned_detail}",
+        f"Outcome per {kind} file{' (final)' if final else ''}: {scanned:,} scanned{scanned_detail}",
         f"- {uploaded_files:,} {'would upload' if dry_run else 'uploaded'} — pushed to your media servers this run",
         f"- {already_current:,} already current — matched a server item that already has this exact file",
     ]
@@ -155,9 +157,9 @@ def format_outcome_breakdown(
     return lines
 
 
-def artwork_summary_lines(artwork_stats: Dict[str, Any], *, dry_run: bool) -> List[str]:
+def artwork_summary_lines(artwork_stats: Dict[str, Any], *, dry_run: bool, final: bool = True) -> List[str]:
     """Artwork's outcome block — the poster block plus the per-type split when anything uploaded."""
-    lines = format_outcome_breakdown("artwork", artwork_stats, dry_run=dry_run)
+    lines = format_outcome_breakdown("artwork", artwork_stats, dry_run=dry_run, final=final)
     by_type = artwork_stats.get("by_type") if isinstance(artwork_stats.get("by_type"), dict) else {}
     if int(artwork_stats.get("uploaded_files", 0)):
         # Sub-bullet of the uploaded line, not whichever bucket lands last.
@@ -260,6 +262,7 @@ class AssetUploadService:
         self._expected_movie_file: Optional[str] = None
         # Server(s) still missing the expected edition this run; the webhook waits on them
         self._edition_pending_on: str = ""
+        self._edition_wait_said: str = ""  # the servers the job has already said it waits on for the edition
         self._series_show_poster_status: Optional[str] = None
         self._single_target_reason: Optional[str] = None  # why is_single_target_fully_cached said no ("season_re_added")
         self._logged_missing_show_keys: set[str] = set()
@@ -417,6 +420,7 @@ class AssetUploadService:
         self._quiet_unmatched_logging = single_target
         # Single-target = a webhook job's many passes share one dedupe scope, so don't reset it.
         if not single_target:
+            self._edition_wait_said = ""
             self._logged_missing_show_keys = set()
             self._logged_unverified_season_keys = set()
             self._logged_missing_card_keys = set()
@@ -3173,7 +3177,7 @@ class AssetUploadService:
                     self._tally_target(item, "posters", "current")
                     log_debug(
                         LogTags.UPLOADER,
-                        f"Skipping cached upload for {item_label}{'' if edition_title == self.DEFAULT_EDITION_MOVIE else f' [{edition_title}]'} → {self._item_target_label(item)}",
+                        f"Skipping cached upload for {item_label}{self._edition_tag(item)} → {self._item_target_label(item)}",
                         file=file_path,
                     )
                     continue
@@ -3228,7 +3232,7 @@ class AssetUploadService:
             if dry_run:
                 log_info(
                     LogTags.UPLOADER,
-                    f"Dry run: Uploaded Poster for {item_label} → {self._item_target_label(item)}",
+                    f"Dry run: Uploaded Poster for {item_label}{self._edition_tag(item)} → {self._item_target_label(item)}",
                     file=file_path,
                     asset=asset_label,
                 )
@@ -3272,7 +3276,7 @@ class AssetUploadService:
                     rating_key=rating_key,
                     bundle_tag=bundle_tag,
                 )
-            log_info(LogTags.UPLOADER, f"Uploaded Poster for {item_label} → {self._item_target_label(item)}", file=file_path, asset=asset_label)
+            log_info(LogTags.UPLOADER, f"Uploaded Poster for {item_label}{self._edition_tag(item)} → {self._item_target_label(item)}", file=file_path, asset=asset_label)
 
         if uploaded > 0:
             self._note_year_discrepancy(asset, matched_items, asset_id_keys, file_path)
@@ -3446,17 +3450,20 @@ class AssetUploadService:
 
         if not matched_items:
             return _no_match_outcome()
+        held_back = False  # an edition's copy this file is for is still awaited
         if inferred_filter == "movie":
+            found = len(matched_items)
             matched_items, waiting = self._apply_expected_edition(matched_items, asset_label, file_path)
             if waiting:
                 return AssetOutcome(0, False, 0, {}, skip_reason="edition_pending")
+            held_back = bool(self._edition_pending_on) and len(matched_items) < found
 
         record = self._get_uploaded_record(file_path)
         uploaded_to_libraries = set(record.get("uploaded_to_libraries", []))
         uploaded_to_library_keys = set(record.get("uploaded_to_library_keys", []))
         uploaded_rating_keys = set(record.get("uploaded_to_rating_keys", []))
 
-        uploaded = 0
+        uploaded = current = 0
         for item in matched_items:
             item_label = self._describe_plex_item(item)
             if not self._item_supports_image_kind(item, artwork_type):
@@ -3492,13 +3499,14 @@ class AssetUploadService:
                     library_name=library_name, library_key=library_key, media_type=item_media_type,
                 )
                 self._note_bundle(file_path, bundle_tag, uploaded_rating_keys, dry_run=dry_run)
-                log_debug(LogTags.UPLOADER, f"Skipping cached {artwork_type} for {item_label} → {self._item_target_label(item)}", file=file_path)
+                log_debug(LogTags.UPLOADER, f"Skipping cached {artwork_type} for {item_label}{self._edition_tag(item)} → {self._item_target_label(item)}", file=file_path)
                 self._tally_target(item, "artwork", "current")
+                current += 1
                 continue
             if cached and bundle_moved:
                 self._said_rematched(item, item_label, file_path)
             if dry_run:
-                log_info(LogTags.UPLOADER, f"Dry run: Uploaded {artwork_type} for {item_label} → {self._item_target_label(item)}", file=file_path, asset=asset_label)
+                log_info(LogTags.UPLOADER, f"Dry run: Uploaded {artwork_type} for {item_label}{self._edition_tag(item)} → {self._item_target_label(item)}", file=file_path, asset=asset_label)
                 self._tally_target(item, "artwork", "uploaded")
                 uploaded += 1
                 continue
@@ -3518,8 +3526,10 @@ class AssetUploadService:
                 file_path, library_name=library_name, library_key=library_key,
                 media_type=item_media_type, rating_key=rating_key, bundle_tag=bundle_tag,
             )
-            log_info(LogTags.UPLOADER, f"Uploaded {artwork_type} for {item_label} → {self._item_target_label(item)}", file=file_path, asset=asset_label)
+            log_info(LogTags.UPLOADER, f"Uploaded {artwork_type} for {item_label}{self._edition_tag(item)} → {self._item_target_label(item)}", file=file_path, asset=asset_label)
 
+        if not uploaded and not current and held_back:
+            return AssetOutcome(0, False, 0, {}, skip_reason="edition_pending")  # no server took it or has it: only the awaited copy can
         return AssetOutcome(uploaded, True, len(matched_items), {})
 
     def _card_shows(self, asset: Dict[str, Any], index: Dict[str, Dict[str, List[Any]]],
@@ -3773,7 +3783,7 @@ class AssetUploadService:
     def _log_artwork_summary(self, stats: Dict[str, Any], *, dry_run: bool) -> None:
         """The artwork outcome block of a single-item pass. A webhook job's retries log it again
         only when it changed; with nothing matched while a server is still awaited it goes to DEBUG."""
-        lines = artwork_summary_lines(stats["artwork"], dry_run=dry_run)
+        lines = artwork_summary_lines(stats["artwork"], dry_run=dry_run, final=False)
         if lines == self._said_artwork_summary:
             return
         self._said_artwork_summary = lines
@@ -4061,6 +4071,11 @@ class AssetUploadService:
         bucket = index["movies" if movie else "shows"]
         found = self._dedupe_plex_items([item for key in sorted(self._candidate_media_keys(title, year))
                                          for item in self._resolve_index_candidates(bucket, key, id_keys, year)])
+        if movie and self._expected_edition is not None:
+            # An edition upgrade sent its files to that edition's copy. The title's other copies are
+            # left as they are: the one Plex is about to drop, or another edition that is kept.
+            matching, _other_editions, other_items = self._edition_split(found)
+            found = matching + other_items
         items: List[Tuple[MediaServerItem, Optional[MediaServerItem]]] = [] if episodes_only else [(item, None) for item in found]
         if not movie:
             self._single_target = True
@@ -4992,33 +5007,53 @@ class AssetUploadService:
         through untouched. Returns (items, waiting): waiting means nothing can take the file yet."""
         if self._expected_edition is None:
             return matched_items, False
-        expected = self._normalize_edition(self._expected_edition)
-        # Only Plex models editions as separate items. Jellyfin has one item per file, and
-        # the stale-file check already picked the rescanned one, so it is never held back.
-        edition_items = [m for m in matched_items if self._item_models_editions(m)]
-        other_items = [m for m in matched_items if not self._item_models_editions(m)]
-        matching = [m for m in edition_items if self._normalize_edition(self._movie_edition_title(m)) == expected]
-        if edition_items and not matching:
+        matching, other_editions, other_items = self._edition_split(matched_items)
+        if other_editions and not matching:
             waiting_on = ", ".join(sorted({
-                f"{self._item_server_label(m)} / {self._item_library_name(m) or 'library'}" for m in edition_items
+                f"{self._item_server_label(m)} / {self._item_library_name(m) or 'library'}" for m in other_editions
             }))
             self._edition_pending_on = waiting_on
-            present_editions = sorted({self._movie_edition_title(m) for m in edition_items})
-            log_info(
-                LogTags.UPLOADER,
-                f"Edition upgrade: {waiting_on} does not have edition '{self._expected_edition}' yet for "
-                f"{asset_label} (present: {present_editions}); "
-                + ("deferring upload to retry" if not other_items else "uploading elsewhere and waiting for it"),
-                file=file_path,
-            )
+            if waiting_on != self._edition_wait_said:  # said once a job, not once a file
+                self._edition_wait_said = waiting_on
+                has = ", ".join(self._edition_words(edition) for edition in sorted({self._movie_edition_title(m) for m in other_editions}))
+                log_info(
+                    LogTags.UPLOADER,
+                    f"{waiting_on} has not scanned {self._edition_words(self._expected_edition)} of {asset_label} in yet (it has {has}); "
+                    + ("waiting for it" if not other_items else "sending to the other servers and waiting for it"),
+                    file=file_path,
+                )
             if not other_items:
                 return [], True
         return matching + other_items, False
+
+    def _edition_split(self, items: List[Any]) -> Tuple[List[Any], List[Any], List[Any]]:
+        """(the expected edition's copies, a title's other copies on the servers that keep editions
+        apart, the items of the other servers). Only Plex keeps a title's editions as separate
+        items; Jellyfin has one item per file, and the stale-file check already picked the rescanned one."""
+        expected = self._normalize_edition(self._expected_edition)
+        matching, other_editions, other_items = [], [], []
+        for item in items:
+            if not self._item_models_editions(item):
+                other_items.append(item)
+            elif self._normalize_edition(self._movie_edition_title(item)) == expected:
+                matching.append(item)
+            else:
+                other_editions.append(item)
+        return matching, other_editions, other_items
+
+    def _edition_words(self, edition: Optional[str]) -> str:
+        return "the copy with no edition" if self._normalize_edition(edition) == self.DEFAULT_EDITION_MOVIE else f"the '{edition}' edition"
 
     @staticmethod
     def _item_models_editions(item: MediaServerItem) -> bool:
         client = getattr(item, "client", None)
         return client is not None and client.supports(CAP_EDITIONS)
+
+    @staticmethod
+    def _edition_tag(item: MediaServerItem) -> str:
+        """" [Extended Cut]" after a movie copy's name in a log line; nothing for a copy with no edition."""
+        edition = str(getattr(item, "edition_title", None) or "")
+        return f" [{edition}]" if edition else ""
 
     def _movie_edition_title(self, item: MediaServerItem) -> str:
         if item.edition_title:

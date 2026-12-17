@@ -915,6 +915,27 @@ def _server_config(**opts):
     return cfg
 
 
+def test_item_lines_name_the_server_and_say_why_a_badge_moved_to_the_servers_own_poster(test_db, isolated_overlay_files, monkeypatch):
+    said = []
+    monkeypatch.setattr(server_mod, "log_debug", lambda tag, message, **kw: said.append(message))
+    client = FakeClient()
+    client.own = {"30": {"prov://pick": _red_poster_bytes()}}
+    meta = FakeMetadata({2: {"status": "Ended", "first_air_date": "2010-01-01"}})
+    sources = _sources(isolated_overlay_files, 30)
+    engine = _engine(test_db, client, meta, _server_config(), sources=sources)
+    show = client.items["2"][1]
+    show.edition_title = "Extended Cut"
+    client.upload_image(show, "poster", engine.compose_for_upload("srv", show, sources[("srv", "30")]))
+    engine.record_upload("srv", show, True)
+    engine.flush()
+    assert [line for line in said if "badged at upload" in line][0].endswith("| badged at upload to srv (Extended Cut)")
+
+    # Posterflow no longer has a file for it: its badge goes on the server's own poster, and the line says so.
+    later = _engine(test_db, client, meta, _server_config(), sources={})
+    assert later.run()["refreshed"] == 1
+    assert any("| refreshed (its Posterflow poster is gone, so srv's own is badged; recomposed, uploaded)" in line for line in said)
+
+
 def test_prune_plex_uploads_is_on_unless_switched_off():
     assert normalize_config({})["prune_plex_uploads"] is True
     assert normalize_config({"prune_plex_uploads": False})["prune_plex_uploads"] is False

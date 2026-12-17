@@ -3323,6 +3323,12 @@ def _webhook_wait_text(service: Any, pending_servers: list[str], item: str) -> s
     return " and ".join(parts)
 
 
+def _looking_text(seconds: int) -> str:
+    """"looking every 5s, for up to 30s": how a retry's wait goes, as _wait_for_a_server runs it."""
+    every = min(PLEX_WEBHOOK_SETTLE_POLL_SECONDS, seconds)
+    return f"looking every {every}s, for up to {seconds}s" if every < seconds else f"looking again in {seconds}s"
+
+
 def _wait_until_a_server_is_ready(
     db: Session, job: Any, job_id: int, service: Any, parsed_payload: Dict[str, Any], media_type: Any, item: str,
 ) -> None:
@@ -3400,6 +3406,12 @@ def _wait_for_a_server(
             service.quiet_targeted_logging = False
         if not error and found():
             return
+
+
+def _uploaded_text(posters: int, artwork: int) -> str:
+    """"1 poster and 3 artwork images uploaded", for a pass's line."""
+    parts = [f"{count:,} {noun}{'' if count == 1 else 's'}" for count, noun in ((posters, "poster"), (artwork, "artwork image")) if count]
+    return " and ".join(parts) + " uploaded"
 
 
 def _webhook_edition_pending(service: Any) -> str:
@@ -4296,11 +4308,12 @@ def run_plex_webhook_background_job(
                         year_discrepancies.append(disc)
                 saw_non_preflight_processing = True
                 uploaded_n = int(target_stats.get("uploaded", 0))
+                artwork_n = int((target_stats.get("artwork") or {}).get("uploaded", 0) or 0)
                 matched_n = int(target_stats.get("matched", 0))
                 seasons_missing_n = int(target_stats.get("plex_seasons_missing", 0))
                 # Skip the per-pass line on a no-match pass; the attempt-level summary already reports it.
-                if uploaded_n > 0:
-                    pass_outcome = f"{uploaded_n} uploaded"
+                if uploaded_n > 0 or artwork_n > 0:
+                    pass_outcome = _uploaded_text(uploaded_n, artwork_n)
                 elif matched_n > 0 and seasons_missing_n > 0:
                     pass_outcome = "show found, season not scanned on the server yet"
                 elif matched_n > 0:
@@ -4309,7 +4322,7 @@ def run_plex_webhook_background_job(
                     pass_outcome = None
                 if pass_outcome is not None:
                     # "Nothing new" while a server is still pending repeats the waiting line; keep it for DEBUG
-                    quiet = uploaded_n == 0 and matched_n > 0 and seasons_missing_n == 0 and bool(_webhook_pending_servers(service))
+                    quiet = uploaded_n == 0 and artwork_n == 0 and matched_n > 0 and seasons_missing_n == 0 and bool(_webhook_pending_servers(service))
                     (log_debug if quiet else log_info)(
                         LogTags.UPLOADER,
                         f"{pass_label}: {pass_outcome}",
@@ -4383,8 +4396,8 @@ def run_plex_webhook_background_job(
                 carried = result["stats"] if retry_only else None
                 log_info(
                     LogTags.UPLOADER,
-                    f"Waiting up to {delay_seconds}s for {_webhook_wait_text(service, pending_servers, f'{title}{year_label}')} "
-                    f"(attempt {attempt} of {attempts})",
+                    f"Waiting for {_webhook_wait_text(service, pending_servers, f'{title}{year_label}')}; "
+                    f"{_looking_text(delay_seconds)} (attempt {attempt} of {attempts})",
                     attempt=attempt,
                     max_attempts=attempts,
                     title=title,
@@ -4478,15 +4491,15 @@ def run_plex_webhook_background_job(
                 log_info(
                     LogTags.UPLOADER,
                     (
-                        f"Waiting up to {delay_seconds}s for {', '.join(loading_servers)} to finish loading {title}{year_label} "
-                        f"(attempt {attempt} of {attempts})"
+                        f"Waiting for {', '.join(loading_servers)} to finish loading {title}{year_label}; "
+                        f"{_looking_text(delay_seconds)} (attempt {attempt} of {attempts})"
                     ) if loading_servers else (
-                        f"Waiting up to {delay_seconds}s for {_webhook_wait_text(service, pending_servers, f'{title}{year_label}')} "
-                        f"(attempt {attempt} of {attempts})"
+                        f"Waiting for {_webhook_wait_text(service, pending_servers, f'{title}{year_label}')}; "
+                        f"{_looking_text(delay_seconds)} (attempt {attempt} of {attempts})"
                     ) if pending_servers and _unanswered_servers(service) else (
                         f"No media server has {title}{year_label} yet"
                         + (f" ({no_match_reasons})" if no_match_reasons else "")
-                        + f"; looking again within {delay_seconds}s (attempt {attempt} of {attempts})"
+                        + f"; {_looking_text(delay_seconds)} (attempt {attempt} of {attempts})"
                     ),
                     attempt=attempt,
                     max_attempts=attempts,

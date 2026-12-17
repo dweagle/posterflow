@@ -425,7 +425,7 @@ def test_log_artwork_summary_is_logged_again_only_when_it_changed(test_db, monke
     debugged = []
     monkeypatch.setattr("services.asset_upload.log_debug", lambda tag, message, **kw: debugged.append(message))
     service = AssetUploadService(test_db)
-    header = "Outcome per artwork file (final): 3 scanned"
+    header = "Outcome per artwork file: 3 scanned"  # a pass's block, not the job's last word
 
     for _ in range(3):
         service._log_artwork_summary(_stats(scanned=3, already_current=3), dry_run=False)
@@ -448,7 +448,7 @@ def test_log_artwork_summary_emits_the_shared_block(test_db, logged):
         dry_run=False,
     )
     block = "\n".join(logged)
-    assert "Outcome per artwork file (final): 6 scanned" in block
+    assert "Outcome per artwork file: 6 scanned" in block
     assert "- 6 uploaded — pushed to your media servers this run" in block
     assert "3 logos, 2 backgrounds, 1 squareart" in block
 
@@ -862,6 +862,36 @@ def test_upload_artwork_follows_the_expected_edition(test_db, tmp_path, monkeypa
     assert outcome.uploaded == 1
     assert uploads("200") == [("200", "clearLogos", b"l")]
     assert uploads("100") == []
+
+
+def test_artwork_no_server_took_waits_for_the_edition_and_is_not_called_current(test_db, tmp_path, monkeypatch):
+    """Square art for an edition upgrade while Plex has only the old copy, beside a server that
+    takes no square art: no server has the file, so it waits for the edition."""
+    from types import SimpleNamespace
+
+    svc = _svc(test_db)
+    reset_wrap_calls()
+    old = _FakeArtItem(rating_key="100")
+    old.editionTitle = "Theatrical"
+    no_square_art = MediaServerItem(item_id="t1", item_type="movie", title="Inception", year=2010, library_key="t:1", library_name="Movies",
+                                    client=SimpleNamespace(server_type="tofa", instance_name="T", server_id="t", supports=lambda capability: False))
+    idx = {"movies": {}, "shows": {}, "collections": {}}
+    current: list = [wrap_item(old), no_square_art]
+    monkeypatch.setattr(svc, "_resolve_index_candidates", lambda index_map, *a, **k: list(current) if index_map is idx["movies"] else [])
+    monkeypatch.setattr(svc, "_dedupe_plex_items", lambda items: list(items))
+    d = _item_folder(tmp_path, squareart=True)
+    asset = {"path": str(d / "square.jpg"), "media_key": "inception", "display_name": "Inception",
+             "asset_type": "main", "season_number": None, "folder_year": 2010, "artwork_type": "squareart"}
+
+    svc.set_expected_edition("Extended Cut")
+    outcome = svc._upload_artwork_asset(asset, idx, dry_run=False)
+    assert (outcome.matched, outcome.uploaded, outcome.skip_reason) == (False, 0, "edition_pending") and uploads() == []
+    assert svc.webhook_edition_pending() == "Plex / Movies"
+
+    svc.set_expected_edition(None)  # no upgrade: the copy Plex has takes it
+    svc._begin_upload_run(single_target=True)
+    plain = svc._upload_artwork_asset(asset, idx, dry_run=False)
+    assert (plain.matched, plain.uploaded, plain.skip_reason) == (True, 1, None) and uploads("100") != []
 
 
 def test_upload_artwork_sees_an_idless_item_by_folder_name(test_db, tmp_path):

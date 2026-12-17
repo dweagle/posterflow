@@ -1384,7 +1384,7 @@ def test_webhook_waits_for_a_server_that_did_not_answer_and_finishes_once_it_doe
     refreshed = test_db.query(Job).filter(Job.id == job_id).first()
     assert refreshed.status == "completed"
     assert "did not answer" not in refreshed.message
-    assert "Waiting up to 1s for Plex 'P' to answer (attempt 1 of 3)" in infos
+    assert "Waiting for Plex 'P' to answer; looking again in 1s (attempt 1 of 3)" in infos
 
 
 def test_webhook_completes_and_names_the_server_that_never_answered(test_db, monkeypatch):
@@ -1655,7 +1655,7 @@ def test_webhook_waits_for_a_server_that_is_still_loading_the_item(test_db, monk
 
     refreshed = test_db.query(Job).filter(Job.id == job_id).first()
     assert refreshed.status == "completed" and len(searches) == 2
-    assert "Waiting up to 1s for Plex / Movies to finish loading Verity (2026) (attempt 1 of 3)" in lines
+    assert "Waiting for Plex / Movies to finish loading Verity (2026); looking again in 1s (attempt 1 of 3)" in lines
     assert not any(line.startswith("No media server has") for line in lines)
     assert "still loading" not in (refreshed.message or "")
 
@@ -1755,6 +1755,14 @@ def test_a_retry_wait_ends_as_soon_as_the_waited_for_server_is_ready(test_db):
         steps.clear(); looks.clear()
         upload_module._wait_for_a_server(1, _Service(), dict(_PENDING_PAYLOAD), "movie", 3)
         assert steps == [1] * 3 and looks == []  # a wait shorter than one look just waits
+
+
+def test_a_retry_wait_line_says_how_often_it_looks():
+    """The wait ends as soon as the server is ready, so the line gives the pace and the limit."""
+    from modules.upload import _looking_text
+
+    assert _looking_text(30) == "looking every 5s, for up to 30s"
+    assert _looking_text(5) == "looking again in 5s" and _looking_text(1) == "looking again in 1s"
 
 
 def test_webhook_settle_time_counts_the_time_spent_in_the_queue():
@@ -2251,6 +2259,44 @@ def test_a_dry_look_at_a_title_is_a_dry_look_for_the_engine_too(test_db):
     service.badge_target_server_images(**target)
 
     assert hook.dry_runs == [True, False]
+
+
+def test_an_edition_upgrade_leaves_the_titles_other_copies_as_they_are(test_db):
+    """Plex keeps a title's editions as separate items. An edition upgrade's files go to that
+    edition's copy, so the copy Plex is about to drop, or another edition that is kept, is not
+    one "with no Posterflow file": the server's own poster is never badged over it."""
+    from types import SimpleNamespace
+
+    from util.media_server.types import CAP_EDITIONS, MediaServerItem
+
+    def copy(name, item_id, edition=None, editions=True):
+        client = SimpleNamespace(instance_name=name, server_type="plex" if editions else "tofa", server_id=f"id-{name}",
+                                 supports=lambda capability: editions and capability == CAP_EDITIONS)
+        return MediaServerItem(item_id=item_id, item_type="movie", title="Aliens", year=1986, provider_ids={"tmdb": "679"},
+                               library_key=f"id-{name}:1", edition_title=edition, client=client)
+
+    service = AssetUploadService(test_db)
+    copies = [copy("plexy", "100"), copy("plexy", "150", "Theatrical"), copy("plexy", "200", "Extended Cut"), copy("tofa", "t1", editions=False)]
+    service._preflight_context_cache = (None, Path("/tmp"), {"movies": {"id:tmdb:679": copies}, "shows": {}, "collections": {}}, [])
+    hook = _TitleHook()
+    service._overlay_hook = hook
+    target = dict(media_type="movie", title="Aliens", year=1986, tmdb_id=679)
+
+    service.badge_target_server_images(**target)
+    assert sorted(item_id for _name, _kind, item_id, _parent in hook.handed) == ["100", "150", "200", "t1"]  # no upgrade: every copy
+    service.set_expected_edition("Extended Cut")
+    service.badge_target_server_images(**target)
+    assert sorted(item_id for _name, _kind, item_id, _parent in hook.handed) == ["200", "t1"]
+    service.set_expected_edition(AssetUploadService.DEFAULT_EDITION_MOVIE)  # the edition was taken off the file
+    service.badge_target_server_images(**target)
+    assert sorted(item_id for _name, _kind, item_id, _parent in hook.handed) == ["100", "t1"]
+
+
+def test_a_pass_says_every_image_it_sent():
+    from modules.upload import _uploaded_text
+
+    assert _uploaded_text(1, 0) == "1 poster uploaded" and _uploaded_text(3, 0) == "3 posters uploaded"
+    assert _uploaded_text(1, 3) == "1 poster and 3 artwork images uploaded" and _uploaded_text(0, 1) == "1 artwork image uploaded"
 
 
 def test_a_webhooks_title_hands_the_engine_what_it_has_no_file_for(test_db):

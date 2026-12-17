@@ -1685,6 +1685,65 @@ def test_upload_asset_does_not_hold_a_jellyfin_item_for_an_edition(test_db, monk
     assert service.webhook_edition_pending() == ""
 
 
+def test_the_edition_wait_is_said_once_a_job_and_says_what_the_server_has(test_db, monkeypatch):
+    from util.media_server.types import MediaServerItem
+
+    said = []
+    monkeypatch.setattr("services.asset_upload.log_info", lambda tag, message, **kw: said.append(message))
+    service = AssetUploadService(test_db)
+    old = _SimplePlex("movie", "Aliens", key="100")
+    jellyfin = MediaServerItem(item_id="j1", item_type="movie", title="Aliens", year=1986, library_key="jf1:lib1", library_name="Movies",
+                               paths=["/movies/Aliens (1986)/Aliens.mkv"], client=_JellyfinLikeClient())
+    movies_marker = object()
+    index = {"movies": movies_marker, "shows": {}, "collections": {}}
+    current_items = [old, jellyfin]
+    monkeypatch.setattr(service, "_resolve_target_media_type", lambda *a, **k: ("movie", "id-match"))
+    monkeypatch.setattr(service, "_asset_has_arr_availability", lambda *a, **k: (True, None))
+    monkeypatch.setattr(service, "_resolve_index_candidates", lambda sub, *a, **k: list(current_items) if sub is movies_marker else [])
+    asset = {"media_key": "aliens", "path": "/x/aliens.jpg", "asset_type": "main", "display_name": "Aliens", "folder_year": 1986}
+    service.set_expected_edition("Extended Cut")
+
+    def waits():
+        return [message for message in said if "has not scanned" in message]
+
+    for _file in range(3):  # the title's poster and its artwork
+        service._upload_asset(asset, index, dry_run=True)
+    service._begin_upload_run(single_target=True)  # the job's next look
+    service._upload_asset(asset, index, dry_run=True)
+    assert len(waits()) == 1 and service.webhook_edition_pending() == "Plex / Movies"
+    assert waits()[0].startswith("Plex / Movies has not scanned the 'Extended Cut' edition of ")
+    assert waits()[0].endswith(" in yet (it has the copy with no edition); sending to the other servers and waiting for it")
+
+    service._begin_upload_run(single_target=False)  # another job says it again
+    current_items = [old]
+    service.set_expected_edition(AssetUploadService.DEFAULT_EDITION_MOVIE)
+    old.editionTitle = "Theatrical"
+    service._upload_asset(asset, index, dry_run=True)
+    assert len(waits()) == 2 and " has not scanned the copy with no edition of " in waits()[1]
+    assert waits()[1].endswith(" in yet (it has the 'Theatrical' edition); waiting for it")
+
+
+def test_upload_lines_name_the_edition_of_each_copy(test_db, monkeypatch):
+    """Two editions of a movie kept in one library both get the poster: the lines tell them apart."""
+    said = []
+    monkeypatch.setattr("services.asset_upload.log_info", lambda tag, message, **kw: said.append(message))
+    service = AssetUploadService(test_db)
+    plain = _SimplePlex("movie", "Aliens", key="100")
+    extended = _SimplePlex("movie", "Aliens", key="200")
+    extended.editionTitle = "Extended Cut"
+    movies_marker = object()
+    index = {"movies": movies_marker, "shows": {}, "collections": {}}
+    monkeypatch.setattr(service, "_resolve_target_media_type", lambda *a, **k: ("movie", "id-match"))
+    monkeypatch.setattr(service, "_asset_has_arr_availability", lambda *a, **k: (True, None))
+    monkeypatch.setattr(service, "_resolve_index_candidates", lambda sub, *a, **k: [plain, extended] if sub is movies_marker else [])
+    asset = {"media_key": "aliens", "path": "/x/aliens.jpg", "asset_type": "main", "display_name": "Aliens", "folder_year": 1999}
+
+    outcome = service._upload_asset(asset, index, dry_run=True)
+    assert outcome.uploaded == 2
+    sent = [message for message in said if "Uploaded Poster for" in message]
+    assert len(sent) == 2 and sent[0].endswith("Aliens (1999) → Plex / Movies") and sent[1].endswith("Aliens (1999) [Extended Cut] → Plex / Movies")
+
+
 def test_clear_upload_cache_for_target_covers_artwork(test_db, tmp_path):
     """An edition change (or a Reapply) must forget the artwork too, or Plex's new edition item
     gets the poster and none of the logo/background."""
