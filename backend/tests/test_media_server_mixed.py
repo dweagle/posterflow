@@ -133,6 +133,44 @@ def test_build_index_over_jellyfin_instance(test_db, monkeypatch):
     ]
 
 
+def test_a_full_run_keeps_the_client_its_index_read_each_server_with(test_db, monkeypatch):
+    import services.asset_upload as upload_module
+
+    _patch_jellyfin(monkeypatch)
+    instance = {"name": "J", "url": "http://j", "api_key": "k", "type": "jellyfin"}
+    service = AssetUploadService(test_db)
+    index, _ = service._build_plex_index([instance], J_MOVIES)
+    monkeypatch.setattr(upload_module, "create_media_server_client", lambda inst: pytest.fail("the server was connected to again"))
+    assert service._run_client(instance) is index["movies"]["heat"][0].client
+
+
+def test_the_overlay_engine_lists_through_the_runs_own_clients(test_db, monkeypatch):
+    """The badge pass asked each server for everything a second time through clients of its own."""
+    import services.asset_upload as upload_module
+    from services.overlays.config import save_config
+
+    save_config(test_db, {"enabled": True, "types": {"rating": {"enabled": True}}})
+    service = AssetUploadService(test_db)
+    read_by_index = object()
+    service._run_clients = {"J": read_by_index}
+    made = []
+    monkeypatch.setattr(upload_module, "create_media_server_client", lambda inst: made.append(inst["name"]) or object())
+    engine = service.overlays
+    assert engine._client_factory({"name": "J"}) is read_by_index and made == []
+    other = engine._client_factory({"name": "Loft"})  # a server the index did not read: one client for the job
+    assert engine._client_factory({"name": "Loft"}) is other and made == ["Loft"]
+
+
+def test_a_server_the_engine_could_not_reach_is_asked_again(test_db, monkeypatch):
+    import services.asset_upload as upload_module
+
+    service = AssetUploadService(test_db)
+    answers = [None, "client"]
+    monkeypatch.setattr(upload_module, "create_media_server_client", lambda inst: answers.pop(0))
+    assert service._run_client({"name": "J"}) is None
+    assert service._run_client({"name": "J"}) == "client"
+
+
 def test_build_index_warns_about_a_library_whose_items_carry_no_ids(test_db, monkeypatch):
     """A legacy-agent library arrives with no provider ids at all; say so once per library,
     because every downstream stage quietly degrades to title-only matching for it."""

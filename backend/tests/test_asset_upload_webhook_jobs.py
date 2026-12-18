@@ -63,6 +63,9 @@ class _RestHook:
     def badges_server_images(self):
         return self.badges
 
+    def preload_records(self):
+        pass
+
     def preload_media(self):
         self.preloads += 1
         if self.error:
@@ -88,6 +91,7 @@ def _full_run(test_db, monkeypatch, hook, *, dry_run=False, progress_callback=No
     if hook is not None:
         run, preload = hook.run, hook.preload_media
         hook.run = lambda **kwargs: (order.append("the rest"), run(**kwargs))[1]
+        hook.preload_records = lambda: order.append("badge records")
         hook.preload_media = lambda: (order.append("file details"), preload())[1]
     result = service.run_full_upload(dry_run=dry_run, reapply=False, remove_overlay_label=False, progress_callback=progress_callback)
     return result, order
@@ -100,7 +104,8 @@ def test_full_run_ends_by_badging_what_it_had_no_file_for(test_db, monkeypatch):
     heard = []
     result, order = _full_run(test_db, monkeypatch, hook, progress_callback=lambda done, total, stats, message: heard.append((done, total, message)))
     # The pass lists each library's media files, so they are read once, before the posters, for both.
-    assert result["success"] is True and order == ["file details", "posters", "the rest"] and hook.preloads == 1
+    # The badge records the posters are checked against are read up front too, in one go.
+    assert result["success"] is True and order == ["badge records", "file details", "posters", "the rest"] and hook.preloads == 1
     assert hook.runs == [{"mode": "incremental", "dry_run": False, "rest_only": True}]
     assert heard == [(0, 1, "Overlays: reading file details"), (650, 1000, "Overlays: Film")]  # 3 of 10 through the pass, which is the second half of the run
 
@@ -141,14 +146,14 @@ def test_each_part_of_a_full_run_gets_its_share_of_the_bar(test_db, monkeypatch)
 def test_full_run_skips_the_pass_when_nothing_asks_for_it(test_db, monkeypatch):
     off = _RestHook(badges=False)  # overlays off, or neither "no Posterflow file" option on
     result, order = _full_run(test_db, monkeypatch, off)
-    assert result["success"] is True and order == ["posters"] and off.runs == [] and off.preloads == 0  # no pass after: each item is asked for its own files
+    assert result["success"] is True and order == ["badge records", "posters"] and off.runs == [] and off.preloads == 0  # no pass after: each item is asked for its own files
     result, order = _full_run(test_db, monkeypatch, None)  # no engine: overlays off and nothing badged
     assert result["success"] is True and order == ["posters"]
 
 
 def test_a_failed_pass_never_fails_the_upload(test_db, monkeypatch):
     result, order = _full_run(test_db, monkeypatch, _RestHook(error=RuntimeError("TMDB did not answer")))
-    assert result["success"] is True and order == ["file details", "posters", "the rest"]  # nor does a failed read up front
+    assert result["success"] is True and order == ["badge records", "file details", "posters", "the rest"]  # nor does a failed read up front
 
 
 def test_an_image_kind_a_server_item_cannot_take_is_skipped_not_failed(test_db):

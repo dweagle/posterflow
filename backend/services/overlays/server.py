@@ -59,6 +59,7 @@ from .config import overlay_signature
 from .finales import FinaleLookup
 from .lookups import Lookups
 from .metadata import MetadataProvider, describe_record
+from .records import AHEAD, BadgeRecords
 from .registry import all_types
 from .render import draws_band, join_lines, render_badges, stand_in_mark, wants_band
 from .rules import Unavailable
@@ -186,7 +187,7 @@ class ServerOverlayEngine:
         self._pending: Dict[str, Optional[Dict[str, Any]]] = {}  # uploads in flight, by item key
         self.off_turn: Callable[[], Any] = nullcontext  # a run's or the uploader's: lets its other items carry on meanwhile
         self._lock = threading.Lock()
-        self._state = self._load_state()
+        self._state: Dict[str, Any] = {"items": BadgeRecords(db)}  # every badged item, keyed "<instance>|<item id>"
         self._upserts: Dict[str, Dict[str, Any]] = {}
         self._deletes: Set[str] = set()
         self._overlay_hashes: Dict[int, str] = {}  # id(overlay definition) → overlay_signature, computed once
@@ -326,18 +327,8 @@ class ServerOverlayEngine:
             )
 
     # ── state ──────────────────────────────────────────────────────────────
-    def _load_state(self) -> Dict[str, Any]:
-        """Every badged item, keyed "<instance>|<item id>"."""
-        try:
-            items = {row.key: row.to_entry() for row in self.db.query(OverlayItem)}
-        except SQLAlchemyError as exc:
-            self.db.rollback()
-            log_warning(LogTags.OVERLAYS, f"Could not read the overlay state: {exc}")
-            items = {}
-        return {"items": items}
-
     def badged_count(self) -> int:
-        return len(self._state.get("items") or {})
+        return len(self._state["items"])
 
     def forget(self, instance_name: str, item_id: str) -> None:
         """Drop an item's badge record (its poster was reset by a tool)."""
@@ -351,9 +342,9 @@ class ServerOverlayEngine:
         Collection and episode records only when the listing holds those too."""
         seen = {f"{instance_name}|{item.item_id}" for item in items}
         libraries = {lib_key} | {self._library_of(item, lib_key) for item in items}
-        gone = [k for k, e in list(self._state["items"].items())
-                if e.get("instance") == instance_name and e.get("library") in libraries and k not in seen
-                and (collections or e.get("item_type") != "collection") and (episodes or e.get("item_type") != "episode")]
+        gone = [k for k, (name, library, kind) in list(self._state["items"].known().items())
+                if name == instance_name and library in libraries and k not in seen
+                and (collections or kind != "collection") and (episodes or kind != "episode")]
         for k in gone:
             self._drop_entry(k)
         return len(gone)
@@ -393,10 +384,11 @@ class ServerOverlayEngine:
                         self.db.add(row)
                     row.apply(entry)
                 self.db.commit()
+                self._state["items"].saved([*self._deletes, *self._upserts])
             except SQLAlchemyError as exc:
                 self.db.rollback()
                 log_warning(LogTags.OVERLAYS, f"Could not write the overlay state: {exc}")
-            self._upserts, self._deletes = {}, set()  # the in-memory state already carries them
+            self._upserts, self._deletes = {}, set()  # what was not written stays this job's own view
 
     def flush(self) -> None:
         self.metadata.flush()
@@ -807,7 +799,7 @@ class ServerOverlayEngine:
             noun = self._noun(item)
             self._log_item(f"{label} | " + (f"Plex shows no {noun} for it" if changed == "blank" else f"the {noun} on the server is no longer ours"))
             return changed
-        if persist and self._state["items"].get(key) is entry:  # not when an upload recorded the item meanwhile
+        if persist and self._state["items"].get(key) == entry:  # not when an upload recorded the item meanwhile
             self._set_entry(key, {**entry, "server_key": hint})
         return ""
 
@@ -870,6 +862,12 @@ class ServerOverlayEngine:
             log_warning(LogTags.OVERLAYS, f"{instance_name}: the media details of library {library_key} did not arrive (a request failed). "
                                           "Its items are left as they are this run.")
         return by_id, cut_short
+
+    def preload_records(self) -> None:
+        """Before a full upload run: read the record of everything but the episodes in a few
+        goes. The run's placed posters are checked against them, in no order the table knows."""
+        records = self._state["items"]
+        records.read_ahead(key for key, (_name, _library, kind) in list(records.known().items()) if kind != "episode")
 
     def preload_media(self) -> None:
         """Before a full upload run: read the media files of every library an overlay reads them
@@ -1219,9 +1217,9 @@ class ServerOverlayEngine:
                 return True
             if composite_sha != entry.get("composite_sha1"):
                 return True
-            self._set_entry(key, {**entry, "sig": sig})
+            entry = {**entry, "sig": sig}
+            self._set_entry(key, entry)
             self._commit_state()
-            entry = self._state["items"][key]
         if self._server_ref(entry) is not None:
             return True  # badged on the server's own poster before this file existed: redo it on the file
         # Two placed folders can feed the same item (a duplicate the cleanup step removes later):
@@ -1300,7 +1298,7 @@ class ServerOverlayEngine:
                     job_id: Optional[int] = None) -> Dict[str, Any]:
         """Overlays are off: upload the clean poster for every badged item and forget it."""
         self.dry_run = self.dry_run or dry_run
-        entries = dict(self._state["items"])
+        entries = dict(self._state["items"].items())
         if not entries:
             log_info(LogTags.OVERLAYS, "No item carries a badge — nothing to restore")
             return self.stats
@@ -1367,8 +1365,9 @@ class ServerOverlayEngine:
     def _left_out(self, selected: Dict[str, List[Dict[str, Any]]]) -> Dict[str, Dict[str, Any]]:
         """Badge records in libraries overlays no longer cover (unticked, or their server gone)."""
         keys = {name: {str(lib.get("key", "")).rsplit("/", 1)[-1] for lib in libs} for name, libs in selected.items()}
-        return {k: e for k, e in self._state["items"].items()
-                if e.get("library") and str(e["library"]).rsplit("/", 1)[-1] not in keys.get(str(e.get("instance")), set())}
+        records = self._state["items"]
+        return records.entries(k for k, (name, library, _kind) in list(records.known().items())
+                               if library and library.rsplit("/", 1)[-1] not in keys.get(name, set()))
 
     def badge_on_server(self, items: List[Tuple[Any, Any]], *, dry_run: bool = False) -> Dict[str, int]:
         """A webhook's or a single upload's title, right after its uploads: each of `items` (an
@@ -1441,6 +1440,7 @@ class ServerOverlayEngine:
             log_info(LogTags.OVERLAYS, f"Overlays on: {names} ({source}); mode: {mode}{' (dry run)' if dry_run else ''}")
         self.metadata.begin_run(refresh=mode == "rebuild")
         self.lookups.begin_run(refresh=mode == "rebuild")
+        self._state["items"].known()  # a run's look over the records dates from before it lists the servers
         if mode == "rebuild" and self._needs_tmdb and self.metadata.available:
             log_info(LogTags.OVERLAYS, "Rebuild: the TMDB cache is set aside, every title is asked again")
 
@@ -1469,8 +1469,8 @@ class ServerOverlayEngine:
                 # switched off, so they get their clean poster back instead of being forgotten.
                 lib_keys = {lib_key} | {self._library_of(i, lib_key) for i in items[:1]}
                 badged_seasons = set() if seasons_wanted else {
-                    k for k, e in self._state["items"].items()
-                    if e.get("instance") == name and e.get("item_type") == "season" and e.get("library") in lib_keys}
+                    k for k, (server, library, kind) in self._state["items"].known().items()
+                    if server == name and kind == "season" and library in lib_keys}
                 if shows and (seasons_wanted or badged_seasons):
                     try:
                         for season in client.get_library_seasons(lib_key):
@@ -1482,8 +1482,8 @@ class ServerOverlayEngine:
                 # badged before their clean card back.
                 cards_wanted = self.badges_cards(name, lib_key)
                 badged_episodes = set() if cards_wanted else {
-                    k for k, e in self._state["items"].items()
-                    if e.get("instance") == name and e.get("item_type") == "episode" and e.get("library") in lib_keys}
+                    k for k, (server, library, kind) in self._state["items"].known().items()
+                    if server == name and kind == "episode" and library in lib_keys}
                 episodes: List[Any] = []
                 episodes_listed = False
                 if shows and (cards_wanted or badged_episodes):
@@ -1506,10 +1506,15 @@ class ServerOverlayEngine:
         for name, client, lib_key, items, shows, episodes_listed in work:
             before = self._snapshot()
 
+            ahead = {items[at].item_id: at for at in range(0, len(items), AHEAD)}
+
             def handle(item: Any) -> None:
                 nonlocal done
                 if job_id is not None:
                     check_cancelled(job_id)
+                at = ahead.get(item.item_id)
+                if at is not None:  # the first of the next AHEAD items: their records in one read
+                    self._state["items"].read_ahead(f"{name}|{i.item_id}" for i in items[at:at + AHEAD])
                 done += 1
                 episode = item.item_type == "episode"
                 parent = shows.get(item.show_id) if episode else shows.get(item.parent_id) if item.item_type == "season" else None
@@ -1534,7 +1539,8 @@ class ServerOverlayEngine:
             if not dry_run:
                 self.forget_gone(name, lib_key, items, episodes=episodes_listed)
         # Collections never carry a badge: a record one has gets its clean poster back and goes.
-        badged_collections = {k: e for k, e in self._state["items"].items() if e.get("item_type") == "collection"}
+        records = self._state["items"]
+        badged_collections = records.entries(k for k, (_name, _library, kind) in list(records.known().items()) if kind == "collection")
         if badged_collections:
             log_info(LogTags.OVERLAYS, f"{len(badged_collections)} collection(s) carry a badge: putting the clean poster back")
             self._restore_entries(badged_collections, clients, dry_run=dry_run, progress=progress, job_id=job_id)
@@ -1547,14 +1553,16 @@ class ServerOverlayEngine:
         return self.stats
 
 
-def build_server_engine(db: Session) -> Optional[ServerOverlayEngine]:
+def build_server_engine(db: Session, client_factory: Optional[Callable[[Dict[str, Any]], Any]] = None) -> Optional[ServerOverlayEngine]:
     """The engine for a run or an upload job. With overlays off it still comes back while items
     carry a badge, so clean uploads can drop their records and a run can restore them; None
-    only when there is nothing to do."""
+    only when there is nothing to do. An upload job hands in its own server clients, so the
+    engine lists from what the job already read."""
     from .config import load_config, overlays_active
 
     config = load_config(db)
     if overlays_active(config):
-        return ServerOverlayEngine(db, config)
-    engine = ServerOverlayEngine(db, {**config, "types": {k: {**v, "enabled": False} for k, v in config["types"].items()}})
-    return engine if engine.badged_count() else None
+        return ServerOverlayEngine(db, config, client_factory=client_factory)
+    if not badged_count(db):
+        return None
+    return ServerOverlayEngine(db, {**config, "types": {k: {**v, "enabled": False} for k, v in config["types"].items()}}, client_factory=client_factory)

@@ -1,4 +1,4 @@
-from typing import Any, Dict
+from typing import Any, Dict, Iterable
 
 from sqlalchemy import Column, Float, Integer, String, Text, UniqueConstraint
 from sqlalchemy.sql import func
@@ -34,9 +34,13 @@ class OverlayItem(Base):
         return f"{self.instance}|{self.item_id}"
 
     def to_entry(self) -> Dict[str, Any]:
-        entry: Dict[str, Any] = {"instance": self.instance}
-        for field in self.FIELDS:
-            value = getattr(self, field)
+        return self.entry_of(self.instance, (getattr(self, field) for field in self.FIELDS))
+
+    @classmethod
+    def entry_of(cls, instance: str, values: Iterable[Any]) -> Dict[str, Any]:
+        """A record as the engine holds it, from the values of FIELDS in their order."""
+        entry: Dict[str, Any] = {"instance": instance}
+        for field, value in zip(cls.FIELDS, values):
             if value is not None:
                 entry[field] = value
         return entry

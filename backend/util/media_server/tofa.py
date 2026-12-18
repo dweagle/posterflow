@@ -1,9 +1,10 @@
+import json
 import logging
 import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 from urllib.parse import quote
 
 import requests
@@ -21,7 +22,7 @@ from util.media_server.types import (
     MediaServerLibrary,
     provider_ids_match,
 )
-from util.id_providers import ID_PROVIDERS
+from util.id_providers import ID_FIELDS, ID_PROVIDERS
 from util.media_types import LIBRARY_TYPES, SHOW_PART_TYPES, TITLE_TYPES
 
 logging.getLogger("requests").setLevel(logging.WARNING)
@@ -55,11 +56,20 @@ FIELD_KEYS = {"genre": "genres", "studio": "studios"}
 
 PAGE_SIZE = 200  # the most a title listing gives per page
 BATCH_SIZE = 50  # the most ids one batch request takes
+DETAILS_AGE = 900  # seconds a library's kept read is listed from; an older one is read whole again
 FILES_PAGE = 1000
-DETAILS_TTL = 60  # seconds a library's titles are kept, so one run's listings share one read
 REFRESH_POLLS = 60  # half-second looks at a title's refresh before moving on without it
 COLLECTIONS_KEY = "collections"
-DROPPED_KEYS = ("cast", "crew", "overview", "tagline")  # heavy and never read
+# What is read of a title's record. A library's records are cut down to this as they arrive: whole, one show's is hundreds of KB.
+TITLE_KEYS = ("id", "library_id", "media_type", "title", "original_title", "release_date", "scan_year_hint", "added_at", "provider_ids", *ID_FIELDS,
+              "poster_path", "content_rating", "tofa_audience_rating", "tofa_critics_rating", "genres", "studios")
+SEASON_KEYS = ("id", "season_number", "title", "air_date", "poster_path")
+EPISODE_KEYS = ("id", "episode_number", "title", "air_date", "still_path", "tmdb_episode_id")
+FILE_KEYS = ("file_path", "available", "resolution", "height", "active_width", "active_height", "hdr", "dolby_vision_profile", "video_codec",
+             "display_aspect_ratio", "duration_ms", "bitrate")
+AUDIO_KEYS = ("language", "codec", "profile", "atmos", "title", "channels")
+SUBTITLE_KEYS = ("language",)
+SHOW_FILE_KEYS = ("file_path", "available")  # a show's own file list repeats its episodes' files: only its folder is read from it
 FRAME_SOURCE = "generated"  # the source of a still Tofa cut from the video
 FRAME_NAME = "generated-"  # what such a still's file name starts with
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)  # a title, season or episode id
@@ -116,6 +126,38 @@ def _has_file(episode: Dict[str, Any]) -> bool:
     return any(isinstance(f, dict) and f.get("available", True) for f in episode.get("files") or [])
 
 
+def _kept(row: Dict[str, Any], keys: Tuple[str, ...]) -> Dict[str, Any]:
+    return {key: row[key] for key in keys if key in row}
+
+
+def _dicts(rows: Any) -> List[Dict[str, Any]]:
+    return [row for row in rows or [] if isinstance(row, dict)]
+
+
+def _cut_file(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        **_kept(row, FILE_KEYS),
+        "audio_tracks": [_kept(track, AUDIO_KEYS) for track in _dicts(row.get("audio_tracks"))],
+        "subtitle_tracks": [_kept(track, SUBTITLE_KEYS) for track in _dicts(row.get("subtitle_tracks"))],
+    }
+
+
+def _cut_title(row: Dict[str, Any]) -> Dict[str, Any]:
+    """A title's record with only what is read of it."""
+    files = _dicts(row.get("files"))
+    return {
+        **_kept(row, TITLE_KEYS),
+        "files": [_kept(f, SHOW_FILE_KEYS) for f in files] if row.get("media_type") == "tv" else [_cut_file(f) for f in files],
+        "seasons": [
+            {**_kept(season, SEASON_KEYS), "episodes": [
+                {**_kept(episode, EPISODE_KEYS), "files": [_cut_file(f) for f in _dicts(episode.get("files"))]}
+                for episode in _dicts(season.get("episodes"))
+            ]}
+            for season in _dicts(row.get("seasons"))
+        ],
+    }
+
+
 class TofaClient(MediaServerClient):
     """Tofa REST client (0.14+, API 201; written from its published OpenAPI document)."""
 
@@ -140,7 +182,11 @@ class TofaClient(MediaServerClient):
 
         self._libraries_cache: Optional[List[MediaServerLibrary]] = None
         self._libraries_unanswered = False  # the last library list request got no answer
-        self._details_cache: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+        # per library: when it was read, and its titles by id as JSON text (far smaller than as records)
+        self._details_cache: Dict[str, Tuple[float, Dict[str, str]]] = {}
+        self._details_lock = threading.Lock()  # one listing at a time: a second one lists from the first one's read
+        self._changed: Set[str] = set()  # titles this client changed since their record was read
+        self._changed_guard = threading.Lock()
         self._title_locks: Dict[str, threading.RLock] = {}
         self._locks_guard = threading.Lock()
         self.failed_requests = 0  # requests given up on; a listing then comes back empty, which is no answer
@@ -251,30 +297,66 @@ class TofaClient(MediaServerClient):
             page += 1
         return rows[:limit] if limit else rows
 
-    def _details(self, ids: List[str], on_page: Optional[Callable[[int], None]] = None) -> List[Dict[str, Any]]:
-        """The full record of each title (ids, files, seasons and their episodes), in the order asked."""
-        found: Dict[str, Dict[str, Any]] = {}
+    def _read_details(self, ids: List[str], on_page: Optional[Callable[[int], None]] = None) -> Iterator[Dict[str, Any]]:
+        """Each title's record, cut down to what is read of it (ids, files, seasons and their
+        episodes), in the order asked. One batch is in memory at a time."""
         for start in range(0, len(ids), BATCH_SIZE):
             chunk = ids[start:start + BATCH_SIZE]
             data = self._request("POST", "/api/v1/media/batch", json={"ids": chunk})
-            for row in data if isinstance(data, list) else []:
-                if isinstance(row, dict) and row.get("id"):
-                    found[str(row["id"])] = {k: v for k, v in row.items() if k not in DROPPED_KEYS}
+            found = {str(row["id"]): _cut_title(row) for row in _dicts(data if isinstance(data, list) else []) if row.get("id")}
+            del data  # the whole records go before the next batch is read
+            yield from (found[i] for i in chunk if i in found)
             if on_page and start + BATCH_SIZE < len(ids):
                 on_page(start + len(chunk))
-        return [found[i] for i in ids if i in found]
 
-    def _library_details(self, local_id: str, on_page: Optional[Callable[[int], None]] = None) -> List[Dict[str, Any]]:
-        """Every title of a library in full. Kept for a minute and dropped by any change this
-        client makes, so a run's item, season, episode and media listings cost one read."""
-        cached = self._details_cache.get(local_id)
-        if cached and time.monotonic() - cached[0] < DETAILS_TTL:
-            return cached[1]
-        ids = [str(row["id"]) for row in self._summaries({"library_id": local_id}) if row.get("id")]
-        details = self._details(ids, on_page)
-        if len(details) == len(ids):  # a short read is no answer: not kept
-            self._details_cache[local_id] = (time.monotonic(), details)
-        return details
+    def _details(self, ids: List[str], on_page: Optional[Callable[[int], None]] = None) -> List[Dict[str, Any]]:
+        return list(self._read_details(ids, on_page))
+
+    def _changed_title(self, title_id: str) -> None:
+        """This client changed a title, a season or an episode of it: its record is read again before the next listing."""
+        with self._changed_guard:
+            self._changed.add(str(title_id))
+
+    def _take_changed(self, ids: Iterable[str]) -> List[str]:
+        """The changed titles among these, no longer marked: a change that lands while they are read marks them again."""
+        with self._changed_guard:
+            taken = [i for i in ids if i in self._changed] if self._changed else []
+            self._changed.difference_update(taken)
+        return taken
+
+    def _texts(self, ids: List[str], on_page: Optional[Callable[[int], None]] = None) -> Dict[str, str]:
+        return {str(detail["id"]): json.dumps(detail, separators=(",", ":")) for detail in self._read_details(ids, on_page)}
+
+    def _kept_details(self, local_id: str) -> Optional[Dict[str, str]]:
+        """A library's kept read with the titles this client changed read again, in the listing's
+        order. None when there is none, it is too old, or a changed title gave no record."""
+        read_at, kept = self._details_cache.get(local_id) or (0.0, None)
+        if kept is None or time.monotonic() - read_at > DETAILS_AGE:
+            self._details_cache.pop(local_id, None)
+            return None
+        changed = self._take_changed(kept)
+        fresh = self._texts(changed) if changed else {}
+        if len(fresh) != len(changed):  # gone from the server, or no answer: the library is read whole
+            self._details_cache.pop(local_id, None)
+            return None
+        kept.update(fresh)
+        return kept
+
+    def _library_details(self, local_id: str, on_page: Optional[Callable[[int], None]] = None) -> Iterator[Dict[str, Any]]:
+        """Every title of a library, one at a time. The read is kept for a while and only the
+        titles this client changed are read again, so a job's item, season, episode and media
+        listings cost one read."""
+        with self._details_lock:
+            kept = self._kept_details(local_id)
+            if kept is None:
+                read_at = time.monotonic()
+                ids = list(dict.fromkeys(str(row["id"]) for row in self._summaries({"library_id": local_id}) if row.get("id")))
+                self._take_changed(ids)  # this read holds their changes
+                kept = self._texts(ids, on_page)
+                if len(kept) == len(ids):  # a short read is no answer: not kept
+                    self._details_cache[local_id] = (read_at, kept)
+            texts = list(kept.values())
+        return (json.loads(text) for text in texts)
 
     def _detail(self, item_id: str) -> Optional[Dict[str, Any]]:
         data = self._request("GET", f"/api/v1/media/{item_id}", missing_ok=True)
@@ -316,7 +398,7 @@ class TofaClient(MediaServerClient):
             ratings=_ratings(detail),
             content_rating=str(detail.get("content_rating") or "").strip() or None,
             image_tag=_image_tag(detail.get("poster_path")),
-            native=detail,
+            native={},  # no record rides on an item: a dict marks a server that tags its images
             client=self,
         )
 
@@ -338,7 +420,7 @@ class TofaClient(MediaServerClient):
             thumb_path=f"/cache/{season['poster_path']}" if season.get("poster_path") else None,
             virtual=with_files == 0,  # Tofa lists a season it knows of before any episode is on disk: like Jellyfin's missing episodes
             image_tag=_image_tag(season.get("poster_path")),
-            native={k: v for k, v in season.items() if k != "episodes"},
+            native={},
             client=self,
         )
 
@@ -361,7 +443,7 @@ class TofaClient(MediaServerClient):
             thumb_path=f"/cache/{episode['still_path']}" if episode.get("still_path") else None,
             virtual=not files,
             image_tag=_image_tag(episode.get("still_path")),
-            native=episode,
+            native={},
             client=self,
         )
 
@@ -399,7 +481,7 @@ class TofaClient(MediaServerClient):
             child_count=row.get("item_count"),
             thumb_path=f"/cache/{poster}" if poster and "://" not in poster else None,
             image_tag=_image_tag(poster),
-            native=row,
+            native={},
             client=self,
         )
 
@@ -701,14 +783,13 @@ class TofaClient(MediaServerClient):
             return False
         name = Path(filepath).name
         files = {"file": (name, raw, CONTENT_TYPES.get(Path(filepath).suffix.lower(), "image/jpeg"))}
-        if collection:
-            result = self._request("PUT", f"/api/v1/collections/{item.item_id}/artwork/{IMAGE_TYPE_MAP[kind]}", files=files)
-        else:
-            title_id, query = scope
-            # replace: Tofa deletes our earlier uploads of this image with their files, instead of keeping each as a choice
-            with self._title_lock(title_id):
-                result = self._request("POST", f"/api/v1/media/{title_id}/artwork/upload", params={**query, "replace": "true"}, files=files)
-        self._details_cache.clear()
+        if collection:  # no title's record holds a collection's image
+            return self._request("PUT", f"/api/v1/collections/{item.item_id}/artwork/{IMAGE_TYPE_MAP[kind]}", files=files) is not None
+        title_id, query = scope
+        # replace: Tofa deletes our earlier uploads of this image with their files, instead of keeping each as a choice
+        with self._title_lock(title_id):
+            result = self._request("POST", f"/api/v1/media/{title_id}/artwork/upload", params={**query, "replace": "true"}, files=files)
+        self._changed_title(title_id)
         return result is not None
 
     def _candidates(self, title_id: str, query: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -719,9 +800,10 @@ class TofaClient(MediaServerClient):
     def _choose(self, title_id: str, query: Dict[str, Any], candidate: Dict[str, Any]) -> bool:
         body = {"image_type": query["type"], **{k: v for k, v in query.items() if k != "type"}}
         body.update({"url": candidate["url"]} if candidate.get("url") else {"path": candidate.get("path")})
-        self._details_cache.clear()
         with self._title_lock(title_id):
-            return self._request("POST", f"/api/v1/media/{title_id}/artwork", json=body) is not None
+            chosen = self._request("POST", f"/api/v1/media/{title_id}/artwork", json=body) is not None
+        self._changed_title(title_id)
+        return chosen
 
     @staticmethod
     def _own_candidate(candidates: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -768,16 +850,15 @@ class TofaClient(MediaServerClient):
         if not path:
             return False
         params = {"path": path, **{k: v for k, v in query.items() if k != "type"}}
-        self._details_cache.clear()
         with self._title_lock(title_id):
             before = "" if "episode_id" in params else self._last_refresh(title_id)  # a still comes back without a refresh
             data = self._request("DELETE", f"/api/v1/media/{title_id}/artwork", params=params, missing_ok=True)
-            if not isinstance(data, dict) or not data.get("removed"):
-                return False
-            if data.get("refreshing"):
+            removed = isinstance(data, dict) and bool(data.get("removed"))
+            if removed and data.get("refreshing"):
                 self._await_refresh(title_id, before)
                 self._await_own(title_id, query)
-        return True
+        self._changed_title(title_id)
+        return removed
 
     def _reset_child(self, item: MediaServerItem, kind: str, already: Optional[Set[str]]) -> bool:
         """A season poster or episode still back to Tofa's own: the upload it shows is deleted.
@@ -803,7 +884,6 @@ class TofaClient(MediaServerClient):
         Tofa shows its own again. An image picked on the server is a locked field: unlocked,
         one refresh brings Tofa's image back. squareart has no Tofa equivalent."""
         if item.item_type == "collection":
-            self._details_cache.clear()
             return {
                 kind: kind in (IMAGE_KIND_POSTER, IMAGE_KIND_BACKGROUND)
                 and self._request("DELETE", f"/api/v1/collections/{item.item_id}/artwork/{IMAGE_TYPE_MAP[kind]}") is not None
@@ -832,12 +912,12 @@ class TofaClient(MediaServerClient):
             else:
                 fields.append(field)
         if fields:
-            self._details_cache.clear()
             with self._title_lock(item.item_id):
                 ok = (
                     self._request("POST", f"/api/v1/media/{item.item_id}/unlock", json={"fields": fields}) is not None
                     and self._refresh(str(item.item_id))
                 )
+            self._changed_title(str(item.item_id))
             done.update({kind: ok for kind in kinds if IMAGE_FIELDS.get(kind) in fields})
         return done
 

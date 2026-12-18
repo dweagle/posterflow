@@ -794,7 +794,7 @@ def test_tmdb_names_an_episode_in_another_language(test_db, isolated_overlay_fil
     soon = MetadataProvider("key", now=t0 + 3600, db=test_db, names=True)
     monkeypatch.setattr(soon._session, "get", fake_get)
     assert soon.episode_name(7, 1, 2, "ja") == "" and len(calls) == 4
-    assert not any(key.startswith("names:") for key in MetadataProvider("key", db=test_db)._cache) and any(key.startswith("names:") for key in soon._cache)
+    assert not any(key.startswith("names:") for key in MetadataProvider("key", db=test_db)._kept) and any(key.startswith("names:") for key in soon._kept)
     # TMDB down: a kept answer still serves, a season never asked for is unknown.
     down = MetadataProvider("key", now=t0 + 30 * 86400, db=test_db, names=True)
     monkeypatch.setattr(down._session, "get", lambda *a, **k: (_ for _ in ()).throw(ConnectionError("down")))

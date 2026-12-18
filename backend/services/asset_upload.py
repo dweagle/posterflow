@@ -223,6 +223,7 @@ class AssetUploadService:
         self._next_upload_at = 0.0
         self._record_cache: Dict[str, Optional[Dict[str, Any]]] = {}  # per-run in-memory cache of DB records
         self._overlay_hook: Any = _UNSET  # the overlay engine for this run, built on first poster upload
+        self._run_clients: Dict[str, MediaServerClient] = {}  # per media server: the client a full run's index read it with
         self._by_instance: Dict[str, Dict[str, Any]] = {}  # per media server: posters/artwork uploaded or already current this run
         self._server_posters: Optional[Dict[str, Dict[str, Any]]] = None  # what we last put on each Jellyfin item, loaded on first use
         self._server_posters_pending = 0  # ledger rows and bundle notes flushed but not yet committed (committed in batches)
@@ -795,6 +796,8 @@ class AssetUploadService:
 
         stats = self._build_run_stats(local_assets, library_totals)
         self._begin_upload_run(single_target=False)
+        if self.overlays is not None:
+            self.overlays.preload_records()
         self._preload_overlay_media(progress_callback)
         arr_availability = self._get_arr_availability_index()
         # Each part counts its own items; the job's bar gets each part's share of the whole run.
@@ -2186,6 +2189,7 @@ class AssetUploadService:
         index: Dict[str, Dict[str, List[Any]]] = {section: {} for section in MEDIA_GROUPS}
         library_totals: List[Dict[str, Any]] = []
         self._unanswered_servers = {}
+        self._run_clients = {}
 
         for instance in plex_instances:
             instance_name = instance["name"]
@@ -2196,6 +2200,7 @@ class AssetUploadService:
             client = self._connect_media_server_client(instance, attempts=self.SERVER_ASK_ATTEMPTS)
             if client is None:
                 continue
+            self._run_clients[instance_name] = client
 
             # Jellyfin box sets are server-global — index them once per instance
             per_library_collections = client.supports(CAP_PER_LIBRARY_COLLECTIONS)
@@ -3979,6 +3984,18 @@ class AssetUploadService:
         takes = getattr(client, "takes_image", None)
         return bool(takes(item, kind)) if callable(takes) else True
 
+    def _run_client(self, instance: Dict[str, Any]) -> Optional[MediaServerClient]:
+        """The client this job already read a server with, so the overlay engine lists from the
+        same read instead of asking the server for everything again. A server the index did not
+        read gets one client for the job."""
+        name = str(instance.get("name") or "")
+        client = self._run_clients.get(name)
+        if client is None:
+            client = create_media_server_client(instance)
+            if client is not None:
+                self._run_clients[name] = client
+        return client
+
     @property
     def overlays(self) -> Any:
         """The overlay engine for this run: posters get their badge composed before the upload,
@@ -3987,7 +4004,7 @@ class AssetUploadService:
             try:
                 from services.overlays.server import build_server_engine
 
-                self._overlay_hook = build_server_engine(self.db)
+                self._overlay_hook = build_server_engine(self.db, client_factory=self._run_client)
                 if self._overlay_hook is not None:
                     self._overlay_hook.off_turn = self._off_turn
             except Exception as e:

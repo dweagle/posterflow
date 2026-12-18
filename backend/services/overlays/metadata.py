@@ -142,7 +142,8 @@ class MetadataProvider:
         self._lock = threading.Lock()
         self._db = db  # None = this run's answers are kept in memory only (previews, tests)
         self._finales = finales  # FinaleLookup (Sonarr → TheTVDB); None = TMDB inference only
-        self._cache: Dict[str, Any] = {}
+        self._kept: Dict[str, str] = {}  # the stored answers as JSON text, read when asked for: far smaller than as records
+        self._cache: Dict[str, Any] = {}  # this run's own answers
         self._dirty: Set[str] = set()
         self._failures = 0
         self._paused = False
@@ -176,12 +177,8 @@ class MetadataProvider:
         if self._db is None:
             return
         try:
-            rows = self._db.query(OverlayMetadataCache)
-            for row in rows if self.want_names else rows.filter(~OverlayMetadataCache.key.startswith(_NAMES_KEY)):
-                try:
-                    self._cache[row.key] = json.loads(row.value)
-                except (json.JSONDecodeError, TypeError):
-                    continue
+            rows = self._db.query(OverlayMetadataCache.key, OverlayMetadataCache.value)
+            self._kept = dict((rows if self.want_names else rows.filter(~OverlayMetadataCache.key.startswith(_NAMES_KEY))).all())
         except SQLAlchemyError as exc:
             self._db.rollback()
             log_warning(LogTags.OVERLAYS, f"Ignoring unreadable overlay metadata cache: {exc}")
@@ -220,8 +217,17 @@ class MetadataProvider:
                 self._db.rollback()
                 log_warning(LogTags.OVERLAYS, f"Could not write the overlay metadata cache: {exc}")
 
+    def _record(self, key: str) -> Any:
+        """A kept answer: this run's own, or else the stored one."""
+        if key in self._cache:
+            return self._cache[key]
+        try:
+            return json.loads(self._kept[key])
+        except (KeyError, json.JSONDecodeError, TypeError):
+            return None
+
     def _fresh(self, key: str, ttl: float) -> Optional[Dict[str, Any]]:
-        entry = self._cache.get(key)
+        entry = self._record(key)
         if not isinstance(entry, dict):
             return None
         fetched = float(entry.get("fetched_at") or 0)
@@ -234,6 +240,7 @@ class MetadataProvider:
     def _store(self, key: str, value: Dict[str, Any]) -> None:
         value["fetched_at"] = self._clock()
         self._cache[key] = value
+        self._kept.pop(key, None)
         self._dirty.add(key)
 
     def _get(self, path: str, params: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
@@ -371,7 +378,7 @@ class MetadataProvider:
     def _details(self, media: str, tmdb_id: int) -> Tuple[Optional[Dict[str, Any]], str]:
         """(trimmed record or None, how it was obtained — for the caller's debug line)."""
         key = f"{'tv' if media == MEDIA_SHOW else 'movie'}:{tmdb_id}"
-        entry = self._cache.get(key)
+        entry = self._record(key)
         if self._usable(media, entry):
             self.stats["cached"] += 1
             age = _age(self._clock() - float(entry.get("fetched_at") or 0))
@@ -386,7 +393,7 @@ class MetadataProvider:
         data = self._get(f"/{'tv' if media == MEDIA_SHOW else 'movie'}/{tmdb_id}",
                          {"append_to_response": ",".join(extras.values())} if extras else None)
         if data is None:
-            stale = self._cache.get(key)  # better a stale answer than none during an outage
+            stale = self._record(key)  # better a stale answer than none during an outage
             if isinstance(stale, dict) and stale.get("data"):
                 return stale.get("data"), "unreachable, using the stale cached record"
             return None, "unreachable"
@@ -438,7 +445,7 @@ class MetadataProvider:
         if self._finales is None or (ctx.tvdb_id is None and ctx.tmdb_id is None):
             return None
         key = f"finales:{ctx.tvdb_id or ''}:{ctx.tmdb_id or ''}"
-        entry = self._cache.get(key)
+        entry = self._record(key)
         if isinstance(entry, dict):
             fetched = float(entry.get("fetched_at") or 0)
             if fetched >= self.run_started or (not self.refresh_all and self._clock() - fetched <= LIVE_REFRESH_FLOOR_SECONDS):
@@ -489,7 +496,7 @@ class MetadataProvider:
         {} when TMDB has no such season, None when TMDB did not answer and nothing is kept.
         `retry` asks again for an answer from before this run that is NAMES_RETRY_SECONDS old."""
         key = f"{_NAMES_KEY}{tmdb_id}:{season}:{language}"
-        entry = self._cache.get(key)
+        entry = self._record(key)
         kept = entry.get("episodes") if isinstance(entry, dict) and isinstance(entry.get("episodes"), dict) else None
         if kept is not None:
             fetched = float(entry.get("fetched_at") or 0)

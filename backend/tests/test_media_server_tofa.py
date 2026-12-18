@@ -166,7 +166,7 @@ def test_library_items_carry_ids_paths_and_attribution(monkeypatch):
     assert movie.library_key == "srv1:lib-m" and movie.library_name == "Movies"
     assert movie.thumb_path == "/api/v1/artwork/m1/poster" and movie.content_rating == "PG-13"
     assert movie.ratings == {"audience": 5.7, "critic": 3.6}  # Tofa's own scores; `rating` is popularity
-    assert "cast" not in movie.native and movie.client is client
+    assert movie.native == {} and movie.client is client
     assert movie.image_tag == "tofa:images/posters/aaa.jpg"
 
 
@@ -199,6 +199,79 @@ def test_a_long_library_is_read_in_pages_and_batches(monkeypatch):
     assert len(client.get_library_items("lib-m")) == 230
     assert [c["params"]["page"] for c in session.made("GET", "/api/v1/media")] == [1, 2]
     assert [len(c["json"]["ids"]) for c in session.made("POST", "/api/v1/media/batch")] == [50, 50, 50, 50, 30]
+    assert [m.item_id for m in client.get_library_items("lib-m")] == [f"m{n}" for n in range(230)]  # the listing's order, from the kept read
+
+
+def test_a_library_read_keeps_only_what_is_read(monkeypatch):
+    """A show's whole record is hundreds of KB, most of it file details nothing reads: those are
+    gone as the record arrives, and no item carries a record."""
+    file = {**SHOW["seasons"][0]["episodes"][0]["files"][0], "download_options": [{"label": "Original"}], "format": {"container": "mkv"},
+            "subtitle_tracks": [{"language": "eng", "codec": "subrip", "title": "English (SDH)"}]}
+    episode = {**_episode("e1", 1), "files": [file], "overview": "A long text", "labels": {"new": True}}
+    show = {**SHOW, "people": [{"name": "Jason Sudeikis"}], "overview": "A long text", "files": [file],
+            "seasons": [{**SHOW["seasons"][0], "overview": "A long text", "episodes": [episode]}]}
+    client, _ = make_client(monkeypatch, library_routes([show]))
+    [listed], [season], [card] = client.get_library_items("lib-t"), client.get_library_seasons("lib-t"), client.get_library_episodes("lib-t")
+    assert listed.native == season.native == card.native == {}
+    assert listed.paths == ["/media/tv/Ted Lasso (2020) {tvdb-383203}"] and card.paths == [file["file_path"]]
+    [(_read_at, kept)] = client._details_cache.values()
+    assert not any(word in text for text in kept.values() for word in ("people", "overview", "labels", "download_options", "format", "subrip"))
+    assert client.library_media("lib-t")["e1"][0]["subtitle_languages"] == ["eng"]
+
+
+class _Noted(dict):
+    """A record that notes each key asked of it, under the name of its level."""
+
+    def __init__(self, data, level, read):
+        super().__init__(data)
+        self.level, self.read = level, read
+
+    def get(self, key, default=None):
+        self.read.setdefault(self.level, set()).add(key)
+        return super().get(key, default)
+
+    def __getitem__(self, key):
+        self.read.setdefault(self.level, set()).add(key)
+        return super().__getitem__(key)
+
+
+def _noted(title, read):
+    def file(data, level="file"):
+        tracks = {key: [_Noted(t, level, read) for t in data.get(key) or []] for key, level in (("audio_tracks", "audio"), ("subtitle_tracks", "subtitle"))}
+        return _Noted({**data, **tracks}, level, read)
+
+    seasons = [
+        _Noted({**season, "episodes": [_Noted({**e, "files": [file(f) for f in e.get("files") or []]}, "episode", read) for e in season["episodes"]]}, "season", read)
+        for season in title.get("seasons") or []
+    ]
+    own = "show file" if title["media_type"] == "tv" else "file"
+    return _Noted({**title, "files": [file(f, own) for f in title.get("files") or []], "seasons": seasons}, "title", read)
+
+
+def test_every_key_read_of_a_library_record_is_a_kept_one(monkeypatch):
+    """The listings are run over whole records that note each key asked of them. A key outside
+    the kept lists would be missing from a real library read, where records arrive cut."""
+    client, _ = make_client(monkeypatch, {"GET /api/v1/media": _listing([])})
+    read = {}
+    bare = {"id": "m2", "media_type": "movie", "files": [{"file_path": "/media/movies/Bare/Bare.mkv"}]}  # every fallback is asked for
+
+    def records(*_args, **_kwargs):
+        return [_noted(title, read) for title in (MOVIE, SHOW, bare)]
+
+    monkeypatch.setattr(client, "_library_details", lambda local_id, on_page=None: iter(records()))
+    monkeypatch.setattr(client, "_details", records)
+    for key in ("lib-m", "lib-t"):
+        client.get_library_items(key), client.get_library_seasons(key), client.get_library_episodes(key), client.library_media(key)
+        client.find_by_field("genre", "comedy", key), client.field_values("studio", key), client.field_values("content_rating", key)
+    client.search("fast"), client.find_by_title("fast"), client.find_by_provider_ids({"tmdb": "584"}, "movie", title="fast")
+    client.get_collection_items(item("collection", "10"))
+    kept = {
+        "title": {*tf.TITLE_KEYS, "files", "seasons"}, "season": {*tf.SEASON_KEYS, "episodes"}, "episode": {*tf.EPISODE_KEYS, "files"},
+        "file": {*tf.FILE_KEYS, "audio_tracks", "subtitle_tracks"}, "show file": set(tf.SHOW_FILE_KEYS),
+        "audio": set(tf.AUDIO_KEYS), "subtitle": set(tf.SUBTITLE_KEYS),
+    }
+    assert set(read) == set(kept)  # every level was read
+    assert {level: keys - kept[level] for level, keys in read.items()} == {level: set() for level in kept}
 
 
 def test_one_read_serves_items_seasons_and_episodes(monkeypatch):
@@ -215,6 +288,19 @@ def test_one_read_serves_items_seasons_and_episodes(monkeypatch):
     assert [(e.item_id, e.season_index, e.index, e.show_id) for e in episodes] == [("e1", 1, 1, "s1")]  # only episodes with a file
 
 
+def test_a_kept_library_is_read_whole_again_after_fifteen_minutes(monkeypatch):
+    client, session = make_client(monkeypatch, library_routes([SHOW]))
+    clock = [1000.0]
+    monkeypatch.setattr(tf.time, "monotonic", lambda: clock[0])
+    client.get_library_items("lib-t")  # an upload job's index
+    clock[0] += 14 * 60
+    client.get_library_episodes("lib-t")  # the same job, badging what it had no file for
+    assert len(session.made("POST", "/api/v1/media/batch")) == 1
+    clock[0] += 2 * 60  # counted from the read, not from the last listing
+    client.get_library_seasons("lib-t")
+    assert len(session.made("POST", "/api/v1/media/batch")) == 2 and len(session.made("GET", "/api/v1/media")) == 2
+
+
 def test_a_library_says_its_language_and_an_episode_its_own_tmdb_id(monkeypatch):
     libraries = [{**LIBRARIES[0], "settings": {"language": "en-US"}}, LIBRARIES[1]]
     first, second = SHOW["seasons"][0]["episodes"]
@@ -225,14 +311,163 @@ def test_a_library_says_its_language_and_an_episode_its_own_tmdb_id(monkeypatch)
     assert [e.provider_ids for e in client.get_library_episodes("lib-t")] == [{"tmdb": "2145398"}, {}]
 
 
-def test_a_change_drops_the_kept_library(monkeypatch, tmp_path):
+def _movies(monkeypatch, tmp_path, count=120, routes=None):
+    """A movie library whose records a test can change, the way an upload does: (client, session, records, rows, poster file)."""
+    records = {f"m{n}": {**MOVIE, "id": f"m{n}", "title": f"Movie {n}"} for n in range(count)}
+    rows = [{"id": key, "title": row["title"]} for key, row in records.items()]
+
+    def uploaded(call):
+        title_id = call["path"].split("/")[4]
+        records[title_id] = {**records[title_id], "poster_path": f"images/posters/manual-{len(session.made('POST', call['path']))}.jpg"}
+        return {"status": "ok"}
+
     poster = tmp_path / "poster.jpg"
     poster.write_bytes(b"jpg")
-    client, session = make_client(monkeypatch, {**library_routes([MOVIE]), "POST /api/v1/media/m1/artwork/upload": {"status": "ok"}})
-    [movie] = client.get_library_items("lib-m")
-    assert client.upload_image(movie, IMAGE_KIND_POSTER, str(poster))
+    client, session = make_client(monkeypatch, {
+        "GET /api/v1/media": _listing(rows),
+        "POST /api/v1/media/batch": lambda call: [records[i] for i in call["json"]["ids"] if i in records],
+        **{f"POST /api/v1/media/{key}/artwork/upload": uploaded for key in records},
+        **(routes or {}),
+    })
+    return client, session, records, rows, str(poster)
+
+
+def _batches(session):
+    return [call["json"]["ids"] for call in session.made("POST", "/api/v1/media/batch")]
+
+
+def test_an_upload_reads_only_its_own_title_again(monkeypatch, tmp_path):
+    client, session, _records, _rows, poster = _movies(monkeypatch, tmp_path)
+    movies = client.get_library_items("lib-m")
+    assert [len(ids) for ids in _batches(session)] == [50, 50, 20]
+    assert client.upload_image(movies[7], IMAGE_KIND_POSTER, poster)
+    again = client.get_library_items("lib-m")
+    assert _batches(session)[3:] == [["m7"]] and len(session.made("GET", "/api/v1/media")) == 1  # one small request, no new listing
+    assert [m.item_id for m in again] == [m.item_id for m in movies]  # the listing's order stays
+    assert again[7].image_tag == "tofa:images/posters/manual-1.jpg" and again[8].image_tag == movies[8].image_tag
     client.get_library_items("lib-m")
-    assert len(session.made("POST", "/api/v1/media/batch")) == 2
+    assert len(_batches(session)) == 4  # read again once, not at every listing
+
+
+def test_every_change_to_a_show_has_it_read_again(monkeypatch, tmp_path):
+    poster = tmp_path / "poster.jpg"
+    poster.write_bytes(b"jpg")
+    client, session = make_client(monkeypatch, {
+        **library_routes([SHOW]),
+        "POST /api/v1/media/s1/artwork/upload": {"status": "ok"}, "POST /api/v1/media/s1/artwork": {"status": "ok"},
+        "GET /api/v1/media/s1/refresh-status": {"last_refresh": {"id": "r1"}},
+        "DELETE /api/v1/media/s1/artwork": {"removed": 1, "refreshing": 0},
+    })
+    season, [episode] = client.get_library_seasons("lib-t")[0], client.get_library_episodes("lib-t")
+    changes = [
+        lambda: client.upload_image(season, IMAGE_KIND_POSTER, str(poster)),  # a season's poster is in its show's record
+        lambda: client.upload_image(episode, tf.IMAGE_KIND_CARD, str(poster)),  # and so is an episode's card
+        lambda: client._choose("s1", {"type": "poster"}, {"url": "https://image.example/own.jpg"}),
+        lambda: client._delete_upload("s1", {"type": "poster"}, "images/posters/manual-1.jpg"),
+    ]
+    for change in changes:
+        before = len(_batches(session))
+        assert change()
+        client.get_library_items("lib-t")
+        assert _batches(session)[before:] == [["s1"]]
+    assert len(session.made("GET", "/api/v1/media")) == 1
+
+
+def test_a_title_unlocked_and_refreshed_is_read_again_after_the_refresh(monkeypatch):
+    locked = {**MOVIE, "poster_path": "images/posters/picked.jpg", "locked_fields": ["poster_path"]}  # picked on the server: no upload to delete
+
+    def unlock(_call):
+        client.get_library_items("lib-m")  # a listing that comes right before the unlock lands
+        return {"status": "ok"}
+
+    client, session = make_client(monkeypatch, {
+        **library_routes([locked]), "GET /api/v1/media/m1": locked, "GET /api/v1/media/m1/refresh-status": {"last_refresh": {"id": "r1"}},
+        "POST /api/v1/media/m1/unlock": unlock, "POST /api/v1/media/m1/refresh": {"status": "ok"},
+    })
+    [movie] = client.get_library_items("lib-m")
+    assert client.reset_images(movie, [IMAGE_KIND_POSTER])[IMAGE_KIND_POSTER]
+    client.get_library_items("lib-m")
+    assert _batches(session) == [["m1"], ["m1"], ["m1"]]  # the first read, the listing before the unlock, and the one after the refresh
+
+
+def test_a_collections_image_has_no_title_read_again(monkeypatch, tmp_path):
+    client, session, _records, _rows, poster = _movies(monkeypatch, tmp_path, count=3, routes={
+        "PUT /api/v1/collections/10/artwork/poster": {"status": "ok"}, "DELETE /api/v1/collections/10/artwork/poster": {"status": "ok"}})
+    client.get_library_items("lib-m")
+    collection = item("collection", "10")
+    assert client.upload_image(collection, IMAGE_KIND_POSTER, poster) and client.reset_images(collection, [IMAGE_KIND_POSTER])[IMAGE_KIND_POSTER]
+    client.get_library_items("lib-m")
+    assert len(_batches(session)) == 1
+
+
+def test_a_changed_title_that_gives_no_answer_has_the_library_read_whole(monkeypatch, tmp_path):
+    client, session, records, _rows, poster = _movies(monkeypatch, tmp_path)
+    answer = session.routes["POST /api/v1/media/batch"]
+    session.routes["POST /api/v1/media/batch"] = lambda call: FakeResponse(status_code=500) if call["json"]["ids"] == ["m7"] else answer(call)
+    movies = client.get_library_items("lib-m")
+    client.upload_image(movies[7], IMAGE_KIND_POSTER, poster)
+    again = client.get_library_items("lib-m")
+    assert client.failed_requests == 1 and len(session.made("GET", "/api/v1/media")) == 2
+    assert len(again) == 120 and again[7].image_tag == "tofa:images/posters/manual-1.jpg"  # never the record from before the upload
+    assert [len(ids) for ids in _batches(session)] == [50, 50, 20, 1, 1, 1, 50, 50, 20]
+
+
+def test_a_changed_title_gone_from_the_server_is_listed_no_more(monkeypatch, tmp_path):
+    client, session, records, rows, poster = _movies(monkeypatch, tmp_path)
+    movies = client.get_library_items("lib-m")
+    client.upload_image(movies[7], IMAGE_KIND_POSTER, poster)
+    del records["m7"]
+    rows.pop(7)
+    again = client.get_library_items("lib-m")
+    assert len(again) == 119 and "m7" not in {m.item_id for m in again} and client.failed_requests == 0
+    client.get_library_items("lib-m")
+    assert len(session.made("GET", "/api/v1/media")) == 2  # the whole read it took is kept
+
+
+def test_an_upload_that_lands_while_its_library_is_read_is_read_again(monkeypatch, tmp_path):
+    client, session, _records, _rows, poster = _movies(monkeypatch, tmp_path)
+    answer = session.routes["POST /api/v1/media/batch"]
+    landed = []
+
+    def batch(call):
+        rows = answer(call)
+        if "m7" in call["json"]["ids"] and len(landed) < 2:  # another worker's upload lands right after the record was read
+            landed.append(client.upload_image(item("movie", "m7"), IMAGE_KIND_POSTER, poster))
+        return rows
+
+    session.routes["POST /api/v1/media/batch"] = batch
+    first = client.get_library_items("lib-m")  # the whole read: holds the record from before the upload
+    second = client.get_library_items("lib-m")  # reads m7 again, and the next upload lands meanwhile
+    third = client.get_library_items("lib-m")
+    assert landed == [True, True]
+    assert [m[7].image_tag for m in (first, second, third)] == [
+        "tofa:images/posters/aaa.jpg", "tofa:images/posters/manual-1.jpg", "tofa:images/posters/manual-2.jpg"]
+    assert _batches(session)[3:] == [["m7"], ["m7"]]
+
+
+def test_two_listings_at_once_cost_one_read(monkeypatch, tmp_path):
+    import threading
+
+    client, session, _records, _rows, _poster = _movies(monkeypatch, tmp_path, count=3)
+    answer = session.routes["POST /api/v1/media/batch"]
+    reading, go_on = threading.Event(), threading.Event()
+
+    def batch(call):
+        reading.set()
+        go_on.wait(5)
+        return answer(call)
+
+    session.routes["POST /api/v1/media/batch"] = batch
+    listed = []
+    workers = [threading.Thread(target=lambda: listed.append(len(client.get_library_items("lib-m")))) for _ in range(2)]
+    workers[0].start()
+    assert reading.wait(5)
+    workers[1].start()
+    threading.Event().wait(0.1)  # the second listing is waiting on the first one's read by now
+    go_on.set()
+    for worker in workers:
+        worker.join(5)
+    assert listed == [3, 3] and len(_batches(session)) == 1 and len(session.made("GET", "/api/v1/media")) == 1
 
 
 SEASON_ID, EPISODE_ID, SHOW_ID = (f"{n}0000000-0000-0000-0000-000000000000" for n in "123")
