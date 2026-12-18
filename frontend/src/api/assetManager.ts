@@ -285,6 +285,12 @@ export const tmdbCandidateLink = (c: TmdbCandidate): { url: string; label: 'TMDB
 export const isTmdbKeyMissingError = (err: unknown): boolean =>
   axios.isAxiosError(err) && err.response?.status === 400 && /api key/i.test(String(err.response.data?.detail ?? ''))
 
+// Why a search failed: the backend's own reason when it gave one
+export const tmdbSearchFailure = (err: unknown): string => {
+  const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail
+  return typeof detail === 'string' && detail.trim() ? detail : 'The TMDB search failed. Try again.'
+}
+
 export const searchUnmatchedTmdb = async (params: {
   title: string
   year: number | null

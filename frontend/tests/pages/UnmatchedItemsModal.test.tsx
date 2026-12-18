@@ -16,6 +16,7 @@ vi.mock('../../src/components/Toast', () => ({
 vi.mock('../../src/api/client', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   addUnmatchedIgnoreItem: vi.fn().mockResolvedValue({ items: [] }),
+  searchUnmatchedTmdb: vi.fn(),
 }))
 
 vi.mock('../../src/hooks/useDiscordAuth', () => ({
@@ -53,13 +54,13 @@ const artworkStats = (): UnmatchedStats => {
   return stats
 }
 
-function renderModal(modalType: UnmatchedModalType, stats: UnmatchedStats, typeNoun?: string) {
+function renderModal(modalType: UnmatchedModalType, stats: UnmatchedStats, typeNoun?: string, tmdbApiKeyConfigured = false) {
   render(
     <UnmatchedItemsModal
       modalType={modalType}
       unmatchedStats={stats}
       modalDisplayLimit={50}
-      tmdbApiKeyConfigured={false}
+      tmdbApiKeyConfigured={tmdbApiKeyConfigured}
       onClose={vi.fn()}
       typeNoun={typeNoun}
       hideCommunity={Boolean(typeNoun && typeNoun !== 'Posters')}
@@ -154,6 +155,31 @@ describe('UnmatchedItemsModal ignore button', () => {
       imdb_id: null,
     })
     await waitFor(() => expect(screen.queryByText('Inception')).toBeNull())
+  })
+})
+
+describe("UnmatchedItemsModal row's TMDB lookup", () => {
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('says why a failed search failed and searches again on Try again', async () => {
+    const { searchUnmatchedTmdb } = await import('../../src/api/client')
+    vi.mocked(searchUnmatchedTmdb)
+      .mockRejectedValueOnce({ response: { status: 502, data: { detail: 'TMDB could not be reached.' } } })
+      .mockResolvedValueOnce({ candidates: [] })
+    const user = userEvent.setup()
+    renderModal('movies', posterStats(), undefined, true)
+
+    await user.click(screen.getByTitle('Search TMDB for this item'))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('TMDB could not be reached.'))
+    expect(screen.queryByText(/no tmdb results found/i)).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: /try again/i }))
+    await waitFor(() => expect(screen.getByText(/no tmdb results found/i)).toBeTruthy())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(searchUnmatchedTmdb).toHaveBeenCalledTimes(2)
   })
 })
 

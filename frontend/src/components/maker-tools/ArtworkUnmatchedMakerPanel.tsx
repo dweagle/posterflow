@@ -10,6 +10,7 @@ import {
   searchUnmatchedTmdb,
   tmdbCandidateKey,
   tmdbCandidateType,
+  tmdbSearchFailure,
   type ArtworkType,
   type ArtworkUnmatchedStats,
   type TmdbCandidate,
@@ -165,9 +166,8 @@ export function ArtworkUnmatchedCard({ item, syncTargetIndex, scopeLabel }: {
       })
       setCandidates(found)
       if (found.length === 0) showToast('No matches found for this title', 'info')
-    } catch {
-      setCandidates([])
-      showToast('TMDB search failed', 'error')
+    } catch (err) {
+      showToast(tmdbSearchFailure(err), 'error')
     } finally {
       setLoading(false)
     }

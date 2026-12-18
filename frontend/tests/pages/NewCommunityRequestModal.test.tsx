@@ -131,6 +131,16 @@ describe('NewCommunityRequestModal', () => {
       await user.click(screen.getByRole('button', { name: /^search$/i }))
       await waitFor(() => expect(screen.getByText(/no tmdb results found/i)).toBeTruthy())
     })
+
+    it('says why a failed search failed', async () => {
+      mockSearchUnmatchedTmdb.mockRejectedValue({ response: { status: 502, data: { detail: 'TMDB rejected the API key.' } } })
+      const user = userEvent.setup()
+      renderModal()
+      await user.type(screen.getByPlaceholderText(/search tmdb/i), 'Inception')
+      await user.click(screen.getByRole('button', { name: /^search$/i }))
+      await waitFor(() => expect(screen.getByText('TMDB rejected the API key.')).toBeTruthy())
+      expect(screen.queryByText(/no tmdb results found/i)).toBeNull()
+    })
   })
 
   // ── Submit button gating ────────────────────────────────────────────────────

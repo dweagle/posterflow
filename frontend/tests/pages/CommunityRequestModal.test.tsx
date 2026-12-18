@@ -42,7 +42,7 @@ const defaultProps = {
   title: 'Inception',
   year: 2010,
   tmdbType: 'movie' as const,
-  tmdbApiKeyConfigured: false,
+  tmdbApiKeyConfigured: true,
   onClose: mockOnClose,
 }
 
@@ -243,6 +243,53 @@ describe('CommunityRequestModal', () => {
       })
     })
 
+    it('keeps Request Poster disabled while the search is running', async () => {
+      mockDiscordAuth = { ...mockDiscordAuth, isConnected: true, username: 'testuser', token: 'test-discord-token' }
+      let finish: (result: { candidates: never[] }) => void = () => {}
+      mockSearchUnmatchedTmdb.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+      const user = userEvent.setup()
+      renderModal()
+      await user.click(screen.getByRole('button', { name: 'CL2K' }))
+      expect(screen.getByText(/searching tmdb/i)).toBeTruthy()
+      expect((screen.getByRole('button', { name: /request poster/i }) as HTMLButtonElement).disabled).toBe(true)
+      finish({ candidates: [] })
+      await waitFor(() => expect((screen.getByRole('button', { name: /request poster/i }) as HTMLButtonElement).disabled).toBe(false))
+    })
+
+    it('says why a failed search failed, with the custom box left unticked', async () => {
+      mockSearchUnmatchedTmdb.mockRejectedValue({ response: { status: 502, data: { detail: 'TMDB rejected the API key.' } } })
+      renderModal()
+      await waitFor(() => expect(screen.getByText('TMDB rejected the API key.')).toBeTruthy())
+      expect(screen.queryByText(/no tmdb results found/i)).toBeNull()
+      const custom = screen.getByRole('checkbox', { name: /custom request/i }) as HTMLInputElement
+      expect(custom.checked).toBe(false)
+      expect(custom.disabled).toBe(false)
+    })
+
+    it('searches again on Try again', async () => {
+      mockSearchUnmatchedTmdb
+        .mockResolvedValue({ candidates: [{ tmdb_id: 27205, title: 'Inception', year: 2010, media_type: 'movie', poster_url: null, imdb_id: null, tvdb_id: null }] })
+        .mockRejectedValueOnce(new Error('down'))
+        .mockRejectedValueOnce(new Error('down'))
+      const user = userEvent.setup()
+      renderModal()
+      await user.click(await screen.findByRole('button', { name: /try again/i }))
+      await waitFor(() => expect(screen.getByRole('button', { name: /inception/i }).className.includes('selected')).toBe(true))
+      expect(screen.queryByRole('button', { name: /try again/i })).toBeNull()
+    })
+
+    it("lists the title's matches when only the person search fails", async () => {
+      mockSearchUnmatchedTmdb.mockImplementation(({ type }: { type: string }) => type === 'person'
+        ? Promise.reject(new Error('down'))
+        : Promise.resolve({ candidates: [
+          { tmdb_id: 1, title: 'Inception', year: 2010, media_type: 'movie', poster_url: null, imdb_id: null, tvdb_id: null },
+          { tmdb_id: 2, title: 'Inception: Encore', year: 2010, media_type: 'movie', poster_url: null, imdb_id: null, tvdb_id: null },
+        ] }))
+      renderModal()
+      await waitFor(() => expect(screen.getByText('Inception: Encore')).toBeTruthy())
+      expect(screen.queryByRole('button', { name: /try again/i })).toBeNull()
+    })
+
     it('renders candidates when search returns results', async () => {
       mockSearchUnmatchedTmdb.mockResolvedValue({
         candidates: [
@@ -390,6 +437,47 @@ describe('CommunityRequestModal', () => {
       await user.click(screen.getByRole('button', { name: 'CL2K' }))
       await user.click(screen.getByRole('button', { name: /request poster/i }))
       await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith('Failed to submit request', 'error'))
+    })
+
+    it('blocks a request after a failed search until the custom box is ticked', async () => {
+      mockSearchUnmatchedTmdb.mockRejectedValue(new Error('down'))
+      const user = userEvent.setup()
+      renderModal({ tmdbId: 27205, imdbId: 'tt1375666' })
+      await screen.findByRole('button', { name: /try again/i })
+      await user.click(screen.getByRole('button', { name: 'CL2K' }))
+      await user.click(screen.getByRole('button', { name: /request poster/i }))
+      expect(mockSubmitCommunityRequest).not.toHaveBeenCalled()
+      expect(mockShowToast).toHaveBeenCalledWith(expect.stringMatching(/no tmdb match is selected/i), 'error')
+      await user.click(screen.getByRole('checkbox', { name: /custom request/i }))
+      await user.click(screen.getByRole('button', { name: /request poster/i }))
+      await waitFor(() => expect(mockSubmitCommunityRequest).toHaveBeenCalledOnce())
+      expect(mockSubmitCommunityRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Inception', year: 2010, tmdb_id: null, imdb_id: null }),
+      )
+    })
+
+    it('blocks a request with no TMDB key saved until the custom box is ticked', async () => {
+      const user = userEvent.setup()
+      renderModal({ tmdbApiKeyConfigured: false })
+      await user.click(screen.getByRole('button', { name: 'CL2K' }))
+      await user.click(screen.getByRole('button', { name: /request poster/i }))
+      expect(mockSubmitCommunityRequest).not.toHaveBeenCalled()
+      expect(mockSearchUnmatchedTmdb).not.toHaveBeenCalled()
+      await user.click(screen.getByRole('checkbox', { name: /custom request/i }))
+      await user.click(screen.getByRole('button', { name: /request poster/i }))
+      await waitFor(() => expect(mockSubmitCommunityRequest).toHaveBeenCalledOnce())
+    })
+
+    it('sends a title the search found nothing for without asking for the custom box', async () => {
+      const user = userEvent.setup()
+      renderModal()
+      await waitFor(() => expect(screen.getByText(/no tmdb results found/i)).toBeTruthy())
+      const custom = screen.getByRole('checkbox', { name: /custom request/i }) as HTMLInputElement
+      expect(custom.checked).toBe(true)
+      expect(custom.disabled).toBe(true)
+      await user.click(screen.getByRole('button', { name: 'CL2K' }))
+      await user.click(screen.getByRole('button', { name: /request poster/i }))
+      await waitFor(() => expect(mockSubmitCommunityRequest).toHaveBeenCalledOnce())
     })
 
     it('warns and blocks submit when TMDB results exist but none is picked', async () => {

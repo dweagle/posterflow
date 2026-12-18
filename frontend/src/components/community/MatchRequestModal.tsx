@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react'
 import { AlertCircle, Check, ExternalLink, Link2, Loader2, Search, User, X } from 'lucide-react'
-import { type TmdbCandidate, searchUnmatchedTmdb, tmdbCandidateKey, tmdbCandidateLink, isTmdbKeyMissingError } from '../../api/assetManager'
+import { type TmdbCandidate, searchUnmatchedTmdb, tmdbCandidateKey, tmdbCandidateLink, isTmdbKeyMissingError, tmdbSearchFailure } from '../../api/assetManager'
 import type { CommunityRequest, RequestMatch } from '../../api/community'
 import Modal from '../../components/Modal'
 
@@ -67,7 +67,7 @@ export default function MatchRequestModal({ request, submitting, onCancel, onCon
       setSearchError(
         isTmdbKeyMissingError(err)
           ? 'No TMDB API key configured. Add it in Settings → General → API Keys.'
-          : 'Search failed. Try again.',
+          : tmdbSearchFailure(err),
       )
     } finally {
       setSearching(false)

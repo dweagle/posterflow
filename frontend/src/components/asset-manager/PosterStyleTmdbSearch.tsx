@@ -3,7 +3,8 @@ import { AlertCircle, Check, Copy, ExternalLink, Loader2, Search, Star } from 'l
 import { type TmdbCandidate, searchUnmatchedTmdb, tmdbCandidateLink } from '../../api/client'
 import { mediaTypeToTmdbFilter } from '../../api/makerTools'
 import { googleSearchUrl, tpdbSearchUrl } from '../../utils/searchLinks'
-import { type FallbackItem, isTmdbKeyMissingError } from '../../api/assetManager'
+import { type FallbackItem, isTmdbKeyMissingError, tmdbSearchFailure } from '../../api/assetManager'
+import TmdbSearchFailure from './TmdbSearchFailure'
 import { type StyleClaimStatus } from '../../hooks/useCommunityClaimStatus'
 import { useToast } from '../Toast'
 import CommunityStatusBadge from './CommunityStatusBadge'
@@ -29,6 +30,7 @@ export default function PosterStyleTmdbSearch({ item, tmdbApiKeyConfigured, seas
   const [isLoading, setIsLoading] = useState(false)
   const [candidates, setCandidates] = useState<TmdbCandidate[] | null>(null)
   const [isNoKey, setIsNoKey] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
   const [copiedLink, setCopiedLink] = useState<string | null>(null)
   const [copiedTitle, setCopiedTitle] = useState<string | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
@@ -40,10 +42,10 @@ export default function PosterStyleTmdbSearch({ item, tmdbApiKeyConfigured, seas
     ? item.title.replace(/\s*\(\d{4}\)\s*$/, '').trim()
     : item.title
 
-  const handleSearch = useCallback(async () => {
+  const handleSearch = useCallback(async (again = false) => {
     if (isLoading) return
 
-    if (isExpanded) {
+    if (isExpanded && !again) {
       setIsExpanded(false)
       return
     }
@@ -56,6 +58,7 @@ export default function PosterStyleTmdbSearch({ item, tmdbApiKeyConfigured, seas
     }
 
     setIsNoKey(false)
+    setSearchError(null)
 
     if (candidates !== null) return
 
@@ -73,7 +76,7 @@ export default function PosterStyleTmdbSearch({ item, tmdbApiKeyConfigured, seas
       setCandidates(result.candidates)
     } catch (err) {
       if (isTmdbKeyMissingError(err)) setIsNoKey(true)
-      else setCandidates([])
+      else setSearchError(tmdbSearchFailure(err))
     } finally {
       setIsLoading(false)
     }
@@ -154,7 +157,7 @@ export default function PosterStyleTmdbSearch({ item, tmdbApiKeyConfigured, seas
           <div className="unmatched-item-actions">
             <button
               className={`tmdb-search-btn${isExpanded ? ' active' : ''}`}
-              onClick={handleSearch}
+              onClick={() => handleSearch()}
               title="Search TMDB for this item"
             >
               {isLoading ? <Loader2 size={13} className="spinning" /> : <Search size={13} />}
@@ -236,6 +239,8 @@ export default function PosterStyleTmdbSearch({ item, tmdbApiKeyConfigured, seas
               <Loader2 size={16} className="spinning" />
               <span>Searching TMDB…</span>
             </div>
+          ) : searchError ? (
+            <TmdbSearchFailure reason={searchError} onRetry={() => handleSearch(true)} />
           ) : !candidates || candidates.length === 0 ? (
             <div className="tmdb-candidates-empty">No TMDB results found</div>
           ) : (

@@ -27,6 +27,11 @@ _lock = threading.Lock()
 _logged_at: dict[tuple[str, str], float] = {}
 
 
+def rejected_key_message(source: str, what: str = "API key") -> str:
+    """What a rejected key is told as: who rejected it and where to fix it."""
+    return f"{_LABELS[source]} rejected the {what}. {_HINTS[source]}"
+
+
 def warn_rejected_key(source: str, key: str, *, what: str = "API key") -> None:
     now = time.monotonic()
     with _lock:
@@ -34,7 +39,7 @@ def warn_rejected_key(source: str, key: str, *, what: str = "API key") -> None:
         if last is not None and now - last < INTERVAL:
             return
         _logged_at[(source, key)] = now
-    log_warning(LogTags.API, f"{_LABELS[source]} rejected the {what}. {_HINTS[source]}")
+    log_warning(LogTags.API, rejected_key_message(source, what))
 
 
 def _key_from_url(url: Any) -> str:

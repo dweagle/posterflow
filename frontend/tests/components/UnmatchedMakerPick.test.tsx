@@ -6,6 +6,7 @@ import { ArtworkUnmatchedCard } from '../../src/components/maker-tools/ArtworkUn
 import { tmdbCandidateType } from '../../src/api/client'
 
 const searchUnmatchedTmdb = vi.fn()
+const showToast = vi.fn()
 
 vi.mock('../../src/api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/api/client')>()),
@@ -13,7 +14,7 @@ vi.mock('../../src/api/client', async (importOriginal) => ({
   checkTmdbPosterAvailability: () => Promise.resolve({}),
 }))
 vi.mock('react-router-dom', () => ({ useNavigate: () => vi.fn() }))
-vi.mock('../../src/components/Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }))
+vi.mock('../../src/components/Toast', () => ({ useToast: () => ({ showToast: (...args: unknown[]) => showToast(...args) }) }))
 vi.mock('../../src/components/maker-tools/IdarrScopePicker', () => ({ default: () => null }))
 vi.mock('../../src/components/maker-tools/useArtworkScopes', () => ({
   useArtworkScopes: () => ({ scopes: [], selectedValue: '', selected: null, onSelectScope: vi.fn(), scopesLoaded: true }),
@@ -86,6 +87,35 @@ describe('a title picked for an unmatched item', () => {
     expect([card.media_type, card.tmdb_id, card.homepage]).toEqual(pick.card)
     expect([card.title, card.year]).toEqual(['Library Title', '1999'])
     expect([card.imdb_id, card.tvdb_id]).toEqual([pick.candidate.imdb_id, pick.candidate.tvdb_id])
+  })
+})
+
+describe('a failed search for an unmatched item', () => {
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  const artworkItem = {
+    key: 'k', title: 'Library Title', year: 1999, category: 'movie', tmdbType: 'movie', mediaType: 'movie',
+    tmdb_id: null, tvdb_id: null, imdb_id: null, poster_url: null, missing: ['logo'],
+  }
+  const unmatched = { movies: [{ title: 'Library Title (1999)', year: 1999, instance: 'main' }], shows: [], collections: [] }
+  const CARDS = [
+    { name: 'a poster card', card: () => <UnmatchedMakerTab unmatchedStats={{ unmatched, last_run: '2026-12-12' } as never} psdConfig={{} as never} /> },
+    { name: 'an artwork card', card: () => <ArtworkUnmatchedCard item={artworkItem as never} syncTargetIndex={0} scopeLabel="My Artwork" /> },
+  ]
+
+  it.each(CARDS)('says why and leaves Find on TMDB to try again: $name', async ({ card }) => {
+    searchUnmatchedTmdb.mockRejectedValue({ response: { status: 502, data: { detail: 'TMDB rejected the API key.' } } })
+    const user = userEvent.setup()
+    render(card())
+
+    await user.click(screen.getByRole('button', { name: /Find on TMDB/ }))
+
+    await screen.findByRole('button', { name: /Find on TMDB/ })
+    expect(showToast).toHaveBeenCalledWith('TMDB rejected the API key.', 'error')
+    expect(screen.queryByText('No matches found.')).toBeNull()
   })
 })
 

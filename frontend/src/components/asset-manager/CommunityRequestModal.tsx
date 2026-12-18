@@ -1,13 +1,14 @@
 import type { TitleType } from '../../utils/mediaTypes'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { AlertCircle, Check, ExternalLink, Loader2, Star, LogOut, User } from 'lucide-react'
-import { type TmdbCandidate, searchUnmatchedTmdb, tmdbCandidateKey, tmdbCandidateLink } from '../../api/client'
+import { type TmdbCandidate, searchUnmatchedTmdb, tmdbCandidateKey, tmdbCandidateLink, tmdbSearchFailure } from '../../api/client'
 import { submitCommunityRequest } from '../../api/client'
 import { useToast } from '../Toast'
 import { useDiscordAuth } from '../../hooks/useDiscordAuth'
 import { useVisiblePosterStyles, EXTRA_TAGS, isValidDiscordUsername, getStoredPosterStyle, setStoredPosterStyle, useAlreadyMadeWarning, withRequestFlags } from '../community/posterStyles'
 import { MATCHED_BY_ID_GENERIC } from '../../utils/mediaServer'
 import Modal from '../../components/Modal'
+import TmdbSearchFailure from './TmdbSearchFailure'
 
 type TmdbSearchType = TitleType | 'person'
 
@@ -41,7 +42,8 @@ export default function CommunityRequestModal({
   const { isConnected, username, token, connecting, connectError, login, logout } = useDiscordAuth()
   const [candidates, setCandidates] = useState<TmdbCandidate[] | null>(null)
   const [personCandidates, setPersonCandidates] = useState<TmdbCandidate[]>([])
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(tmdbApiKeyConfigured)
+  const [searchError, setSearchError] = useState<string | null>(null)
   const [selected, setSelected] = useState<TmdbCandidate | null>(null)
   const [isCustomRequest, setIsCustomRequest] = useState(false)
   // Seed from the remembered CL2K/MM2K choice so it sticks between requests.
@@ -71,14 +73,17 @@ export default function CommunityRequestModal({
     return [...main, ...extra]
   })()
 
-  // Auto-search on open
-  useEffect(() => {
-    if (!tmdbApiKeyConfigured) return
+  const runSearch = useCallback(() => {
     setLoading(true)
+    setSearchError(null)
+    // A fresh search starts over on the custom box and its warning
+    setIsCustomRequest(false)
+    setPickWarning(false)
     // Run main search + person search in parallel (skip person search if already searching persons)
     const mainSearch = searchUnmatchedTmdb({ title: cleanTitle, year, type: tmdbType, tmdb_id: tmdbId, tvdb_id: tvdbId, imdb_id: imdbId, tvdb_fallback: true })
+    // People are only a fallback, so a failed person search leaves the title's own results standing
     const personSearch = tmdbType !== 'person'
-      ? searchUnmatchedTmdb({ title: cleanTitle, year: null, type: 'person' })
+      ? searchUnmatchedTmdb({ title: cleanTitle, year: null, type: 'person' }).catch(() => ({ candidates: [] as TmdbCandidate[] }))
       : Promise.resolve({ candidates: [] as TmdbCandidate[] })
 
     Promise.all([mainSearch, personSearch])
@@ -96,8 +101,17 @@ export default function CommunityRequestModal({
         if (matched) setSelected(matched)
         else if (mainResult.candidates.length === 1) setSelected(mainResult.candidates[0])
       })
-      .catch(() => { setCandidates([]); setPersonCandidates([]) })
+      .catch((err) => {
+        setCandidates([])
+        setPersonCandidates([])
+        setSearchError(tmdbSearchFailure(err))
+      })
       .finally(() => setLoading(false))
+  }, [cleanTitle, year, tmdbType, tmdbId, tvdbId, imdbId])
+
+  // Auto-search on open
+  useEffect(() => {
+    if (tmdbApiKeyConfigured) runSearch()
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleExtraTag = useCallback((tag: string) => {
@@ -122,20 +136,28 @@ export default function CommunityRequestModal({
     posterStyle,
   )
 
-  // Determine if the submit should be blocked because of missing TMDB selection
   const hasResults = allCandidates.length > 0
-  const tmdbSelectionRequired = tmdbApiKeyConfigured && hasResults && !selected && !isCustomRequest
+  // No match can be picked: there is no key to search with, or the search failed
+  const searchUnavailable = !tmdbApiKeyConfigured || searchError != null
+  // The search ran and found nothing, so the request can only be a custom one
+  const nothingFound = !searchUnavailable && !hasResults
+  // Sending without a TMDB match takes the custom box, unless the search found nothing
+  const tmdbSelectionRequired = (hasResults || searchUnavailable) && !selected && !isCustomRequest
   // Only show the warning while the selection is actually still missing — picking a
   // match or checking "custom request" flips tmdbSelectionRequired and hides it.
   const showPickWarning = pickWarning && tmdbSelectionRequired
 
   const handleSubmit = useCallback(async () => {
-    if (submitting) return
-    // Block + warn if there are TMDB results but the user never picked one (or
-    // marked it custom). Surface the results so they can choose.
+    if (submitting || loading) return
+    // Block + warn when no TMDB match is picked and the request is not marked custom.
     if (tmdbSelectionRequired) {
       setPickWarning(true)
-      showToast('Pick the correct TMDB match below, or check “This is a custom request.”', 'error')
+      showToast(
+        hasResults
+          ? 'Pick the correct TMDB match below, or check “This is a custom request.”'
+          : 'No TMDB match is selected. Check “This is a custom request” to send without one.',
+        'error',
+      )
       candidatesRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
       return
     }
@@ -195,7 +217,7 @@ export default function CommunityRequestModal({
     } finally {
       setSubmitting(false)
     }
-  }, [selected, submitting, effectiveName, notes, posterStyle, extraTags, pingDiscordId, token, showToast, tmdbSelectionRequired, isPersonRequest, isSeasonRequest, isCollectionRequest, includeCollectionMovies, canWantOriginalLanguage, wantOriginalLanguage])
+  }, [selected, submitting, loading, hasResults, effectiveName, notes, posterStyle, extraTags, pingDiscordId, token, showToast, tmdbSelectionRequired, isPersonRequest, isSeasonRequest, isCollectionRequest, includeCollectionMovies, canWantOriginalLanguage, wantOriginalLanguage])
 
   // Auto-close shortly after a successful submit. Cleared on unmount so a pending
   // close can't fire after the modal is gone.
@@ -238,7 +260,11 @@ export default function CommunityRequestModal({
         {showPickWarning && (
           <div className="creq-pick-warning" role="alert">
             <AlertCircle size={14} />
-            <span>Pick the correct TMDB match below, or check <strong>“This is a custom request.”</strong></span>
+            {hasResults ? (
+              <span>Pick the correct TMDB match below, or check <strong>“This is a custom request.”</strong></span>
+            ) : (
+              <span>No TMDB match is selected. Check <strong>“This is a custom request”</strong> to send without one.</span>
+            )}
           </div>
         )}
 
@@ -252,6 +278,8 @@ export default function CommunityRequestModal({
             <Loader2 size={16} className="spinning" />
             <span>Searching TMDB…</span>
           </div>
+        ) : searchError ? (
+          <TmdbSearchFailure reason={searchError} onRetry={runSearch} />
         ) : allCandidates.length === 0 ? (
           <div className="creq-no-results">
             No TMDB results found.
@@ -307,13 +335,13 @@ export default function CommunityRequestModal({
           </div>
         )}
 
-        {/* Custom request checkbox — shown when there are results but nothing selected, or always when no results */}
-        {tmdbApiKeyConfigured && !loading && !selected && (
+        {/* Custom request checkbox: shown while nothing is selected, and already ticked when the search found nothing */}
+        {!loading && !selected && (
           <label className="creq-custom-request-label">
             <input
               type="checkbox"
-              checked={isCustomRequest || allCandidates.length === 0}
-              disabled={allCandidates.length === 0}
+              checked={isCustomRequest || nothingFound}
+              disabled={nothingFound}
               onChange={(e) => setIsCustomRequest(e.target.checked)}
             />
             This is a custom request — no matching TMDB item available
@@ -445,9 +473,10 @@ export default function CommunityRequestModal({
         <button
           className="btn-primary"
           onClick={handleSubmit}
-          disabled={submitting || submitted || !isConnected || !effectiveName.trim() || !posterStyle}
+          disabled={submitting || submitted || loading || !isConnected || !effectiveName.trim() || !posterStyle}
           title={
             !posterStyle ? 'Select a poster style (CL2K or MM2K)' :
+            loading ? 'Waiting for the TMDB search' :
             tmdbSelectionRequired ? 'Pick a TMDB match or check "custom request"' :
             undefined
           }

@@ -3,7 +3,7 @@ import { useState, useCallback } from 'react'
 import { AlertCircle, CheckCircle, Copy, Check, ExternalLink, EyeOff, FileQuestion, Loader2, ListPlus, ListChecks, Search, Star, X } from 'lucide-react'
 import { type UnmatchedAttention,
   type UnmatchedStats, type TmdbCandidate, type UnmatchedIgnoreItem, addUnmatchedIgnoreItem, searchUnmatchedTmdb, tmdbCandidateLink, type ListItemInput } from '../../api/client'
-import { isTmdbKeyMissingError } from '../../api/assetManager'
+import { isTmdbKeyMissingError, tmdbSearchFailure } from '../../api/assetManager'
 import { mediaTypeToTmdbFilter } from '../../api/makerTools'
 import { tpdbSearchUrl } from '../../utils/searchLinks'
 import { useToast } from '../Toast'
@@ -22,6 +22,7 @@ import { type ItemType, sortItems, useSortPrefs } from './itemSort'
 import { matchedByIdTooltip } from '../../utils/mediaServer'
 import { formatDate } from '../../utils/datetime'
 import Modal from '../../components/Modal'
+import TmdbSearchFailure from './TmdbSearchFailure'
 import { ID_FIELDS } from '../../utils/idProviders'
 
 // How many of a show's missing episodes a row spells out before it counts the rest.
@@ -290,6 +291,8 @@ function UnmatchedItemsModal({
   const [copiedLink, setCopiedLink] = useState<string | null>(null)
   const [copiedTitle, setCopiedTitle] = useState<string | null>(null)
   const [noKeyItems, setNoKeyItems] = useState<Set<string>>(new Set())
+  // Why each row's last search failed, by row
+  const [failedItems, setFailedItems] = useState<Record<string, string>>({})
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [requestItem, setRequestItem] = useState<NormalizedItem | null>(null)
   const [reportItem, setReportItem] = useState<NormalizedItem | null>(null)
@@ -323,12 +326,12 @@ function UnmatchedItemsModal({
   }, [ignoringKeys, itemKey, onIgnored, showToast])
 
   const handleTmdbSearch = useCallback(
-    async (item: NormalizedItem) => {
+    async (item: NormalizedItem, again = false) => {
       const key = itemKey(item)
       if (loadingKeys.has(key)) return
 
       // Toggle off if already expanded with results
-      if (expandedKey === key) {
+      if (expandedKey === key && !again) {
         setExpandedKey(null)
         return
       }
@@ -341,8 +344,9 @@ function UnmatchedItemsModal({
         return
       }
 
-      // Clear any prior no-key warning for this item
+      // Clear any prior no-key warning or failure for this item
       setNoKeyItems((prev) => { const next = new Set(prev); next.delete(key); return next })
+      setFailedItems((prev) => { const next = { ...prev }; delete next[key]; return next })
 
       // Use cache if available
       if (candidatesMap[key] !== undefined) return
@@ -363,7 +367,7 @@ function UnmatchedItemsModal({
         setCandidatesMap((prev) => ({ ...prev, [key]: result.candidates }))
       } catch (err) {
         if (isTmdbKeyMissingError(err)) setNoKeyItems((prev) => new Set(prev).add(key))
-        else setCandidatesMap((prev) => ({ ...prev, [key]: [] }))
+        else setFailedItems((prev) => ({ ...prev, [key]: tmdbSearchFailure(err) }))
       } finally {
         setLoadingKeys((prev) => {
           const next = new Set(prev)
@@ -520,6 +524,7 @@ function UnmatchedItemsModal({
     const isLoading = loadingKeys.has(key)
     const candidates = candidatesMap[key]
     const isNoKey = noKeyItems.has(key)
+    const failure = failedItems[key]
     const cleanedTitle = item.year
       ? item.title.replace(/\s*\(\d{4}\)\s*$/, '').trim()
       : item.title
@@ -651,6 +656,8 @@ function UnmatchedItemsModal({
                 <Loader2 size={16} className="spinning" />
                 <span>Searching TMDB…</span>
               </div>
+            ) : failure ? (
+              <TmdbSearchFailure reason={failure} onRetry={() => handleTmdbSearch(item, true)} />
             ) : !candidates || candidates.length === 0 ? (
               <div className="tmdb-candidates-empty">No TMDB results found</div>
 

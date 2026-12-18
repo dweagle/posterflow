@@ -386,7 +386,7 @@ def test_unmatched_tmdb_search_returns_502_on_tmdb_failure(client, test_db):
         )
 
     assert response.status_code == 502
-    assert "TMDB search failed" in response.json()["detail"]
+    assert response.json()["detail"].startswith("TMDB could not be reached.")
 
 
 def test_unmatched_tmdb_search_searches_again_without_the_year_when_it_finds_nothing(client, test_db):
@@ -422,7 +422,7 @@ def test_unmatched_tmdb_search_searches_again_without_the_year_when_it_finds_not
 
         assert asked == [{"api_key": "fake_key", "query": "Zzz", "include_adult": "false", **year} for year in years_asked]
         if listed is None:  # the second search failing is told like the first
-            assert response.status_code == 502 and response.json()["detail"] == "TMDB search failed: down"
+            assert response.status_code == 502 and response.json()["detail"].startswith("TMDB could not be reached.")
         else:
             assert response.status_code == 200 and [c["tmdb_id"] for c in response.json()["candidates"]] == listed
 
@@ -1198,23 +1198,35 @@ def test_unmatched_tmdb_search_says_why_the_search_failed(client, test_db):
     test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
     test_db.commit()
 
-    with patch("services.tmdb.requests.get", side_effect=real_requests.ConnectionError("down")):
-        response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Inception", "year": 2010, "type": "movie"})
+    def answered(status):
+        resp = MagicMock(status_code=status)
+        resp.raise_for_status.side_effect = real_requests.HTTPError(f"{status} Error")
+        return resp
 
-    assert response.status_code == 502 and response.json()["detail"] == "TMDB search failed: down"
+    cases = [  # what the request to TMDB does -> how the reason told starts
+        ({"side_effect": real_requests.ConnectionError("down")}, "TMDB could not be reached."),
+        ({"return_value": answered(401)}, "TMDB rejected the API key."),
+        ({"return_value": answered(503)}, "The TMDB search failed (status 503)."),
+    ]
+    for tmdb_does, reason in cases:
+        with patch("services.tmdb.requests.get", **tmdb_does), patch("api.asset_manager.log_warning") as warned:
+            response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Inception", "year": 2010, "type": "movie"})
+
+        assert response.status_code == 502 and response.json()["detail"].startswith(reason)
+        assert warned.call_args[0][1].startswith("TMDB search for 'Inception' (movie) failed: ")
 
 
-def test_unmatched_tmdb_search_keeps_the_key_out_of_the_error_it_returns(client, test_db):
+def test_unmatched_tmdb_search_keeps_the_key_out_of_the_error_it_returns_and_logs(client, test_db):
     import requests as real_requests
     test_db.add(Setting(key="tmdb_api_key", value="fake_key"))
     test_db.commit()
     failure = "Max retries exceeded with url: /3/search/movie?api_key=fake_key&query=Inception (Caused by NameResolutionError)"
 
-    with patch("services.tmdb.requests.get", side_effect=real_requests.ConnectionError(failure)):
+    with patch("services.tmdb.requests.get", side_effect=real_requests.ConnectionError(failure)), patch("api.asset_manager.log_warning") as warned:
         response = client.post("/api/posterflow/unmatched-tmdb-search", json={"title": "Inception", "year": 2010, "type": "movie"})
 
-    assert response.status_code == 502
-    assert response.json()["detail"] == "TMDB search failed: " + failure.replace("fake_key", "***")
+    assert response.status_code == 502 and "fake_key" not in response.json()["detail"]
+    assert warned.call_args[0][1] == "TMDB search for 'Inception' (movie) failed: " + failure.replace("fake_key", "***")
 
 
 def test_unmatched_tmdb_search_lists_a_hit_without_what_tmdb_fails_to_give(client, test_db):

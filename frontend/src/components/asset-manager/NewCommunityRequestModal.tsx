@@ -1,12 +1,13 @@
 import type { TitleType } from '../../utils/mediaTypes'
 import { useState, useCallback, useRef, useEffect } from 'react'
 import { AlertCircle, Check, ExternalLink, Loader2, Search, Star, LogOut, User, X } from 'lucide-react'
-import { type TmdbCandidate, searchUnmatchedTmdb, tmdbCandidateKey, tmdbCandidateLink } from '../../api/client'
+import { type TmdbCandidate, searchUnmatchedTmdb, tmdbCandidateKey, tmdbCandidateLink, tmdbSearchFailure } from '../../api/client'
 import { submitCommunityRequest } from '../../api/client'
 import { useToast } from '../Toast'
 import { useDiscordAuth } from '../../hooks/useDiscordAuth'
 import { useVisiblePosterStyles, EXTRA_TAGS, isValidDiscordUsername, getStoredPosterStyle, setStoredPosterStyle, useAlreadyMadeWarning, withRequestFlags } from '../community/posterStyles'
 import Modal from '../../components/Modal'
+import TmdbSearchFailure from './TmdbSearchFailure'
 
 type TmdbSearchType = TitleType | 'person'
 
@@ -38,6 +39,7 @@ export default function NewCommunityRequestModal({
   const [searchType, setSearchType] = useState<TmdbSearchType>('movie')
   const [searching, setSearching] = useState(false)
   const [hasSearched, setHasSearched] = useState(false)
+  const [searchError, setSearchError] = useState<string | null>(null)
   const [candidates, setCandidates] = useState<TmdbCandidate[]>([])
 
   // Selection / form state
@@ -68,6 +70,7 @@ export default function NewCommunityRequestModal({
     if (!query || searching) return
     setSearching(true)
     setHasSearched(false)
+    setSearchError(null)
     setCandidates([])
     setSelected(null)
     // A fresh search invalidates any earlier "custom" confirmation / warning.
@@ -77,8 +80,9 @@ export default function NewCommunityRequestModal({
       const result = await searchUnmatchedTmdb({ title: query, year: null, type: searchType, tvdb_fallback: true })
       setCandidates(result.candidates)
       if (result.candidates.length === 1) setSelected(result.candidates[0])
-    } catch {
+    } catch (err) {
       setCandidates([])
+      setSearchError(tmdbSearchFailure(err))
     } finally {
       setSearching(false)
       setHasSearched(true)
@@ -268,7 +272,9 @@ export default function NewCommunityRequestModal({
                 <span>Pick the correct TMDB match below, or check <strong>“None of these fit.”</strong></span>
               </div>
             )}
-            {candidates.length === 0 ? (
+            {searchError ? (
+              <TmdbSearchFailure reason={searchError} />
+            ) : candidates.length === 0 ? (
               <div className="creq-no-results">No TMDB results found.</div>
             ) : (
               <div className={`creq-candidates${showPickWarning ? ' creq-candidates--warn' : ''}`} ref={candidatesRef}>

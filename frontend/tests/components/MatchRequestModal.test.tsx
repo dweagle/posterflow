@@ -98,6 +98,12 @@ describe('MatchRequestModal', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/no tmdb api key/i))
   })
 
+  it('says why a failed search failed', async () => {
+    mockSearch.mockRejectedValue({ response: { status: 502, data: { detail: 'TMDB could not be reached.' } } })
+    render(<MatchRequestModal request={request()} submitting={false} onCancel={vi.fn()} onConfirm={vi.fn()} />)
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('TMDB could not be reached.'))
+  })
+
   it('disables Match and Cancel while submitting', async () => {
     mockSearch.mockResolvedValue({ candidates: [candidate()] })
     const onCancel = vi.fn()

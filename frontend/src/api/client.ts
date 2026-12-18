@@ -197,6 +197,7 @@ export {
   tmdbCandidateKey,
   tmdbCandidateLink,
   tmdbCandidateType,
+  tmdbSearchFailure,
   updateWorkflow,
 } from './assetManager'
 

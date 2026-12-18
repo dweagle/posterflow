@@ -37,6 +37,7 @@ from models.manual_media import ManualMediaEntry
 from models.poster import Poster
 from models.setting import get_setting, upsert_setting
 from services import tmdb
+from services.rejected_keys import rejected_key_message
 from util.image_types import POSTER_EXTENSIONS
 from util.poster_settings import (
     DEFAULT_POSTER_DESTINATION,
@@ -1299,6 +1300,15 @@ def _tmdb_score_candidates(
     return scored
 
 
+def _tmdb_search_failure(error: tmdb.TmdbError) -> str:
+    """What a failed TMDB search tells the user: its cause, without TMDB's own text."""
+    if error.status == 401:
+        return rejected_key_message("tmdb")
+    if error.status is None:
+        return "TMDB could not be reached. Check the server's connection, then try again."
+    return f"The TMDB search failed (status {error.status}). Try again."
+
+
 @router.post("/unmatched-tmdb-search")
 def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
     """
@@ -1348,7 +1358,8 @@ def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Dep
         try:
             tmdb_data = tmdb.read(endpoint, {"api_key": tmdb_api_key, **query_params}, timeout=20)
         except tmdb.TmdbError as exc:
-            raise HTTPException(status_code=502, detail=f"TMDB search failed: {exc}")
+            log_warning(LogTags.UNMATCHED, f"TMDB search for '{title}' ({media_type}) failed: {exc}")
+            raise HTTPException(status_code=502, detail=_tmdb_search_failure(exc))
         results = tmdb_data.get("results") if isinstance(tmdb_data, dict) else []
         if not isinstance(results, list):
             results = []

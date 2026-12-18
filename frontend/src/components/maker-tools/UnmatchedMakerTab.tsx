@@ -10,6 +10,7 @@ import {
   searchUnmatchedTmdb,
   tmdbCandidateKey,
   tmdbCandidateType,
+  tmdbSearchFailure,
   TmdbCandidate,
   TmdbSearchResult,
   UnmatchedStats,
@@ -196,9 +197,8 @@ function UnmatchedAssetCard({ item, psdConfig, posterAvailability, posterAvailab
       })
       setCandidates(found)
       if (found.length === 0) showToast('No matches found for this title', 'info')
-    } catch {
-      setCandidates([])
-      showToast('TMDB search failed', 'error')
+    } catch (err) {
+      showToast(tmdbSearchFailure(err), 'error')
     } finally {
       setLoading(false)
     }
