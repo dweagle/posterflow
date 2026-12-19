@@ -200,6 +200,7 @@ export interface MakerIdarrConfig {
   skip_collections: boolean
   limit: number | null
   frequency_days: number
+  recheck_limit: number | null
   tvdb_frequency: number
   duplicates_retention_days: number
   force_sync_after_run: boolean

@@ -74,6 +74,7 @@ const DEFAULT_IDARR_CONFIG: MakerIdarrConfig = {
   skip_collections: false,
   limit: null,
   frequency_days: 30,
+  recheck_limit: null,
   tvdb_frequency: 7,
   duplicates_retention_days: 0,
   force_sync_after_run: false,
@@ -104,6 +105,7 @@ const normalizeIdarrConfigForCompare = (value: MakerIdarrConfig) => ({
   skip_collections: Boolean(value.skip_collections),
   limit: value.limit === null ? null : Number(value.limit),
   frequency_days: Number(value.frequency_days || 30),
+  recheck_limit: value.recheck_limit ? Number(value.recheck_limit) : null,
   tvdb_frequency: Number(value.tvdb_frequency || 7),
   duplicates_retention_days: Number(value.duplicates_retention_days || 0),
   force_sync_after_run: Boolean(value.force_sync_after_run),
@@ -261,6 +263,7 @@ function IDarr() {
   const [tvdbFrequencyInput, setTvdbFrequencyInput] = useState(String(DEFAULT_IDARR_CONFIG.tvdb_frequency))
   const [duplicatesRetentionInput, setDuplicatesRetentionInput] = useState(String(DEFAULT_IDARR_CONFIG.duplicates_retention_days))
   const [limitInput, setLimitInput] = useState('')
+  const [recheckLimitInput, setRecheckLimitInput] = useState('')
   const [lastRun, setLastRun] = useState<MakerIdarrLastRun | null>(null)
   const [pendingItems, setPendingItems] = useState<MakerIdarrPendingItem[]>([])
   const [pendingPage, setPendingPage] = useState(0)
@@ -728,6 +731,10 @@ function IDarr() {
   useEffect(() => {
     setLimitInput(config.limit === null ? '' : String(config.limit))
   }, [config.limit])
+
+  useEffect(() => {
+    setRecheckLimitInput(config.recheck_limit ? String(config.recheck_limit) : '')
+  }, [config.recheck_limit])
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -1512,6 +1519,27 @@ const {
                 }}
               />
               <small>How long TMDB cache entries are kept before refresh.</small>
+            </div>
+
+            <div className="field-group">
+              <label>Recheck Limit</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={recheckLimitInput}
+                onChange={(e) => {
+                  const raw = e.target.value
+                  if (!/^\d*$/.test(raw)) {
+                    return
+                  }
+
+                  setRecheckLimitInput(raw)
+                  updateConfig('recheck_limit', Number(raw) > 0 ? Number(raw) : null)
+                }}
+                onBlur={() => setRecheckLimitInput(config.recheck_limit ? String(config.recheck_limit) : '')}
+                placeholder="No limit"
+              />
+              <small>Most titles a run rechecks once they pass Cache Frequency Days, longest unchecked first. The rest wait for later runs. Counted per sync folder. Leave blank for no limit.</small>
             </div>
 
             <div className="field-group">

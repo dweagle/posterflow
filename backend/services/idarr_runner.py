@@ -122,6 +122,18 @@ def is_recent(last_checked_at: datetime | None, days: int) -> bool:
     return reference >= datetime.now(timezone.utc) - timedelta(days=days)
 
 
+def rechecks_put_off(rows: Iterable[Any], days: int, limit: int | None) -> set[int]:
+    """The ids of the cache rows whose periodic recheck waits for a later run. With a limit set,
+    a run rechecks that many of its titles at most, the longest unchecked first, so titles first
+    seen on one day do not all fall due in one run. Without one, none waits. A title never
+    checked is not put off."""
+    if not isinstance(limit, int) or limit < 1:
+        return set()
+    stale = {row.id: row for row in rows if isinstance(row.last_checked_at, datetime) and not is_recent(row.last_checked_at, days)}
+    oldest_first = sorted(stale.values(), key=lambda row: row.last_checked_at.replace(tzinfo=None))
+    return {row.id for row in oldest_first[limit:]}
+
+
 def ensure_title_year(
     title: str | None,
     year: int | None,
@@ -2202,6 +2214,24 @@ class IdarrRunner:
             rank = min(rank, 0)
         return rank
 
+    def _cache_row_of(self, asset: dict[str, Any], cache_map: dict[str, IdarrAssetCache], cache_key: str) -> IdarrAssetCache | None:
+        """The cache row an asset goes by. With ids already known (from filename tags) it is the
+        id-keyed one, so two titles of one name and year with distinct TMDB ids keep their own rows."""
+        tmdb_id = int(asset["tmdb_id"]) if isinstance(asset.get("tmdb_id"), int) else None
+        tvdb_id = int(asset["tvdb_id"]) if isinstance(asset.get("tvdb_id"), int) else None
+        imdb_id = str(asset.get("imdb_id") or "").strip() or None
+        if not (tmdb_id or tvdb_id or imdb_id):
+            return cache_map.get(cache_key)
+        id_key = self._asset_key(
+            asset_type=str(asset.get("type") or ""),
+            title=str(asset.get("title") or ""),
+            year=asset.get("year") if isinstance(asset.get("year"), int) else None,
+            tmdb_id=tmdb_id,
+            tvdb_id=tvdb_id,
+            imdb_id=imdb_id,
+        )
+        return cache_map.get(id_key) or cache_map.get(cache_key)
+
     def _enrich_assets_with_tmdb(
         self,
         assets: list[dict[str, Any]],
@@ -2209,6 +2239,7 @@ class IdarrRunner:
         *,
         frequency_days: int,
         tvdb_frequency: int,
+        recheck_limit: int | None = None,
         progress_callback: Callable[[int, int, str], None] | None = None,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         enrichment_stats = {
@@ -2240,12 +2271,16 @@ class IdarrRunner:
         grouped_subtype_labels_by_key: dict[str, set[str]] = {}
         grouped_unresolved_map: dict[str, str] = {}
 
+        used_rows: dict[int, IdarrAssetCache] = {}  # the cache rows this run's assets go by
         for asset in assets:
             grouped_cache_key = self._asset_key(
                 asset_type=str(asset.get("type") or ""),
                 title=str(asset.get("title") or ""),
                 year=asset.get("year") if isinstance(asset.get("year"), int) else None,
             )
+            used_row = self._cache_row_of(asset, cache_map, grouped_cache_key)
+            if used_row is not None:
+                used_rows[used_row.id] = used_row
             season_label = self._extract_season_label(str(asset.get("file_path") or ""))
             if season_label:
                 grouped_season_labels_by_key.setdefault(grouped_cache_key, set()).add(season_label)
@@ -2266,6 +2301,10 @@ class IdarrRunner:
         verify_success_logged_keys: set[str] = set()
         verify_result_cache: dict[tuple, tuple] = {}
         matched_with_any_id = 0
+        put_off = rechecks_put_off(used_rows.values(), frequency_days, recheck_limit)
+        if put_off:
+            log_info(LogTags.IDARR, f"{len(put_off)} titles due for their {frequency_days}-day recheck wait for later runs: "
+                                    f"this run rechecks the {recheck_limit} longest unchecked (Recheck Limit)")
 
         # Sort so base/hub posters (no season pattern) come before their season
         # sub-files within each group.  This ensures the base poster always
@@ -2298,24 +2337,7 @@ class IdarrRunner:
                 title=str(asset.get("title") or ""),
                 year=asset.get("year") if isinstance(asset.get("year"), int) else None,
             )
-            # Prefer the ID-keyed form when IDs are already known (e.g. from filename
-            # tags) so two items with identical title/year but distinct TMDB IDs each
-            # hit their own cache row rather than sharing one colliding entry.
-            _lk_tmdb = int(asset["tmdb_id"]) if isinstance(asset.get("tmdb_id"), int) else None
-            _lk_tvdb = int(asset["tvdb_id"]) if isinstance(asset.get("tvdb_id"), int) else None
-            _lk_imdb = str(asset.get("imdb_id") or "").strip() or None
-            if _lk_tmdb or _lk_tvdb or _lk_imdb:
-                _id_key = self._asset_key(
-                    asset_type=str(asset.get("type") or ""),
-                    title=str(asset.get("title") or ""),
-                    year=asset.get("year") if isinstance(asset.get("year"), int) else None,
-                    tmdb_id=_lk_tmdb,
-                    tvdb_id=_lk_tvdb,
-                    imdb_id=_lk_imdb,
-                )
-                cache_row = cache_map.get(_id_key) or cache_map.get(cache_key)
-            else:
-                cache_row = cache_map.get(cache_key)
+            cache_row = self._cache_row_of(asset, cache_map, cache_key)
             network_lookup_performed = False
 
             try:
@@ -2445,8 +2467,9 @@ class IdarrRunner:
                     ):
                         _needs_title_from_tmdb = True
 
-                general_recent = is_recent(cache_row.last_checked_at if cache_row else None, frequency_days)
-                tvdb_recent = is_recent(cache_row.last_checked_at if cache_row else None, tvdb_frequency)
+                waits = cache_row is not None and cache_row.id in put_off  # its recheck is another run's: as good as recent in this one
+                general_recent = waits or is_recent(cache_row.last_checked_at if cache_row else None, frequency_days)
+                tvdb_recent = waits or is_recent(cache_row.last_checked_at if cache_row else None, tvdb_frequency)
 
                 unresolved_reason = grouped_unresolved_map.get(cache_key)
                 skip_grouped_unresolved_search = False
@@ -3074,6 +3097,7 @@ class IdarrRunner:
         *,
         frequency_days: int,
         tvdb_frequency: int,
+        recheck_limit: int | None = None,
         progress_callback: Callable[[int, int, str], None] | None = None,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         return self._enrich_assets_with_tmdb(
@@ -3081,6 +3105,7 @@ class IdarrRunner:
             tmdb_api_key,
             frequency_days=frequency_days,
             tvdb_frequency=tvdb_frequency,
+            recheck_limit=recheck_limit,
             progress_callback=progress_callback,
         )
 
@@ -5306,6 +5331,7 @@ class IdarrRunner:
             "limit": config_data.get("limit"),
             "frequency_days": config_data.get("frequency_days"),
             "tvdb_frequency": config_data.get("tvdb_frequency"),
+            "recheck_limit": config_data.get("recheck_limit"),
             "debug": bool(app_settings.debug),
         }
         if compatibility_payload:
@@ -5316,6 +5342,7 @@ class IdarrRunner:
                     f"limit={compatibility_payload.get('limit')}, "
                     f"frequency_days={compatibility_payload.get('frequency_days')}, "
                     f"tvdb_frequency={compatibility_payload.get('tvdb_frequency')}, "
+                    f"recheck_limit={compatibility_payload.get('recheck_limit')}, "
                     f"debug={compatibility_payload.get('debug')}"
                 ),
             )
@@ -5502,6 +5529,9 @@ class IdarrRunner:
             frequency_days = 1
         if tvdb_frequency < 1:
             tvdb_frequency = 1
+        recheck_limit = config_data.get("recheck_limit")
+        if not isinstance(recheck_limit, int) or recheck_limit < 1:
+            recheck_limit = None  # no limit: every title past its days is rechecked in this run
 
         # Corrective pre-pass: clear freshness on rows poisoned by a past cross-type tmdb
         # collision so enrichment re-verifies and renames them back (e.g. a series mislabelled
@@ -5536,6 +5566,7 @@ class IdarrRunner:
             tmdb_api_key,
             frequency_days=frequency_days,
             tvdb_frequency=tvdb_frequency,
+            recheck_limit=recheck_limit,
             progress_callback=_enrichment_progress,
         )
         log_info(

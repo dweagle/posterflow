@@ -51,6 +51,7 @@ class MakerIdarrConfig(BaseModel):
     show_in_workflow: bool = False
     limit: int | None = None
     frequency_days: int = 30
+    recheck_limit: int | None = None     # most titles a run rechecks once past frequency_days (None = all of them)
     tvdb_frequency: int = 7
     duplicates_retention_days: int = 0   # auto-delete duplicates older than N days (0 = keep forever)
 
@@ -208,6 +209,8 @@ def _sanitize_maker_idarr_config(payload: Any) -> MakerIdarrConfig:
         data["limit"] = _parse_optional_int(payload.get("limit"))
 
     data["frequency_days"] = _parse_positive_int(payload.get("frequency_days"), defaults.frequency_days)
+    if "recheck_limit" in payload:
+        data["recheck_limit"] = _parse_positive_int(payload.get("recheck_limit"), 0) or None
     data["tvdb_frequency"] = _parse_positive_int(payload.get("tvdb_frequency"), defaults.tvdb_frequency)
     # 0 = disabled; _parse_positive_int returns the default (0) for 0/negative/garbage.
     data["duplicates_retention_days"] = _parse_positive_int(
