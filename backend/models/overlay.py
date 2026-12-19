@@ -52,9 +52,12 @@ class OverlayItem(Base):
             setattr(self, field, None if value is None else str(value))
 
 
+MDBLIST_COPY_KEY = "mdblist:"  # the newest copy of an MDBList list: "mdblist:<address>"
+
+
 class OverlayMetadataCache(Base):
     """TMDB records the overlays resolved, with the time they were fetched (the provider
-    decides how long each kind of record stays fresh)."""
+    decides how long each kind of record stays fresh), and the newest copy of each MDBList list."""
 
     __tablename__ = "overlay_metadata_cache"
 

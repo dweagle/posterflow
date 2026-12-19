@@ -18,12 +18,15 @@ import json
 import re
 import threading
 import time
+from email.utils import parsedate_to_datetime
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import requests
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from core.logging import LogTags, log_debug, log_warning
+from models.overlay import MDBLIST_COPY_KEY, OverlayMetadataCache
 from services import tmdb
 from util.media_server.types import CAP_PER_LIBRARY_COLLECTIONS, servers_without
 
@@ -35,6 +38,7 @@ from util.media_types import LIBRARY_TYPES
 
 ARR_TTL_SECONDS = 5 * 60
 LIST_TTL_SECONDS = 6 * 3600
+LIST_COPY_SECONDS = 2 * 86400  # how long a kept copy of an MDBList list outranks an older one
 FINALE_TTL_SECONDS = 6 * 3600
 # The values the page offers to pick from: a library's own for a minute (the page asks again
 # whenever conditions are opened), TMDB's fixed lists for a day.
@@ -91,9 +95,18 @@ def _mdblist_keys(rows: Any) -> Set[str]:
     return keys
 
 
-def read_mdblist(url: str) -> Set[str]:
-    """The id keys of every title on a public MDBList list."""
+def _http_time(value: Any) -> Optional[float]:
+    try:
+        return parsedate_to_datetime(value).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def read_mdblist(url: str) -> Tuple[Set[str], Optional[float]]:
+    """The id keys of every title on a public MDBList list, and when the copy read was made
+    (its oldest page's; None when MDBList does not say)."""
     keys: Set[str] = set()
+    made: List[Optional[float]] = []
     for page in range(_LIST_MAX_PAGES):
         resp = requests.get(f"{url}/json", params={"limit": _LIST_PAGE, "offset": page * _LIST_PAGE},
                             headers={"User-Agent": "Posterflow"}, timeout=30)
@@ -102,8 +115,51 @@ def read_mdblist(url: str) -> Set[str]:
         if not isinstance(rows, list):
             raise ValueError("not a list of titles")
         keys |= _mdblist_keys(rows)
+        made.append(_http_time(resp.headers.get("Last-Modified")))
         if len(rows) < _LIST_PAGE:
             break
+    return keys, None if None in made else min(made)
+
+
+def _kept_copy(db: Session, url: str) -> Optional[Tuple[Set[str], float]]:
+    try:
+        row = db.get(OverlayMetadataCache, MDBLIST_COPY_KEY + url)
+    except SQLAlchemyError:
+        db.rollback()
+        return None
+    try:
+        copy = json.loads(row.value)
+        return set(copy["keys"]), float(copy["made"])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _keep_copy(db: Session, url: str, keys: Set[str], made: float) -> None:
+    try:
+        row = db.get(OverlayMetadataCache, MDBLIST_COPY_KEY + url) or OverlayMetadataCache(key=MDBLIST_COPY_KEY + url)
+        row.value, row.fetched_at = json.dumps({"made": made, "keys": sorted(keys)}), time.time()
+        db.add(row)
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        log_warning(LogTags.OVERLAYS, f"Custom overlays: could not keep the copy of the list {url}: {exc}")
+
+
+def newest_mdblist(db: Optional[Session], url: str) -> Set[str]:
+    """The id keys of a list's titles, from the newest copy of it seen. MDBList hands out
+    copies made at different times, one or another read by read, and a title at the list's
+    edge would come and go with them: a copy older than the kept one is passed over. The kept
+    one is stored, so a restart does not go back to an older copy."""
+    keys, made = read_mdblist(url)
+    if db is None or made is None:
+        return keys
+    kept = _kept_copy(db, url)
+    if kept and made < kept[1] and time.time() - kept[1] < LIST_COPY_SECONDS:
+        if keys != kept[0]:
+            log_debug(LogTags.OVERLAYS, f"Custom overlays: MDBList answered with an older copy of the list {url}; the newer one kept from before is used")
+        return kept[0]
+    if kept != (keys, made):
+        _keep_copy(db, url, keys, made)
     return keys
 
 
@@ -340,7 +396,7 @@ class Lookups:
         self._read_arr = arr_reader or (lambda kind, name: read_arr(db, kind, name))
         self._names: Dict[str, List[str]] = {}  # the instances of a kind, asked once
         self._warned: Set[str] = set()
-        self._read_list = list_reader or read_mdblist
+        self._read_list = list_reader or (lambda url: newest_mdblist(db, url))
         self._read_tmdb = tmdb_reader or (lambda path, params=None: _tmdb_get(db, path, params))
         self._read_ids = ids_reader or read_id_list
         self._collected: Dict[Tuple[str, str], Optional[Set[str]]] = {}

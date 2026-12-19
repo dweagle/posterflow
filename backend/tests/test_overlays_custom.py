@@ -4,7 +4,7 @@ import os
 import re
 import time
 from collections import Counter
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from PIL import Image
@@ -959,8 +959,8 @@ def test_read_mdblist_pages_through_the_list(monkeypatch):
     asked = []
 
     class Resp:
-        def __init__(self, rows):
-            self.rows = rows
+        def __init__(self, rows, made):
+            self.rows, self.headers = rows, {"Last-Modified": made} if made else {}
 
         def raise_for_status(self):
             pass
@@ -968,16 +968,23 @@ def test_read_mdblist_pages_through_the_list(monkeypatch):
         def json(self):
             return self.rows
 
+    stamps = ["Sat, 19 Dec 2026 13:45:15 GMT", "Fri, 18 Dec 2026 20:54:23 GMT"]
+
     def fake_get(url, params=None, headers=None, timeout=None):
         asked.append((url, params["offset"]))
         if params["offset"] == 0:
-            return Resp([{"id": n, "imdb_id": f"tt{n}", "tvdbid": None, "mediatype": "movie"} for n in range(1, 1001)])
-        return Resp([{"id": 7, "tvdbid": 70, "imdb_id": None, "mediatype": "show"}])
+            return Resp([{"id": n, "imdb_id": f"tt{n}", "tvdbid": None, "mediatype": "movie"} for n in range(1, 1001)], stamps[0])
+        return Resp([{"id": 7, "tvdbid": 70, "imdb_id": None, "mediatype": "show"}], stamps[1])
 
     monkeypatch.setattr(lookups_mod.requests, "get", fake_get)
-    keys = read_mdblist("https://mdblist.com/lists/someone/top-10")
+    keys, made = read_mdblist("https://mdblist.com/lists/someone/top-10")
     assert asked == [("https://mdblist.com/lists/someone/top-10/json", 0), ("https://mdblist.com/lists/someone/top-10/json", 1000)]
     assert {"movie:tmdb:1", "imdb:tt1000", "show:tmdb:7", "show:tvdb:70"} <= keys and len(keys) == 2002
+    assert made == datetime(2026, 12, 18, 20, 54, 23, tzinfo=timezone.utc).timestamp()  # the copy is as old as its oldest page
+    stamps[1] = None
+    assert read_mdblist("https://mdblist.com/lists/someone/top-10")[1] is None  # a page that does not say: the copy's age is not known
+    stamps[1] = "not a date"
+    assert read_mdblist("https://mdblist.com/lists/someone/top-10")[1] is None
 
 
 # ── the type ─────────────────────────────────────────────────────────────────

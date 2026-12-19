@@ -27,7 +27,7 @@ import requests
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from models.overlay import OverlayMetadataCache
+from models.overlay import MDBLIST_COPY_KEY, OverlayMetadataCache
 
 from core.logging import LogTags, log_info, log_warning
 from services import tmdb
@@ -177,7 +177,7 @@ class MetadataProvider:
         if self._db is None:
             return
         try:
-            rows = self._db.query(OverlayMetadataCache.key, OverlayMetadataCache.value)
+            rows = self._db.query(OverlayMetadataCache.key, OverlayMetadataCache.value).filter(~OverlayMetadataCache.key.startswith(MDBLIST_COPY_KEY))
             self._kept = dict((rows if self.want_names else rows.filter(~OverlayMetadataCache.key.startswith(_NAMES_KEY))).all())
         except SQLAlchemyError as exc:
             self._db.rollback()
