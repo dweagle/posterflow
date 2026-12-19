@@ -121,8 +121,9 @@ def upsert_idarr_asset_cache(
     matched: bool,
     payload_json: str | None,
     touch_checked_at: bool = True,
+    existing: IdarrAssetCache | None = None,
 ) -> IdarrAssetCache:
-    """Upsert an Idarr asset cache record by asset key."""
+    """Upsert an Idarr asset cache record by asset key. `existing` is the key's row when the caller has read it."""
     now = datetime.now(timezone.utc)
 
     for pending in db.new:
@@ -140,7 +141,7 @@ def upsert_idarr_asset_cache(
             pending.updated_at = now
             return pending
 
-    row = db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_key == asset_key).first()
+    row = existing if existing is not None else db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_key == asset_key).first()
     if row:
         row.title = title
         row.year = year

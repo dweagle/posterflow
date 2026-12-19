@@ -28,6 +28,7 @@ from models.job import (
     format_complete_message,
     format_start_message,
     mark_job_failed,
+    throttle_progress,
     update_job_state,
     finalize_job_cancelled,
 )
@@ -208,7 +209,7 @@ def _build_progress_callback(db: Any, job: Job) -> Callable[[str, int, int, str]
         except Exception as exc:
             log_warning(LogTags.IDARR, f"Failed to update IDarr job progress: {exc}")
 
-    return report_progress
+    return throttle_progress(report_progress)
 
 
 def _queue_idarr_sync_after_run(db: Any, config_data: dict[str, Any], triggered_by_job_id: int) -> None:
@@ -1231,7 +1232,7 @@ def run_idarr_workflow_step(job_id: int, run_config: dict[str, Any]) -> None:
                         update_job_state(db, job, progress=mapped, message=msg)
                     except Exception as cb_exc:
                         log_warning(LogTags.IDARR, f"Workflow IDarr progress callback error: {cb_exc}")
-                return report_progress
+                return throttle_progress(report_progress)
 
             result = idarr_service.run(scope_config, progress_callback=_make_progress_callback(scope_start_progress, scope_span, scope_label))
 

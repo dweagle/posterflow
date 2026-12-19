@@ -14,7 +14,7 @@ from difflib import SequenceMatcher
 from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 import requests
 from PIL import Image, UnidentifiedImageError
@@ -412,6 +412,15 @@ class IdarrRunner:
         if self._scope_token:
             return query.filter(IdarrAssetCache.asset_key.like(f"%::scope={self._scope_token}"))
         return query.filter(~IdarrAssetCache.asset_key.like("%::scope=%"))
+
+    def _cache_rows(self, asset_keys: Iterable[str]) -> dict[str, IdarrAssetCache | None]:
+        """This scope's cache row for each key, None where the table holds none."""
+        rows: dict[str, IdarrAssetCache | None] = dict.fromkeys(asset_keys)
+        wanted = list(rows)
+        for start in range(0, len(wanted), 500):
+            for row in self._cache_query().filter(IdarrAssetCache.asset_key.in_(wanted[start:start + 500])):
+                rows[row.asset_key] = row
+        return rows
 
     def _pending_query(self):
         query = self.db.query(IdarrPendingMatch)
@@ -3271,21 +3280,33 @@ class IdarrRunner:
             if file_path:
                 entry["filenames"].add(str(Path(file_path).name))
 
+        provisional_keys = {
+            key: self._asset_key(
+                asset_type=str(entry["asset_type"]),
+                title=str(entry["title"]),
+                year=entry["year"] if isinstance(entry.get("year"), int) else None,
+            )
+            for key, entry in aggregated.items()
+        }
+        # Every row the loop asks for, read in a few goes: a read apiece is most of a run that changes nothing
+        rows = self._cache_rows({*aggregated, *(p for p in provisional_keys.values() if p not in aggregated)})
+
+        def stored(asset_key: str) -> IdarrAssetCache | None:
+            if asset_key in rows:
+                return rows[asset_key]
+            return self._cache_query().filter(IdarrAssetCache.asset_key == asset_key).first()
+
         for key, entry in aggregated.items():
-            row = self._cache_query().filter(IdarrAssetCache.asset_key == key).first()
+            row = stored(key)
 
             touch_checked_at = bool(entry.get("touch_checked_at", False))
 
             # Fold a matching provisional row into this ID row and delete it (even if the ID row
             # exists), unless that provisional key is a live entry this run.
             provisional_row: IdarrAssetCache | None = None
-            provisional_key = self._asset_key(
-                asset_type=str(entry["asset_type"]),
-                title=str(entry["title"]),
-                year=entry["year"] if isinstance(entry.get("year"), int) else None,
-            )
+            provisional_key = provisional_keys[key]
             if key != provisional_key and provisional_key not in aggregated:
-                provisional_row = self._cache_query().filter(IdarrAssetCache.asset_key == provisional_key).first()
+                provisional_row = stored(provisional_key)
 
             incoming_title = str(entry["title"])
             incoming_year = entry["year"] if isinstance(entry.get("year"), int) else None
@@ -3492,6 +3513,7 @@ class IdarrRunner:
                 matched=bool(entry.get("matched", False)),
                 payload_json=json.dumps(cache_payload),
                 touch_checked_at=touch_checked_at,
+                existing=row,
             )
 
             # Delete the absorbed provisional (and its pending match); inherit its freshness only
@@ -3515,6 +3537,8 @@ class IdarrRunner:
                         IdarrAssetCache.asset_key.in_(_twin_keys),
                         IdarrAssetCache.matched.is_(False),
                     ).delete(synchronize_session=False)
+                    for _twin in _twin_keys:  # gone from the table or not: the next ask reads it
+                        rows.pop(_twin, None)
 
             # Collapse same-item predecessor rows (id-type transition); inherit freshness if we did
             # no lookup, then delete each orphan unless its file is still scanned this run.

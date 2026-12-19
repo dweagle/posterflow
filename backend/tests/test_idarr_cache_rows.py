@@ -653,6 +653,70 @@ def test_idarr_runner_store_unmatched_removes_stale_inferred_type_twin(test_db):
     assert rows[0].asset_key == "pending::123456::::scope=t0_demo"
 
 
+def _cache_table_reads(test_db, run) -> int:
+    """How many times `run` reads the cache table."""
+    from sqlalchemy import event
+
+    reads = []
+
+    def _count(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT") and "idarr_asset_cache" in statement:
+            reads.append(statement)
+
+    bind = test_db.get_bind()
+    event.listen(bind, "before_cursor_execute", _count)
+    try:
+        run()
+    finally:
+        event.remove(bind, "before_cursor_execute", _count)
+    return len(reads)
+
+
+def test_idarr_runner_store_cache_rows_reads_the_table_in_a_few_goes(test_db):
+    """A run that changes nothing stores every asset again, so a read apiece is most of its time."""
+    runner = IdarrRunner(test_db)
+    runner._scope_token = "t0_demo"
+    assets = [
+        {"title": f"Movie {n}", "year": 2000, "type": "movie", "tmdb_id": 1000 + n, "has_id": True,
+         "_cache_touch": False, "file_path": f"/posters/Movie {n} (2000).jpg"}
+        for n in range(600)
+    ]
+    runner._store_asset_cache_rows(assets)
+    test_db.commit()
+
+    reads = _cache_table_reads(test_db, lambda: runner._store_asset_cache_rows(assets))
+    test_db.commit()
+
+    # 1,200 keys (each asset's own and its title key), 500 to a read
+    assert reads == 3
+    assert test_db.query(IdarrAssetCache).count() == 600
+
+
+def test_idarr_runner_store_cache_rows_asks_again_for_a_twin_it_removed(test_db):
+    """A title row removed as an unmatched item's stale twin is gone for the items stored after it."""
+    runner = IdarrRunner(test_db)
+    runner._scope_token = "t0_demo"
+    test_db.add(IdarrAssetCache(
+        asset_key="movie::abcdefg::::scope=t0_demo", title="abcdefg", year=None,
+        asset_type="movie", matched=False,
+        payload_json=json.dumps({"current_filenames": ["abcdefg - logo.png"], "status": "not_found"}),
+    ))
+    test_db.commit()
+
+    runner._store_asset_cache_rows([
+        {"title": "abcdefg", "year": None, "type": "movie", "has_id": False, "_cache_touch": True,
+         "file_path": "/plexart/logos/abcdefg - logo.png"},
+        {"title": "abcdefg", "year": None, "type": "movie", "tmdb_id": 10213, "has_id": True, "_cache_touch": True,
+         "file_path": "/plexart/logos/abcdefg {tmdb-10213} - logo.png"},
+    ])
+    test_db.commit()
+
+    assert runner._pending_resolved_mid_run == 0
+    assert {row.asset_key for row in test_db.query(IdarrAssetCache).all()} == {
+        "pending::abcdefg::::scope=t0_demo", "movie::tmdb=10213::scope=t0_demo",
+    }
+
+
 def test_idarr_runner_store_absorbs_provisional_when_id_row_exists(test_db):
     """Resolving a dirty file to an already-cached movie absorbs the provisional row, no duplicate id row."""
     runner = IdarrRunner(test_db)

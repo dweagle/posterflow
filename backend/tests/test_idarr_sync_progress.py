@@ -104,6 +104,63 @@ def test_upload_stats_message_carries_count_and_filename(run_sync):
     assert "Inside Out" in stats[-1], f"newest filename missing: {stats[-1]}"
 
 
+# --- Progress saves during a run ----------------------------------------------------------
+
+
+@pytest.fixture
+def item_saves(monkeypatch):
+    """The progress saves a run's per-item reports make, with the throttle's clock stopped."""
+    import models.job as job_module
+
+    monkeypatch.setattr(job_module, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    monkeypatch.setattr(job_module.settings, "job_ws_poll_interval_active", 0.2)
+    saves = []
+    real_update = idarr_module.update_job_state
+
+    def _recording_update(db, job, **kwargs):
+        if "Checking" in (kwargs.get("message") or ""):
+            saves.append(kwargs["message"])
+        return real_update(db, job, **kwargs)
+
+    monkeypatch.setattr(idarr_module, "update_job_state", _recording_update)
+    return saves
+
+
+def _report_every_asset(progress, assets=2000):
+    """The runner's enrichment reports: one per asset, over percents 12 to 78."""
+    for n in range(1, assets + 1):
+        progress("enrichment", 12 + int((n / assets) * 66), 100, f"Checking {n}/{assets} assets")
+
+
+def test_a_run_saves_its_progress_once_per_percent_step(test_db, item_saves):
+    """Each save is a commit, so one per asset is a third of a run that changes nothing."""
+    job = Job(job_type="idarr", status="running", progress=0, message="Queued")
+    test_db.add(job)
+    test_db.commit()
+    test_db.refresh(job)
+
+    _report_every_asset(idarr_module._build_progress_callback(test_db, job))
+
+    assert len(item_saves) <= 67
+    assert (item_saves[0], item_saves[-1]) == ("Checking 1/2000 assets", "Checking 2000/2000 assets")
+
+
+def test_a_workflow_scope_saves_its_progress_once_per_percent_step(run_workflow_idarr, item_saves, monkeypatch):
+    class ReportingRunner:
+        def __init__(self, db):
+            pass
+
+        def run(self, scope_config, progress_callback=None):
+            _report_every_asset(progress_callback)
+            return SimpleNamespace(success=True, stats={"files_renamed": 0}, message="ok")
+
+    monkeypatch.setattr(idarr_module, "IdarrRunner", ReportingRunner)
+    run_workflow_idarr(sync_after_run=False)
+
+    assert len(item_saves) <= 67
+    assert (item_saves[0], item_saves[-1]) == ("CL2K: Checking 1/2000 assets", "CL2K: Checking 2000/2000 assets")
+
+
 # --- Workflow sync change-detection -------------------------------------------------------
 
 
