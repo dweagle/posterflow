@@ -13,6 +13,9 @@ the bundled ``backend/assets/fonts`` (Liberation Sans is metric-compatible with 
 folder for what ships).
 """
 import io
+import os
+import stat
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -48,16 +51,42 @@ LINE_SPECS = {
 }
 
 
+# Seconds a font folder must have gone unchanged before its listing is kept: a second change can carry the same time stamp
+FONT_FOLDER_SETTLED = 2.0
+_FONT_FILES: dict[str, tuple[int, dict[str, Path]]] = {}  # per folder: its change time when listed, and its fonts by name
+
+
+def _font_files(directory: Path) -> Optional[dict[str, Path]]:
+    """A folder's fonts by lowercase name without extension; None when it is not a folder.
+    The listing is kept until the folder changes: a run asks once for every badge it checks."""
+    try:
+        info = os.stat(directory)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(info.st_mode):
+        return None
+    key = str(directory)
+    kept = _FONT_FILES.get(key)
+    if kept and kept[0] == info.st_mtime_ns:
+        return kept[1]
+    files: dict[str, Path] = {}
+    for p in sorted(directory.iterdir()):
+        if p.suffix.lower() in (".ttf", ".otf"):
+            files.setdefault(p.stem.lower(), p)
+    if time.time() - info.st_mtime >= FONT_FOLDER_SETTLED:
+        _FONT_FILES[key] = (info.st_mtime_ns, files)
+    else:
+        _FONT_FILES.pop(key, None)
+    return files
+
+
 def _resolve_font(candidates: list[str]) -> Optional[Path]:
     """First matching font file from config/artwork/fonts, then the bundled set. Matching is
     case-insensitive and extension-agnostic (a dropped-in .otf matches a .ttf candidate name)."""
     for directory in (config_font_dir(), BUNDLED_FONT_DIR):
-        if not directory.is_dir():
+        files = _font_files(directory)
+        if files is None:
             continue
-        files: dict[str, Path] = {}
-        for p in sorted(directory.iterdir()):
-            if p.suffix.lower() in (".ttf", ".otf"):
-                files.setdefault(p.stem.lower(), p)
         for name in candidates:
             hit = files.get(Path(name).stem.lower())
             if hit:

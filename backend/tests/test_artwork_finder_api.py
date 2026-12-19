@@ -496,6 +496,51 @@ def test_text_logo_font_override_matches_otf_by_stem(tmp_path, monkeypatch):
     assert hit == fonts / "bebasneuebold.otf"
 
 
+def _font_folder(tmp_path, monkeypatch, settled=True):
+    import os
+    import time
+    from core.config import settings as app_settings
+    fonts = tmp_path / "artwork" / "fonts"
+    fonts.mkdir(parents=True)
+    (fonts / "Mine.ttf").write_bytes(b"stub")
+    if settled:
+        os.utime(fonts, (time.time() - 60,) * 2)
+    monkeypatch.setattr(app_settings, "config_dir", tmp_path)
+    return fonts
+
+
+def test_a_font_folder_is_listed_once_while_it_does_not_change(tmp_path, monkeypatch):
+    from pathlib import Path
+    from services.text_logo import _resolve_font
+    fonts = _font_folder(tmp_path, monkeypatch)
+    listed, real = [], Path.iterdir
+    monkeypatch.setattr(Path, "iterdir", lambda self: (listed.append(self), real(self))[1])
+    for _ in range(5):
+        assert _resolve_font(["Mine"]) == fonts / "Mine.ttf"
+    assert listed.count(fonts) == 1
+
+
+def test_a_font_dropped_into_the_folder_is_found_at_the_next_lookup(tmp_path, monkeypatch):
+    from services.text_logo import _resolve_font
+    fonts = _font_folder(tmp_path, monkeypatch)
+    assert _resolve_font(["Other"]) is None
+    (fonts / "Other.otf").write_bytes(b"stub")
+    assert _resolve_font(["Other"]) == fonts / "Other.otf"
+    (fonts / "Other.otf").unlink()
+    assert _resolve_font(["Other"]) is None
+
+
+def test_a_font_folder_changed_a_moment_ago_is_listed_again(tmp_path, monkeypatch):
+    import os
+    from services.text_logo import _resolve_font
+    fonts = _font_folder(tmp_path, monkeypatch, settled=False)
+    stamp = os.stat(fonts).st_mtime_ns
+    assert _resolve_font(["Other"]) is None
+    (fonts / "Other.otf").write_bytes(b"stub")
+    os.utime(fonts, ns=(stamp, stamp))  # the second change carries the first one's time stamp
+    assert _resolve_font(["Other"]) == fonts / "Other.otf"
+
+
 def test_text_logo_fonts_lists_config_and_bundled(client, tmp_path, monkeypatch):
     import shutil
     from core.config import settings as app_settings
