@@ -29,6 +29,7 @@ from core.logging import (
     remove_job_log_handler,
 )
 from database import SessionLocal
+from models.artwork_drive import ARTWORK_TYPES, ITEM_ARTWORK_TYPES
 from models.drive import Drive
 from models.setting import get_setting, upsert_setting, get_setting_value
 from util.poster_settings import get_asset_include, get_poster_destination, placed_by_border_pass
@@ -232,6 +233,7 @@ def _run_webhook_preupload_rename_pass(
     parsed_payload: Dict[str, Any],
     dry_run: bool = False,
     service: Any = None,
+    artwork: bool = False,  # the job sends artwork, so the title's is placed with its posters
 ) -> Dict[str, Any]:
     summary: Dict[str, Any] = {
         "fast_path_skipped": False,
@@ -491,6 +493,7 @@ def _run_webhook_preupload_rename_pass(
 
     rename_service = AssetRenamerService(db)
     summary["rename"]["attempted"] = True
+    artwork_boxes, artwork_slot_filter = _title_artwork_for_rename(db, parsed_payload) if artwork else (None, None)
     rename_result = rename_service.rename_posters(
         source_dirs=source_dirs,
         destination_dir=destination_dir,
@@ -505,6 +508,8 @@ def _run_webhook_preupload_rename_pass(
         target_tvdb_id=parsed_payload.get("tvdb_id"),
         target_imdb_id=parsed_payload.get("imdb_id"),
         target_season_number=parsed_payload.get("season_number"),
+        artwork_boxes=artwork_boxes,
+        artwork_slot_filter=artwork_slot_filter,
     )
 
     auto_run_border_enabled = (
@@ -768,6 +773,25 @@ def _get_upload_artwork_enabled(db: Session) -> bool:
 
 def _get_upload_cards_enabled(db: Session) -> bool:
     return _read_bool_setting(db, SETTING_ASSET_UPLOAD_CARDS, default=False)
+
+
+def _title_artwork_for_rename(db: Session, parsed_payload: Dict[str, Any]) -> Tuple[Optional[List[Dict[str, Any]]], Optional[set]]:
+    """One title's logo, background and square art for the rename pass, from the artwork index,
+    and the Include selection that places it. (None, None) when none of those types is selected
+    or the drives hold none for the title."""
+    include = get_asset_include(db)
+    if not any(t in include for t in ITEM_ARTWORK_TYPES):
+        return None, None
+    from modules.renamer import _artwork_slot_filter
+    from services.artwork_scan import indexed_artwork_boxes_for_title
+
+    boxes = indexed_artwork_boxes_for_title(
+        db, title=str(parsed_payload.get("title") or ""), tmdb_id=parsed_payload.get("tmdb_id"),
+        tvdb_id=parsed_payload.get("tvdb_id"), imdb_id=parsed_payload.get("imdb_id"),
+    )
+    if not boxes:
+        return None, None
+    return boxes, _artwork_slot_filter([t for t in ARTWORK_TYPES if t in include])
 
 
 def _place_webhook_cards(db: Session, service: Any, parsed_payload: Dict[str, Any]) -> int:
@@ -2979,6 +3003,28 @@ def _has_destination_cards_for_target(
         return False
 
 
+def _has_destination_artwork_for_target(
+    service: AssetUploadService,
+    media_type: str | None,
+    title: str | None,
+    parsed_payload: Dict[str, Any],
+) -> bool:
+    """True when the title has a placed logo, background or square art to send."""
+    try:
+        return bool(service._select_local_assets_for_target(
+            service._get_local_artwork(service._get_destination_dir()),
+            media_type=str(media_type or "").strip().lower(),
+            title=str(title or "").strip(),
+            year=parsed_payload.get("year"),
+            season_number=None,
+            tmdb_id=parsed_payload.get("tmdb_id"),
+            tvdb_id=parsed_payload.get("tvdb_id"),
+            imdb_id=parsed_payload.get("imdb_id"),
+        ))
+    except Exception:
+        return False
+
+
 def _imported_cards_waiting(service: AssetUploadService, title: str | None, parsed_payload: Dict[str, Any]) -> Dict[str, list[str]]:
     """The imported episodes whose placed card a server cannot take yet, with the servers that
     have not scanned the episode in: {'S02E05': ["Jellyfin 'main'"]}."""
@@ -4069,18 +4115,26 @@ def run_plex_webhook_background_job(
                 title=title,
             )
 
-        # A show with cards and no poster still has something to send.
+        # A show with cards and no poster still has something to send, and so does a title with artwork.
         cards_waiting = bool(
             webhook_include_cards and media_type == "show"
             and _has_destination_cards_for_target(service, title, parsed_payload, season_number if isinstance(season_number, int) else None)
         )
-        destination_has_any_target = cards_waiting or any(bool(check.get("exists", False)) for check in destination_presence_checks)
+
+        def anything_to_send() -> bool:
+            return cards_waiting or any(bool(check.get("exists", False)) for check in destination_presence_checks) or bool(
+                webhook_include_artwork and _has_destination_artwork_for_target(service, media_type, title, parsed_payload)
+            )
+
+        destination_has_any_target = anything_to_send()
         missing_targets = _missing_target_labels(destination_presence_checks)
 
         # A new season's poster is never placed before the import (the renamer waits for the
         # Arr to report episodes), so a present show poster must not skip the rename pass
         if missing_targets and rename_then_upload:
-            rename_summary = _run_webhook_preupload_rename_pass(db, job, parsed_payload, dry_run=False, service=service)
+            rename_summary = _run_webhook_preupload_rename_pass(
+                db, job, parsed_payload, dry_run=False, service=service, artwork=webhook_include_artwork,
+            )
             service.invalidate_local_assets_cache()
 
             rename_info = rename_summary.get("rename", {}) if isinstance(rename_summary, dict) else {}
@@ -4100,7 +4154,7 @@ def run_plex_webhook_background_job(
 
             destination_presence_checks = _build_destination_presence_checks(webhook_targets, service, media_type, title, parsed_payload)
 
-            destination_has_any_target = cards_waiting or any(bool(check.get("exists", False)) for check in destination_presence_checks)
+            destination_has_any_target = anything_to_send()
             missing_targets = _missing_target_labels(destination_presence_checks)
 
             if not destination_has_any_target:
@@ -4750,7 +4804,9 @@ def run_plex_single_manual_background_job(
         }
         preupload_summary: Dict[str, Any] = {}
         if rename_before_upload:
-            preupload_summary = _run_webhook_preupload_rename_pass(db, job, preupload_payload, dry_run=dry_run)
+            preupload_summary = _run_webhook_preupload_rename_pass(
+                db, job, preupload_payload, dry_run=dry_run, artwork=_get_upload_artwork_enabled(db),
+            )
             if not isinstance(preupload_summary, dict):
                 preupload_summary = {}
         else:

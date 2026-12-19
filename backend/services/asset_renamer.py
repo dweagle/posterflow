@@ -705,11 +705,12 @@ class AssetRenamerService:
         target_imdb_id: Optional[str],
         target_season_number: Optional[int],
     ) -> bool:
-        asset_type = str(asset.get("type", "")).strip().lower()
+        # An artwork item names no type and goes with either, as it does for the matcher
+        asset_type = str(asset.get("type") or "").strip().lower()
 
-        if target_media_type == "movie" and asset_type != "movies":
+        if asset_type and target_media_type == "movie" and asset_type != "movies":
             return False
-        if target_media_type == "show" and asset_type != "shows":
+        if asset_type and target_media_type == "show" and asset_type != "shows":
             return False
 
         asset_tmdb_raw = asset.get("tmdb_id")
@@ -2284,6 +2285,23 @@ class AssetRenamerService:
                     "error": "No assets found in the source directories"
                 }
 
+            # Artwork joins the SAME asset list and index, so match_assets_to_media runs once
+            # and a matched item's box carries its poster, seasons AND artwork slots. Artwork
+            # boxes are type-less and fill disjoint slots, so they never contest a poster.
+            # Before the webhook narrowing, so a title's artwork joins the poster it joins in a full run.
+            if artwork_boxes:
+                if progress_callback:
+                    progress_callback("merging", 30, 100, "Merging artwork into the poster index...")
+                log_phase(LogTags.MERGE, f"Merging {len(artwork_boxes)} artwork item(s) into the poster index")
+                for box in artwork_boxes:
+                    # log_new=False: the artwork scan already logged each of these per item.
+                    merge_assets([box], assets_dict, prefix_index, log_new=False, tmdb_year_guard=True)
+                log_info(
+                    LogTags.RENAMER,
+                    f"Merged {len(artwork_boxes)} artwork item(s) into the asset index",
+                    artwork_items=len(artwork_boxes),
+                )
+
             if target_media_type or target_title or target_tmdb_id or target_tvdb_id or target_imdb_id:
                 assets_dict, prefix_index = self._filter_assets_for_target(
                     assets_dict,
@@ -2309,22 +2327,6 @@ class AssetRenamerService:
                     target_title=target_title,
                     target_year=target_year,
                     target_season_number=target_season_number,
-                )
-
-            # Artwork joins the SAME asset list and index, so match_assets_to_media runs once
-            # and a matched item's box carries its poster, seasons AND artwork slots. Artwork
-            # boxes are type-less and fill disjoint slots, so they never contest a poster.
-            if artwork_boxes:
-                if progress_callback:
-                    progress_callback("merging", 30, 100, "Merging artwork into the poster index...")
-                log_phase(LogTags.MERGE, f"Merging {len(artwork_boxes)} artwork item(s) into the poster index")
-                for box in artwork_boxes:
-                    # log_new=False: the artwork scan already logged each of these per item.
-                    merge_assets([box], assets_dict, prefix_index, log_new=False, tmdb_year_guard=True)
-                log_info(
-                    LogTags.RENAMER,
-                    f"Merged {len(artwork_boxes)} artwork item(s) into the asset index",
-                    artwork_items=len(artwork_boxes),
                 )
 
 

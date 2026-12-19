@@ -283,7 +283,8 @@ def test_manual_single_background_job_follows_the_upload_artwork_setting(test_db
     monkeypatch.setattr("modules.upload.SessionLocal", lambda: test_db)
     monkeypatch.setattr("modules.upload.add_job_log_handler", lambda *args, **kwargs: 1)
     monkeypatch.setattr("modules.upload.remove_job_log_handler", lambda *args, **kwargs: None)
-    monkeypatch.setattr("modules.upload._run_webhook_preupload_rename_pass", lambda *args, **kwargs: {})
+    placed_too = []  # the rename pass is told to place the artwork the upload will send
+    monkeypatch.setattr("modules.upload._run_webhook_preupload_rename_pass", lambda *args, **kwargs: placed_too.append(kwargs["artwork"]) or {})
     monkeypatch.setattr("modules.upload.AssetUploadService", _FakeAssetUploadService)
 
     messages = []
@@ -296,7 +297,7 @@ def test_manual_single_background_job_follows_the_upload_artwork_setting(test_db
         upload_module.run_plex_single_manual_background_job(job_id, {"media_type": "movie", "title": "The Matrix", "year": 1999, "tmdb_id": 603})
         messages.append(test_db.query(Job).filter(Job.id == job_id).first().message)
 
-    assert asked == [False, True]
+    assert asked == [False, True] and placed_too == [False, True]
     assert "artwork" not in messages[0]
     assert messages[1].endswith("The Matrix — 1 file(s): 1 uploaded | artwork 2 file(s): 2 uploaded")
 
@@ -2042,6 +2043,88 @@ def test_webhook_does_not_wait_for_cards_of_episodes_the_import_did_not_name(tes
 
     assert test_db.query(Job).filter(Job.id == job_id).first().status == "completed"
     assert len(run_calls) == 1
+
+
+# ── logo, background and square art of a title with no poster ───────────────
+
+_LOGO = {"asset_type": "logo", "path": "/tmp/Verity (2026)/logo.png"}
+
+
+def _artwork_switch(test_db, on=True):
+    test_db.add(Setting(key="plex_webhook_artwork", value="true" if on else "false"))
+    test_db.commit()
+
+
+class _ArtworkOnlyFakeService(_PendingServerFakeService):
+    placed: list = []
+    rename_calls: list = []
+    upload_calls: list = []
+
+    def _get_local_assets(self, _destination):
+        return []
+
+    def _get_local_artwork(self, _destination):
+        return list(self.placed)
+
+    def run_single_upload(self, **kwargs):
+        self.upload_calls.append(kwargs["include_artwork"])
+        return _card_upload_result(posters=0, artwork={"scanned": 1, "matched": 1, "uploaded": 1, "uploaded_files": 1, "by_type": {"logo": 1}})
+
+
+def _run_artwork_only_job(test_db, monkeypatch, *, placed, rename_places=None):
+    import modules.upload as upload_module
+
+    job_id = _queue_webhook_job(test_db, monkeypatch)
+    fake = _ArtworkOnlyFakeService
+    fake.placed, fake.rename_calls, fake.upload_calls = list(placed), [], []
+    monkeypatch.setattr("modules.upload.AssetUploadService", fake)
+
+    def _fake_rename(_db, _job, _payload, dry_run=False, **kwargs):
+        fake.rename_calls.append(kwargs["artwork"])
+        fake.placed.extend(rename_places)
+        return {"rename": {"attempted": True, "success": True, "matched": len(rename_places)}, "border": {"enabled": False}}
+
+    monkeypatch.setattr("modules.upload._run_webhook_preupload_rename_pass", _fake_rename)
+    upload_module.run_plex_webhook_background_job(job_id, dict(_PENDING_PAYLOAD), False, rename_places is not None, 3, 1)
+    return test_db.query(Job).filter(Job.id == job_id).first()
+
+
+def test_webhook_sends_the_placed_artwork_of_a_title_that_has_no_poster(test_db, monkeypatch):
+    _artwork_switch(test_db)
+
+    job = _run_artwork_only_job(test_db, monkeypatch, placed=[_LOGO])
+
+    assert _ArtworkOnlyFakeService.upload_calls == [True]
+    assert job.status == "completed" and job.message.startswith("Webhook upload complete")
+    assert "artwork 1 file(s): 1 uploaded" in job.message and "no local poster for movie" in job.message
+
+
+def test_webhook_sends_the_artwork_its_rename_placed_for_a_title_that_has_no_poster(test_db, monkeypatch):
+    _artwork_switch(test_db)
+
+    job = _run_artwork_only_job(test_db, monkeypatch, placed=[], rename_places=[_LOGO])
+
+    assert _ArtworkOnlyFakeService.rename_calls == [True] and _ArtworkOnlyFakeService.upload_calls == [True]
+    assert job.status == "completed" and job.message.startswith("Webhook upload complete")
+
+
+def test_webhook_still_skips_a_title_with_no_poster_and_no_artwork_after_its_rename(test_db, monkeypatch):
+    _artwork_switch(test_db)
+
+    job = _run_artwork_only_job(test_db, monkeypatch, placed=[], rename_places=[])
+
+    assert _ArtworkOnlyFakeService.upload_calls == []
+    assert job.status == "completed" and job.message.startswith("Webhook skipped (no local assets)")
+    assert "Your drives have no poster for" in job.message
+
+
+def test_webhook_still_skips_a_title_with_no_poster_while_artwork_uploads_are_off(test_db, monkeypatch):
+    _artwork_switch(test_db, on=False)
+
+    job = _run_artwork_only_job(test_db, monkeypatch, placed=[_LOGO], rename_places=[])
+
+    assert _ArtworkOnlyFakeService.rename_calls == [False] and _ArtworkOnlyFakeService.upload_calls == []
+    assert job.status == "completed" and job.message.startswith("Webhook skipped (no local assets)")
 
 
 # ── what a webhook's title has no Posterflow file for: badged on the image the server has ──

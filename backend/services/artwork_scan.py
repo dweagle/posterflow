@@ -108,6 +108,57 @@ def _slot_files(box: Dict[str, Any]) -> List[str]:
     return sorted(p for p in files if p)
 
 
+def _drive_boxes(files: List[Dict[str, Any]], prio: int, drive_name: str) -> tuple[List[Dict[str, Any]], int]:
+    """One drive's artwork files ('name', 'path', 'artwork_type') as per-item boxes, and how many
+    of the files went into them. An item's files share a stem across the type subfolders."""
+    by_stem: Dict[str, Dict[str, Any]] = {}
+    n_files = 0
+    for s in files:
+        stem = artwork_group_stem(s["name"])
+        if s["artwork_type"] == "card":
+            # A show's cards join its box under their episode; a file naming no episode is no card.
+            numbers = card_episode(s["name"])
+            if numbers is None:
+                continue
+            n_files += 1
+            entry = by_stem.setdefault(stem, {"name": s["name"], "slots": {}, "episodes": {}})
+            entry.setdefault("episodes", {}).setdefault(card_key(*numbers), s["path"])
+            continue
+        slot = ARTWORK_TYPE_TO_NAME.get(s["artwork_type"])
+        if not slot:
+            continue
+        n_files += 1
+        entry = by_stem.setdefault(stem, {"name": s["name"], "slots": {}})
+        entry["slots"][slot] = s["path"]
+    boxes: List[Dict[str, Any]] = []
+    # Alphabetical like the poster scanner's group sort, not file-discovery order.
+    for stem in sorted(by_stem, key=str.lower):
+        entry = by_stem[stem]
+        box = _asset_from_name(entry["name"], _priority=prio, type=None)
+        box["slots"] = build_slots(**entry["slots"], episodes=entry.get("episodes"))
+        box["files"] = _slot_files(box)
+        boxes.append(box)
+        # Per-item line, mirroring the poster scanner's "'Title' (type), N file(s) from [drive]".
+        slot_names = ", ".join(sorted(entry["slots"]) + ([f"{len(entry['episodes'])} card(s)"] if entry.get("episodes") else []))
+        box_year = f" ({box['year']})" if box.get("year") else ""
+        log_debug(LogTags.SCANNER, f"{box['title']}{box_year} ({slot_names}) from [{drive_name}]",
+                  title=box["title"], year=box.get("year"), slots=slot_names, source=drive_name)
+    return boxes, n_files
+
+
+def _merged_across_drives(boxes: List[Dict[str, Any]], source_priority: Dict[str, int]) -> List[Dict[str, Any]]:
+    """The drives' boxes as one box per item: each slot goes to the highest-priority drive that has it."""
+    merged: List[Dict[str, Any]] = []
+    merge_index = create_new_empty_index()
+    for box in boxes:
+        merge_assets([box], merged, merge_index, source_priority, log_new=False, tmdb_year_guard=True)
+    for box in merged:
+        # Slots won per-slot above; re-derive files so the two never disagree (the filename
+        # dedup inside merge_assets collapses artwork stems, which differ only by folder).
+        box["files"] = _slot_files(box)
+    return merged
+
+
 def scan_artwork_drive_boxes(db: Session) -> List[Dict[str, Any]]:
     """Live-scan the subscribed artwork drives into per-item BOXES with the logo/background/
     square slots filled — the same 'box' shape create_movie/series/collection produce, so an
@@ -128,38 +179,9 @@ def scan_artwork_drive_boxes(db: Session) -> List[Dict[str, Any]]:
     for prio, drive in enumerate(drives):
         folder = drive.get_local_path(validate=False)
         source_priority[str(folder)] = prio
-        by_stem: Dict[str, Dict[str, Any]] = {}
-        n_files = 0
-        for s in scan_artwork_files(folder, drive.synced_type_list):
-            stem = artwork_group_stem(s["name"])
-            if s["artwork_type"] == "card":
-                # A show's cards join its box under their episode; a file naming no episode is no card.
-                numbers = card_episode(s["name"])
-                if numbers is None:
-                    continue
-                n_files += 1
-                entry = by_stem.setdefault(stem, {"name": s["name"], "slots": {}, "episodes": {}})
-                entry.setdefault("episodes", {}).setdefault(card_key(*numbers), s["path"])
-                continue
-            slot = ARTWORK_TYPE_TO_NAME.get(s["artwork_type"])
-            if not slot:
-                continue
-            n_files += 1
-            entry = by_stem.setdefault(stem, {"name": s["name"], "slots": {}})
-            entry["slots"][slot] = s["path"]
-        # Alphabetical like the poster scanner's group sort, not file-discovery order.
-        for stem in sorted(by_stem, key=str.lower):
-            entry = by_stem[stem]
-            box = _asset_from_name(entry["name"], _priority=prio, type=None)
-            box["slots"] = build_slots(**entry["slots"], episodes=entry.get("episodes"))
-            box["files"] = _slot_files(box)
-            boxes.append(box)
-            # Per-item line, mirroring the poster scanner's "'Title' (type), N file(s) from [drive]".
-            slot_names = ", ".join(sorted(entry["slots"]) + ([f"{len(entry['episodes'])} card(s)"] if entry.get("episodes") else []))
-            box_year = f" ({box['year']})" if box.get("year") else ""
-            log_debug(LogTags.SCANNER, f"{box['title']}{box_year} ({slot_names}) from [{drive.name}]",
-                      title=box["title"], year=box.get("year"), slots=slot_names, source=drive.name)
-        log_debug(LogTags.SCANNER, f"Artwork drive '{drive.name}': {n_files} artwork file(s) -> {len(by_stem)} item(s)", drive=drive.name, path=str(folder))
+        drive_boxes, n_files = _drive_boxes(scan_artwork_files(folder, drive.synced_type_list), prio, drive.name)
+        boxes.extend(drive_boxes)
+        log_debug(LogTags.SCANNER, f"Artwork drive '{drive.name}': {n_files} artwork file(s) -> {len(drive_boxes)} item(s)", drive=drive.name, path=str(folder))
 
     # Cross-drive merge only means something with more than one drive; a single drive already
     # yields one box per item (grouped by stem above), so skip a full no-op pass over the
@@ -169,17 +191,61 @@ def scan_artwork_drive_boxes(db: Session) -> List[Dict[str, Any]]:
         return boxes
 
     log_phase(LogTags.MERGE, f"Merging {len(boxes)} artwork item(s) across {len(drives)} drives")
-    merged: List[Dict[str, Any]] = []
-    merge_index = create_new_empty_index()
-    for box in boxes:
-        merge_assets([box], merged, merge_index, source_priority, log_new=False, tmdb_year_guard=True)
-    for box in merged:
-        # Slots won per-slot above; re-derive files so the two never disagree (the filename
-        # dedup inside merge_assets collapses artwork stems, which differ only by folder).
-        box["files"] = _slot_files(box)
-
+    merged = _merged_across_drives(boxes, source_priority)
     log_info(LogTags.SCANNER, f"Scanned {len(merged)} artwork item(s) across {len(drives)} artwork drive(s)", items=len(merged), drives=len(drives))
     return merged
+
+
+def _index_rows_for_title(
+    db: Session, types: Any, drives: List[ArtworkDrive], *, title: str,
+    tmdb_id: Optional[int] = None, tvdb_id: Optional[int] = None, imdb_id: Optional[str] = None,
+) -> List[Any]:
+    """The artwork index rows of the given types and drives that share an id or the title with a
+    title. A wide net: the caller decides whose each file is."""
+    from sqlalchemy import func, or_
+    from models.artwork import Artwork
+
+    plain_title = str(title or "").strip()
+    shared = [clause for clause in (
+        Artwork.tvdb_id == tvdb_id if tvdb_id else None,
+        Artwork.tmdb_id == tmdb_id if tmdb_id else None,
+        Artwork.imdb_id == imdb_id if imdb_id else None,
+        # Lowered by the database on both sides: its lower() leaves letters outside ASCII as they are
+        func.lower(Artwork.title) == func.lower(plain_title) if plain_title else None,
+    ) if clause is not None]
+    if not shared or not drives:
+        return []
+    return (
+        db.query(Artwork.artwork_drive_id, Artwork.artwork_type, Artwork.file_name, Artwork.file_path, Artwork.title,
+                 Artwork.year, Artwork.tmdb_id, Artwork.tvdb_id, Artwork.imdb_id)
+        .filter(Artwork.artwork_type.in_(list(types)), Artwork.artwork_drive_id.in_([d.drive_id for d in drives]), or_(*shared))
+        .order_by(Artwork.file_name)
+        .all()
+    )
+
+
+def indexed_artwork_boxes_for_title(
+    db: Session, *, title: str, tmdb_id: Optional[int] = None, tvdb_id: Optional[int] = None, imdb_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """One title's logos, backgrounds and square art from the artwork index, with no drive walk:
+    the boxes the drive scan builds from the same files, merged across the drives the same way.
+    Every file sharing an id or the title comes along; the rename's own match says whose it is."""
+    drives = drives_in_priority_order(db, require=False)
+    rows = _index_rows_for_title(db, ITEM_ARTWORK_TYPES, drives, title=title, tmdb_id=tmdb_id, tvdb_id=tvdb_id, imdb_id=imdb_id)
+    if not rows:
+        return []
+    boxes: List[Dict[str, Any]] = []
+    source_priority: Dict[str, int] = {}
+    for prio, drive in enumerate(drives):
+        source_priority[str(drive.get_local_path(validate=False))] = prio
+        synced = drive.synced_type_list
+        files = [
+            {"name": row.file_name, "path": row.file_path, "artwork_type": row.artwork_type}
+            for row in rows
+            if row.artwork_drive_id == drive.drive_id and row.artwork_type in synced and os.path.isfile(row.file_path)
+        ]
+        boxes.extend(_drive_boxes(files, prio, drive.name)[0])
+    return boxes if len(drives) < 2 else _merged_across_drives(boxes, source_priority)
 
 
 def indexed_cards_for_show(
@@ -191,8 +257,6 @@ def indexed_cards_for_show(
     order that has any, a drive picked as the show's artwork set is asked first, and a pinned
     card takes its episode. A card is the show's by any id its name shares with the show; a
     card with no id goes by title and year."""
-    from sqlalchemy import func, or_
-    from models.artwork import Artwork
     from models.poster_override import PosterOverride
 
     drives = [d for d in drives_in_priority_order(db, require=False) if "card" in d.synced_type_list]
@@ -217,18 +281,7 @@ def indexed_cards_for_show(
 
     cards: Dict[str, str] = {}
     if drives:
-        by_id = [clause for clause in (
-            Artwork.tvdb_id == tvdb_id if tvdb_id else None,
-            Artwork.tmdb_id == tmdb_id if tmdb_id else None,
-            Artwork.imdb_id == imdb_id if imdb_id else None,
-        ) if clause is not None]
-        by_title = func.lower(Artwork.title) == plain_title
-        rows = (
-            db.query(Artwork.artwork_drive_id, Artwork.file_name, Artwork.file_path, Artwork.title, Artwork.year,
-                     Artwork.tmdb_id, Artwork.tvdb_id, Artwork.imdb_id)
-            .filter(Artwork.artwork_type == "card", Artwork.artwork_drive_id.in_([d.drive_id for d in drives]), or_(by_title, *by_id))
-            .all()
-        )
+        rows = _index_rows_for_title(db, ("card",), drives, title=title, tmdb_id=tmdb_id, tvdb_id=tvdb_id, imdb_id=imdb_id)
         per_drive: Dict[str, Dict[int, Dict[str, str]]] = {}
         for row in rows:
             numbers = card_episode(row.file_name)
