@@ -2,9 +2,9 @@
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from itertools import groupby
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Callable, ContextManager, Dict, Iterator, List, Optional, Sequence
 
 
 # Items a job handles at once
@@ -26,19 +26,22 @@ class SideBySide:
         return getattr(self._mine, "on", False)
 
     def each(self, items: Sequence[Any], handle: Callable[[Any], None], *, workers: int,
-             together: Optional[Callable[[Any], Any]] = None, name: str = "worker") -> None:
+             together: Optional[Callable[[Any], Any]] = None, name: str = "worker",
+             around: Callable[[], ContextManager[Any]] = nullcontext) -> None:
         """Run `handle` on every item in order: one after another, or `workers` at a time.
         Neighbors that `together` gives one key stay with one worker, in order. Once a handler
-        raises, no new item starts; the ones under way finish and the first error is raised."""
+        raises, no new item starts; the ones under way finish and the first error is raised.
+        Each worker does all its items inside one `around()`."""
         if workers < 2 or len(items) < 2:
-            for item in items:
-                handle(item)
+            with around():
+                for item in items:
+                    handle(item)
             return
         queue = ([item] for item in items) if together is None else (list(group) for _key, group in groupby(items, key=together))
         stopped: List[BaseException] = []
 
         def work() -> None:
-            with self._turn:
+            with around(), self._turn:
                 self._mine.on = True
                 try:
                     while not stopped:

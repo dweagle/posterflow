@@ -6,9 +6,11 @@ one place. What a caller makes of a failure (a 404, its own errors and caches) s
 caller.
 """
 import re
+import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import requests
 from sqlalchemy.orm import Session
@@ -44,13 +46,28 @@ def saved_key(db: Session) -> str:
     return str((setting.value if setting else "") or "").strip()
 
 
+# The connection each thread keeps open, while it is inside kept_connection()
+_kept = threading.local()
+
+
+@contextmanager
+def kept_connection() -> Iterator[None]:
+    """What the calling thread asks of TMDB inside goes over one connection, kept open from ask to ask."""
+    with requests.Session() as session:
+        before, _kept.session = getattr(_kept, "session", None), session
+        try:
+            yield
+        finally:
+            _kept.session = before
+
+
 def get(path: str, params: dict[str, Any], *, timeout: float, session: Optional[requests.Session] = None) -> requests.Response:
     """Send one request to TMDB's API and hand back the answer as it came.
 
     ``params`` carries the ``api_key``. Every request waits its turn on the shared rate limit, a
     rejected key is warned about, and the key is blanked in the text of any failure."""
     tmdb_bucket.acquire()
-    sender = session if session is not None else requests
+    sender = session if session is not None else getattr(_kept, "session", None) or requests
     try:
         response = sender.get(f"{TMDB_API}{path}", params=params, timeout=timeout)
     except requests.RequestException as exc:

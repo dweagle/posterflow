@@ -2,6 +2,7 @@
 
 import inspect
 import re
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -92,6 +93,98 @@ def test_a_request_goes_through_the_session_it_is_given(monkeypatch):
 
     tmdb.get("/tv/1399", {"api_key": "k"}, timeout=15, session=Session())
     assert events == ["wait", ("session", "https://api.themoviedb.org/3/tv/1399", {"params": {"api_key": "k"}, "timeout": 15})]
+
+
+def _kept_connections(monkeypatch, events: list) -> list:
+    """Every connection opened to be kept, in order: what went over it lands in the events, and it says when it is closed."""
+    opened: list = []
+
+    class Kept:
+        def __init__(self):
+            self.closed = False
+            opened.append(self)
+
+        def get(self, url, **kwargs):
+            events.append(("kept", opened.index(self), url, kwargs))
+            return SimpleNamespace(status_code=200)
+
+        def close(self):
+            self.closed = True
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *failure):
+            self.close()
+
+    monkeypatch.setattr(requests, "Session", Kept)
+    return opened
+
+
+def test_inside_a_kept_connection_every_ask_of_the_thread_goes_over_it(monkeypatch):
+    events = _watch(monkeypatch)
+    opened = _kept_connections(monkeypatch, events)
+
+    with tmdb.kept_connection():
+        tmdb.get("/movie/603", {"api_key": "k"}, timeout=12)
+        tmdb.get("/tv/1399", {"api_key": "k"}, timeout=12)
+        assert len(opened) == 1 and not opened[0].closed
+    assert opened[0].closed
+    tmdb.get("/movie/604", {"api_key": "k"}, timeout=12)
+
+    assert events == [
+        "wait", ("kept", 0, "https://api.themoviedb.org/3/movie/603", {"params": {"api_key": "k"}, "timeout": 12}),
+        "wait", ("kept", 0, "https://api.themoviedb.org/3/tv/1399", {"params": {"api_key": "k"}, "timeout": 12}),
+        "wait", ("get", "https://api.themoviedb.org/3/movie/604", {"params": {"api_key": "k"}, "timeout": 12}),
+    ]
+
+
+def test_a_kept_connection_is_the_calling_threads_alone(monkeypatch):
+    events = _watch(monkeypatch)
+    _kept_connections(monkeypatch, events)
+
+    with tmdb.kept_connection():
+        other = threading.Thread(target=lambda: tmdb.get("/movie/603", {"api_key": "k"}, timeout=12))
+        other.start()
+        other.join()
+    assert [event[0] for event in events if event != "wait"] == ["get"]
+
+
+def test_a_session_handed_over_is_used_inside_a_kept_connection_too(monkeypatch):
+    events = _watch(monkeypatch)
+    _kept_connections(monkeypatch, events)
+
+    class Session:
+        def get(self, url, **kwargs):
+            events.append(("session", url))
+            return SimpleNamespace(status_code=200)
+
+    with tmdb.kept_connection():
+        tmdb.get("/tv/1399", {"api_key": "k"}, timeout=15, session=Session())
+    assert events == ["wait", ("session", "https://api.themoviedb.org/3/tv/1399")]
+
+
+def test_a_kept_connection_is_closed_when_the_work_inside_fails(monkeypatch):
+    events = _watch(monkeypatch)
+    opened = _kept_connections(monkeypatch, events)
+
+    with pytest.raises(RuntimeError):
+        with tmdb.kept_connection():
+            raise RuntimeError("the work failed")
+    tmdb.get("/movie/603", {"api_key": "k"}, timeout=12)
+    assert opened[0].closed and [event[0] for event in events if event != "wait"] == ["get"]
+
+
+def test_a_kept_connection_inside_another_hands_back_to_the_outer_one(monkeypatch):
+    events = _watch(monkeypatch)
+    opened = _kept_connections(monkeypatch, events)
+
+    with tmdb.kept_connection():
+        with tmdb.kept_connection():
+            tmdb.get("/movie/1", {"api_key": "k"}, timeout=12)
+        tmdb.get("/movie/2", {"api_key": "k"}, timeout=12)
+        assert opened[1].closed and not opened[0].closed
+    assert [event[1] for event in events if event != "wait"] == [1, 0]
 
 
 def test_a_send_that_fails_is_the_callers_to_handle(monkeypatch):

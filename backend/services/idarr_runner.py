@@ -3109,7 +3109,8 @@ class IdarrRunner:
                 turns.done(position)
 
         try:
-            side.each(list(enumerate(assets)), handle, workers=self.LOOKUP_WORKERS, together=lambda item: title_key(item[1]), name="idarr-lookup")
+            side.each(list(enumerate(assets)), handle, workers=self.LOOKUP_WORKERS, together=lambda item: title_key(item[1]), name="idarr-lookup",
+                      around=tmdb.kept_connection)  # a worker keeps one connection to TMDB open for all its lookups
         finally:
             turns.flush()
         detail_rows.extend(details_at[position] for position in sorted(details_at))

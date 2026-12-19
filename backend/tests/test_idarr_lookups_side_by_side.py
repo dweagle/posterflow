@@ -3,6 +3,7 @@ stay with one worker, and the run ends, and reads in the log, as a run one at a 
 
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -11,7 +12,7 @@ from loguru import logger
 from core.config import settings as app_settings
 from models.idarr import IdarrAssetCache
 from services.idarr_runner import IdarrRunner, TmdbUnavailableError
-from util.side_by_side import WORKERS
+from util.side_by_side import WORKERS, SideBySide
 
 DAYS = 14
 SHIPPED_WORKERS = IdarrRunner.LOOKUP_WORKERS  # read before the tests' own one-at-a-time default applies
@@ -279,3 +280,52 @@ def test_progress_counts_the_assets_that_are_done(test_db, tmp_path, monkeypatch
 
     _run(test_db, assets, 4, monkeypatch, progress_callback=lambda done, total, _message: reported.append((done, total)))
     assert reported == [(1, 30), (25, 30), (30, 30)]
+
+
+def _around() -> tuple:
+    """Something a worker does its items inside. Returns it, the threads that went in, a count of those that came out, and a check: is the calling thread inside?"""
+    went_in, came_out, mine = [], [], threading.local()
+
+    @contextmanager
+    def around():
+        went_in.append(threading.current_thread().name)
+        mine.inside = True
+        try:
+            yield
+        finally:
+            mine.inside = False
+            came_out.append(threading.current_thread().name)
+
+    return around, went_in, came_out, lambda: getattr(mine, "inside", False)
+
+
+@pytest.mark.parametrize("workers", [1, 3])
+def test_each_worker_does_all_its_items_inside_one_around(workers):
+    side = SideBySide()
+    around, went_in, came_out, inside = _around()
+    handled = []
+
+    def handle(item):
+        handled.append((item, inside()))
+        with side.off_turn():
+            time.sleep(0.01)
+
+    side.each(list(range(12)), handle, workers=workers, around=around)
+    assert sorted(handled) == [(item, True) for item in range(12)]
+    assert len(went_in) == workers and sorted(came_out) == sorted(went_in)
+    if workers == 1:
+        assert went_in == [threading.current_thread().name]
+
+
+@pytest.mark.parametrize("workers", [1, 4])
+def test_each_worker_keeps_one_connection_to_tmdb_open_for_all_its_lookups(test_db, tmp_path, monkeypatch, workers):
+    assets = _movies(test_db, tmp_path, 12)
+    kept, opened, closed, inside = _around()
+    over_kept = []
+    monkeypatch.setattr("services.tmdb.kept_connection", kept)
+    _tmdb(monkeypatch, verify=lambda _id: over_kept.append(inside()), wait=lambda _id: 0.01)
+
+    _run(test_db, assets, workers, monkeypatch)
+    assert over_kept == [True] * 12
+    assert len(opened) == workers and sorted(closed) == sorted(opened)
+

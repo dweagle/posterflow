@@ -5,6 +5,8 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 from models.idarr import IdarrAssetCache
 from services.idarr_runner import IdarrRunner
 
@@ -538,6 +540,7 @@ def test_idarr_runner_does_not_mark_low_confidence_when_existing_ids_present(tes
         }
 
     monkeypatch.setattr(IdarrRunner, "_tmdb_search", staticmethod(_fake_tmdb_search))
+    monkeypatch.setattr(IdarrRunner, "_tmdb_external_ids", staticmethod(lambda **_about: {}))
     monkeypatch.setattr(IdarrRunner, "_classify_search_match", staticmethod(_fake_classify_search_match))
 
     assets = [
@@ -807,6 +810,7 @@ def _tmdb_replies(monkeypatch, *replies):
         return reply
 
     monkeypatch.setattr("services.idarr_runner.requests.get", fake_get)
+    monkeypatch.setattr("requests.Session.get", lambda self, url, params=None, timeout=None: fake_get(url, params, timeout))  # a kept connection answers the same
     monkeypatch.setattr("core.rate_limiter.tmdb_bucket.acquire", lambda: None)  # its own waits are not the pauses looked at here
     monkeypatch.setattr("services.idarr_runner.time.sleep", pauses.append)
     monkeypatch.setattr(IdarrRunner, "_tmdb_consecutive_failures", 0)
@@ -904,3 +908,19 @@ def test_idarr_runner_keeps_the_tmdb_key_out_of_the_warning_for_a_title_it_could
     assert stats["errors"] == 1 and len(sends) == 1
     assert [text for text in said if text.startswith("TMDB enrichment failed")] == [
         "TMDB enrichment failed for '1883': 403 Error for url: https://api.themoviedb.org/3/search/tv?api_key=***&query=1883"]
+
+
+def test_idarr_runner_looks_a_title_up_over_the_connection_it_keeps_open(test_db, monkeypatch):
+    over_kept = []
+
+    def kept_get(self, url, params=None, timeout=None):
+        over_kept.append(url)
+        return _TmdbReply(403)
+
+    monkeypatch.setattr("services.idarr_runner.requests.get", lambda *args, **kwargs: pytest.fail("a new connection was opened"))
+    monkeypatch.setattr("requests.Session.get", kept_get)
+    monkeypatch.setattr("core.rate_limiter.tmdb_bucket.acquire", lambda: None)
+    assets = [{"file_path": Path("/tmp/1883 (2021).jpg"), "title": "1883", "year": 2021, "type": "show",
+               "tmdb_id": None, "tvdb_id": None, "imdb_id": None, "has_id": False}]
+    stats, _details = IdarrRunner(test_db)._enrich_assets_with_tmdb(assets, "fake-api-key", frequency_days=30, tvdb_frequency=7)
+    assert stats["errors"] == 1 and over_kept == ["https://api.themoviedb.org/3/search/tv"]
