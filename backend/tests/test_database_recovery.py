@@ -10,6 +10,7 @@ from sqlalchemy.pool import NullPool
 
 import modules.artwork_sync as artwork_sync_module
 import modules.sync as sync_module
+from core.config import settings
 from core.logging import LogTags
 from database import Base
 from models.artwork import Artwork
@@ -243,6 +244,46 @@ def test_batch_sync_finishes_at_100_with_its_final_message(sessions, tmp_path, a
         assert (saved.status, saved.progress) == ("completed", 100)
         assert saved.message == "Synced 2 drives: 2 added, 0 updated, 0 deleted"
         assert observer.query(content_model).count() == 2
+
+
+@pytest.mark.parametrize("asset", ["poster", "artwork"])
+def test_sync_all_syncs_as_many_drives_side_by_side_as_the_setting_says(sessions, tmp_path, monkeypatch, asset):
+    _drive_model, _content_model, service_model, run_batch = ASSETS[asset]
+    monkeypatch.setattr(settings, "rclone_sync_workers", 3)
+    asked = []
+    real = service_model.sync_multiple_drives
+
+    def sync_multiple_drives(self, drive_ids, job_id=None, max_workers=1, progress_callback=None):
+        asked.append(max_workers)
+        return real(self, drive_ids, job_id, max_workers=max_workers, progress_callback=progress_callback)
+
+    with sessions() as db:
+        _add_drives(db, tmp_path, asset)
+        job_id = _add_job(db)
+        with patch.object(service_model, "sync_multiple_drives", sync_multiple_drives):
+            assert run_batch(db, job_id, skip_discord=True)["success"] is True
+
+    assert asked == [3]
+
+
+def test_a_group_sync_syncs_as_many_drives_side_by_side_as_the_setting_says(sessions, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "rclone_sync_workers", 3)
+    asked = []
+    real = PosterSyncService.sync_multiple_drives
+
+    def sync_multiple_drives(self, drive_ids, job_id=None, max_workers=1, progress_callback=None):
+        asked.append(max_workers)
+        return real(self, drive_ids, job_id, max_workers=max_workers, progress_callback=progress_callback)
+
+    with sessions() as db:
+        _add_drives(db, tmp_path, "poster")
+        job_id = _add_job(db)
+        with patch.object(sync_module, "SessionLocal", return_value=db), \
+             patch.object(sync_module, "send_notification", lambda *a, **k: None), \
+             patch.object(PosterSyncService, "sync_multiple_drives", sync_multiple_drives):
+            sync_module.run_sync_group_job("Custom", job_id)
+
+    assert asked == [3]
 
 
 @pytest.mark.parametrize("asset", ["poster", "artwork"])

@@ -4,11 +4,12 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 import time
 from collections import deque
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from core.logging import LogTags, log_success, log_error, log_warning, log_info, log_debug
+from core.logging import LogTags, hold_lines, log_success, log_error, log_warning, log_info, log_debug
 from core.config import settings
 from core.job_cancel import JobCancelled, check_cancelled
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
@@ -78,6 +79,9 @@ JUNK_FILTER_ARGS = tuple(arg for pattern in JUNK_PATTERNS for arg in ("--filter"
 # the "Syncing '<drive>' -> ..." header line. Fixed spaces (not a tab) so the offset is the
 # same regardless of the tag/icon prefix width in the log viewer.
 SYNC_RESULT_INDENT = "    "
+
+# The most files a drive fetches while others sync beside it; with more left it waits and syncs alone at the full rate
+SIDE_BY_SIDE_FILES = 50
 
 # The file count line of an rclone stats block, "Transferred: 5 / 20, 25%". The byte total line starts
 # the same way but has a unit after each number, whole numbers too ("96 KiB / 1.844 MiB").
@@ -199,6 +203,39 @@ class _QuietWatch:
         return f"Waiting on Google Drive, no answer for {waited}"
 
 
+class _LogTurns:
+    """Drives synced side by side write their log lines in drive order: the first unfinished drive
+    writes as it goes, the others hold theirs until the drives before them are done."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._held: Dict[int, List[Callable[[], None]]] = {}
+        self._done: set = set()
+        self._turn = 0
+
+    def write(self, position: int, line: Callable[[], None]) -> None:
+        with self._lock:
+            if position == self._turn:
+                line()
+            else:
+                self._held.setdefault(position, []).append(line)
+
+    def done(self, position: int) -> None:
+        with self._lock:
+            self._done.add(position)
+            while self._turn in self._done:
+                self._turn += 1
+                for line in self._held.pop(self._turn, []):
+                    line()
+
+    def flush(self) -> None:
+        """Write what is still held, in drive order: a stopped batch never reaches some turns."""
+        with self._lock:
+            for position in sorted(self._held):
+                for line in self._held.pop(position):
+                    line()
+
+
 class RcloneService:
     """Service for managing rclone operations with Google Drive"""
 
@@ -280,13 +317,27 @@ scope = drive.readonly
             config.read(self.config_path)
         if "gdrive" not in config:
             config["gdrive"] = {}
-        config["gdrive"]["type"] = "drive"
-        config["gdrive"]["scope"] = "drive.readonly"  # See _ensure_config: read-only is the default posture
-        config["gdrive"]["client_id"] = client_id
-        config["gdrive"]["client_secret"] = client_secret
-        config["gdrive"]["token"] = token_json
-        with open(self.config_path, "w") as f:
-            config.write(f)
+        wanted = {
+            "type": "drive",
+            "scope": "drive.readonly",  # See _ensure_config: read-only is the default posture
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "token": token_json,
+        }
+        # A drive synced beside this one may be reading the file: leave it alone when nothing changes, and never half written
+        if all(config["gdrive"].get(key, raw=True) == value for key, value in wanted.items()):
+            return
+        config["gdrive"].update(wanted)
+        fd, temp_path = tempfile.mkstemp(dir=self.config_path.parent, prefix=".rclone.conf.")
+        try:
+            with os.fdopen(fd, "w") as f:
+                config.write(f)
+            if self.config_path.exists():
+                shutil.copymode(self.config_path, temp_path)
+            os.replace(temp_path, self.config_path)
+        except BaseException:
+            Path(temp_path).unlink(missing_ok=True)
+            raise
 
     def _read_token_from_config(self) -> Optional[str]:
         """Read the current token from rclone.conf (may have been refreshed by rclone)."""
@@ -400,6 +451,8 @@ scope = drive.readonly
         drive_name: Optional[str] = None,
         progress_callback: Optional[SyncProgressCallback] = None,
         exclude_dirs: Optional[List[str]] = None,
+        tps_limit: Optional[float] = None,
+        defer_above: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Sync entire Google Drive folder to local path using rclone sync.
@@ -414,6 +467,8 @@ scope = drive.readonly
                           isn't subscribed to). Excluded files are invisible to the sync, so local
                           copies are left alone rather than deleted — callers that want them gone
                           remove them explicitly.
+            tps_limit: This sync's share of the Drive API rate; the whole of rclone_tps_limit when not given.
+            defer_above: Stop and answer 'deferred' when more files than this are still to be fetched.
 
         Returns:
             dict with 'success' (bool) and 'files_transferred' (int)
@@ -454,7 +509,7 @@ scope = drive.readonly
                     '--max-size', SYNC_MAX_FILE_SIZE,  # Skip oversized files (disk-fill protection)
                     '--timeout', SYNC_IDLE_TIMEOUT,  # A download that goes silent is dropped and asked for again
                     '--fast-list',  # Faster for large folders
-                    f'--tpslimit={settings.rclone_tps_limit}',  # Cap Drive API calls/sec to avoid rate limits
+                    f'--tpslimit={tps_limit or settings.rclone_tps_limit:g}',  # Cap Drive API calls/sec to avoid rate limits
                     f'--drive-pacer-min-sleep={settings.rclone_pacer_min_sleep}',  # Lift rclone's own 10/sec pacer ceiling
                     f'--transfers={settings.rclone_transfers}',  # Concurrent downloads
                     '--size-only',  # Compare by size only (fast)
@@ -476,6 +531,8 @@ scope = drive.readonly
             files_checked = 0
             files_compared = 0  # files rclone checked against a local copy; a listing count is not one
             transfer_total = 0
+            deferred_left = 0  # files still to fetch when the sync stepped aside for defer_above
+            stop_for_sure: Optional[threading.Timer] = None
             _stat_transferred = 0
             _stat_transfer_size = ""
             _stat_elapsed = ""
@@ -494,6 +551,12 @@ scope = drive.readonly
                 file_stats = _file_stats(line)
                 if file_stats:
                     _stat_transferred = file_stats[0]
+                    if defer_above is not None and not deferred_left and file_stats[1] - file_stats[0] > defer_above:
+                        deferred_left = file_stats[1] - file_stats[0]
+                        # The loop reads on to the end of rclone's output, so a file it fetched before stopping is still logged and counted
+                        process.terminate()
+                        stop_for_sure = threading.Timer(5, process.kill)
+                        stop_for_sure.start()
                 elif 'Transferred:' in line and '/' in line:
                     _stat_transfer_size = line.split('Transferred:', 1)[1].split('/')[0].strip()
                 elif 'Elapsed time:' in line:
@@ -613,7 +676,12 @@ scope = drive.readonly
                         progress_callback(filename or 'Processing...', files_checked, files_transferred, phase, transfer_total)
             
             process.wait()
-            
+
+            if deferred_left:
+                stop_for_sure.cancel()
+                log_info(LogTags.RCLONE, f"{SYNC_RESULT_INDENT}{deferred_left:,} files left to download: waiting for the other drives to finish")
+                return {"success": False, "files_transferred": max(files_transferred, _stat_transferred), "deferred": True}
+
             if process.returncode == 0:
                 # Use stats tracked inline during streaming
                 # Prefer the rclone stats summary count; fall back to per-file INFO count
@@ -1057,22 +1125,30 @@ scope = drive.readonly
         progress_callback: Optional[BatchProgressCallback] = None,
     ) -> Dict[str, Dict[str, Any]]:
         """
-        Sync multiple Google Drive folders sequentially or in parallel.
-        
+        Sync multiple Google Drive folders, one after another or several side by side.
+
+        Side by side the drives share rclone_tps_limit between them, and a drive with more than
+        SIDE_BY_SIDE_FILES files left to fetch steps aside and syncs alone afterwards at the full rate.
+        Their log lines are written in drive order, as if they had run one after another.
+
         Args:
             sync_tasks: List of dicts with 'drive_id', 'drive_name', 'local_folder', and optional
                         'task_index' / 'exclude_dirs'
-            max_workers: Maximum number of parallel rclone processes (default 1 for sequential)
-            progress_callback: Optional callback function(task_index, drive_name, filename, files_checked, 
+            max_workers: Most drives synced at once (default 1 for one after another)
+            progress_callback: Optional callback function(task_index, drive_name, filename, files_checked,
                              files_transferred, phase) for file transfer progress during each drive sync.
-        
+                             A drive's last call has phase 'done'; one that steps aside says 'waiting' first.
+
         Returns:
             Dictionary mapping drive_id to sync result
         """
         results = {}
         auth_error: List[str] = []  # filled by the first drive whose credentials are refused
-        
-        def sync_single_drive(task: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+        workers = max(1, min(max_workers, len(sync_tasks)))
+        shared = {'tps_limit': settings.rclone_tps_limit / workers, 'defer_above': SIDE_BY_SIDE_FILES} if workers > 1 else {}
+        turns = _LogTurns()
+
+        def sync_single_drive(task: Dict[str, Any], **limits: Any) -> Tuple[str, Dict[str, Any]]:
             """Helper function to sync a single drive"""
             drive_id = task['drive_id']
             drive_name = task['drive_name']
@@ -1086,50 +1162,73 @@ scope = drive.readonly
             if batch_job_id is not None:
                 check_cancelled(batch_job_id)
 
-            # refused credentials fail every drive the same way, so don't launch the rest
-            if auth_error:
-                return drive_id, {'success': False, 'files_transferred': 0, 'drive_name': drive_name, 'error': auth_error[0], 'skipped': True}
-            
             # Create a callback that includes the task index
             # sync_folder calls with: (filename, files_checked, files_transferred, phase)
             file_callback = None
             if progress_callback:
                 file_callback = lambda filename, files_checked, files_transferred, phase, transfer_total=0: progress_callback(task_index, drive_name, filename, files_checked, files_transferred, phase, transfer_total)
-            
-            try:
-                result = self.sync_folder(drive_id, local_folder, drive_name=drive_name, progress_callback=file_callback, exclude_dirs=exclude_dirs)
-                if result.get('auth_failed') and not auth_error:
-                    auth_error.append(result.get('error') or "Google Drive credentials were refused")
-                return drive_id, {**result, 'drive_name': drive_name}
-            except JobCancelled:
-                # Propagate so the whole batch aborts instead of marking this
-                # drive failed and moving on to the next one.
-                raise
-            except Exception as e:
-                log_error(LogTags.RCLONE, f"Exception syncing {drive_name}: {str(e)}")
-                return drive_id, {'success': False, 'drive_name': drive_name, 'error': str(e)}
 
-        # Execute syncs using ThreadPoolExecutor (max_workers=1 means sequential)
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            # Submit all tasks
-            future_to_task = {executor.submit(sync_single_drive, task): task for task in sync_tasks}
-
-            # Collect results as they complete
-            for future in as_completed(future_to_task):
+            # refused credentials fail every drive the same way, so don't launch the rest
+            if auth_error:
+                result = {'success': False, 'files_transferred': 0, 'error': auth_error[0], 'skipped': True}
+            else:
                 try:
-                    drive_id, result = future.result()
-                    results[drive_id] = result
+                    result = self.sync_folder(drive_id, local_folder, drive_name=drive_name, progress_callback=file_callback, exclude_dirs=exclude_dirs, **limits)
+                    if result.get('auth_failed') and not auth_error:
+                        auth_error.append(result.get('error') or "Google Drive credentials were refused")
                 except JobCancelled:
-                    # Stop requested — drop any drives that haven't started yet and
-                    # abort the batch so the job finalizes as cancelled.
-                    for pending_future in future_to_task:
-                        pending_future.cancel()
+                    # Propagate so the whole batch aborts instead of marking this
+                    # drive failed and moving on to the next one.
                     raise
                 except Exception as e:
-                    task = future_to_task[future]
-                    log_error(LogTags.RCLONE, f"Exception for {task['drive_name']}: {str(e)}")
-                    results[task['drive_id']] = {'success': False, 'error': str(e)}
-        
+                    log_error(LogTags.RCLONE, f"Exception syncing {drive_name}: {str(e)}")
+                    result = {'success': False, 'error': str(e)}
+            if file_callback:
+                file_callback('', 0, 0, 'waiting' if result.get('deferred') else 'done')
+            return drive_id, {**result, 'drive_name': drive_name}
+
+        def in_turn(position: int, task: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
+            """One drive of several at once: its log lines wait for their turn."""
+            hold_lines(lambda line: turns.write(position, line))
+            try:
+                return sync_single_drive(task, **shared)
+            finally:
+                hold_lines(None)
+                turns.done(position)
+
+        try:
+            with ThreadPoolExecutor(max_workers=workers) as executor:
+                # Submit all tasks
+                if workers > 1:
+                    future_to_task = {executor.submit(in_turn, position, task): task for position, task in enumerate(sync_tasks)}
+                else:
+                    future_to_task = {executor.submit(sync_single_drive, task): task for task in sync_tasks}
+
+                # Collect results as they complete
+                for future in as_completed(future_to_task):
+                    try:
+                        drive_id, result = future.result()
+                        results[drive_id] = result
+                    except JobCancelled:
+                        # Stop requested — drop any drives that haven't started yet and
+                        # abort the batch so the job finalizes as cancelled.
+                        for pending_future in future_to_task:
+                            pending_future.cancel()
+                        raise
+                    except Exception as e:
+                        task = future_to_task[future]
+                        log_error(LogTags.RCLONE, f"Exception for {task['drive_name']}: {str(e)}")
+                        results[task['drive_id']] = {'success': False, 'error': str(e)}
+        finally:
+            turns.flush()
+
+        # The drives that stepped aside, one at a time at the full rate
+        for task in sync_tasks:
+            earlier = results.get(task['drive_id'], {})
+            if earlier.get('deferred'):
+                drive_id, result = sync_single_drive(task)
+                results[drive_id] = {**result, 'files_transferred': result.get('files_transferred', 0) + earlier.get('files_transferred', 0)}
+
         successful = sum(1 for r in results.values() if r.get('success', False))
         skipped = sum(1 for r in results.values() if r.get('skipped'))
         if skipped:

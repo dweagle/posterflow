@@ -1,10 +1,15 @@
+from concurrent.futures import Future
 from pathlib import Path
 from types import SimpleNamespace
 import io
+import threading
 import pytest
+from loguru import logger
 
-from services.rclone import RcloneService, _file_stats, google_token_problem
+from services.rclone import SIDE_BY_SIDE_FILES, RcloneService, _file_stats, google_token_problem
 from core.config import Settings, settings
+from core.job_cancel import JobCancelled
+from core.logging import LogTags, log_info
 
 
 def test_rclone_service_creates_minimal_config(monkeypatch, tmp_path):
@@ -323,6 +328,67 @@ class TestSyncFolder:
         svc.sync_folder("drive-123", tmp_path / "dest", progress_callback=lambda *a: calls.append(a))
         assert len(calls) > 0
 
+    def _command(self, monkeypatch, svc, tmp_path, **limits):
+        commands = []
+
+        def _fake_popen(cmd, *args, **kwargs):
+            commands.append(cmd)
+            proc = SimpleNamespace(stdout=io.StringIO("There was nothing to transfer\n"), returncode=0)
+            proc.wait = lambda: None
+            return proc
+
+        monkeypatch.setattr("services.rclone.subprocess.Popen", _fake_popen)
+        svc.sync_folder("drive-123", tmp_path / "dest", **limits)
+        return commands[0]
+
+    def test_a_sync_takes_the_whole_rate_unless_given_a_share(self, monkeypatch, tmp_path):
+        svc = self._service(monkeypatch, tmp_path)
+        monkeypatch.setattr(settings, "rclone_tps_limit", 10)
+
+        assert "--tpslimit=10" in self._command(monkeypatch, svc, tmp_path)
+        assert "--tpslimit=2.5" in self._command(monkeypatch, svc, tmp_path, tps_limit=2.5)
+
+    def _stepping_aside(self, monkeypatch, lines):
+        """rclone output that goes on after a stop is asked for, as the real one's does while it exits."""
+        stops = []
+        proc = SimpleNamespace(stdout=io.StringIO("\n".join(lines) + "\n"), returncode=-15)
+        proc.wait = lambda: None
+        proc.terminate = lambda: stops.append("terminate")
+        proc.kill = lambda: stops.append("kill")
+        monkeypatch.setattr("services.rclone.subprocess.Popen", lambda *a, **k: proc)
+        return stops
+
+    def test_a_sync_with_a_lot_to_fetch_steps_aside(self, monkeypatch, tmp_path):
+        svc = self._service(monkeypatch, tmp_path)
+        stops = self._stepping_aside(monkeypatch, [
+            "2024/01/01 00:00:00 INFO  : poster1.jpg: Copied (new)",
+            "Transferred:            1 / 212, 0%",
+            "2024/01/01 00:00:01 INFO  : poster2.jpg: Copied (new)",
+            "2024/01/01 00:00:01 INFO  : poster3.jpg.1a2b3c4d.partial: Removing failed copy",
+            "Transferred:            2 / 212, 1%",
+        ])
+        lines: list[str] = []
+        sink = logger.add(lines.append, level="INFO", format="{message}")
+        try:
+            result = svc.sync_folder("drive-123", tmp_path / "dest", progress_callback=lambda *a: None, defer_above=50)
+        finally:
+            logger.remove(sink)
+
+        assert result == {"success": False, "files_transferred": 2, "deferred": True}
+        assert stops == ["terminate"]
+        # the file fetched while rclone was stopping is in the log like any other
+        assert sum("Copied (new)" in line for line in lines) == 2
+        assert any("211 files left to download: waiting for the other drives to finish" in line for line in lines)
+
+    @pytest.mark.parametrize("stats, fetched", [("0 / 50, 0%", 0), ("150 / 200, 75%", 150)])
+    def test_a_sync_with_little_left_to_fetch_does_not_step_aside(self, monkeypatch, tmp_path, stats, fetched):
+        svc = self._service(monkeypatch, tmp_path)
+        self._make_popen(monkeypatch, [f"Transferred:           {stats}"], returncode=0)
+
+        result = svc.sync_folder("drive-123", tmp_path / "dest", defer_above=50)
+
+        assert result == {"success": True, "files_transferred": fetched}
+
     def test_google_rejecting_the_token_is_an_auth_failure(self, monkeypatch, tmp_path):
         svc = self._service(monkeypatch, tmp_path)
         self._make_popen(monkeypatch, [
@@ -555,6 +621,161 @@ class TestSyncMultipleFolders:
         assert [r["success"] for r in results.values()] == [False, False, False]
         assert results["drive-1"]["skipped"] is True
         assert results["drive-2"]["error"] == "Google rejected the token"
+
+    def test_drives_side_by_side_share_the_rate(self, monkeypatch, tmp_path):
+        svc = self._service(monkeypatch, tmp_path)
+        monkeypatch.setattr(settings, "rclone_tps_limit", 24)
+        together = threading.Barrier(3, timeout=5)
+        limits = []
+
+        def _sync_folder(drive_id, *_a, **kwargs):
+            together.wait()  # passes only when three drives are syncing at once
+            limits.append((kwargs.get("tps_limit"), kwargs.get("defer_above")))
+            return {"success": True, "files_transferred": 0}
+
+        monkeypatch.setattr(svc, "sync_folder", _sync_folder)
+
+        results = svc.sync_multiple_folders(self._tasks(tmp_path, 3), max_workers=8)
+
+        assert limits == [(8.0, SIDE_BY_SIDE_FILES)] * 3
+        assert all(r["success"] for r in results.values())
+
+    def test_one_drive_at_a_time_keeps_the_whole_rate(self, monkeypatch, tmp_path):
+        svc = self._service(monkeypatch, tmp_path)
+        limits = []
+        monkeypatch.setattr(svc, "sync_folder", lambda drive_id, *_a, **kwargs: limits.append(kwargs) or {"success": True, "files_transferred": 0})
+
+        svc.sync_multiple_folders(self._tasks(tmp_path, 3), max_workers=1)
+        svc.sync_multiple_folders(self._tasks(tmp_path, 1), max_workers=4)
+
+        assert all("tps_limit" not in kwargs and "defer_above" not in kwargs for kwargs in limits)
+
+    def test_a_drive_that_stepped_aside_syncs_alone_afterwards(self, monkeypatch, tmp_path):
+        svc = self._service(monkeypatch, tmp_path)
+        calls, reports = [], []
+        side_by_side_over = threading.Event()
+
+        def _sync_folder(drive_id, *_a, **kwargs):
+            alone = "defer_above" not in kwargs
+            calls.append((drive_id, "alone" if alone else "beside"))
+            if drive_id == "drive-1":
+                if alone:
+                    assert side_by_side_over.is_set()
+                    return {"success": True, "files_transferred": 200}
+                return {"success": False, "files_transferred": 3, "deferred": True}
+            return {"success": True, "files_transferred": 1}
+
+        monkeypatch.setattr(svc, "sync_folder", _sync_folder)
+
+        def _progress(task_index, drive_name, filename, checked, transferred, phase, transfer_total=0):
+            reports.append((task_index, phase))
+            if len([r for r in reports if r[1] == "done"]) == 2:
+                side_by_side_over.set()
+
+        results = svc.sync_multiple_folders(self._tasks(tmp_path, 3), max_workers=3, progress_callback=_progress)
+
+        assert sorted(calls[:3]) == [("drive-0", "beside"), ("drive-1", "beside"), ("drive-2", "beside")]
+        assert calls[3:] == [("drive-1", "alone")]
+        assert results["drive-1"]["success"] is True
+        assert results["drive-1"]["files_transferred"] == 203
+        assert "deferred" not in results["drive-1"]
+        # each drive says it is done once, the one that stepped aside only after its own turn
+        assert sorted(reports) == [(0, "done"), (1, "done"), (1, "waiting"), (2, "done")]
+        assert reports.index((1, "waiting")) < reports.index((1, "done")) == 3
+        assert reports[-1] == (1, "done")
+
+    def test_side_by_side_log_lines_are_written_in_drive_order(self, monkeypatch, tmp_path):
+        svc = self._service(monkeypatch, tmp_path)
+        lines: list[str] = []
+        others_done = threading.Semaphore(0)
+        seen_while_first_drive_ran = []
+
+        def _sync_folder(drive_id, *_a, **_k):
+            log_info(LogTags.RCLONE, f"start {drive_id}")
+            if drive_id == "drive-0":
+                assert others_done.acquire(timeout=5) and others_done.acquire(timeout=5)
+                seen_while_first_drive_ran.extend(lines)
+            log_info(LogTags.RCLONE, f"end {drive_id}")
+            if drive_id != "drive-0":
+                others_done.release()
+            return {"success": True, "files_transferred": 0}
+
+        monkeypatch.setattr(svc, "sync_folder", _sync_folder)
+        sink = logger.add(lambda message: lines.append(message.record["message"].split("• ")[-1]), level="INFO", format="{message}")
+        try:
+            svc.sync_multiple_folders(self._tasks(tmp_path, 3), max_workers=3)
+        finally:
+            logger.remove(sink)
+
+        # the first drive writes as it goes; the others, though finished first, wait for their turn
+        assert seen_while_first_drive_ran == ["start drive-0"]
+        assert lines[:6] == ["start drive-0", "end drive-0", "start drive-1", "end drive-1", "start drive-2", "end drive-2"]
+
+    def test_a_stopped_batch_still_writes_what_its_drives_said(self, monkeypatch, tmp_path):
+        svc = self._service(monkeypatch, tmp_path)
+        lines: list[str] = []
+        second_drive_spoke = threading.Event()
+        stop_asked = threading.Event()
+
+        def _sync_folder(drive_id, *_a, **_k):
+            if drive_id == "drive-0":
+                assert second_drive_spoke.wait(timeout=5)
+                stop_asked.set()
+                raise JobCancelled()
+            log_info(LogTags.RCLONE, f"start {drive_id}")
+            second_drive_spoke.set()
+            assert stop_asked.wait(timeout=5)
+            raise JobCancelled()
+
+        monkeypatch.setattr(svc, "sync_folder", _sync_folder)
+        sink = logger.add(lambda message: lines.append(message.record["message"].split("• ")[-1]), level="INFO", format="{message}")
+        try:
+            with pytest.raises(JobCancelled):
+                svc.sync_multiple_folders(self._tasks(tmp_path, 2), max_workers=2)
+        finally:
+            logger.remove(sink)
+
+        assert "start drive-1" in lines
+
+    def test_lines_held_behind_a_drive_that_never_ran_are_still_written(self, monkeypatch, tmp_path):
+        """A stop can drop a waiting drive while one after it has already started."""
+        import services.rclone as rclone_module
+
+        class _DropsTheFirstDrive:
+            def __init__(self, max_workers):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def submit(self, fn, position, task):
+                future = Future()
+                if position == 0:
+                    future.cancel()
+                    future.set_running_or_notify_cancel()
+                else:
+                    future.set_result(fn(position, task))
+                return future
+
+        svc = self._service(monkeypatch, tmp_path)
+        lines: list[str] = []
+
+        def _sync_folder(drive_id, *_a, **_k):
+            log_info(LogTags.RCLONE, f"start {drive_id}")
+            return {"success": True, "files_transferred": 0}
+
+        monkeypatch.setattr(svc, "sync_folder", _sync_folder)
+        monkeypatch.setattr(rclone_module, "ThreadPoolExecutor", _DropsTheFirstDrive)
+        sink = logger.add(lambda message: lines.append(message.record["message"].split("• ")[-1]), level="INFO", format="{message}")
+        try:
+            svc.sync_multiple_folders(self._tasks(tmp_path, 3), max_workers=3)
+        finally:
+            logger.remove(sink)
+
+        assert [line for line in lines if line.startswith("start")] == ["start drive-1", "start drive-2"]
 
     def test_ordinary_failure_does_not_stop_the_batch(self, monkeypatch, tmp_path):
         svc = self._service(monkeypatch, tmp_path)
@@ -830,6 +1051,40 @@ class TestOAuthWrittenToConfig:
         config_text = (tmp_path / "rclone.conf").read_text()
         assert "my-client-id" in config_text
         assert "my-secret" in config_text
+
+    def test_unchanged_credentials_leave_the_config_file_alone(self, monkeypatch, tmp_path):
+        """A drive synced beside this one may be reading the file."""
+        monkeypatch.setattr(settings, "config_dir", tmp_path)
+        svc = RcloneService()
+        svc._write_oauth_to_config("my-client-id", "my-secret", '{"token":"abc"}')
+        written = (tmp_path / "rclone.conf").stat()
+
+        svc._write_oauth_to_config("my-client-id", "my-secret", '{"token":"abc"}')
+
+        after = (tmp_path / "rclone.conf").stat()
+        assert (after.st_ino, after.st_mtime_ns) == (written.st_ino, written.st_mtime_ns)
+
+    def test_changed_credentials_replace_the_config_file_whole(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(settings, "config_dir", tmp_path)
+        svc = RcloneService()
+        svc._write_oauth_to_config("my-client-id", "my-secret", '{"token":"abc"}')
+        config_path = tmp_path / "rclone.conf"
+        config_path.chmod(0o640)
+        opened_in_place = []
+        real_open = open
+
+        def _open(path, mode="r", *args, **kwargs):
+            if str(path) == str(config_path) and "w" in mode:
+                opened_in_place.append(mode)
+            return real_open(path, mode, *args, **kwargs)
+
+        monkeypatch.setattr("builtins.open", _open)
+        svc._write_oauth_to_config("my-client-id", "my-secret", '{"token":"refreshed"}')
+
+        assert opened_in_place == []  # written beside the file and moved over it, never half written
+        assert svc._read_token_from_config() == '{"token":"refreshed"}'
+        assert config_path.stat().st_mode & 0o777 == 0o640  # the file's own mode, not a new file's
+        assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".rclone.conf.")] == []
 
     def test_service_account_still_passed_as_argv(self, monkeypatch, tmp_path):
         """Service-account-file path is safe to pass as a CLI arg (it's a path, not a secret)."""

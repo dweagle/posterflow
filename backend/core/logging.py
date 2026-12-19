@@ -1,8 +1,9 @@
 from loguru import logger
 import sys
+import threading
 from pathlib import Path
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 from core.config import settings
 
 
@@ -99,8 +100,35 @@ def log_step(tag: str, step_num: int, total_steps: int, message: str, icon: str 
     """Log a step in a multi-step process"""
     logger.info(f"[{tag:^9}] {icon} Step {step_num}/{total_steps}: {message}")
 
+_thread_lines = threading.local()
+
+
+def hold_lines(take: Optional[Callable[[Callable[[], None]], None]]) -> None:
+    """Hand this thread's log lines to `take` instead of writing them, each as a call that writes it. None writes them again."""
+    _thread_lines.take = take
+
+
+def _held(write: Callable[..., None], tag: str, message: str, context: dict) -> bool:
+    """True when the calling thread's lines are held and this one was handed over."""
+    take = getattr(_thread_lines, "take", None)
+    if take is None:
+        return False
+
+    def line() -> None:
+        mine, _thread_lines.take = getattr(_thread_lines, "take", None), None
+        try:
+            write(tag, message, **context)
+        finally:
+            _thread_lines.take = mine
+
+    take(line)
+    return True
+
+
 def log_success(tag: str, message: str, **context: Any) -> None:
     """Log a success message with context (uses INFO level)"""
+    if _held(log_success, tag, message, context):
+        return
     if context:
         logger.bind(**context).info(f"[{tag:^9}] {LogIcons.SUCCESS} {message}")
     else:
@@ -108,6 +136,8 @@ def log_success(tag: str, message: str, **context: Any) -> None:
 
 def log_error(tag: str, message: str, **context: Any) -> None:
     """Log an error message with context"""
+    if _held(log_error, tag, message, context):
+        return
     if context:
         logger.bind(**context).error(f"[{tag:^9}] {LogIcons.ERROR} {message}")
     else:
@@ -115,6 +145,8 @@ def log_error(tag: str, message: str, **context: Any) -> None:
 
 def log_warning(tag: str, message: str, **context: Any) -> None:
     """Log a warning message with context"""
+    if _held(log_warning, tag, message, context):
+        return
     if context:
         logger.bind(**context).warning(f"[{tag:^9}] {LogIcons.WARNING} {message}")
     else:
@@ -122,6 +154,8 @@ def log_warning(tag: str, message: str, **context: Any) -> None:
 
 def log_info(tag: str, message: str, **context: Any) -> None:
     """Log an info message with context"""
+    if _held(log_info, tag, message, context):
+        return
     if context:
         logger.bind(**context).info(f"[{tag:^9}] {LogIcons.INFO} {message}")
     else:
@@ -129,6 +163,8 @@ def log_info(tag: str, message: str, **context: Any) -> None:
 
 def log_debug(tag: str, message: str, **context: Any) -> None:
     """Log a debug message with context"""
+    if _held(log_debug, tag, message, context):
+        return
     if context:
         logger.bind(**context).debug(f"[{tag:^9}] {LogIcons.DEBUG} {message}")
     else:

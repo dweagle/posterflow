@@ -16,6 +16,7 @@ from models.job import (
     update_job_state,
     finalize_job_cancelled,
 )
+from core.config import settings
 from core.job_cancel import JobCancelled, check_cancelled
 from models.drive import Drive
 from util.poster_styles import CUSTOM_STYLE
@@ -174,7 +175,7 @@ def _sync_all_poster_drives(db: Session, job_id: int, skip_discord: bool) -> dic
     result = sync_service.sync_multiple_drives(
         drive_ids,
         job_id,
-        max_workers=1,  # Must stay 1: shared Session isn't thread-safe and progress slicing assumes sequential drives
+        max_workers=settings.rclone_sync_workers,
         progress_callback=_build_progress_callback(db, job_id, LogTags.SCHEDULER),
     )
 
@@ -242,6 +243,7 @@ def _sync_all_artwork_drives(db: Session, job_id: int, skip_discord: bool = Fals
     result = service.sync_multiple_drives(
         drive_ids,
         job_id,
+        max_workers=settings.rclone_sync_workers,
         progress_callback=_build_progress_callback(db, job_id, LogTags.SYNC),
     )
 
@@ -423,7 +425,7 @@ def run_sync_group_job(drive_group: str, job_id: Optional[int] = None, triggered
         result = sync_service.sync_multiple_drives(
             drive_ids,
             job.id,
-            max_workers=1,  # Must stay 1: shared Session isn't thread-safe and progress slicing assumes sequential drives
+            max_workers=settings.rclone_sync_workers,
             progress_callback=_build_progress_callback(db, job.id, LogTags.SCHEDULER),
         )
 

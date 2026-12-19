@@ -1,3 +1,7 @@
+from types import SimpleNamespace
+
+import pytest
+
 from models.drive import Drive
 from models.job import Job
 from models.poster import Poster
@@ -686,6 +690,139 @@ def test_sync_multiple_drives_names_each_drive_while_preparing(test_db, monkeypa
         "Preparing drives (2/2): PrepB",
     ]
     assert messages.index(("preparing", "Preparing drives (2/2): PrepB")) < messages.index(("syncing", "Syncing 2 drives..."))
+
+
+def _batch_of(test_db, monkeypatch, tmp_path, names):
+    """A batch job over one drive per name, each with its folder; the rclone step is the caller's."""
+    monkeypatch.setattr(settings, "config_dir", tmp_path / "config")
+    monkeypatch.setattr(settings, "gdrive_dir", tmp_path / "posters")
+    drives = [_make_drive_and_job(test_db, drive_id=f"side-{name}", name=name)[0] for name in names]
+    job = Job(job_type="sync_all", status="pending", progress=0, message="queued")
+    test_db.add(job)
+    test_db.commit()
+    test_db.refresh(job)
+    for name in names:
+        (tmp_path / "posters" / "MM2K" / name).mkdir(parents=True)
+    return PosterSyncService(test_db), job, drives
+
+
+def _syncing_reports(service, job, drives, rclone_step):
+    """The (progress, message) pairs a batch reports while its rclone step runs."""
+    reports = []
+
+    def _fake_batch(tasks, max_workers=1, progress_callback=None):
+        rclone_step(progress_callback)
+        return {t["result_key"]: {"success": True, "files_transferred": 0} for t in tasks}
+
+    service.rclone.sync_multiple_folders = _fake_batch
+    result = service.sync_multiple_drives([d.id for d in drives], job_id=job.id, max_workers=3,
+        progress_callback=lambda phase, current, total, message: reports.append((phase, current, message)))
+    assert result["success"] is True
+    return [(current, message) for phase, current, message in reports if phase == "syncing"][1:]
+
+
+def test_batch_progress_one_drive_after_another(test_db, monkeypatch, tmp_path):
+    """Each drive's reports land in its own slice of the bar, under its own name."""
+    service, job, drives = _batch_of(test_db, monkeypatch, tmp_path, ["SideA", "SideB"])
+
+    def rclone_step(report):
+        report(0, "SideA", "Checking files: 4000/4000", 4000, 0, "checking")
+        report(0, "SideA", "", 0, 0, "done")
+        report(1, "SideB", "Checking files: 10/10", 10, 0, "checking")
+        report(1, "SideB", "", 0, 0, "done")
+
+    assert _syncing_reports(service, job, drives, rclone_step) == [
+        (19, "SideA (1/2): Checking files: 4000/4000"),
+        (39, "SideB (2/2): Checking files: 10/10"),
+    ]
+
+
+def test_batch_progress_follows_the_first_drive_still_syncing(test_db, monkeypatch, tmp_path):
+    """Side by side, the message stays with the first unfinished drive; the drives behind it only move the bar."""
+    service, job, drives = _batch_of(test_db, monkeypatch, tmp_path, ["SideA", "SideB", "SideC"])
+
+    def rclone_step(report):
+        report(1, "SideB", "Checking files: 5/10", 5, 0, "checking")           # behind SideA, which has said nothing yet
+        report(0, "SideA", "Checking files: 1/10", 1, 0, "checking")
+        report(1, "SideB", "Checking files: 4000/4000", 4000, 0, "checking")   # moves the bar under SideA's message
+        report(1, "SideB", "", 0, 0, "done")
+        report(2, "SideC", "Checking files: 9/10", 9, 0, "checking")
+        report(0, "SideA", "", 0, 0, "done")
+        report(2, "SideC", "Checking files: 10/10", 10, 0, "checking")         # the first unfinished drive now
+        report(2, "SideC", "", 0, 0, "done")
+
+    reports = _syncing_reports(service, job, drives, rclone_step)
+
+    assert [message for _, message in reports] == [
+        "SideA (1/3): Checking files: 1/10",
+        "SideA (1/3): Checking files: 1/10",
+        "SideA (1/3): Checking files: 1/10",
+        "SideC (3/3): Checking files: 10/10",
+    ]
+    progress = [current for current, _ in reports]
+    assert progress == sorted(set(progress)), "the bar only moves forward"
+    assert progress[-1] == 47  # two finished drives count in full: 5 + 2 x 20, plus SideC's own checking
+
+
+def test_batch_progress_passes_over_a_drive_that_stepped_aside(test_db, monkeypatch, tmp_path):
+    """A drive waiting to sync alone leaves the message to the next drive, and has it again for its own sync."""
+    service, job, drives = _batch_of(test_db, monkeypatch, tmp_path, ["SideA", "SideB"])
+
+    def rclone_step(report):
+        report(0, "SideA", "Checking files: 10/10", 10, 0, "checking")
+        report(0, "SideA", "", 0, 0, "waiting")
+        report(1, "SideB", "Checking files: 3/3", 3, 0, "checking")
+        report(1, "SideB", "", 0, 0, "done")
+        report(0, "SideA", "Movie (2020).jpg", 10, 60, "transferring", 60)
+        report(0, "SideA", "", 0, 0, "done")
+
+    reports = _syncing_reports(service, job, drives, rclone_step)
+
+    assert [message for _, message in reports] == [
+        "SideA (1/2): Checking files: 10/10",
+        "SideB (2/2): Checking files: 3/3",
+        "SideA (1/2): Syncing files: 60/60 transferred | Movie (2020).jpg",
+    ]
+    progress = [current for current, _ in reports]
+    assert progress == sorted(progress) and progress[-1] == 65
+
+
+def test_batch_progress_never_moves_back(test_db, monkeypatch, tmp_path):
+    """A late check line after downloads began changes the message, not the bar."""
+    import services.sync_base as sync_base
+
+    service, job, drives = _batch_of(test_db, monkeypatch, tmp_path, ["SideA", "SideB"])
+    clock = iter(range(0, 1000, 5))
+    monkeypatch.setattr(sync_base, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+
+    def rclone_step(report):
+        report(0, "SideA", "Checking files: 10/10", 10, 0, "checking")
+        report(0, "SideA", "Movie (2020).jpg", 10, 5, "transferring", 10)
+        report(0, "SideA", "Checking files: 11/11", 11, 5, "checking")
+        report(0, "SideA", "", 0, 0, "done")
+
+    reports = _syncing_reports(service, job, drives, rclone_step)
+
+    assert [message for _, message in reports][-1] == "SideA (1/2): Checking files: 11/11"
+    progress = [current for current, _ in reports]
+    assert progress == sorted(progress) and progress[-1] == 27  # 5 + half of SideA's 30, plus half of its downloads
+
+
+def test_a_stop_reaches_a_drive_syncing_behind_the_first(test_db, monkeypatch, tmp_path):
+    import services.sync_base as sync_base
+    from core.job_cancel import JobCancelled
+
+    service, job, drives = _batch_of(test_db, monkeypatch, tmp_path, ["SideA", "SideB"])
+    stop = []
+    monkeypatch.setattr(sync_base, "check_cancelled", lambda job_id: (_ for _ in ()).throw(JobCancelled()) if stop else None)
+
+    def rclone_step(report):
+        report(0, "SideA", "Checking files: 1/10", 1, 0, "checking")
+        stop.append(True)
+        report(1, "SideB", "Checking files: 1/10", 1, 0, "checking")
+
+    with pytest.raises(JobCancelled):
+        _syncing_reports(service, job, drives, rclone_step)
 
 
 def test_sync_drive_reports_database_progress_once_per_percent_step(test_db, monkeypatch, tmp_path):

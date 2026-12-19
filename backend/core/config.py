@@ -55,8 +55,9 @@ class Settings(BaseSettings):
     job_ws_poll_interval_active: float = 0.2  # seconds when jobs are running/pending
     job_ws_poll_interval_idle: float = 0.75  # seconds when no active jobs
 
-    # Rclone / GDrive sync tuning. Batch sync is sequential by design (run_sync_all_job); concurrency comes from rclone_transfers.
-    rclone_tps_limit: int = 10  # Max Drive API tps per rclone process; downloads cost 200 quota units, per-user cap ~27/sec
+    # Rclone / GDrive sync tuning.
+    rclone_tps_limit: int = 10  # Max Drive API tps for a sync, shared by the drives synced side by side; downloads cost 200 quota units, per-user cap ~27/sec
+    rclone_sync_workers: int = 4  # Drives a batch sync checks side by side; 1 = one after another
     rclone_pacer_min_sleep: str = "60ms"  # Drive backend pacer; must allow more tps than rclone_tps_limit or it caps us
     rclone_transfers: int = 8  # Concurrent file transfers per rclone process
     rclone_upload_chunk_size: str = "64Mi"  # Buffered in RAM per transfer (64Mi x 4 uploads = 256MiB peak)

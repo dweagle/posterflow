@@ -10,6 +10,7 @@ Generalized verbatim from the poster engine so poster behavior is unchanged; art
 """
 
 from pathlib import Path
+import threading
 import time
 import math
 from typing import Any, Callable, Optional
@@ -26,6 +27,7 @@ from models.job import (
     JOB_STATUSES_RECENT_TERMINAL,
     update_job_state,
 )
+from core.job_cancel import check_cancelled
 from core.logging import LogTags, log_success, log_error, log_warning, log_info, log_debug, log_section_start, log_section_end
 
 ProgressCallback = Callable[[str, int, int, str], None]
@@ -460,9 +462,9 @@ class BaseSyncService:
         max_workers: int = 1,
         progress_callback: Optional[ProgressCallback] = None,
     ) -> dict[str, Any]:
-        """Sync several drives under one job. max_workers must stay 1 (shared Session + per-drive
-        progress slicing). Parallelise files via rclone_transfers, not workers."""
-        log_info(self.log_tag, f"Starting batch sync of {len(drive_ids)} drives {'sequentially' if max_workers == 1 else f'with {max_workers} workers'}")
+        """Sync several drives under one job, up to max_workers of them side by side. Only the
+        rclone step runs side by side; the database is updated one drive after another."""
+        log_info(self.log_tag, f"Starting batch sync of {len(drive_ids)} drives {'sequentially' if max_workers <= 1 else f'{max_workers} at a time'}")
 
         job = None
         if job_id:
@@ -521,73 +523,103 @@ class BaseSyncService:
         if progress_callback:
             progress_callback("syncing", 5, 100, f"Syncing {len(sync_tasks)} drives...")
 
-        last_updates: dict = {}
-
-        def file_progress_callback(task_idx, drive_name, filename, files_checked, files_transferred, rclone_phase, transfer_total_hint=0):
-            try:
-                if task_idx not in last_updates:
-                    last_updates[task_idx] = {'progress': 0, 'message': '', 'max_checked': 0, 'max_transferred': 0,
-                                              'max_transfer_total': 0, 'last_file': '', 'last_emit_at': 0.0}
-                last_update = last_updates[task_idx]
-                last_update['max_checked'] = max(last_update['max_checked'], files_checked)
-                last_update['max_transferred'] = max(last_update['max_transferred'], files_transferred)
-                if transfer_total_hint > 0:
-                    last_update['max_transfer_total'] = max(last_update['max_transfer_total'], transfer_total_hint)
-
-                progress_per_drive = 60 / len(sync_tasks)
-                drive_base_progress = 5 + (task_idx * progress_per_drive)
-                half_drive_progress = progress_per_drive / 2
-
-                new_progress = 0
-                message = filename
-
-                if rclone_phase == 'checking' and last_update['max_checked'] > 0:
-                    log_progress = math.log(last_update['max_checked'] + 1) / math.log(5000)
-                    check_progress_within_drive = min(log_progress, 1.0) * half_drive_progress
-                    new_progress = int(drive_base_progress + check_progress_within_drive)
-                    if filename and 'checking files:' in filename.lower() and '/' in filename and len(filename) < 140:
-                        message = filename
-                    else:
-                        message = "Listing remote and local files..."
-                elif rclone_phase == 'transferring' and last_update['max_checked'] > 0:
-                    known_transfer_total = last_update['max_transfer_total']
-                    if known_transfer_total > 0:
-                        transfer_total = max(known_transfer_total, last_update['max_transferred'], 1)
-                    else:
-                        transfer_total = max(last_update['max_checked'], last_update['max_transferred'], 1)
-                    transfer_percent = last_update['max_transferred'] / transfer_total
-                    transfer_progress_within_drive = half_drive_progress + (transfer_percent * half_drive_progress)
-                    new_progress = int(drive_base_progress + transfer_progress_within_drive)
-                    if filename and len(filename) < 140 and not filename.lower().startswith('checking') and 'transferred' not in filename.lower():
-                        last_update['last_file'] = filename
-                    stats_message = f"Syncing files: {last_update['max_transferred']:,}/{transfer_total:,} transferred"
-                    message = f"{stats_message} | {last_update['last_file']}" if last_update['last_file'] else stats_message
-
-                now = time.monotonic()
-                transfer_file_changed = rclone_phase == 'transferring' and message != last_update['message']
-                should_emit = (
-                    transfer_file_changed
-                    or new_progress > last_update['progress']
-                    or (message != last_update['message'] and (now - float(last_update['last_emit_at'])) >= 1.0)
-                )
-                if should_emit:
-                    last_update['progress'] = new_progress
-                    last_update['message'] = message
-                    last_update['last_emit_at'] = now
-                    if progress_callback:
-                        progress_callback("syncing", min(new_progress, 65), 100, f"{drive_name} ({task_idx + 1}/{len(sync_tasks)}): {message}")
-                    if job_id:
-                        job_obj = self.db.query(Job).filter(Job.id == job_id).first()
-                        if job_obj and job_obj.status not in JOB_STATUSES_RECENT_TERMINAL:
-                            job_obj.progress = min(new_progress, 65)
-                            job_obj.message = f"{drive_name} ({task_idx + 1}/{len(sync_tasks)}): {message}"
-                            self.db.commit()
-            except Exception as e:
-                self.db.rollback()
-                log_warning(self.log_tag_all, f"Error updating progress: {e}")
-
         remote_sync_tasks = [t for t in sync_tasks if not t.get('is_local_only', False)]
         local_only_tasks = [t for t in sync_tasks if t.get('is_local_only', False)]
+
+        last_updates: dict = {}
+        remote_indexes = [t['task_index'] for t in remote_sync_tasks]
+        finished: set[int] = set()
+        waiting: set[int] = set()  # stepped aside to sync alone after the others
+        shown = {'progress': 0, 'message': ''}
+        # Drives synced side by side report from threads of their own; the Session takes one at a time
+        report_lock = threading.Lock()
+
+        def write_progress(progress: int, message: str) -> None:
+            shown['progress'], shown['message'] = progress, message
+            if progress_callback:
+                progress_callback("syncing", progress, 100, message)
+            if job_id:
+                job_obj = self.db.query(Job).filter(Job.id == job_id).first()
+                if job_obj and job_obj.status not in JOB_STATUSES_RECENT_TERMINAL:
+                    job_obj.progress = progress
+                    job_obj.message = message
+                    self.db.commit()
+
+        def file_progress_callback(task_idx, drive_name, filename, files_checked, files_transferred, rclone_phase, transfer_total_hint=0):
+            if job_id:
+                check_cancelled(job_id)  # outside the try, so a stop reaches every drive that is syncing
+            with report_lock:
+                try:
+                    if rclone_phase == 'done':
+                        finished.add(task_idx)
+                        return
+                    if rclone_phase == 'waiting':
+                        waiting.add(task_idx)
+                        return
+                    if task_idx not in last_updates:
+                        last_updates[task_idx] = {'progress': 0, 'message': '', 'max_checked': 0, 'max_transferred': 0,
+                                                  'max_transfer_total': 0, 'last_file': '', 'last_emit_at': 0.0, 'within': 0.0}
+                    last_update = last_updates[task_idx]
+                    last_update['max_checked'] = max(last_update['max_checked'], files_checked)
+                    last_update['max_transferred'] = max(last_update['max_transferred'], files_transferred)
+                    if transfer_total_hint > 0:
+                        last_update['max_transfer_total'] = max(last_update['max_transfer_total'], transfer_total_hint)
+
+                    progress_per_drive = 60 / len(sync_tasks)
+                    half_drive_progress = progress_per_drive / 2
+
+                    message = filename
+
+                    if rclone_phase == 'checking' and last_update['max_checked'] > 0:
+                        log_progress = math.log(last_update['max_checked'] + 1) / math.log(5000)
+                        last_update['within'] = max(last_update['within'], min(log_progress, 1.0) * half_drive_progress)
+                        if filename and 'checking files:' in filename.lower() and '/' in filename and len(filename) < 140:
+                            message = filename
+                        else:
+                            message = "Listing remote and local files..."
+                    elif rclone_phase == 'transferring' and last_update['max_checked'] > 0:
+                        known_transfer_total = last_update['max_transfer_total']
+                        if known_transfer_total > 0:
+                            transfer_total = max(known_transfer_total, last_update['max_transferred'], 1)
+                        else:
+                            transfer_total = max(last_update['max_checked'], last_update['max_transferred'], 1)
+                        transfer_percent = last_update['max_transferred'] / transfer_total
+                        last_update['within'] = max(last_update['within'], half_drive_progress + (transfer_percent * half_drive_progress))
+                        if filename and len(filename) < 140 and not filename.lower().startswith('checking') and 'transferred' not in filename.lower():
+                            last_update['last_file'] = filename
+                        stats_message = f"Syncing files: {last_update['max_transferred']:,}/{transfer_total:,} transferred"
+                        message = f"{stats_message} | {last_update['last_file']}" if last_update['last_file'] else stats_message
+
+                    # Every drive before the first unfinished one counts in full
+                    front = next((idx for idx in remote_indexes if idx not in finished), len(sync_tasks))
+                    beside = sum(
+                        progress_per_drive if idx in finished else last_updates.get(idx, {}).get('within', 0.0)
+                        for idx in remote_indexes if idx >= front
+                    )
+                    new_progress = min(int(5 + (front * progress_per_drive) + beside), 65)
+
+                    # The job's message follows the first drive that is syncing now; the others only move the bar
+                    speaker = next((idx for idx in remote_indexes if idx not in finished and idx not in waiting), front)
+                    if task_idx != speaker:
+                        if new_progress > shown['progress'] and shown['message']:
+                            write_progress(new_progress, shown['message'])
+                        return
+
+                    now = time.monotonic()
+                    transfer_file_changed = rclone_phase == 'transferring' and message != last_update['message']
+                    should_emit = (
+                        transfer_file_changed
+                        or new_progress > last_update['progress']
+                        or (message != last_update['message'] and (now - float(last_update['last_emit_at'])) >= 1.0)
+                    )
+                    if should_emit:
+                        last_update['progress'] = new_progress
+                        last_update['message'] = message
+                        last_update['last_emit_at'] = now
+                        write_progress(new_progress, f"{drive_name} ({task_idx + 1}/{len(sync_tasks)}): {message}")
+                except Exception as e:
+                    self.db.rollback()
+                    log_warning(self.log_tag_all, f"Error updating progress: {e}")
 
         results: dict[str, dict[str, Any]] = {}
         if remote_sync_tasks:
