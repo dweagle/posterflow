@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import time
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -685,7 +686,7 @@ class FakeClient:
         v = self.thumb_version.get(item.item_id)
         if v is None:
             return item
-        return MediaServerItem(**{**item.__dict__, "thumb_path": f"/thumb/{item.item_id}/{v}"})
+        return replace(item, thumb_path=f"/thumb/{item.item_id}/{v}")
 
     def shared_copies(self, item, parent=None):
         """Like Plex: the copies of the item's title across every library, when it is in more than one."""

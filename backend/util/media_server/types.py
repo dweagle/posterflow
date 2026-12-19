@@ -54,7 +54,7 @@ class MediaServerLibrary:
     language: str = ""  # the language its metadata is in, as the server writes it (en, en-US); '' = the server does not say
 
 
-@dataclass
+@dataclass(slots=True)  # no field table per record: a job holds tens of thousands of these at once
 class MediaServerItem:
     item_id: str
     item_type: str  # "movie" | "show" | "season" | "episode" | "collection"
