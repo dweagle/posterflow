@@ -1,9 +1,11 @@
 import re
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 from urllib.parse import quote, urlencode
 
 from util.media_server.client import MediaServerClient
+from util.media_server.listings import KeptListings
 from util.media_server.types import (
     IMAGE_KIND_BACKGROUND,
     IMAGE_KIND_LOGO,
@@ -187,6 +189,8 @@ class PlexClient(MediaServerClient):
         self._shared_listed = False  # every library was listed once (enough titles were asked about)
         self._shared_listing: Optional[Dict[Tuple[str, str], List[MediaServerItem]]] = None  # None after a failed listing
         self._show_episodes: Dict[str, Dict[Tuple[Optional[int], Optional[int]], MediaServerItem]] = {}  # show id → its episodes by (season, number)
+        self._failed_batches = 0  # metadata batches given up on: a listing filled in from one is short
+        self._listings = KeptListings(lambda: self._failed_batches)  # each library's movies or shows, by section key
 
     # Rows per listing request; one page of plexapi objects is alive at a time
     LISTING_PAGE = 500
@@ -355,6 +359,7 @@ class PlexClient(MediaServerClient):
             try:
                 data = self.server.query(f"/library/metadata/{','.join(chunk)}{query}")
             except Exception as ex:
+                self._failed_batches += 1
                 if self.logger:
                     self.logger.warning(f"Plex {what} fetch failed ({len(chunk)} {noun}): {ex}")
                 continue
@@ -378,10 +383,25 @@ class PlexClient(MediaServerClient):
         section = self._find_section(library_key)
         if section is None:
             return []
+        return self._listings.listed(str(section.key), lambda: self._read_library_items(section))
+
+    def _read_library_items(self, section: Any) -> List[MediaServerItem]:
         items = [self._parse_item(row, section, bulk=True) for row in self._iter_listing(section, libtype=str(section.type))]
         if str(section.type) == "show":
             self._fill_show_paths(items)
         return items
+
+    @contextmanager
+    def _changing(self, item: MediaServerItem) -> Iterator[None]:
+        """A change to the item on the server. Once it is over, gone through or not, its library
+        is read again at the next listing."""
+        try:
+            yield
+        finally:
+            # A library that was listed has had the sections read: Plex is never asked for them here
+            known = item.library_key and self._sections_cache is not None
+            section = self._find_section(str(item.library_key)) if known else None
+            self._listings.changed(str(section.key) if section is not None else None)
 
     def get_collections(self, library_key: Optional[str] = None) -> List[MediaServerItem]:
         """One listing per library, then the poster lock and labels of its collections in
@@ -776,7 +796,8 @@ class PlexClient(MediaServerClient):
         with open(filepath, "rb") as fh:
             data = fh.read()
         # Transport errors propagate so callers keep their per-asset error accounting
-        self.server.query(f"/library/metadata/{item.item_id}/{endpoint}", method=self.server._session.post, data=data)
+        with self._changing(item):
+            self.server.query(f"/library/metadata/{item.item_id}/{endpoint}", method=self.server._session.post, data=data)
         return True
 
     def shared_copies(self, item: MediaServerItem, parent: Optional[MediaServerItem] = None) -> Optional[List[MediaServerItem]]:
@@ -784,7 +805,8 @@ class PlexClient(MediaServerClient):
         Movies): two items with ONE bundle folder, uploads included. [] for a title in one
         library, None when Plex could not say; a season answers for its show. The first titles
         cost one small request each, after that every library is listed once: a webhook asks
-        about its title, a full run lists the libraries."""
+        about its title, a full run lists the libraries (from its own read of each, where it
+        still has one)."""
         identity = bundle_identity(item, parent)
         if identity is None or identity[0] not in (PLEX_TYPE_DIRS["movie"], PLEX_TYPE_DIRS["show"]):
             return []
@@ -815,8 +837,10 @@ class PlexClient(MediaServerClient):
             for section in self._sections():
                 if str(section.type) not in LIBRARY_TYPES:
                     continue
-                for row in self._iter_listing(section, libtype=str(section.type)):
-                    entry = self._parse_item(row, section, bulk=True)
+                kept = self._listings.kept(str(section.key))  # a library this job already listed is not asked for again
+                if kept is None:
+                    kept = [self._parse_item(row, section, bulk=True) for row in self._iter_listing(section, libtype=str(section.type))]
+                for entry in kept:
                     identity = bundle_identity(entry)
                     if identity is not None:
                         copies.setdefault(identity, []).append(entry)
@@ -914,6 +938,8 @@ class PlexClient(MediaServerClient):
                     failed.update(chunk)
                     if self.logger:
                         self.logger.error(f"Plex could not unlock {', '.join(kinds)} on {len(chunk)} item(s): {ex}")
+                finally:
+                    self._listings.changed(section_key)
         return failed
 
     def reset_images(self, item: MediaServerItem, kinds: List[str], *, unlocked: bool = False,
@@ -940,10 +966,12 @@ class PlexClient(MediaServerClient):
                     continue
                 agent = next((p for p in images if not str(getattr(p, "ratingKey", "") or "").startswith("upload://")), None)
                 if agent is not None:
-                    agent.select()
+                    with self._changing(item):
+                        agent.select()
                     done[kind] = True
                 else:
-                    self.server.query(f"/library/metadata/{item.item_id}/{self._IMAGE_FIELDS[kind]}", method=self.server._session.delete)
+                    with self._changing(item):
+                        self.server.query(f"/library/metadata/{item.item_id}/{self._IMAGE_FIELDS[kind]}", method=self.server._session.delete)
                     cleared.append(kind)
             except Exception as ex:
                 if self.logger:
@@ -951,7 +979,8 @@ class PlexClient(MediaServerClient):
         if cleared:
             try:
                 base = "collections" if item.item_type == "collection" else "metadata"
-                self.server.query(f"/library/{base}/{item.item_id}/refresh", method=self.server._session.put)
+                with self._changing(item):
+                    self.server.query(f"/library/{base}/{item.item_id}/refresh", method=self.server._session.put)
                 done.update({kind: True for kind in cleared})
             except Exception as ex:
                 if self.logger:
@@ -1139,9 +1168,10 @@ class PlexClient(MediaServerClient):
                 if chosen is not None:
                     native = item.native or self._fetch_native(item)
                     unlock = getattr(native, "unlockPoster", None)
-                    if callable(unlock):
-                        unlock()
-                    chosen.select()
+                    with self._changing(item):
+                        if callable(unlock):
+                            unlock()
+                        chosen.select()
                     return True
             except Exception as ex:
                 if self.logger:
@@ -1167,7 +1197,8 @@ class PlexClient(MediaServerClient):
                 "label[].tag.tag-": quote(label),
                 "label.locked": 1,
             }
-            self.server.query(f"/library/sections/{section.key}/all{joinArgs(params)}", method=self.server._session.put)
+            with self._changing(item):
+                self.server.query(f"/library/sections/{section.key}/all{joinArgs(params)}", method=self.server._session.put)
             labeled.discard(item.item_id)
             return True
         except Exception as ex:

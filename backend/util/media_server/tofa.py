@@ -11,6 +11,7 @@ import requests
 
 from util.image_types import IMAGE_CONTENT_TYPES
 from util.media_server.client import MediaServerClient
+from util.media_server.listings import KEPT_READ_AGE
 from util.media_server.types import (
     IMAGE_KIND_BACKGROUND,
     IMAGE_KIND_CARD,
@@ -56,7 +57,6 @@ FIELD_KEYS = {"genre": "genres", "studio": "studios"}
 
 PAGE_SIZE = 200  # the most a title listing gives per page
 BATCH_SIZE = 50  # the most ids one batch request takes
-DETAILS_AGE = 900  # seconds a library's kept read is listed from; an older one is read whole again
 FILES_PAGE = 1000
 REFRESH_POLLS = 60  # half-second looks at a title's refresh before moving on without it
 COLLECTIONS_KEY = "collections"
@@ -331,7 +331,7 @@ class TofaClient(MediaServerClient):
         """A library's kept read with the titles this client changed read again, in the listing's
         order. None when there is none, it is too old, or a changed title gave no record."""
         read_at, kept = self._details_cache.get(local_id) or (0.0, None)
-        if kept is None or time.monotonic() - read_at > DETAILS_AGE:
+        if kept is None or time.monotonic() - read_at > KEPT_READ_AGE:
             self._details_cache.pop(local_id, None)
             return None
         changed = self._take_changed(kept)

@@ -1,6 +1,7 @@
 import base64
 from urllib.parse import urlparse
 
+import pytest
 
 import util.media_server.jellyfin as jf
 from util.media_server.jellyfin import (
@@ -540,4 +541,76 @@ def test_library_media_reads_resolution_range_and_audio_from_the_streams(monkeyp
     assert [f["path"] for f in client.item_media(MediaServerItem(item_id="s1", item_type="show", title="Show"))] == ["/tv/S01E01.mkv"]
     assert asked[-1]["parentId"] == "s1" and asked[-1]["includeItemTypes"] == "Episode"
     assert client.item_media(MediaServerItem(item_id="c1", item_type="collection", title="Box")) == []
+
+
+# ── a library's listing is read once per job ──
+def _listing_client(monkeypatch):
+    """(client, session, how many times the server was asked for a library's items so far)."""
+    rows = {"lib1": [{"Id": "m1", "Type": "Movie", "Name": "Heat"}, {"Id": "m2", "Type": "Movie", "Name": "Thief"}],
+            "lib2": [{"Id": "s1", "Type": "Series", "Name": "The Wire"}]}
+
+    def items(params, _data):
+        found = rows.get(params.get("parentId"), [])
+        return {"Items": found, "TotalRecordCount": len(found)}
+
+    ok = FakeResponse(status_code=204)
+    folders = [{"Name": "Movies", "ItemId": "lib1", "CollectionType": "movies"}, {"Name": "TV", "ItemId": "lib2", "CollectionType": "tvshows"}]
+    client, session = make_client(monkeypatch, {"/Items": items, "/Library/VirtualFolders": folders,
+                                                "/Items/m1/Images/Primary": ok, "/Items/m1/Refresh": ok})
+    client.max_retries = 1
+    return client, session, lambda: len([c for c in session.calls if c["path"] == "/Items" and c["params"].get("parentId")])
+
+
+def test_a_library_listed_again_is_not_asked_for_again(monkeypatch):
+    """The upload job lists a library for its index and the overlay engine lists it again on the
+    same client: the second listing costs Jellyfin nothing."""
+    client, _session, listings = _listing_client(monkeypatch)
+    first = client.get_library_items("lib1")
+    shows = client.get_library_items("lib2")
+    again = client.get_library_items(client.global_library_key("lib1"))  # however the library is named
+    assert [i.item_id for i in again] == ["m1", "m2"] and again == first and again[0] is not first[0]
+    assert client.get_library_items("lib2") == shows and listings() == 2
+    assert [i.item_id for i in client.get_library_items("lib1", item_types=["Movie"])] == ["m1", "m2"] and listings() == 3  # asked for by type: a read of its own
+    client.get_library_items("lib1", item_types=["Movie"])
+    assert listings() == 3
+
+
+@pytest.mark.parametrize("change", ["an upload", "an upload that fails", "a reset"])
+def test_a_change_this_client_made_has_its_libraries_read_again(change, monkeypatch, tmp_path):
+    """Once a change is over, gone through or not, no kept read is listed from: a listing that
+    ended while the change was on its way may not hold it."""
+    client, session, listings = _listing_client(monkeypatch)
+    movie = client.get_library_items("lib1")[0]
+    client.get_library_items("lib2")
+    send = session.request
+
+    def request(method, endpoint, **kwargs):
+        if method != "GET":
+            client.get_library_items("lib1")  # a listing that ends while the change is on its way
+            if change.endswith("that fails"):
+                return FakeResponse(status_code=500)
+        return send(method, endpoint, **kwargs)
+
+    session.request = request
+    poster = tmp_path / "poster.png"
+    poster.write_bytes(b"png")
+    if change == "a reset":
+        assert client.reset_images(movie, ["poster"]) == {"poster": True}
+    else:
+        assert client.upload_image(movie, IMAGE_KIND_POSTER, str(poster)) is (change == "an upload")
+    read = listings()
+    client.get_library_items("lib1")
+    client.get_library_items("lib2")
+    assert listings() == read + 2
+
+
+def test_a_listing_the_server_gave_no_answer_for_is_not_kept(monkeypatch):
+    client, session, listings = _listing_client(monkeypatch)
+    answer = session.routes["/Items"]
+    session.routes["/Items"] = FakeResponse(status_code=500)
+    assert client.get_library_items("lib1") == []
+    session.routes["/Items"] = answer
+    assert [i.item_id for i in client.get_library_items("lib1")] == ["m1", "m2"]  # asked again, and answered
+    client.get_library_items("lib1")
+    assert listings() == 2
 

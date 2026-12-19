@@ -8,6 +8,7 @@ import requests
 
 from util.image_types import IMAGE_CONTENT_TYPES
 from util.media_server.client import MediaServerClient
+from util.media_server.listings import KeptListings
 from util.media_server.types import (
     IMAGE_KIND_BACKGROUND,
     IMAGE_KIND_LOGO,
@@ -115,6 +116,7 @@ class JellyfinClient(MediaServerClient):
         self._language_cache: Optional[Dict[str, str]] = None
         self._server_language: Optional[str] = None
         self.failed_requests = 0  # requests given up on; a listing then comes back empty, which is no answer
+        self._listings = KeptListings(lambda: self.failed_requests)  # each library's movies or shows, by library id
 
         info = self.get_server_info()
         if not info:
@@ -132,6 +134,13 @@ class JellyfinClient(MediaServerClient):
         data: Any = None,
         headers: Optional[Dict[str, str]] = None,
     ) -> Optional[Any]:
+        try:
+            return self._send(method, path, params, data, headers)
+        finally:
+            if method != "GET":  # a change, gone through or not: every library is read again at the next listing
+                self._listings.changed()
+
+    def _send(self, method: str, path: str, params: Optional[Dict[str, Any]], data: Any, headers: Optional[Dict[str, str]]) -> Optional[Any]:
         endpoint = f"{self.url}{path}"
         for i in range(self.max_retries):
             try:
@@ -281,12 +290,15 @@ class JellyfinClient(MediaServerClient):
         self, library_key: str, item_types: Optional[List[str]] = None
     ) -> List[MediaServerItem]:
         local_id = self._local_library_id(library_key)
-        include = item_types or ["Movie", "Series"]
+        include = ",".join(item_types or ["Movie", "Series"])
+        return self._listings.listed(local_id, lambda: self._read_library_items(local_id, include), include)
+
+    def _read_library_items(self, local_id: str, include: str) -> List[MediaServerItem]:
         rows = self._items_page(
             {
                 "parentId": local_id,
                 "recursive": "true",
-                "includeItemTypes": ",".join(include),
+                "includeItemTypes": include,
                 "fields": ITEM_FIELDS,
             }
         )

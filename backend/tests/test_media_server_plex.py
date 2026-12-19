@@ -2,6 +2,8 @@ from datetime import datetime
 from types import SimpleNamespace
 from xml.etree.ElementTree import Element, SubElement
 
+import pytest
+
 from util.media_server.plex import NO_IMAGE_SELECTED, PlexClient, extract_provider_ids
 from util.media_server.types import (
     IMAGE_KIND_BACKGROUND,
@@ -1081,3 +1083,161 @@ def test_item_media_reads_a_shows_episodes_with_their_streams():
     client.server.query = lambda path, **kwargs: (_ for _ in ()).throw(ConnectionError("down"))
     assert client.item_media(show) == [] and client.item_media(MediaServerItem(item_id="20", item_type="show", title="Show")) == []
 
+
+# ── a library's listing is read once per job ──
+def _two_listed_libraries():
+    """A client that has listed its two libraries once: (client, movies, shows, the movie Heat as listed)."""
+    movies = FakeSection(1, "Movies", "movie", items=[make_movie(), make_movie(ratingKey=102, title="Thief", labels=[])])
+    wire = FakeItem(ratingKey=400, type="show", title="The Wire", full_locations=["/tv/The Wire (2002)"],
+                    librarySectionID=2, librarySectionKey="/library/sections/2", librarySectionTitle="TV")
+    shows = FakeSection(2, "TV", "show", items=[wire])
+    client = make_client([movies, shows])
+    heat = client.get_library_items("1")[0]
+    client.get_library_items("2")
+    return client, movies, shows, heat
+
+
+def _listings(section):
+    """How many times the library's movies or shows were asked for."""
+    return len([call for call in section.search_calls if call["libtype"] == section.type and call["label"] is None])
+
+
+def test_a_library_listed_again_is_not_asked_for_again():
+    """The upload job lists a library for its index and the overlay engine lists it again on the
+    same client: the second listing costs Plex nothing, show paths included."""
+    client, movies, shows, heat = _two_listed_libraries()
+    asked = list(client.server.calls)
+    again = client.get_library_items("machine1:/library/sections/1")  # however the library is named
+    assert [i.item_id for i in again] == ["101", "102"] and again[0] == heat and again[0] is not heat
+    assert [i.paths for i in client.get_library_items("2")] == [["/tv/The Wire (2002)"]]
+    assert (_listings(movies), _listings(shows)) == (1, 1) and client.server.calls == asked == [("/library/metadata/400", None, None)]
+    # What one caller fills in on its items (the upload job's lock check) is not handed to the next.
+    again[0].thumb_locked = True
+    assert client.get_library_items("1")[0].thumb_locked is None and _listings(movies) == 1
+
+
+class _OwnImage:
+    def __init__(self, key, on_write):
+        self.ratingKey, self.thumb, self.selected, self._on_write = key, "/x", False, on_write
+
+    def select(self):
+        self._on_write()
+
+
+@pytest.mark.parametrize("change", ["an upload", "an upload that fails", "an unlock", "a provider image selected", "an upload deleted",
+                                    "a delete that fails", "the recorded poster put back", "a label removed"])
+def test_a_library_this_client_changed_is_read_again(change, tmp_path):
+    """Every way the client changes an item ends its library's kept read, once the change is
+    over: a listing that ended while the change was on its way may not hold it. The other
+    library still lists from its read."""
+    client, movies, shows, heat = _two_listed_libraries()
+    answer = client.server.query
+
+    def on_write():
+        client.get_library_items("1")  # a listing that ends while the change is on its way
+
+    def query(key, method=None, **kwargs):
+        if method is not None:
+            on_write()
+            if change.endswith("that fails"):
+                raise RuntimeError("down")
+        return answer(key, method=method, **kwargs)
+
+    client.server.query = query
+    poster = tmp_path / "p.png"
+    poster.write_bytes(b"poster")
+    if change == "an upload":
+        assert client.upload_image(heat, IMAGE_KIND_POSTER, str(poster))
+    elif change == "an upload that fails":
+        with pytest.raises(RuntimeError):
+            client.upload_image(heat, IMAGE_KIND_POSTER, str(poster))
+    elif change == "an unlock":
+        assert client.unlock_images([heat], [IMAGE_KIND_POSTER]) == set()
+    elif change == "a provider image selected":
+        client.server.fetchItems = lambda key, cls=None, **kw: [_OwnImage("metadata://posters/tmdb", on_write)]
+        assert client.reset_images(heat, [IMAGE_KIND_POSTER], unlocked=True) == {IMAGE_KIND_POSTER: True}
+    elif change == "an upload deleted":  # the delete, then the refresh that follows it
+        client.server.fetchItems = lambda key, cls=None, **kw: []
+        assert client.reset_images(heat, [IMAGE_KIND_POSTER], unlocked=True) == {IMAGE_KIND_POSTER: True}
+    elif change == "a delete that fails":
+        client.server.fetchItems = lambda key, cls=None, **kw: []
+        assert client.reset_images(heat, [IMAGE_KIND_POSTER], unlocked=True) == {IMAGE_KIND_POSTER: False}
+    elif change == "the recorded poster put back":
+        client.server.fetchItems = lambda key, cls=None, **kw: [_OwnImage("metadata://posters/tmdb1", on_write)]
+        client.server.fetchItem = lambda key: FakeItem(unlockPoster=lambda: None)
+        assert client.restore_server_poster(heat, "metadata://posters/tmdb1") is True
+    else:
+        assert client.remove_label(heat, "Overlay")
+    read = _listings(movies)
+    client.get_library_items("1")
+    assert _listings(movies) == read + 1
+    client.get_library_items("2")
+    assert _listings(shows) == 1
+
+
+def test_a_change_to_an_item_of_an_unknown_library_has_every_library_read_again(tmp_path):
+    client, movies, shows, _heat = _two_listed_libraries()
+    poster = tmp_path / "p.png"
+    poster.write_bytes(b"poster")
+    assert client.upload_image(MediaServerItem(item_id="101", item_type="movie", title="Heat"), IMAGE_KIND_POSTER, str(poster))
+    client.get_library_items("1")
+    client.get_library_items("2")
+    assert (_listings(movies), _listings(shows)) == (2, 2)
+
+
+def test_a_change_on_a_client_that_listed_nothing_asks_plex_for_nothing_more(tmp_path):
+    """A webhook job uploads without ever listing a library: the upload stays its only request."""
+    client = make_client([])
+    client.server.library.sections = lambda: (_ for _ in ()).throw(AssertionError("the libraries are not asked for"))
+    poster = tmp_path / "p.png"
+    poster.write_bytes(b"poster")
+    assert client.upload_image(_listed(101, 1), IMAGE_KIND_POSTER, str(poster))
+    assert client.server.calls == [("/library/metadata/101/posters", "post", b"poster")]
+
+
+def test_a_show_listing_that_could_not_read_its_paths_is_not_kept():
+    wire = FakeItem(ratingKey=400, type="show", title="The Wire", full_locations=["/tv/The Wire (2002)"])
+    shows = FakeSection(2, "TV", "show", items=[wire])
+    client = make_client([shows])
+    answer, failures = client.server.query, [RuntimeError("timeout")]
+
+    def query(key, **kwargs):
+        if failures:
+            raise failures.pop()
+        return answer(key, **kwargs)
+
+    client.server.query = query
+    assert [i.paths for i in client.get_library_items("2")] == [[]]  # as before: listed, the paths missing
+    assert [i.paths for i in client.get_library_items("2")] == [["/tv/The Wire (2002)"]]  # read again, whole this time
+    client.get_library_items("2")
+    assert _listings(shows) == 2
+
+
+def test_the_two_libraries_map_is_built_from_the_libraries_already_listed():
+    """Finding the titles that sit in two libraries lists every library. One this job has listed
+    already is not asked for again; the others are, without their show paths."""
+    def where(key, title):
+        return {"librarySectionID": key, "librarySectionKey": f"/library/sections/{key}", "librarySectionTitle": title}
+
+    hd = make_movie(ratingKey=101, guid="plex://movie/heat", editionTitle=None)
+    uhd = make_movie(ratingKey=201, guid="plex://movie/heat", editionTitle=None, **where(2, "4K Movies"))
+    show = FakeItem(ratingKey=301, type="show", title="Done", guid="plex://show/done", guids=[], full_locations=["/tv/Done"], **where(3, "TV Shows"))
+    show_4k = FakeItem(ratingKey=401, type="show", title="Done", guid="plex://show/done", guids=[], full_locations=["/4k/Done"], **where(4, "4K TV"))
+    sections = [FakeSection(1, "Movies", "movie", [hd]), FakeSection(2, "4K Movies", "movie", [uhd]),
+                FakeSection(3, "TV Shows", "show", [show]), FakeSection(4, "4K TV", "show", [show_4k])]
+    client = make_client(sections)
+    client.SHARED_LOOKUPS = 0  # a big run: the libraries are listed
+    heat = client.get_library_items("1")[0]
+    done = client.get_library_items("3")[0]
+    asked = list(client.server.calls)
+    assert sorted(c.item_id for c in client.shared_copies(heat)) == ["101", "201"]
+    season = MediaServerItem(item_id="311", item_type="season", title="Season 1", index=1)
+    assert sorted(c.item_id for c in client.shared_copies(season, done)) == ["301", "401"]
+    assert [_listings(s) for s in sections] == [1, 1, 1, 1] and client.server.calls == asked
+    # A library the job changed since it was listed is asked for like the ones never listed.
+    client = make_client(sections)
+    client.SHARED_LOOKUPS = 0
+    heat = client.get_library_items("1")[0]
+    client.unlock_images([heat], [IMAGE_KIND_POSTER])
+    assert sorted(c.item_id for c in client.shared_copies(heat)) == ["101", "201"]
+    assert [_listings(s) for s in sections] == [3, 2, 2, 2]
