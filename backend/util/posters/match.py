@@ -1,6 +1,6 @@
 import os
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.logging import log_debug, log_warning, log_phase, LogTags
 from util.constants import folder_year_regex
@@ -67,11 +67,23 @@ def media_source_refs(media: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _loose(text: str) -> str:
+    """A string as the loose comparison reads it: letters, digits and underscores only, in lowercase."""
+    return re.sub(r"\W+", "", text).lower()
+
+
 def compare_strings(string1: str, string2: str) -> bool:
     """Loosely compare two strings by removing non-alphanumeric characters and comparing lowercase."""
-    string1 = re.sub(r"\W+", "", string1)
-    string2 = re.sub(r"\W+", "", string2)
-    return string1.lower() == string2.lower()
+    return _loose(string1) == _loose(string2)
+
+
+def _folder_title_and_year(folder: str) -> Optional[Tuple[str, Optional[int]]]:
+    """The title and year a folder's name gives, or None when it names neither."""
+    match = re.search(folder_year_regex, os.path.basename(folder))
+    if not match:
+        return None
+    title, year = match.groups()
+    return title, int(year) if year else None
 
 
 _COLLECTION_SUFFIXES = (" collection", " collections")
@@ -173,13 +185,9 @@ def is_match(
       Tuple of (True, reason) if matched, else (False, "").
     """
     if media.get("folder"):
-        folder_base_name = os.path.basename(media["folder"])
-        match = re.search(folder_year_regex, folder_base_name)
-        if match:
-            media["folder_title"], media["folder_year"] = match.groups()
-            media["folder_year"] = (
-                int(media["folder_year"]) if media["folder_year"] else None
-            )
+        named = _folder_title_and_year(media["folder"])
+        if named:
+            media["folder_title"], media["folder_year"] = named
             media["normalized_folder_title"] = normalize_titles(media["folder_title"])
 
     def year_matches() -> bool:
@@ -334,6 +342,24 @@ def is_match(
         return False, ""
 
     return title_matches()
+
+
+def join_keys(box: Dict[str, Any]) -> Set[Tuple[str, Any]]:
+    """What is_match compares of a box, as keys: two boxes it takes for one title share at least one of them.
+    An id as it stands, and a title in every form it is compared in, read loosely. Holds for boxes whose
+    title and normalized title are text."""
+    keys: Set[Tuple[str, Any]] = set()
+    for name, fields in (("tvdb", ("tvdb_id",)), ("tmdb", ("tmdb_id", "tmdb_id_ref")), ("imdb", ("imdb_id",))):
+        keys.update((name, box[field]) for field in fields if box.get(field))
+    titles = [box.get(field) for field in ("title", "normalized_title", "original_title", "folder")]
+    titles += box.get("alternate_titles") or []
+    titles += box.get("normalized_alternate_titles") or []
+    if box.get("folder"):
+        named = _folder_title_and_year(box["folder"])
+        if named:
+            titles.append(normalize_titles(named[0]))
+    keys.update(("title", _loose(title)) for title in titles if isinstance(title, str))
+    return keys
 
 
 def _title_criteria(asset: Dict[str, Any], media: Dict[str, Any]) -> List[Tuple[Any, str]]:

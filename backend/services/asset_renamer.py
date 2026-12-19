@@ -32,7 +32,7 @@ from util.data.normalization import normalize_titles
 from util.media_server.instances import instance_label, instance_type, thumb_proxy_url
 from util.media_server.types import CAP_PER_LIBRARY_COLLECTIONS, IDLESS_DETAIL_LIMIT, idless_item_label
 from util.poster_settings import media_server_media_source_enabled
-from util.posters.assets import get_assets_files, merge_assets
+from util.posters.assets import boxes_merged_with, get_assets_files, merge_assets
 from util.posters.index import build_search_index, create_new_empty_index
 from util.posters.match import match_assets_to_media, tmdb_collections_named
 from util.posters.scanner import card_numbers
@@ -767,6 +767,30 @@ class AssetRenamerService:
 
         return True
 
+    @staticmethod
+    def _target_title_keys_and_imdb(target_title: Optional[str], target_year: Optional[int],
+                                    target_imdb_id: Optional[str]) -> Tuple[set[str], Optional[str]]:
+        """The title forms and the imdb id a target is compared by."""
+        title_keys: set[str] = set()
+        if target_title:
+            title_keys.add(normalize_titles(target_title))
+            if target_year is not None:
+                title_keys.add(normalize_titles(f"{target_title} ({target_year})"))
+        normalized_imdb = target_imdb_id.strip().lower() if isinstance(target_imdb_id, str) and target_imdb_id.strip() else None
+        return title_keys, normalized_imdb
+
+    def _may_end_in_target(self, *, target_title: Optional[str], target_year: Optional[int], target_tmdb_id: Optional[int],
+                           target_tvdb_id: Optional[int], target_imdb_id: Optional[str]) -> Optional[Callable[[Dict[str, Any]], bool]]:
+        """A test for one scanned box: does it carry an id or a title the target is found by? A merged
+        group the target filter keeps always holds such a box. None without a target title: then
+        the filter keeps groups by type alone and no box can be left out."""
+        title_keys, normalized_imdb = self._target_title_keys_and_imdb(target_title, target_year, target_imdb_id)
+        if not title_keys:
+            return None
+        return lambda box: self._asset_matches_target(
+            box, target_media_type=None, target_title_keys=title_keys, target_year=None, target_tmdb_id=target_tmdb_id,
+            target_tvdb_id=target_tvdb_id, target_imdb_id=normalized_imdb, target_season_number=None)
+
     def _filter_assets_for_target(
         self,
         assets_dict: List[Dict[str, Any]],
@@ -779,13 +803,7 @@ class AssetRenamerService:
         target_imdb_id: Optional[str],
         target_season_number: Optional[int],
     ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-        title_keys: set[str] = set()
-        if target_title:
-            title_keys.add(normalize_titles(target_title))
-            if target_year is not None:
-                title_keys.add(normalize_titles(f"{target_title} ({target_year})"))
-
-        normalized_imdb = target_imdb_id.strip().lower() if isinstance(target_imdb_id, str) and target_imdb_id.strip() else None
+        title_keys, normalized_imdb = self._target_title_keys_and_imdb(target_title, target_year, target_imdb_id)
 
         filtered_assets = [
             asset
@@ -2276,10 +2294,25 @@ class AssetRenamerService:
                     progress = 15 + int((dir_index / dir_total) * 15)
                     progress_callback("gathering", progress, 100, f"Gathering posters: {dir_name}")
 
+            # A pass for one title merges only the boxes that could end in that title's groups
+            may_end_in_target = self._may_end_in_target(
+                target_title=target_title, target_year=target_year, target_tmdb_id=target_tmdb_id,
+                target_tvdb_id=target_tvdb_id, target_imdb_id=target_imdb_id)
+            artwork_to_merge = list(artwork_boxes or [])
+
             log_info(LogTags.RENAMER, "Gathering all the posters, please wait...")
-            assets_dict, prefix_index = get_assets_files(source_dirs, per_dir_callback=_gather_progress)
-            
-            if not assets_dict:
+            if may_end_in_target:
+                def narrow(per_drive: List[List[Dict[str, Any]]]) -> List[List[Dict[str, Any]]]:
+                    nonlocal artwork_to_merge
+                    *per_drive, artwork_to_merge = boxes_merged_with([*per_drive, artwork_to_merge], may_end_in_target)
+                    return per_drive
+
+                assets_dict, prefix_index = get_assets_files(source_dirs, per_dir_callback=_gather_progress, narrow=narrow)
+            else:
+                assets_dict, prefix_index = get_assets_files(source_dirs, per_dir_callback=_gather_progress)
+
+            # Nothing kept by a narrowing is not "no assets": the target filter below says no source matched
+            if assets_dict is None or (not assets_dict and not may_end_in_target):
                 return {
                     "success": False,
                     "error": "No assets found in the source directories"
@@ -2292,14 +2325,14 @@ class AssetRenamerService:
             if artwork_boxes:
                 if progress_callback:
                     progress_callback("merging", 30, 100, "Merging artwork into the poster index...")
-                log_phase(LogTags.MERGE, f"Merging {len(artwork_boxes)} artwork item(s) into the poster index")
-                for box in artwork_boxes:
+                log_phase(LogTags.MERGE, f"Merging {len(artwork_to_merge)} artwork item(s) into the poster index")
+                for box in artwork_to_merge:
                     # log_new=False: the artwork scan already logged each of these per item.
                     merge_assets([box], assets_dict, prefix_index, log_new=False, tmdb_year_guard=True)
                 log_info(
                     LogTags.RENAMER,
-                    f"Merged {len(artwork_boxes)} artwork item(s) into the asset index",
-                    artwork_items=len(artwork_boxes),
+                    f"Merged {len(artwork_to_merge)} artwork item(s) into the asset index",
+                    artwork_items=len(artwork_to_merge),
                 )
 
             if target_media_type or target_title or target_tmdb_id or target_tvdb_id or target_imdb_id:

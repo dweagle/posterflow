@@ -1,11 +1,12 @@
 import datetime
 import os
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.logging import log_debug, log_warning, log_phase, LogTags, logger
 from util.posters.index import build_search_index, create_new_empty_index, search_matches
-from util.posters.match import is_match
+from util.posters.match import is_match, join_keys
 from util.data.construct import ITEM_SLOTS, SLOT_POSTER
 from util.data.normalization import normalize_file_names
 from util.posters.scanner import process_files
@@ -19,6 +20,7 @@ def get_assets_files(
     artwork_out: Optional[Dict[str, List[str]]] = None,
     per_dir_callback: Optional[Callable[[int, int, str], None]] = None,
     placed: bool = False,
+    narrow: Optional[Callable[[List[List[Dict]]], List[List[Dict]]]] = None,
 ) -> Tuple[Optional[List[Dict]], Optional[Dict[str, Any]]]:
     """Process one or more directories to extract and organize media assets.
 
@@ -34,6 +36,8 @@ def get_assets_files(
             source directory is scanned, for job progress reporting.
         placed (bool): The directories are destinations scanned for cleanup: a folder holding
             only episode cards still counts as its show's folder.
+        narrow: Given every directory's scanned boxes, hands back the ones to merge, directory by
+            directory. Boxes were found but none is kept: the result is an empty list, not None.
 
     Returns:
         Tuple[Optional[List[Dict]], Optional[Dict[str, Any]]]: A tuple containing a flat
@@ -50,10 +54,7 @@ def get_assets_files(
 
     log_phase(LogTags.SCANNER, f"Scanning {len(source_dirs)} poster source(s)")
 
-    for dir_index, source_dir in enumerate(source_dirs):
-        if per_dir_callback:
-            per_dir_callback(dir_index, len(source_dirs), os.path.basename(str(source_dir).rstrip("/")))
-        new_assets = process_files(source_dir, exclude_artwork=exclude_artwork, artwork_out=artwork_out, placed=placed)
+    def take(new_assets: Optional[List[Dict]]) -> None:
         if new_assets:
             if merge:
                 merge_assets(new_assets, final_assets, prefix_index, source_priority)
@@ -63,6 +64,19 @@ def get_assets_files(
                     final_assets.append(asset)
                     build_search_index(prefix_index, asset["title"], asset)
 
+    scanned: List[List[Dict]] = []
+    for dir_index, source_dir in enumerate(source_dirs):
+        if per_dir_callback:
+            per_dir_callback(dir_index, len(source_dirs), os.path.basename(str(source_dir).rstrip("/")))
+        new_assets = process_files(source_dir, exclude_artwork=exclude_artwork, artwork_out=artwork_out, placed=placed)
+        if narrow is None:
+            take(new_assets)
+        else:
+            scanned.append(new_assets or [])
+    if narrow is not None:
+        for new_assets in narrow(scanned):
+            take(new_assets)
+
     end_time = datetime.datetime.now()
     elapsed_time = (end_time - start_time).total_seconds()
     items_per_second = len(source_dirs) / elapsed_time if elapsed_time > 0 else 0
@@ -71,13 +85,38 @@ def get_assets_files(
             f"({items_per_second:.2f} items/s)",
             dir_count=len(source_dirs), elapsed_sec=f"{elapsed_time:.2f}", items_per_sec=f"{items_per_second:.2f}")
 
-    if not final_assets:
+    if not final_assets and not any(scanned):
         log_warning(LogTags.SCANNER, 
                 f"No valid files were found in any of the source directories: {source_dirs}",
                 source_dirs=source_dirs)
         return None, None
 
     return final_assets, prefix_index
+
+
+def boxes_merged_with(batches: List[List[Dict]], wanted: Callable[[Dict], bool]) -> List[List[Dict]]:
+    """Each batch cut down to the boxes merge_assets could put in one group with a box `wanted`
+    picks: they share an id or a title form with it, directly or through other boxes. Merging
+    what is left gives those groups exactly as merging everything would."""
+    boxes = [box for batch in batches for box in batch]
+    if not all(isinstance(box.get("title"), str) and isinstance(box.get("normalized_title"), str) for box in boxes):
+        return batches
+    group = list(range(len(boxes)))  # each box points toward the first box of its set
+
+    def first_of(at: int) -> int:
+        while group[at] != at:
+            group[at] = at = group[group[at]]
+        return at
+
+    holder: Dict[Any, int] = {}
+    for at, box in enumerate(boxes):
+        for key in join_keys(box):
+            other = first_of(holder.setdefault(key, at))
+            if other != at:
+                group[first_of(at)] = other
+    kept = {first_of(at) for at, box in enumerate(boxes) if wanted(box)}
+    places = iter(range(len(boxes)))
+    return [[box for box in batch if first_of(next(places)) in kept] for batch in batches]
 
 
 def _short_name(path: str) -> str:
@@ -92,6 +131,40 @@ def _short_name(path: str) -> str:
     return base.rsplit(" - ", 1)[-1] if " - " in base else base
 
 
+@lru_cache(maxsize=32)
+def _folder_starts(source_dirs: Tuple[Any, ...]) -> Optional[Tuple[str, ...]]:
+    """What a path inside each source folder starts with, in their order. None when a plain text
+    comparison cannot stand in for pathlib's: another kind of system, or a folder not given from the root."""
+    if os.name != "posix":
+        return None
+    starts = []
+    for source_dir in source_dirs:
+        folder = str(Path(source_dir))
+        if not folder.startswith("/") or folder.startswith("//"):
+            return None
+        starts.append(folder if folder == "/" else folder + "/")
+    return tuple(starts)
+
+
+def _source_folder(path: str, source_priority: Dict[str, int]) -> Optional[str]:
+    """The first source folder, in priority order, that `path` lies in; None when it lies in none."""
+    starts = _folder_starts(tuple(source_priority))
+    plain = (starts is not None and isinstance(path, str) and path.startswith("/")
+             and "//" not in path and "/./" not in path and not path.endswith(("/", "/.")))
+    if plain:  # the path reads the same to pathlib, so its start says which folder holds it
+        for source_dir, start in zip(source_priority, starts):
+            if path.startswith(start) or path == start[:-1]:
+                return source_dir
+        return None
+    for source_dir in source_priority:
+        try:
+            Path(path).relative_to(source_dir)
+            return source_dir
+        except ValueError:
+            continue
+    return None
+
+
 def _drive_of(path: str, source_priority: Optional[Dict[str, int]]) -> str:
     """The DRIVE a file came from, not its parent folder.
 
@@ -99,12 +172,9 @@ def _drive_of(path: str, source_priority: Optional[Dict[str, int]]) -> str:
     a merge read "from [backgrounds]"; for a nested poster drive it's the item folder.
     """
     if source_priority:
-        for source_dir in source_priority:
-            try:
-                Path(path).relative_to(source_dir)
-                return os.path.basename(str(source_dir).rstrip("/")) or str(source_dir)
-            except ValueError:
-                continue
+        source_dir = _source_folder(path, source_priority)
+        if source_dir is not None:
+            return os.path.basename(str(source_dir).rstrip("/")) or str(source_dir)
     parent = os.path.dirname(path)
     # Artwork lives in a type subfolder under its drive — name the drive, not the subfolder.
     if os.path.basename(parent) in ("logos", "backgrounds", "squareart", "cards"):
@@ -116,13 +186,8 @@ def drive_rank(path: str, source_priority: Optional[Dict[str, int]]) -> int:
     """Which drive a file came from, as a priority index (lower wins). Unknown paths sort last."""
     if not source_priority:
         return 0
-    for source_dir, idx in source_priority.items():
-        try:
-            Path(path).relative_to(source_dir)
-            return idx
-        except ValueError:
-            continue
-    return len(source_priority)
+    source_dir = _source_folder(path, source_priority)
+    return len(source_priority) if source_dir is None else source_priority[source_dir]
 
 
 def merge_slots(
