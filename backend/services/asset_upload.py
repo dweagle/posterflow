@@ -1102,13 +1102,16 @@ class AssetUploadService:
             uploaded_rating_keys = set(record.get("uploaded_to_rating_keys", []))
             if record.get("uploaded_to_libraries") or record.get("uploaded_to_library_keys") or uploaded_rating_keys:
                 saw_prior_upload = True
+                asset_id_keys = self._extract_asset_id_keys(asset)
+                if not asset_id_keys and arr_availability:
+                    asset_id_keys = self._arr_id_keys_for_asset(asset, arr_availability, inferred_filter="show")
                 shows = self._dedupe_plex_items(
                     self._scope_candidates_to_asset(
                         asset,
                         self._resolve_index_candidates(
                             index["shows"],
                             str(asset.get("media_key") or ""),
-                            self._extract_asset_id_keys(asset),
+                            asset_id_keys,
                             asset.get("folder_year"),
                         ),
                     )
@@ -1144,6 +1147,9 @@ class AssetUploadService:
         folder_year = asset.get("folder_year")
         folder_name = asset.get("folder_name")
         asset_id_keys = self._extract_asset_id_keys(asset)
+        if not asset_id_keys and arr_availability:
+            # As the upload does: a folder with no ids in its name takes the ids its Arr holds.
+            asset_id_keys = self._arr_id_keys_for_asset(asset, arr_availability, inferred_filter=media_type_filter)
         movies_raw, shows_raw, collections_raw = self._scope_candidate_lists(
             asset,
             self._resolve_index_candidates(index["movies"], media_key, asset_id_keys, folder_year, folder_name),

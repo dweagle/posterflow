@@ -1029,12 +1029,12 @@ def test_is_asset_fully_cached_returns_false_when_rating_key_changed(test_db, tm
     ) is True
 
 
-def _series_show_poster_status(service, asset, index):
+def _series_show_poster_status(service, asset, index, arr=None):
     """Drive is_series_show_poster_cached with stubbed context and return the recorded reason."""
     service._prepare_upload_context = lambda *a, **k: (None, Path("/tmp"), index, [])
     service._get_local_assets = lambda *a, **k: [asset]
     service._select_local_assets_for_target = lambda assets, **k: assets
-    service._get_arr_availability_index = lambda *a, **k: {}
+    service._get_arr_availability_index = lambda *a, **k: arr or {}
     service.is_series_show_poster_cached(title="Chicago Fire", year=2012, tvdb_id=258541)
     return service._series_show_poster_status
 
@@ -1836,6 +1836,52 @@ def test_webhook_cache_gate_sees_a_readded_season(test_db, tmp_path):
     assert service._single_target_reason == "season_re_added"
     # A fresh service (one per webhook job) with the known season id: cached.
     assert AssetUploadService(test_db)._is_asset_fully_cached_for_targets(asset, index=_season_index("rk-SHOW", "s-OLD"), media_type_filter="show", arr_availability=availability) is True
+
+
+def _year_off_show(show_key: str = "rk-SHOW"):
+    """Chicago Fire as a server dates it a year before Sonarr does, in a placed folder with no ids
+    in its name: only the ids Sonarr holds for the folder reach the show."""
+    index = _season_index(show_key, "s-1")
+    show = index["shows"]["chicagofire"][0]
+    show.year = 2011
+    show.provider_ids = {"tvdb": "258541", "imdb": "tt2261391"}
+    index["shows"].update({"id:tvdb:258541": [show], "id:imdb:tt2261391": [show]})
+    held = {"has_episodes": True, "seasons": {1: True}, "tvdb_id": 258541, "imdb_id": "tt2261391"}
+    return index, {"movies": {}, "shows": dict.fromkeys(("chicagofire", "chicagofire::2012"), held)}
+
+
+def _show_asset(file_path):
+    return {**_season_asset(file_path), "asset_type": "main", "season_number": None}
+
+
+def test_webhook_cache_gate_reaches_a_show_by_its_arrs_ids_like_the_upload(test_db, tmp_path):
+    """What the upload sent through Sonarr's ids, the check ahead of a job finds by them too."""
+    folder = tmp_path / "Chicago Fire (2012)"
+    folder.mkdir()
+    for name in ("poster.jpg", "Season01.jpg"):
+        (folder / name).write_bytes(b"poster")
+    assets = [_show_asset(folder / "poster.jpg"), _season_asset(folder / "Season01.jpg")]
+    index, arr = _year_off_show()
+
+    for asset in assets:
+        assert AssetUploadService(test_db)._upload_asset(asset, index, dry_run=False, media_type_filter="show", arr_availability=arr).uploaded == 1
+    for asset in assets:
+        assert AssetUploadService(test_db)._is_asset_fully_cached_for_targets(asset, index=index, media_type_filter="show", arr_availability=arr) is True
+    # With no Arr to ask, the folder's name and year are all there is: the show is not found.
+    assert AssetUploadService(test_db)._is_asset_fully_cached_for_targets(assets[0], index=index, media_type_filter="show", arr_availability={}) is False
+
+
+def test_series_show_poster_status_reaches_a_show_by_its_arrs_ids(test_db, tmp_path):
+    file_path = tmp_path / "Chicago Fire (2012)" / "poster.jpg"
+    file_path.parent.mkdir()
+    file_path.write_bytes(b"poster")
+    asset = _show_asset(file_path)
+    index, arr = _year_off_show()
+    assert AssetUploadService(test_db)._upload_asset(asset, index, dry_run=False, media_type_filter="show", arr_availability=arr).uploaded == 1
+
+    assert _series_show_poster_status(AssetUploadService(test_db), asset, index, arr) == "current"
+    readded, _arr = _year_off_show("rk-NEW")
+    assert _series_show_poster_status(AssetUploadService(test_db), asset, readded, arr) == "re_added"
 
 
 def test_webhook_cache_gate_needs_no_baseline_for_a_readded_season(test_db, tmp_path):
