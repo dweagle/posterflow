@@ -1,18 +1,16 @@
 from contextlib import contextmanager
 import filecmp
 from datetime import datetime, timezone
-import itertools
 import json
 import os
 from pathlib import Path
 import re
 import shutil
-import threading
 import time
 import traceback
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
 
 from core.job_queue import job_queue
@@ -2121,13 +2119,61 @@ def _is_duplicate_webhook_event(db: Session, parsed_payload: Dict[str, Any], *, 
     return is_duplicate
 
 
-# Webhook jobs by season (the dedupe identity): the episodes later webhooks named while a job had it
-_SEASON_JOBS: Dict[str, Dict[str, Any]] = {}
-_SEASON_JOBS_LOCK = threading.Lock()
-_SEASON_CLAIMS = itertools.count(1)
+# Webhook jobs by season (the dedupe identity): the episodes later webhooks named while a job had it.
+# Kept in the database: the web app and the jobs both change it.
+SETTING_PLEX_WEBHOOK_SEASON_JOBS = "plex_webhook_season_jobs"
 LATE_HANDED = "handed"      # the job on the season takes the episodes
 LATE_EPISODES = "episodes"  # a job for the episodes alone: the season's posters are done
 LATE_FULL = "full"          # a whole job: none has done the season's posters
+
+
+class _SeasonJobs:
+    """The season records by season, and the number of the last claim given out."""
+
+    def __init__(self, saved: Optional[str]) -> None:
+        record = json.loads(saved) if saved else {}
+        self.claims = int(record.get("claims") or 0)
+        self.seasons: Dict[str, Dict[str, Any]] = record.get("seasons") or {}
+        for entry in self.seasons.values():
+            for held in ("seen", "late"):
+                entry[held] = {tuple(int(part) for part in number.split(":")): files for number, files in entry[held].items()}
+
+    def next_claim(self) -> int:
+        self.claims += 1
+        return self.claims
+
+    def saved(self) -> str:
+        seasons = {
+            key: {**entry, **{held: {f"{number[0]}:{number[1]}": files for number, files in entry[held].items()} for held in ("seen", "late")}}
+            for key, entry in self.seasons.items()
+        }
+        return json.dumps({"claims": self.claims, "seasons": seasons})
+
+
+@contextmanager
+def _season_jobs(db: Session, *, commit: bool = True) -> Iterator[_SeasonJobs]:
+    """The season records, read under the database's write lock and saved on the way out, so no
+    two of the web app and the jobs change an older copy. commit=False leaves the save, and the
+    lock, to the caller's own commit."""
+    key = {"key": SETTING_PLEX_WEBHOOK_SEASON_JOBS}
+    try:
+        # A write comes first: it takes the lock, and the read after it sees what the last writer saved
+        db.execute(text("UPDATE settings SET value = value WHERE key = :key"), key)
+        before = db.execute(text("SELECT value FROM settings WHERE key = :key"), key).scalar()
+        record = _SeasonJobs(before)
+        yield record
+        after = record.saved()
+        if before is None:
+            if record.claims:
+                db.execute(text("INSERT INTO settings (key, value) VALUES (:key, :value)"), {**key, "value": after})
+        elif after != before:
+            db.execute(text("UPDATE settings SET value = :value WHERE key = :key"), {**key, "value": after})
+        if commit:
+            db.commit()
+    except BaseException:
+        if commit:
+            db.rollback()
+        raise
 
 
 def _webhook_season_key(parsed_payload: Dict[str, Any]) -> str:
@@ -2158,72 +2204,73 @@ def _late_episodes_matter(db: Session) -> bool:
     )
 
 
-def _claim_webhook_season(parsed_payload: Dict[str, Any]) -> None:
+def _claim_webhook_season(db: Session, parsed_payload: Dict[str, Any], *, commit: bool = True) -> None:
     """A show's webhook the dedupe cache calls new: its job has the season from here on."""
     if parsed_payload.get("media_type") != "show":
         return
     key, episodes, now = _webhook_season_key(parsed_payload), _payload_episodes(parsed_payload), time.time()
-    with _SEASON_JOBS_LOCK:
-        for idle in [k for k, entry in _SEASON_JOBS.items() if not entry["busy"] and now - entry["at"] > PLEX_WEBHOOK_DEDUPE_WINDOW_SECONDS]:
-            del _SEASON_JOBS[idle]
-        old = _SEASON_JOBS.get(key)
+    with _season_jobs(db, commit=commit) as jobs:
+        for idle in [k for k, entry in jobs.seasons.items() if not entry["busy"] and now - entry["at"] > PLEX_WEBHOOK_DEDUPE_WINDOW_SECONDS]:
+            del jobs.seasons[idle]
+        old = jobs.seasons.get(key)
         # Episodes still waiting for a job that is queued behind this one's window go with this job
         late = {number: files for number, files in (old["late"] if old and old["busy"] else {}).items() if number not in episodes}
-        claim = next(_SEASON_CLAIMS)
-        _SEASON_JOBS[key] = {"claim": claim, "job": None, "busy": True, "settled": False, "seen": {**late, **episodes}, "late": late, "at": now}
+        claim = jobs.next_claim()
+        jobs.seasons[key] = {"claim": claim, "job": None, "busy": True, "settled": False, "seen": {**late, **episodes}, "late": late, "at": now}
     parsed_payload["season_claim"] = [key, claim]
 
 
-def _late_webhook_episodes(db: Session, parsed_payload: Dict[str, Any]) -> Optional[str]:
+def _late_webhook_episodes(db: Session, parsed_payload: Dict[str, Any], *, commit: bool = True) -> Optional[str]:
     """What a webhook inside the dedupe window still brings: None when a job has been given all
     its episodes, else LATE_HANDED, or LATE_EPISODES / LATE_FULL for a job of its own."""
     episodes = _payload_episodes(parsed_payload)
     if not episodes or parsed_payload.get("media_type") != "show" or not _late_episodes_matter(db):
         return None
     key = _webhook_season_key(parsed_payload)
-    with _SEASON_JOBS_LOCK:
-        entry = _SEASON_JOBS.get(key)
+    with _season_jobs(db, commit=commit) as jobs:
+        entry = jobs.seasons.get(key)
         owner = entry["job"] if entry and entry["busy"] else None
-    # A job stopped while it was queued never gives its season back
-    gone = owner is not None and db.query(Job.id).filter(Job.id == owner, Job.status.in_(JOB_STATUSES_ACTIVE)).first() is None
-    with _SEASON_JOBS_LOCK:
-        entry = _SEASON_JOBS.get(key)
-        if entry is not None and gone and entry["busy"] and entry["job"] == owner:
+        # A job stopped while it was queued never gives its season back
+        if owner is not None and db.query(Job.id).filter(Job.id == owner, Job.status.in_(JOB_STATUSES_ACTIVE)).first() is None:
             entry["busy"] = False
         new = {number: files for number, files in episodes.items() if entry is None or entry["seen"].get(number) != files}
         if not new:
             return None
         if entry is None:
-            entry = _SEASON_JOBS[key] = {"claim": 0, "job": None, "busy": False, "settled": False, "seen": {}, "late": {}, "at": 0.0}
+            entry = jobs.seasons[key] = {"claim": 0, "job": None, "busy": False, "settled": False, "seen": {}, "late": {}, "at": 0.0}
         entry["seen"].update(new)
         entry["at"] = time.time()
         if entry["busy"]:
             entry["late"].update(new)
             return LATE_HANDED
-        entry["busy"], entry["job"], entry["claim"] = True, None, next(_SEASON_CLAIMS)
+        entry["busy"], entry["job"], entry["claim"] = True, None, jobs.next_claim()
         parsed_payload["season_claim"] = [key, entry["claim"]]
         parsed_payload["episodes_only"] = bool(entry["settled"])
         return LATE_EPISODES if entry["settled"] else LATE_FULL
 
 
-def _own_season_entry(parsed_payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """The season record of the job this payload belongs to. Call with the lock held."""
+def _own_season_entry(jobs: _SeasonJobs, parsed_payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The season record of the job this payload belongs to."""
     claim = parsed_payload.get("season_claim")
-    entry = _SEASON_JOBS.get(claim[0]) if claim else None
+    entry = jobs.seasons.get(claim[0]) if claim else None
     return entry if entry is not None and entry["claim"] == claim[1] else None
 
 
-def _webhook_season_job(parsed_payload: Dict[str, Any], job_id: int) -> None:
-    with _SEASON_JOBS_LOCK:
-        entry = _own_season_entry(parsed_payload)
+def _webhook_season_job(db: Session, parsed_payload: Dict[str, Any], job_id: int) -> None:
+    if not parsed_payload.get("season_claim"):
+        return
+    with _season_jobs(db) as jobs:
+        entry = _own_season_entry(jobs, parsed_payload)
         if entry is not None:
             entry["job"] = job_id
 
 
-def _merge_late_episodes(parsed_payload: Dict[str, Any]) -> List[List[int]]:
+def _merge_late_episodes(db: Session, parsed_payload: Dict[str, Any]) -> List[List[int]]:
     """Add the episodes later webhooks handed to this job to its payload. Returns the ones added."""
-    with _SEASON_JOBS_LOCK:
-        entry = _own_season_entry(parsed_payload)
+    if not parsed_payload.get("season_claim"):
+        return []
+    with _season_jobs(db) as jobs:
+        entry = _own_season_entry(jobs, parsed_payload)
         if entry is None or not entry["late"]:
             return []
         late, entry["late"] = entry["late"], {}
@@ -2234,11 +2281,13 @@ def _merge_late_episodes(parsed_payload: Dict[str, Any]) -> List[List[int]]:
     return added
 
 
-def _close_webhook_season(parsed_payload: Dict[str, Any], *, settled: bool = False, chain: bool = True) -> Optional[Dict[str, Any]]:
+def _close_webhook_season(db: Session, parsed_payload: Dict[str, Any], *, settled: bool = False, chain: bool = True) -> Optional[Dict[str, Any]]:
     """A job gives its season back. Episodes handed to it after its last look come back as the
     payload of a job for them, which has the season from then on; chain=False lets them go."""
-    with _SEASON_JOBS_LOCK:
-        entry = _own_season_entry(parsed_payload)
+    if not parsed_payload.get("season_claim"):
+        return None
+    with _season_jobs(db) as jobs:
+        entry = _own_season_entry(jobs, parsed_payload)
         if entry is None:
             return None
         entry["settled"] = bool(entry["settled"] or settled)
@@ -2247,7 +2296,7 @@ def _close_webhook_season(parsed_payload: Dict[str, Any], *, settled: bool = Fal
         if not late or not chain:
             entry["busy"], entry["job"] = False, None
             return None
-        entry["job"], entry["claim"] = None, next(_SEASON_CLAIMS)
+        entry["job"], entry["claim"] = None, jobs.next_claim()
         return {
             **parsed_payload,
             "imported_episodes": [list(number) for number in sorted(late)],
@@ -3738,12 +3787,12 @@ def _queue_late_episodes(db: Session, parsed_payload: Dict[str, Any], *, settled
     for its own passes get a job of their own. A stopped job lets them go. Never fails the job."""
     follow: Optional[Dict[str, Any]] = None
     try:
-        follow = _close_webhook_season(parsed_payload, settled=settled, chain=not stopped)
+        follow = _close_webhook_season(db, parsed_payload, settled=settled, chain=not stopped)
         if follow is None:
             return
         names = _episode_names(follow["imported_episodes"])
         next_job = create_job(db, job_type=JOB_TYPE_ASSET_UPLOAD_WEBHOOK, message=f"Queued webhook upload for {parsed_payload.get('title')} {names}")
-        _webhook_season_job(follow, next_job.id)
+        _webhook_season_job(db, follow, next_job.id)
         log_info(
             LogTags.UPLOADER,
             f"{names} came in while this job ran; job {next_job.id} takes {'it' if len(follow['imported_episodes']) == 1 else 'them'}",
@@ -3753,7 +3802,8 @@ def _queue_late_episodes(db: Session, parsed_payload: Dict[str, Any], *, settled
     except Exception as e:
         log_error(LogTags.UPLOADER, f"Could not queue a job for the episodes that came in while this one ran: {e}")
         if follow is not None:
-            _close_webhook_season(follow, chain=False)
+            db.rollback()
+            _close_webhook_season(db, follow, chain=False)
 
 
 def run_plex_webhook_background_job(
@@ -3902,7 +3952,7 @@ def run_plex_webhook_background_job(
         )
         _wait_until_a_server_is_ready(db, job, job_id, service, parsed_payload, media_type, f"{title}{year_label}")
 
-        more_episodes = _merge_late_episodes(parsed_payload)
+        more_episodes = _merge_late_episodes(db, parsed_payload)
         if more_episodes:
             log_info(
                 LogTags.UPLOADER,

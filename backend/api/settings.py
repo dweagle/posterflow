@@ -194,6 +194,7 @@ INTERNAL_SETTING_KEYS: frozenset[str] = frozenset({
     "maker_tools_idarr_ignored_titles",
     "poster_collection_tmdb_cache",
     "plex_webhook_dedupe_cache",
+    "plex_webhook_season_jobs",
     "plex_webhook_stats",
     "poster_cleanup_stats",
     "unmatched_last_stats",

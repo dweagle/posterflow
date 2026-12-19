@@ -903,7 +903,7 @@ def _queue_webhook_job(db: Session, parsed: Dict[str, Any]) -> Dict[str, Any]:
     a later episode of a season a job is on goes to that job, or gets a job of its own."""
     title = parsed.get("title")
     if is_duplicate_webhook_event(db, parsed, commit=False):
-        late = late_webhook_episodes(db, parsed)
+        late = late_webhook_episodes(db, parsed, commit=False)
         if late is None:
             log_info(
                 LogTags.UPLOADER,
@@ -934,7 +934,7 @@ def _queue_webhook_job(db: Session, parsed: Dict[str, Any]) -> Dict[str, Any]:
                 "message": f"{names} added to the webhook job on that season.",
             }
     else:
-        claim_webhook_season(parsed)
+        claim_webhook_season(db, parsed, commit=False)
 
     media_label = f"{parsed.get('media_type')}: {title}"
     try:
@@ -947,10 +947,12 @@ def _queue_webhook_job(db: Session, parsed: Dict[str, Any]) -> Dict[str, Any]:
             message=f"Queued webhook upload for {media_label}",
         )
     except Exception:
-        close_webhook_season(parsed, chain=False)
+        # The season's claim goes with whatever else this webhook had not saved yet; one saved already is given back
+        db.rollback()
+        close_webhook_season(db, parsed, chain=False)
         raise
     job_id = job.id
-    webhook_season_job(parsed, job_id)
+    webhook_season_job(db, parsed, job_id)
 
     log_job_queued(LogTags.UPLOADER, "Webhook upload", job_id)
     job_queue.submit(
