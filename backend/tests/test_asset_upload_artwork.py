@@ -915,6 +915,73 @@ def test_upload_artwork_sees_an_idless_item_by_folder_name(test_db, tmp_path):
     assert outcome.uploaded == 2
 
 
+def _show_folder_with_no_ids(svc, tmp_path, show):
+    """A show's placed poster and logo in a folder named by Sonarr's year, with no ids in the name."""
+    d = tmp_path / "Battlestar Galactica (2005)"
+    d.mkdir()
+    (d / "poster.jpg").write_bytes(b"p")
+    (d / "logo.png").write_bytes(b"l")
+    poster, logo = svc._discover_local_assets(tmp_path)[0], svc._discover_local_artwork(tmp_path)[0]
+    idx = {"movies": {}, "collections": {},
+           "shows": {key: [show] for key in (logo["media_key"], *svc._extract_plex_id_keys(show))}}
+    record = {"has_episodes": True, "seasons": {1: True}, "tvdb_id": 73545, "imdb_id": "tt0407362"}
+    keys = svc._availability_keys_for_item(
+        title="Battlestar Galactica", year=2005, folder="/tv/Battlestar Galactica (2005)",
+        tvdb_id=73545, imdb_id="tt0407362",
+    )
+    return poster, logo, idx, {"movies": {}, "shows": dict.fromkeys(keys, record)}
+
+
+def test_artwork_in_a_folder_with_no_ids_takes_the_arrs_ids_like_its_poster(test_db, tmp_path):
+    """Sonarr's year for a show can differ from the server's (TVDB 2005, TMDB 2004). The poster
+    reaches the item by the ids Sonarr holds for the folder; the logo beside it does too."""
+    svc = _svc(test_db)
+    reset_wrap_calls()
+    show = wrap_item(_FakeArtItem(item_type="show", title="Battlestar Galactica", year=2004, rating_key="4893"))
+    show.provider_ids = {"tvdb": "73545", "tmdb": "1972", "imdb": "tt0407362"}
+    poster, logo, idx, arr = _show_folder_with_no_ids(svc, tmp_path, show)
+
+    assert svc._upload_asset(poster, idx, dry_run=True, arr_availability=arr).matched is True
+    assert svc._is_artwork_cached_for_targets(logo, index=idx, arr_availability=arr) is False
+    outcome = svc._upload_artwork_asset(logo, idx, dry_run=False, arr_availability=arr)
+    assert (outcome.matched, outcome.uploaded, outcome.skip_reason) == (True, 1, None)
+    assert svc._is_artwork_cached_for_targets(logo, index=idx, arr_availability=arr) is True
+
+
+def test_artwork_in_a_folder_with_no_ids_stays_off_a_same_named_show_of_another_year(test_db, tmp_path):
+    """The server holds only the 1978 show: other ids, another year. Neither file goes onto it."""
+    svc = _svc(test_db)
+    reset_wrap_calls()
+    show = wrap_item(_FakeArtItem(item_type="show", title="Battlestar Galactica", year=1978, rating_key="77"))
+    show.provider_ids = {"tvdb": "71173", "tmdb": "501", "imdb": "tt0076984"}
+    poster, logo, idx, arr = _show_folder_with_no_ids(svc, tmp_path, show)
+
+    assert svc._upload_asset(poster, idx, dry_run=True, arr_availability=arr).skip_reason == "year_mismatch"
+    outcome = svc._upload_artwork_asset(logo, idx, dry_run=True, arr_availability=arr)
+    assert (outcome.matched, outcome.skip_reason) == (False, "year_mismatch")
+
+
+def test_collection_artwork_stays_on_the_collection_when_an_arr_holds_a_movie_of_that_name(test_db, tmp_path):
+    """A collection folder has no ids and no year, so it takes the ids of a same-named movie in
+    Radarr. Its logo still goes to the collection alone."""
+    svc = _svc(test_db)
+    reset_wrap_calls()
+    d = tmp_path / "Inception"
+    d.mkdir()
+    (d / "logo.png").write_bytes(b"l")
+    logo = svc._discover_local_artwork(tmp_path)[0]
+    collection = wrap_item(_FakeArtItem(item_type="collection", title="Inception", year=None, rating_key="900"))
+    movie = wrap_item(_FakeArtItem(rating_key="100"))
+    movie.provider_ids = {"tmdb": "27205"}
+    idx = {"collections": {logo["media_key"]: [collection]}, "shows": {},
+           "movies": {logo["media_key"]: [movie], "id:tmdb:27205": [movie]}}
+    arr = {"movies": {logo["media_key"]: {"has_file": True, "tmdb_id": 27205, "imdb_id": None}}, "shows": {}}
+
+    assert svc._arr_id_keys_for_asset(logo, arr) == ["id:tmdb:27205"]
+    items, kind, _why = svc._artwork_items(logo, idx, arr)
+    assert (items, kind) == ([collection], "collection")
+
+
 # ── isolation: an episode's card or a season's background is never a poster or artwork ──
 
 def test_discover_skips_episode_cards_in_a_show_folder(test_db, tmp_path):
