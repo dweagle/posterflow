@@ -187,6 +187,25 @@ def log_user_action(action: str, **context: Any) -> None:
 
 # The writers setup_logging put up: console, main log file, live stream
 _main_sinks: list[int] = []
+CONSOLE_FORMAT = f"<green>{{time:{LOGURU_TIMESTAMP_FORMAT}}}</green> │ <level>{{level: <7}}</level> │ <level>{{message}}</level>"
+
+
+def _take_down_main_sinks() -> None:
+    """Take down the default writer and the ones an earlier call put up; a running job's log stays."""
+    for sink_id in (0, *_main_sinks):
+        try:
+            logger.remove(sink_id)
+        except ValueError:
+            pass
+    _main_sinks.clear()
+
+
+def log_only_to(sink: Any, line_format: str = CONSOLE_FORMAT, colorize: bool = False) -> None:
+    """Give this process one writer for every line it logs, in place of the console, the main log
+    file and the live stream. A job's own process logs this way: its lines go to the app, which
+    writes them."""
+    _take_down_main_sinks()
+    _main_sinks.append(logger.add(sink, level="DEBUG", format=line_format, colorize=colorize))
 
 
 def setup_logging(debug_enabled: Optional[bool] = None) -> None:
@@ -210,19 +229,13 @@ def setup_logging(debug_enabled: Optional[bool] = None) -> None:
         allowed_levels = {"TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"}
         file_level = configured_level if configured_level in allowed_levels else "INFO"
     
-    # Take down the default writer and the ones an earlier call put up; a running job's log stays
-    for sink_id in (0, *_main_sinks):
-        try:
-            logger.remove(sink_id)
-        except ValueError:
-            pass
-    _main_sinks.clear()
+    _take_down_main_sinks()
 
     # Console handler - Colorized with aligned format
     console_sink = logger.add(
         sys.stdout,
         level="DEBUG",
-        format=f"<green>{{time:{LOGURU_TIMESTAMP_FORMAT}}}</green> │ <level>{{level: <7}}</level> │ <level>{{message}}</level>",
+        format=CONSOLE_FORMAT,
         colorize=True
     )
     

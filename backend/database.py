@@ -2,7 +2,6 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker, declarative_base
 from sqlalchemy.pool import NullPool
 from core.config import settings
-from core.logging import log_info, LogTags
 import logging
 from typing import Generator
 
@@ -52,6 +51,3 @@ def get_db() -> Generator[Session, None, None]:
         raise
     finally:
         db.close()
-
-
-log_info(LogTags.STARTUP, f"Database configured: {settings.database_url}")

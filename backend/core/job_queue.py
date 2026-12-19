@@ -134,6 +134,24 @@ def _claim(job_id: int) -> Optional[Tuple[Callable[..., Any], List[Any], Dict[st
         db.close()
 
 
+def run_job(job_id: int, on_start: Optional[Callable[[], None]] = None) -> bool:
+    """Run one waiting job from its row, on the calling thread. False when the row was no longer
+    waiting, so nothing ran. A job that raises without closing out its row is closed out here,
+    and what it raised goes on to the caller."""
+    try:
+        start = _claim(job_id)
+        if start is None:
+            return False
+        job_func, args, kwargs = start
+        if on_start is not None:
+            on_start()
+        job_func(*args, **kwargs)
+        return True
+    except BaseException as exc:
+        _finalize_abandoned_job(job_id, exc)
+        raise
+
+
 class JobQueueManager:
     """Starts the jobs the table has waiting, a few at a time, each on a thread of its pool."""
 
@@ -146,6 +164,13 @@ class JobQueueManager:
         self._is_shutdown = False
         # The jobs this queue has started and not yet seen end
         self._started: set[int] = set()
+        # Set in a job's own process, where nothing is started: told of each job queued there
+        self._tell_app: Optional[Callable[[int], None]] = None
+
+    def only_queues(self, tell_app: Callable[[int], None]) -> None:
+        """For a job's own process: a job queued here is saved for the app to start, and
+        `tell_app` is called with its id."""
+        self._tell_app = tell_app
 
     def _create_executor(self) -> ThreadPoolExecutor:
         return ThreadPoolExecutor(max_workers=self.max_concurrent, thread_name_prefix="job_")
@@ -173,6 +198,9 @@ class JobQueueManager:
         if not queued:
             log_debug("QUEUE", f"Job {job_id} not queued (its record is not waiting)")
             return
+        if self._tell_app is not None:
+            self._tell_app(job_id)
+            return
         with self.lock:
             self._ensure_executor_ready()
         self.look()
@@ -192,7 +220,7 @@ class JobQueueManager:
     def look(self) -> None:
         """Start the oldest waiting jobs, as far as slots are free. Never raises."""
         with self.lock:
-            if self._is_shutdown:
+            if self._is_shutdown or self._tell_app is not None:
                 return
             try:
                 for job_id in self._waiting(self.max_concurrent - len(self._started)):
@@ -223,21 +251,18 @@ class JobQueueManager:
         finally:
             db.close()
 
-    def _run(self, job_id: int) -> Any:
+    def _run(self, job_id: int) -> None:
         """One job on a pool thread, from its row."""
         ran = False
-        try:
-            start = _claim(job_id)
-            if start is None:
-                log_debug("QUEUE", f"Job {job_id} skipped (cancelled before start)")
-                return None
+
+        def started() -> None:
+            nonlocal ran
             ran = True
-            job_func, args, kwargs = start
             log_debug("QUEUE", f"Job {job_id} started ({len(self._started)}/{self.max_concurrent} slots active)")
-            return job_func(*args, **kwargs)
-        except BaseException as exc:
-            _finalize_abandoned_job(job_id, exc)
-            raise
+
+        try:
+            if not run_job(job_id, started):
+                log_debug("QUEUE", f"Job {job_id} skipped (cancelled before start)")
         finally:
             with self.lock:
                 self._started.discard(job_id)

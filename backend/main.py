@@ -9,6 +9,7 @@ from core.rate_limiter import limiter
 import traceback
 from core.logging import setup_logging, LogTags, log_section_start, log_section_end, log_success, log_error, log_warning, log_info, log_debug
 from core.config import settings
+from core.process_setup import pin_plex_client_identity, restore_storage_paths, saved_debug, set_process_name
 from core.scheduler import start_scheduler, stop_scheduler
 from core.version import APP_BASE_VERSION, get_app_version
 from database import get_db, SessionLocal
@@ -53,28 +54,16 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator
 from alembic.config import Config
 from alembic import command
-import ctypes
 import os
 import re
-import setproctitle
 import subprocess  # nosec B404 - used only for a hardcoded git command
 from urllib.request import urlopen
 
 # Set up logging
 setup_logging()
+log_info(LogTags.STARTUP, f"Database configured: {settings.database_url}")
 
-# Pin a stable Plex client identity; plexapi defaults to the container MAC/hostname,
-# which change on rebuild and register a new device in Plex each time.
-import plexapi  # noqa: E402
-
-plexapi.X_PLEX_IDENTIFIER = "posterflow"
-plexapi.X_PLEX_PRODUCT = "Posterflow"
-plexapi.X_PLEX_DEVICE_NAME = "Posterflow"
-plexapi.BASE_HEADERS.update({
-    "X-Plex-Client-Identifier": "posterflow",
-    "X-Plex-Product": "Posterflow",
-    "X-Plex-Device-Name": "Posterflow",
-})
+pin_plex_client_identity()
 
 GITHUB_OWNER = "dweagle"
 GITHUB_REPO_NAME = "posterflow"
@@ -200,22 +189,6 @@ def run_database_migrations() -> None:
     command.upgrade(config, "head")
 
 
-def set_process_name(name: str) -> None:
-    """Set the process title for resource monitors.
-
-    - argv[0] via setproctitle (htop, GNOME System Monitor, ps aux)
-    - kernel comm name via prctl PR_SET_NAME (/proc/self/comm, max 15 chars)
-    """
-    setproctitle.setproctitle(name)
-    try:
-        libc = ctypes.CDLL("libc.so.6")
-        result = libc.prctl(15, ctypes.c_char_p(name.encode("utf-8")[:15]), 0, 0, 0)
-        if result != 0:
-            log_debug(LogTags.STARTUP, f"prctl returned non-zero setting process name to '{name}'")
-    except Exception as e:
-        log_debug(LogTags.STARTUP, f"prctl process name skipped: {e}")
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     is_testing = os.getenv("POSTERFLOW_TESTING", "").strip().lower() in {"1", "true", "yes", "on"}
@@ -236,18 +209,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     else:
         # Restore persisted gdrive storage path (if configured)
         try:
-            from models.setting import get_setting as _get_setting
             _storage_db = SessionLocal()
             try:
-                storage_setting = _get_setting(_storage_db, "gdrive_storage_path")
-                poster_custom = bool(storage_setting and storage_setting.value and storage_setting.value.strip())
-                if poster_custom:
-                    settings.gdrive_dir = Path(storage_setting.value.strip())
-
-                artwork_storage_setting = _get_setting(_storage_db, "artwork_gdrive_storage_path")
-                artwork_custom = bool(artwork_storage_setting and artwork_storage_setting.value and artwork_storage_setting.value.strip())
-                if artwork_custom:
-                    settings.artwork_gdrive_dir = Path(artwork_storage_setting.value.strip())
+                poster_custom, artwork_custom = restore_storage_paths(_storage_db)
 
                 # Always report the effective storage paths so both poster and artwork show at startup.
                 log_info(LogTags.STARTUP, f"Poster storage path: {settings.gdrive_dir}{' (custom)' if poster_custom else ''}")
@@ -259,16 +223,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
         # Restore persisted debug toggle (if configured)
         try:
-            from models.setting import get_setting
             persisted_db = SessionLocal()
             try:
-                debug_setting = get_setting(persisted_db, "debug_enabled")
-                if debug_setting and debug_setting.value is not None:
-                    persisted_debug = debug_setting.value.strip().lower() == "true"
-                    if settings.debug != persisted_debug:
-                        settings.debug = persisted_debug
-                        setup_logging(debug_enabled=persisted_debug)
-                        log_info(LogTags.STARTUP, f"Restored persisted debug mode: {'enabled' if persisted_debug else 'disabled'}")
+                persisted_debug = saved_debug(persisted_db)
+                if persisted_debug is not None and settings.debug != persisted_debug:
+                    settings.debug = persisted_debug
+                    setup_logging(debug_enabled=persisted_debug)
+                    log_info(LogTags.STARTUP, f"Restored persisted debug mode: {'enabled' if persisted_debug else 'disabled'}")
             finally:
                 persisted_db.close()
         except Exception as e:
