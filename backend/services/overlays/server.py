@@ -17,8 +17,8 @@ uploaded is not looked at. An episode with no uploaded card is left alone, unles
 `badge_server_cards` is on: then a card overlay badges the card the media server has for it,
 and removing it puts the server's own card back. A frame a server cut from the video is not
 a card of its own. An episode with nothing else is badged on it while `badge_video_frames` is
-on, and every run looks for a card of the server's own to move the badge to; with it off the
-episode waits until its server has one."""
+on, and its server is asked for a card of its own to move the badge to: at every run while the
+episode is new, once a week after that. With it off the episode waits until its server has one."""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ import tempfile
 import threading
 import time
 from contextlib import nullcontext
+from datetime import date
 from dataclasses import replace
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
@@ -62,7 +63,7 @@ from .metadata import MetadataProvider, describe_record
 from .records import AHEAD, BadgeRecords
 from .registry import all_types
 from .render import draws_band, join_lines, render_badges, stand_in_mark, wants_band
-from .rules import Unavailable
+from .rules import Unavailable, _day
 from util.media_types import LIBRARY_TYPES
 
 ProgressCallback = Callable[[str, int, int, str], None]
@@ -78,6 +79,9 @@ _IMAGE_EXTS = IMAGE_EXTENSIONS
 # A badged episode card is cropped to 16:9 and kept between these widths.
 CARD_MIN_WIDTH, CARD_MAX_WIDTH = 1280, 1920
 _JPEG_QUALITY = {CANVAS_POSTER: 92, CANVAS_CARD: 88}  # a card is shown small: 88 saves a fifth of its bytes
+# An episode badged on a frame from its video is asked for a card of the server's own at every run
+# for this many days after it aired, and once in FRAME_RECHECK_DAYS from then on.
+FRAME_NEW_DAYS, FRAME_RECHECK_DAYS = 30, 7
 
 
 _DRY_RUN_WORDS = {"applied": "to apply", "refreshed": "to refresh", "restored": "to restore"}
@@ -653,6 +657,15 @@ class ServerOverlayEngine:
         return bool(ref) and callable(check) and bool(check(ref))
 
     @staticmethod
+    def _frame_ask_due(ctx: ItemContext, entry: Dict[str, Any]) -> bool:
+        """Is the server asked now for a card of its own, for an episode badged on a frame? At
+        every run while the episode is new or has no air date, then once in FRAME_RECHECK_DAYS."""
+        today, aired, asked = date.today(), _day(ctx.release_date), _day(entry.get("frame_asked"))
+        if aired is None or (today - aired).days <= FRAME_NEW_DAYS or asked is None:
+            return True
+        return not 0 <= (today - asked).days < FRAME_RECHECK_DAYS
+
+    @staticmethod
     def _fetch_server_poster(client: Any, item: Any, ref: str, frame: bool = False) -> Optional[Tuple[str, bytes]]:
         """The media server's own clean poster for the item, (reference, bytes); None when it has
         none. With `frame`, an item with nothing else gives the frame cut from its video."""
@@ -990,13 +1003,18 @@ class ServerOverlayEngine:
         frames = self.video_frames and ctx.is_episode
         fetched: Optional[Tuple[str, bytes]] = None
         from_frame = on_server and self._video_frame(client, ref)
-        if from_frame:
+        # With frames off the badge moves or the frame goes back in this run, so the server is asked whatever the day
+        if from_frame and (not frames or self._frame_ask_due(ctx, entry)):
             with self.off_turn():
                 fetched = self._fetch_server_poster(client, item, "")
             if fetched is None and not frames:
                 self._log_item(f"{label} | badged on a frame from the video, and {instance_name} has no {noun} of its own for it")
                 self._restore(instance_name, client, item, key, entry, label, dry_run, parent)
                 return
+            today = date.today().isoformat()
+            if fetched is None and not dry_run and entry.get("frame_asked") != today:
+                entry = {**entry, "frame_asked": today}
+                self._set_entry(key, entry)
 
         self._count_states(resolved)
         source_sha = "" if on_server else self._sha1_of(source)
@@ -1054,6 +1072,8 @@ class ServerOverlayEngine:
             "title": label, "instance": instance_name, "library": library, "item_type": item.item_type,
             "server_key": entry.get("server_key", "") if entry else "",
         }
+        if on_frame:
+            record["frame_asked"] = date.today().isoformat()  # the server was just asked, and a frame is all it has
         if entry and not replaced and not lost and mode != "rebuild" and entry.get("composite_sha1") == composite_sha:
             # Same pixels as what is already on the server (a settings change that did not touch
             # this badge): no upload, no new poster entry on the server. A rebuild uploads anyway.

@@ -14,7 +14,7 @@ class OverlayItem(Base):
     __tablename__ = "overlay_items"
     __table_args__ = (UniqueConstraint("instance", "item_id", name="uq_overlay_items_instance_item"),)
 
-    FIELDS = ("item_type", "library", "title", "sig", "source_path", "source_sha1", "composite_sha1", "server_key")
+    FIELDS = ("item_type", "library", "title", "sig", "source_path", "source_sha1", "composite_sha1", "server_key", "frame_asked")
 
     id = Column(Integer, primary_key=True, index=True)
     instance = Column(String, nullable=False, index=True)  # media server name
@@ -27,6 +27,7 @@ class OverlayItem(Base):
     source_sha1 = Column(String, nullable=True)  # SHA1 of that file when the badge was composed
     composite_sha1 = Column(String, nullable=True)  # SHA1 of the composite uploaded (Plex names the upload by it)
     server_key = Column(String, nullable=True)  # the server's poster hint when we last confirmed it showed ours
+    frame_asked = Column(String, nullable=True)  # the day a badge on a video frame last asked its server for a card of its own
     updated_at = Column(UTCDateTime, server_default=func.now(), onupdate=func.now())
 
     @property

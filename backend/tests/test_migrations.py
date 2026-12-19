@@ -491,3 +491,21 @@ def test_saved_tmdb_answers_for_collections_are_dropped_so_they_are_asked_for_ag
     })
 
     assert _settings_after_upgrade(engine) == {"tmdb_api_key": "kept"}
+
+
+def test_badge_records_keep_their_place_and_gain_the_day_of_the_last_frame_ask(tmp_path, monkeypatch):
+    db_path = tmp_path / "posterflow.db"
+    monkeypatch.setattr(settings, "database_url", f"sqlite:///{db_path}")
+    config = Config(str(BACKEND / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND / "alembic"))
+    command.upgrade(config, "0030_collection_lookups_start_again")
+    engine = sa.create_engine(f"sqlite:///{db_path}")
+    with engine.begin() as conn:
+        conn.execute(sa.text("insert into overlay_items (instance, item_id, source_path) values ('srv', '201', 'server:media://5/thumb1.jpg')"))
+
+    main.run_database_migrations()
+
+    with engine.connect() as conn:
+        rows = conn.execute(sa.text("select instance, item_id, source_path, frame_asked from overlay_items")).all()
+    engine.dispose()
+    assert rows == [("srv", "201", "server:media://5/thumb1.jpg", None)]

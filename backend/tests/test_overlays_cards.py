@@ -7,7 +7,7 @@ import json
 import time
 import zipfile
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from xml.etree.ElementTree import Element
 
 import pytest
@@ -1340,6 +1340,124 @@ def test_with_frames_off_a_badge_drawn_on_a_frame_moves_to_the_still_or_gives_th
     again = _engine(test_db, client, FakeMetadata({}), cfg)
     stats = again.run()
     assert (stats["no_poster"], stats["current"], stats["restored"]) == (1, 2, 0) and len(client.uploads) == 1
+
+
+
+def _days_ago(days):
+    return (date.today() - timedelta(days=days)).isoformat()
+
+
+def _frame_show(test_db, *, aired, cfg=None):
+    """A server whose episode 201 aired `aired` days ago and has only a frame, badged on it by a first run."""
+    client = FrameClient()
+    client.episodes["2"][0].release_date = None if aired is None else _days_ago(aired)
+    client.own["201"] = {FRAME: _card_bytes(color=(10, 10, 10))}
+    cfg = cfg or _config({"episode_info": [_card("episode_info")]})
+    first = _engine(test_db, client, FakeMetadata({}), cfg)
+    assert first.run()["applied"] == 3
+    first.flush()
+    client.fetches.clear()
+    return client, cfg
+
+
+def _last_asked(test_db, days=None):
+    """The day episode 201's record says its server was last asked; with `days`, set to that long ago."""
+    row = test_db.query(OverlayItem).filter_by(instance="srv", item_id="201").one()
+    if days is not None:
+        row.frame_asked = _days_ago(days)
+        test_db.commit()
+    test_db.refresh(row)
+    return row.frame_asked
+
+
+def _run(test_db, client, cfg, **kwargs):
+    engine = _engine(test_db, client, FakeMetadata({}), cfg)
+    stats = engine.run(**kwargs)
+    engine.flush()
+    return stats
+
+
+@pytest.mark.parametrize("aired, asked_again", [(None, True), (-3, True), (10, True), (30, True), (31, False), (400, False)])
+def test_an_episode_on_a_frame_is_asked_for_a_still_at_every_run_only_while_it_is_new(test_db, isolated_overlay_files, aired, asked_again):
+    client, cfg = _frame_show(test_db, aired=aired)
+    assert _last_asked(test_db) == _days_ago(0)             # badging it on the frame was an ask: a frame was all the server had
+
+    assert _run(test_db, client, cfg)["current"] == 3
+    assert client.fetches == ([("201", "")] if asked_again else [])
+
+
+@pytest.mark.parametrize("days, asked_again", [(1, False), (6, False), (7, True), (60, True), (-2, True)])
+def test_an_older_episode_on_a_frame_is_asked_for_a_still_once_a_week(test_db, isolated_overlay_files, days, asked_again):
+    client, cfg = _frame_show(test_db, aired=400)
+    _last_asked(test_db, days)
+
+    assert _run(test_db, client, cfg)["current"] == 3
+    assert client.fetches == ([("201", "")] if asked_again else [])
+    assert _last_asked(test_db) == _days_ago(0 if asked_again else days)   # an ask is remembered, and a run that does not ask leaves the day alone
+
+
+def test_an_older_episodes_badge_moves_to_the_still_at_its_weekly_ask(test_db, isolated_overlay_files):
+    still = _card_bytes(color=(200, 200, 200))
+    client, cfg = _frame_show(test_db, aired=400)
+    client.own["201"] = {STILL: still, FRAME: client.own["201"][FRAME]}
+
+    assert _run(test_db, client, cfg)["current"] == 3 and client.fetches == []       # asked today already: the still waits
+    _last_asked(test_db, 7)
+    assert _run(test_db, client, cfg, dry_run=True)["refreshed"] == 1 and _last_asked(test_db) == _days_ago(7)   # a dry run asks and remembers nothing
+    stats = _run(test_db, client, cfg)
+    assert (stats["refreshed"], stats["current"]) == (1, 2)
+    assert _state_items(test_db)["srv|201"]["source_path"] == f"server:{STILL}" and _last_asked(test_db) is None
+
+
+def test_an_older_episode_badged_before_the_day_was_kept_is_asked_at_the_next_run(test_db, isolated_overlay_files):
+    client, cfg = _frame_show(test_db, aired=400)
+    test_db.query(OverlayItem).filter_by(instance="srv", item_id="201").update({"frame_asked": None})
+    test_db.commit()
+
+    assert _run(test_db, client, cfg)["current"] == 3
+    assert client.fetches == [("201", "")] and _last_asked(test_db) == _days_ago(0)
+
+
+def test_a_still_that_could_not_be_sent_is_asked_for_again_at_the_next_run(test_db, isolated_overlay_files, monkeypatch):
+    client, cfg = _frame_show(test_db, aired=400)
+    _last_asked(test_db, 8)
+    client.own["201"] = {STILL: _card_bytes(color=(200, 200, 200)), FRAME: client.own["201"][FRAME]}
+    monkeypatch.setattr(ServerOverlayEngine, "_upload_bytes", lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("server away")))
+
+    assert _run(test_db, client, cfg)["failed"] == 1
+    assert _last_asked(test_db) == _days_ago(8) and _state_items(test_db)["srv|201"]["source_path"] == f"server:{FRAME}"
+
+
+def test_an_ask_that_finds_nothing_is_not_remembered_by_a_dry_run(test_db, isolated_overlay_files):
+    client, cfg = _frame_show(test_db, aired=400)
+    _last_asked(test_db, 9)
+
+    assert _run(test_db, client, cfg, dry_run=True)["current"] == 3
+    assert client.fetches == [("201", "")] and _last_asked(test_db) == _days_ago(9)
+
+
+def test_edited_settings_redraw_an_older_episode_on_whatever_the_server_has_now(test_db, isolated_overlay_files):
+    still = _card_bytes(color=(200, 200, 200))
+    client, cfg = _frame_show(test_db, aired=400)
+    _last_asked(test_db, 3)
+    edited = _config({"episode_info": [_card("episode_info", options={**get_type("episode_info").default_options(), "number": "0x00"})]})
+
+    assert _run(test_db, client, edited)["refreshed"] == 3                           # still only the frame: drawn on it again
+    assert _state_items(test_db)["srv|201"]["source_path"] == f"server:{FRAME}" and _last_asked(test_db) == _days_ago(0)
+    _last_asked(test_db, 3)
+    client.own["201"] = {STILL: still, FRAME: client.own["201"][FRAME]}
+    assert _run(test_db, client, cfg)["refreshed"] == 3                              # not its week yet, but a redraw reads the server's list
+    assert _state_items(test_db)["srv|201"]["source_path"] == f"server:{STILL}" and _last_asked(test_db) is None
+
+
+def test_switching_frames_off_asks_about_an_older_episode_at_once(test_db, isolated_overlay_files):
+    client, cfg = _frame_show(test_db, aired=400)                                    # asked today
+    off = _config({"episode_info": [_card("episode_info")]}, badge_video_frames=False)
+
+    stats = _run(test_db, client, off)
+
+    assert client.fetches[0] == ("201", "") and (stats["restored"], stats["current"]) == (1, 2)
+    assert client.resets == [("201", FRAME)] and sorted(_state_items(test_db)) == ["srv|202", "srv|203"]
 
 
 def _of(client, item):

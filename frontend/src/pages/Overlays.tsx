@@ -610,7 +610,7 @@ function Overlays() {
                 </div>
                 <div className="overlays-global-item overlays-server-posters">
                   <Toggle checked={config.badge_video_frames !== false} disabled={config.badge_server_cards !== true} onChange={(v) => setConfig({ ...config, badge_video_frames: v })} label="Badge video frames too" />
-                  <InfoIcon help="For episodes with no Posterflow card. Some episodes have no real card on your media server, only a frame it cut from the video. On: the frame is badged, and every run checks for a real card and moves the badge to it. Off: the episode waits for a real card. Plex and Tofa only. A frame Jellyfin grabbed is left alone." />
+                  <InfoIcon help="For episodes with no Posterflow card. Some episodes have no real card on your media server, only a frame it cut from the video. On: the frame is badged, and the badge moves to a real card when the server gets one. Episodes that aired in the last 30 days are checked every run, older ones once a week. Off: the episode waits for a real card. Plex and Tofa only. A frame Jellyfin grabbed is left alone." />
                 </div>
               </div>
               <div className="overlays-global-row">
