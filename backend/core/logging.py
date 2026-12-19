@@ -1,9 +1,10 @@
 from loguru import logger
 import sys
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 from core.config import settings
 
 
@@ -108,6 +109,16 @@ def hold_lines(take: Optional[Callable[[Callable[[], None]], None]]) -> None:
     _thread_lines.take = take
 
 
+@contextmanager
+def written_now() -> Iterator[None]:
+    """Lines logged inside are written at once, whatever holds this thread's lines."""
+    mine, _thread_lines.take = getattr(_thread_lines, "take", None), None
+    try:
+        yield
+    finally:
+        _thread_lines.take = mine
+
+
 def _held(write: Callable[..., None], tag: str, message: str, context: dict) -> bool:
     """True when the calling thread's lines are held and this one was handed over."""
     take = getattr(_thread_lines, "take", None)
@@ -115,11 +126,8 @@ def _held(write: Callable[..., None], tag: str, message: str, context: dict) -> 
         return False
 
     def line() -> None:
-        mine, _thread_lines.take = getattr(_thread_lines, "take", None), None
-        try:
+        with written_now():
             write(tag, message, **context)
-        finally:
-            _thread_lines.take = mine
 
     take(line)
     return True

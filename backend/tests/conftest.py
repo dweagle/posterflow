@@ -76,6 +76,13 @@ def _overlay_runs_one_at_a_time(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _idarr_looks_up_one_at_a_time(monkeypatch):
+    """An IDarr run asks TMDB about several titles at once, so the asks come in no set order. Tests
+    take them one at a time; the tests of the side-by-side run set the workers themselves."""
+    monkeypatch.setattr("services.idarr_runner.IdarrRunner.LOOKUP_WORKERS", 1)
+
+
+@pytest.fixture(autouse=True)
 def _clear_upstream_caches():
     """Upstream response caches are process-wide, so one test's fetch must not answer another's.
 

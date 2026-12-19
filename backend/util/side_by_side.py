@@ -4,7 +4,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from itertools import groupby
-from typing import Any, Callable, Iterator, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 
 # Items a job handles at once
@@ -82,3 +82,36 @@ class SideBySide:
 
     def notify(self) -> None:
         self._turn.notify_all()
+
+
+class LogTurns:
+    """Items handled side by side write their log lines in item order: the first unfinished item
+    writes as it goes, the others hold theirs until the items before them are done."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._held: Dict[int, List[Callable[[], None]]] = {}
+        self._done: set = set()
+        self._turn = 0
+
+    def write(self, position: int, line: Callable[[], None]) -> None:
+        with self._lock:
+            if position == self._turn:
+                line()
+            else:
+                self._held.setdefault(position, []).append(line)
+
+    def done(self, position: int) -> None:
+        with self._lock:
+            self._done.add(position)
+            while self._turn in self._done:
+                self._turn += 1
+                for line in self._held.pop(self._turn, []):
+                    line()
+
+    def flush(self) -> None:
+        """Write what is still held, in item order: a stopped batch never reaches some turns."""
+        with self._lock:
+            for position in sorted(self._held):
+                for line in self._held.pop(position):
+                    line()

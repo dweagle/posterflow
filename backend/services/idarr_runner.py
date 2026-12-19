@@ -22,7 +22,7 @@ from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from core.config import settings as app_settings
-from core.logging import LogTags, log_debug, log_error, log_info, log_warning
+from core.logging import LogTags, hold_lines, log_debug, log_error, log_info, log_warning, written_now
 from models.artwork_drive import ITEM_ARTWORK_TYPES
 from models.idarr import (
     IdarrAssetCache,
@@ -43,6 +43,7 @@ from util.fs_scan import iter_file_entries
 from util.image_types import SOURCE_EXTENSIONS
 from util.id_providers import ID_FIELDS, ID_PROVIDER_PATTERN
 from util.media_types import LIBRARY_TYPES, TITLE_TMDB_TYPES, TITLE_TYPES, TMDB_TITLE_TYPES, TMDB_TYPES
+from util.side_by_side import WORKERS, LogTurns, SideBySide
 
 IMAGE_EXTENSIONS = SOURCE_EXTENSIONS
 UNSUPPORTED_IMAGE_EXTENSIONS = {".svg", ".gif", ".bmp", ".tiff", ".tif", ".ico", ".heic", ".heif", ".avif", ".eps"}
@@ -176,6 +177,7 @@ class IdarrRunner:
         self._pending_resolved_mid_run: int = 0
 
     TMDB_ABORT_AFTER_CONSECUTIVE_FAILURES = tmdb.DOWN_AFTER_FAILURES_IN_A_ROW  # give up the run if TMDB fails this many times in a row
+    LOOKUP_WORKERS = WORKERS  # titles a run checks against TMDB at once
     _tmdb_failure_lock = threading.Lock()
     _tmdb_consecutive_failures = 0
     _tmdb_last_failure_reason = ""
@@ -2271,13 +2273,17 @@ class IdarrRunner:
         grouped_subtype_labels_by_key: dict[str, set[str]] = {}
         grouped_unresolved_map: dict[str, str] = {}
 
-        used_rows: dict[int, IdarrAssetCache] = {}  # the cache rows this run's assets go by
-        for asset in assets:
-            grouped_cache_key = self._asset_key(
+        def title_key(asset: dict[str, Any]) -> str:
+            """The key a title's files share: its base poster, seasons and artwork are one group."""
+            return self._asset_key(
                 asset_type=str(asset.get("type") or ""),
                 title=str(asset.get("title") or ""),
                 year=asset.get("year") if isinstance(asset.get("year"), int) else None,
             )
+
+        used_rows: dict[int, IdarrAssetCache] = {}  # the cache rows this run's assets go by
+        for asset in assets:
+            grouped_cache_key = title_key(asset)
             used_row = self._cache_row_of(asset, cache_map, grouped_cache_key)
             if used_row is not None:
                 used_rows[used_row.id] = used_row
@@ -2302,6 +2308,7 @@ class IdarrRunner:
         verify_result_cache: dict[tuple, tuple] = {}
         matched_with_any_id = 0
         put_off = rechecks_put_off(used_rows.values(), frequency_days, recheck_limit)
+        checked_at = {row.id: row.last_checked_at for row in used_rows.values()}  # as the run began: a save part-way does not make a title's later files recent
         if put_off:
             log_info(LogTags.IDARR, f"{len(put_off)} titles due for their {frequency_days}-day recheck wait for later runs: "
                                     f"this run rechecks the {recheck_limit} longest unchecked (Recheck Limit)")
@@ -2313,17 +2320,64 @@ class IdarrRunner:
         assets = sorted(
             assets,
             key=lambda a: (
-                self._asset_key(
-                    asset_type=str(a.get("type") or ""),
-                    title=str(a.get("title") or ""),
-                    year=a.get("year") if isinstance(a.get("year"), int) else None,
-                ),
+                title_key(a),
                 bool(SEASON_REGEX.search(str(a.get("file_path") or ""))),
                 str(a.get("file_path") or ""),
             ),
         )
 
-        for index, asset in enumerate(assets, start=1):
+        # Titles are checked several at once. One worker holds the turn and runs the logic;
+        # the others wait on TMDB, so records, counters and the database are touched by one.
+        side = SideBySide()
+        turns = LogTurns()
+        asking: set[Any] = set()  # what a worker is asking TMDB right now
+        details_at: dict[int, dict[str, Any]] = {}
+        with_id = bytearray(total_items)  # by place in the list: 1 once that asset is done and has an id
+        asks_at = bytearray(total_items)  # by place in the list: the searches and other-id asks that asset made
+        told = {"upto": 0, "matched": 0, "asks": 0}  # what the progress lines have counted so far
+        finished = 0
+
+        def tell_progress(index: int) -> None:
+            """The progress line after the asset at this place. It is worked out when it is written:
+            every asset before it is done by then, so it reads as it would one at a time."""
+            for place in range(told["upto"], index):
+                told["matched"] += with_id[place]
+                told["asks"] += asks_at[place]
+            told["upto"] = index
+            unmatched = index - told["matched"]
+            with written_now():
+                log_info(
+                    LogTags.IDARR,
+                    (
+                        f"Processing {index}/{total_items} items... "
+                        f"matched={told['matched']}, unmatched={unmatched}, "
+                        f"api_calls={told['asks']}"
+                    ),
+                    processed=index,
+                    total=total_items,
+                    matched=told["matched"],
+                    unmatched=unmatched,
+                )
+
+        def ask(call: Callable[..., Any], same: Any = None, /, **about: Any) -> Any:
+            """One ask of TMDB, made while the other workers carry on."""
+            if same is not None:
+                asking.add(same)
+            try:
+                with side.off_turn():
+                    return call(**about)
+            finally:
+                asking.discard(same)
+                if side.on_turn:
+                    side.notify()
+
+        def settled(same: Any) -> None:
+            """Wait out another worker's ask for the same answer, so it is asked once and reused."""
+            while same in asking:
+                side.wait()
+
+        def check(position: int, asset: dict[str, Any]) -> None:
+            nonlocal matched_with_any_id
             # Circuit breaker: bail on a sustained TMDB outage instead of timing out on every remaining asset.
             if self._tmdb_consecutive_failures >= self.TMDB_ABORT_AFTER_CONSECUTIVE_FAILURES:
                 err = TmdbUnavailableError(self._tmdb_consecutive_failures, self._tmdb_last_failure_reason or "repeated TMDB failures")
@@ -2332,11 +2386,7 @@ class IdarrRunner:
             before_tmdb = asset.get("tmdb_id")
             before_tvdb = asset.get("tvdb_id")
             before_imdb = asset.get("imdb_id")
-            cache_key = self._asset_key(
-                asset_type=str(asset.get("type") or ""),
-                title=str(asset.get("title") or ""),
-                year=asset.get("year") if isinstance(asset.get("year"), int) else None,
-            )
+            cache_key = title_key(asset)
             cache_row = self._cache_row_of(asset, cache_map, cache_key)
             network_lookup_performed = False
 
@@ -2468,8 +2518,9 @@ class IdarrRunner:
                         _needs_title_from_tmdb = True
 
                 waits = cache_row is not None and cache_row.id in put_off  # its recheck is another run's: as good as recent in this one
-                general_recent = waits or is_recent(cache_row.last_checked_at if cache_row else None, frequency_days)
-                tvdb_recent = waits or is_recent(cache_row.last_checked_at if cache_row else None, tvdb_frequency)
+                last_checked = checked_at.get(cache_row.id, cache_row.last_checked_at) if cache_row else None
+                general_recent = waits or is_recent(last_checked, frequency_days)
+                tvdb_recent = waits or is_recent(last_checked, tvdb_frequency)
 
                 unresolved_reason = grouped_unresolved_map.get(cache_key)
                 skip_grouped_unresolved_search = False
@@ -2517,10 +2568,12 @@ class IdarrRunner:
                     _verify_tmdb_id = int(asset["tmdb_id"])
                     _verify_asset_type = str(asset.get("type") or "movie")
                     _verify_cache_key = (_verify_tmdb_id, _verify_asset_type)
+                    settled(("verify", _verify_cache_key))
                     if _verify_cache_key in verify_result_cache:
                         verified_payload, verified_type, verify_reject_reason = verify_result_cache[_verify_cache_key]
                     else:
-                        verified_payload, verified_type, verify_reject_reason = self._tmdb_verify_id(
+                        verified_payload, verified_type, verify_reject_reason = ask(
+                            self._tmdb_verify_id, ("verify", _verify_cache_key),
                             api_key=tmdb_api_key,
                             tmdb_id=_verify_tmdb_id,
                             asset_type=_verify_asset_type,
@@ -2587,7 +2640,9 @@ class IdarrRunner:
                         )
 
                     enrichment_stats["tmdb_search_api_calls"] += 1
-                    search_result, search_reason = self._tmdb_search(
+                    asks_at[position] += 1
+                    search_result, search_reason = ask(
+                        self._tmdb_search,
                         api_key=tmdb_api_key,
                         title=str(asset.get("title") or ""),
                         asset_type=str(asset.get("type") or "movie"),
@@ -2606,7 +2661,7 @@ class IdarrRunner:
                         )
                         asset["match_reason"] = "ambiguous"
                         grouped_unresolved_map.setdefault(cache_key, "ambiguous")
-                        continue
+                        return
 
                     _exact_reasons = {"exact", "original_title", "exact_transform", "original_transform", "id", "id_transform", "alternate_title", "alternate_transform"}
                     if (
@@ -2635,7 +2690,9 @@ class IdarrRunner:
                             _title_val = str(asset.get("title") or "")
                             log_info(LogTags.IDARR, f"Type inferred - also searching {_alt_type}: {_title_val!r}")
                         enrichment_stats["tmdb_search_api_calls"] += 1
-                        alt_result, alt_reason = self._tmdb_search(
+                        asks_at[position] += 1
+                        alt_result, alt_reason = ask(
+                            self._tmdb_search,
                             api_key=tmdb_api_key,
                             title=str(asset.get("title") or ""),
                             asset_type=_alt_type,
@@ -2647,7 +2704,7 @@ class IdarrRunner:
                         if alt_reason == "ambiguous":
                             asset["match_reason"] = "ambiguous"
                             grouped_unresolved_map.setdefault(cache_key, "ambiguous")
-                            continue
+                            return
                         _alt_rank = self._search_result_rank(alt_result)
                         _both_confident_and_close = (
                             alt_result is not None
@@ -2660,7 +2717,7 @@ class IdarrRunner:
                         if _both_confident_and_close:
                             asset["match_reason"] = "ambiguous"
                             grouped_unresolved_map.setdefault(cache_key, "ambiguous")
-                            continue
+                            return
                         if alt_result and _alt_rank > _primary_rank:
                             search_result = alt_result
                             asset['type'] = _alt_type
@@ -2818,6 +2875,7 @@ class IdarrRunner:
                 if should_fetch_external_ids and isinstance(asset.get("tmdb_id"), int):
                     is_show_asset = str(asset.get("type") or "").strip().lower() == "show"
                     _memo_key = (str(asset.get("type") or "movie"), int(asset["tmdb_id"]))
+                    settled(("other ids", _memo_key))
                     _memo_hit = _memo_key in external_ids_memo
                     if bool(app_settings.debug):
                         _rehydrate_title = str(asset.get("title") or "unknown")
@@ -2842,7 +2900,9 @@ class IdarrRunner:
                     external_ids = external_ids_memo.get(_memo_key)
                     if external_ids is None:
                         enrichment_stats["tmdb_external_id_api_calls"] += 1
-                        external_ids = self._tmdb_external_ids(
+                        asks_at[position] += 1
+                        external_ids = ask(
+                            self._tmdb_external_ids, ("other ids", _memo_key),
                             api_key=tmdb_api_key,
                             tmdb_id=int(asset["tmdb_id"]),
                             asset_type=str(asset.get("type") or "movie"),
@@ -2962,7 +3022,7 @@ class IdarrRunner:
                     if isinstance(reason_counts, dict):
                         reason_counts[match_reason] = int(reason_counts.get(match_reason, 0)) + 1
 
-                    detail_rows.append(
+                    details_at[position] = (
                         {
                             "title": asset.get("title"),
                             "type": asset.get("type"),
@@ -2996,6 +3056,7 @@ class IdarrRunner:
             asset["_cache_touch"] = network_lookup_performed
             if bool(asset.get("has_id")):
                 matched_with_any_id += 1
+                with_id[position] = 1
 
             cache_checkpoint_assets.append(asset)
             if cache_checkpoint_interval > 0 and len(cache_checkpoint_assets) >= cache_checkpoint_interval:
@@ -3014,35 +3075,44 @@ class IdarrRunner:
                 finally:
                     cache_checkpoint_assets.clear()
 
+            index = position + 1
             if total_items > 0 and (index == 1 or index % progress_interval == 0 or index == total_items):
-                pending_unmatched = max(0, index - matched_with_any_id)
-                live_api_calls = int(enrichment_stats.get("tmdb_search_api_calls", 0)) + int(
-                    enrichment_stats.get("tmdb_external_id_api_calls", 0)
-                )
-                log_info(
-                    LogTags.IDARR,
-                    (
-                        f"Processing {index}/{total_items} items... "
-                        f"matched={matched_with_any_id}, unmatched={pending_unmatched}, "
-                        f"api_calls={live_api_calls}"
-                    ),
-                    processed=index,
-                    total=total_items,
-                    matched=matched_with_any_id,
-                    unmatched=pending_unmatched,
-                )
-                if progress_callback:
-                    try:
-                        progress_callback(
-                            index,
-                            total_items,
-                            (
-                                f"Checking {index}/{total_items} assets "
-                                f"(matched={matched_with_any_id}, unmatched={pending_unmatched})"
-                            ),
-                        )
-                    except Exception:  # nosec B110
-                        pass
+                turns.write(position, lambda: tell_progress(index))  # in its place in the list, after this asset's own lines
+            # The job's own progress follows the assets done so far, in whatever order they finish
+            done = finished + 1
+            if progress_callback and total_items > 0 and (done == 1 or done % progress_interval == 0 or done == total_items):
+                try:
+                    progress_callback(
+                        done,
+                        total_items,
+                        (
+                            f"Checking {done}/{total_items} assets "
+                            f"(matched={matched_with_any_id}, unmatched={max(0, done - matched_with_any_id)})"
+                        ),
+                    )
+                except Exception:  # nosec B110
+                    pass
+
+        def handle(item: tuple[int, dict[str, Any]]) -> None:
+            """One asset of the run. Side by side its log lines wait for their place, so the log reads in title order."""
+            nonlocal finished
+            position, asset = item
+            held = side.on_turn
+            if held:
+                hold_lines(lambda line: turns.write(position, line))
+            try:
+                check(position, asset)
+            finally:
+                finished += 1
+                if held:
+                    hold_lines(None)
+                turns.done(position)
+
+        try:
+            side.each(list(enumerate(assets)), handle, workers=self.LOOKUP_WORKERS, together=lambda item: title_key(item[1]), name="idarr-lookup")
+        finally:
+            turns.flush()
+        detail_rows.extend(details_at[position] for position in sorted(details_at))
 
         if cache_checkpoint_assets:
             try:

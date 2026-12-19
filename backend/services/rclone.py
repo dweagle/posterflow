@@ -14,6 +14,7 @@ from core.config import settings
 from core.job_cancel import JobCancelled, check_cancelled
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 from util.image_types import SOURCE_EXTENSIONS
+from util.side_by_side import LogTurns
 
 
 def _terminate_process(process: Any) -> None:
@@ -201,39 +202,6 @@ class _QuietWatch:
         if done < total:
             return f"Waiting on Google Drive, no data for {waited} ({done} of {total} files downloaded)"
         return f"Waiting on Google Drive, no answer for {waited}"
-
-
-class _LogTurns:
-    """Drives synced side by side write their log lines in drive order: the first unfinished drive
-    writes as it goes, the others hold theirs until the drives before them are done."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._held: Dict[int, List[Callable[[], None]]] = {}
-        self._done: set = set()
-        self._turn = 0
-
-    def write(self, position: int, line: Callable[[], None]) -> None:
-        with self._lock:
-            if position == self._turn:
-                line()
-            else:
-                self._held.setdefault(position, []).append(line)
-
-    def done(self, position: int) -> None:
-        with self._lock:
-            self._done.add(position)
-            while self._turn in self._done:
-                self._turn += 1
-                for line in self._held.pop(self._turn, []):
-                    line()
-
-    def flush(self) -> None:
-        """Write what is still held, in drive order: a stopped batch never reaches some turns."""
-        with self._lock:
-            for position in sorted(self._held):
-                for line in self._held.pop(position):
-                    line()
 
 
 class RcloneService:
@@ -1146,7 +1114,7 @@ scope = drive.readonly
         auth_error: List[str] = []  # filled by the first drive whose credentials are refused
         workers = max(1, min(max_workers, len(sync_tasks)))
         shared = {'tps_limit': settings.rclone_tps_limit / workers, 'defer_above': SIDE_BY_SIDE_FILES} if workers > 1 else {}
-        turns = _LogTurns()
+        turns = LogTurns()
 
         def sync_single_drive(task: Dict[str, Any], **limits: Any) -> Tuple[str, Dict[str, Any]]:
             """Helper function to sync a single drive"""
