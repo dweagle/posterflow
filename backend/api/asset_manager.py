@@ -1051,12 +1051,12 @@ def unmatched_match_report(payload: MatchReportRequest, db: Session = Depends(ge
 
 @router.get("/unmatched-match-report/{job_id}")
 def unmatched_match_report_status(job_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Job status plus, once completed, the report payload. A completed job whose payload has
-    already expired from the in-memory store reports status "expired"."""
+    """Job status plus, once completed, the report payload. A completed job whose payload is
+    past its hour reports status "expired"."""
     job = db.query(Job).filter(Job.id == job_id, Job.job_type == JOB_TYPE_MATCH_REPORT).first()
     if not job:
         raise HTTPException(status_code=404, detail="Match report job not found")
-    result = get_stored_match_report(job_id) if job.status == JOB_STATUS_COMPLETED else None
+    result = get_stored_match_report(job) if job.status == JOB_STATUS_COMPLETED else None
     status = "expired" if job.status == JOB_STATUS_COMPLETED and result is None else job.status
     return {
         "job_id": job.id,

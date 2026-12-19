@@ -95,6 +95,7 @@ class Job(Base):
     completed_at = Column(UTCDateTime, nullable=True)
     runner = Column(String, nullable=True)  # the function a queued job starts with, one of core/job_table's; empty once it has ended
     args = Column(Text, nullable=True)  # what that function is called with, as JSON; empty once it has ended
+    result = Column(Text, nullable=True)  # what a finished job hands back to its page, as JSON: a Match Report, kept an hour
 
     def __repr__(self) -> str:
         return f"<Job(type='{self.job_type}', status='{self.status}', progress={self.progress})>"

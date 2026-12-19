@@ -44,7 +44,7 @@ def run_match_report_background_job(job_id: int, item: Dict[str, Any]) -> None:
             update_job_state(db, job, message=message, progress=max(0, min(99, int(percent))))
 
         report = build_match_report(db, item, progress=progress)
-        store_report(job_id, {
+        store_report(db, job, {
             "report": report,
             "report_text": render_match_report_text(report),
             "filename": report_filename(item),

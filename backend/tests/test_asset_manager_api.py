@@ -1139,10 +1139,9 @@ def test_match_report_start_queues_a_job(client, test_db, monkeypatch):
 
 
 def test_match_report_status_reports_progress_result_and_expiry(client, test_db):
-    from models.job import JOB_STATUS_COMPLETED, JOB_STATUS_RUNNING, JOB_TYPE_MATCH_REPORT, create_job
+    from models.job import JOB_STATUS_COMPLETED, JOB_STATUS_RUNNING, JOB_TYPE_MATCH_REPORT, create_job, update_job_state
     from services import match_report_store as store
 
-    store.clear_reports()
     running = create_job(test_db, job_type=JOB_TYPE_MATCH_REPORT, message="Scanning drive 2/44: Solen",
                          status=JOB_STATUS_RUNNING, progress=42)
     body = client.get(f"/api/posterflow/unmatched-match-report/{running.id}").json()
@@ -1150,11 +1149,16 @@ def test_match_report_status_reports_progress_result_and_expiry(client, test_db)
     assert body["message"] == "Scanning drive 2/44: Solen"
 
     done = create_job(test_db, job_type=JOB_TYPE_MATCH_REPORT, message="ready", status=JOB_STATUS_COMPLETED, progress=100)
-    # Completed but nothing in the store: the payload aged out.
+    # Completed but no report on its record: the payload aged out.
     assert client.get(f"/api/posterflow/unmatched-match-report/{done.id}").json()["status"] == "expired"
-    store.store_report(done.id, {"report": {}, "report_text": "txt", "filename": "f.txt"})
+    store.store_report(test_db, done, {"report": {}, "report_text": "txt", "filename": "f.txt"})
+    update_job_state(test_db, done, completed_at=datetime.now(timezone.utc))
     body = client.get(f"/api/posterflow/unmatched-match-report/{done.id}").json()
     assert body["status"] == "completed" and body["result"]["report_text"] == "txt"
+    # An hour on, the same record no longer hands it out.
+    update_job_state(test_db, done, completed_at=datetime.now(timezone.utc) - timedelta(seconds=store.REPORT_TTL_SECONDS + 1))
+    body = client.get(f"/api/posterflow/unmatched-match-report/{done.id}").json()
+    assert body["status"] == "expired" and body["result"] is None
 
 
 def test_match_report_status_404s_for_other_jobs(client, test_db):

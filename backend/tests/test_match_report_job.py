@@ -15,9 +15,6 @@ ITEM = {"media_type": "shows", "title": "Wonder Man", "year": 2026, "tmdb_id": N
 def _session(test_db, monkeypatch):
     monkeypatch.setattr(job_module, "SessionLocal", lambda: test_db)
     monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
-    store.clear_reports()
-    yield
-    store.clear_reports()
 
 
 def test_item_label():
@@ -42,7 +39,7 @@ def test_job_stores_the_report_and_completes(test_db, monkeypatch):
     refreshed = test_db.query(Job).filter(Job.id == job.id).first()
     assert refreshed.status == JOB_STATUS_COMPLETED and refreshed.progress == 100
     assert "Wonder Man (2026)" in refreshed.message
-    payload = store.get_report(job.id)
+    payload = store.get_report(refreshed)
     assert payload["report_text"] == "rendered" and payload["filename"].startswith("posterflow-match-report_wonder-man_")
     assert seen == ["Wonder Man"]
 
@@ -58,7 +55,7 @@ def test_job_failure_marks_the_job_failed(test_db, monkeypatch):
 
     refreshed = test_db.query(Job).filter(Job.id == job.id).first()
     assert refreshed.status == JOB_STATUS_FAILED and "TVDB exploded" in refreshed.error
-    assert store.get_report(job.id) is None
+    assert refreshed.result is None and store.get_report(refreshed) is None
 
 
 def test_cancel_request_stops_the_job_at_the_next_tick(test_db, monkeypatch):
@@ -81,4 +78,5 @@ def test_cancel_request_stops_the_job_at_the_next_tick(test_db, monkeypatch):
         job_cancel.clear_cancel(job_id)
 
     assert finalized == [job_id]
-    assert store.get_report(job_id) is None
+    test_db.expire_all()
+    assert test_db.query(Job.result).filter(Job.id == job_id).scalar() is None
