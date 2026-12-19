@@ -152,7 +152,7 @@ def _promote_child_progress_to_parent(
     return result_container["value"]
 
 
-def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optional[Callable[[], None]] = None, triggered_by: str = "manual", config_override: Optional[dict] = None) -> None:
+def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: str = "manual", config_override: Optional[dict] = None) -> None:
     """
     Execute the Flow workflow in a background thread.
     Shared orchestration used by asset manager entrypoints.
@@ -160,7 +160,6 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
     Args:
         job_id: Workflow job id
         dry_run: Whether to run in dry run mode
-        on_finish: Optional callback executed in finally block (used to release locks)
         triggered_by: "manual" or "scheduled"
     """
     db = SessionLocal()
@@ -1056,5 +1055,3 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, on_finish: Optio
         run_post_job_hook(HOOK_KEY_WORKFLOW, success=success, triggered_by=triggered_by, db=db)
         remove_job_log_handler(workflow_handler_id, "workflow", success=success)
         db.close()
-        if on_finish:
-            on_finish()

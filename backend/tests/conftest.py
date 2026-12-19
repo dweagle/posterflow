@@ -83,6 +83,16 @@ def _idarr_looks_up_one_at_a_time(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _run_button_holds_no_workflow():
+    """The Run button remembers its last workflow job for as long as the app is up, and job ids repeat from test to test."""
+    import api.asset_manager as _asset_manager
+
+    _asset_manager._flow_job = None
+    yield
+    _asset_manager._flow_job = None
+
+
+@pytest.fixture(autouse=True)
 def _clear_upstream_caches():
     """Upstream response caches are process-wide, so one test's fetch must not answer another's.
 

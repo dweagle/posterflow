@@ -1,6 +1,3 @@
-import time
-
-
 def test_create_list_and_default(client):
     """First workflow becomes default; subsequent ones do not."""
     r1 = client.post("/api/posterflow/workflows", json={"name": "Alpha"})
@@ -63,8 +60,6 @@ def test_delete_reassigns_default_and_blocks_last(client):
 
 def test_run_flow_uses_selected_workflow_config(client, test_db, monkeypatch):
     """Running with workflow_id should pass that workflow's config as override."""
-    import api.asset_manager as asset_manager_module
-
     wf = client.post("/api/posterflow/workflows", json={
         "name": "OnlySync",
         "config": {
@@ -77,29 +72,12 @@ def test_run_flow_uses_selected_workflow_config(client, test_db, monkeypatch):
     }).json()
 
     captured = {}
+    monkeypatch.setattr("api.asset_manager.job_queue.submit", lambda _run, _id, _job_id, _dry_run, **kwargs: captured.update(kwargs))
 
-    def _capture(job_id, dry_run, release_flow_lock, config_override=None):
-        captured["config_override"] = config_override
-        release_flow_lock()
+    resp = client.post("/api/posterflow/flow/run", json={"workflow_id": wf["id"]})
+    assert resp.status_code == 200
 
-    monkeypatch.setattr("api.asset_manager.run_flow_background_job", _capture)
-
-    asset_manager_module._flow_running = False
-    asset_manager_module._flow_started_at = None
-
-    try:
-        resp = client.post("/api/posterflow/flow/run", json={"workflow_id": wf["id"]})
-        assert resp.status_code == 200
-
-        for _ in range(50):
-            if "config_override" in captured:
-                break
-            time.sleep(0.01)
-
-        override = captured.get("config_override")
-        assert override is not None
-        assert override["sync_drives"]["enabled"] is True
-        assert override["rename_assets"]["enabled"] is False
-    finally:
-        asset_manager_module._flow_running = False
-        asset_manager_module._flow_started_at = None
+    override = captured.get("config_override")
+    assert override is not None
+    assert override["sync_drives"]["enabled"] is True
+    assert override["rename_assets"]["enabled"] is False

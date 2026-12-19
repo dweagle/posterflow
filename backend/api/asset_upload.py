@@ -422,7 +422,6 @@ def run_asset_upload(
                 workflow_job.id,
                 workflow_job.id,
                 dry_run,
-                None,            # on_finish
                 "asset_upload",   # triggered_by
                 workflow_config, # config_override
             )

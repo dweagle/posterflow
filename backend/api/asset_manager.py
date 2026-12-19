@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
-from typing import Any, Callable, Dict, Optional, List
+from typing import Any, Callable, Dict, Optional, List, Tuple
 from pydantic import BaseModel, Field
 import io
 import traceback
@@ -80,10 +80,10 @@ SETTING_CLEANUP_DELETE_UNKNOWN = "cleanup_delete_unknown"
 SETTING_BORDER_REPLACER_MODE = "border_replacer_mode"
 SETTING_POSTER_FLOW_CONFIG = "poster_flow_config"
 
-# Global lock to prevent multiple flow executions
+# One workflow from the Run button at a time: the job it last queued (id and start), held while that job waits or runs
 _flow_lock = threading.Lock()
-_flow_running = False
-_flow_started_at = None
+_flow_job: Optional[Tuple[int, Optional[datetime]]] = None
+FLOW_LOCK_MAX_SECONDS = 900
 
 
 def job_started_response(
@@ -1868,67 +1868,47 @@ def run_flow(
     payload: Optional[FlowRunRequest] = None,
     db: Session = Depends(get_db)
 ) -> Dict[str, Any]:
-    global _flow_running, _flow_started_at
-
-    with _flow_lock:
-        if _flow_running:
-            lock_age_seconds = (datetime.now(timezone.utc) - _flow_started_at).total_seconds() if _flow_started_at else 0
-
-            running_jobs = db.query(Job).filter(
-                Job.job_type == JOB_TYPE_WORKFLOW,
-                Job.status.in_(JOB_STATUSES_ACTIVE)
-            ).all()
-
-            if not running_jobs:
-                log_warning(LogTags.WORKFLOW, "Stale lock detected - no running jobs found. Clearing lock.", lock_held_for=f"{lock_age_seconds:.1f}s")
-                _flow_running = False
-                _flow_started_at = None
-            elif lock_age_seconds > 900:
-                log_error(LogTags.WORKFLOW, f"Lock held for {lock_age_seconds / 60:.1f} minutes - forcing release", running_jobs=[j.id for j in running_jobs])
-                _flow_running = False
-                _flow_started_at = None
-            else:
-                running_job_ids = [j.id for j in running_jobs]
-                log_warning(LogTags.WORKFLOW, f"Workflow already running: Job(s) {running_job_ids}", lock_age=f"{lock_age_seconds:.1f}s")
-                raise HTTPException(
-                    status_code=409,
-                    detail="Workflow is already running. Please wait for it to complete before starting another."
-                )
-
-        _flow_running = True
-        _flow_started_at = datetime.now(timezone.utc)
+    global _flow_job
 
     try:
-        dry_run = payload.dry_run if payload else False
-        workflow_id = payload.workflow_id if payload else None
-        flow_config_override = get_workflow_config(db, workflow_id)
+        with _flow_lock:
+            held = db.query(Job).filter(Job.id == _flow_job[0], Job.status.in_(JOB_STATUSES_ACTIVE)).first() if _flow_job else None
+            if held is not None and held.started_at == _flow_job[1]:
+                lock_age_seconds = (datetime.now(timezone.utc) - held.started_at).total_seconds() if held.started_at else 0
+                if lock_age_seconds <= FLOW_LOCK_MAX_SECONDS:
+                    log_warning(LogTags.WORKFLOW, f"Workflow already running: Job(s) {[held.id]}", lock_age=f"{lock_age_seconds:.1f}s")
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Workflow is already running. Please wait for it to complete before starting another."
+                    )
+                log_error(LogTags.WORKFLOW, f"Lock held for {lock_age_seconds / 60:.1f} minutes - forcing release", running_jobs=[held.id])
 
-        job = create_job(
-            db,
-            job_type=JOB_TYPE_WORKFLOW,
-            status=JOB_STATUS_PENDING,
-            message="Workflow pending (dry run)..." if dry_run else "Workflow pending...",
-        )
-        job_id = job.id
+            dry_run = payload.dry_run if payload else False
+            workflow_id = payload.workflow_id if payload else None
+            flow_config_override = get_workflow_config(db, workflow_id)
+
+            job = create_job(
+                db,
+                job_type=JOB_TYPE_WORKFLOW,
+                status=JOB_STATUS_PENDING,
+                message="Workflow pending (dry run)..." if dry_run else "Workflow pending...",
+            )
+            job_id = job.id
+            _flow_job = (job_id, job.started_at)
 
         log_job_queued(LogTags.WORKFLOW, "Workflow", job_id)
 
-        def release_flow_lock() -> None:
-            global _flow_running, _flow_started_at
-            with _flow_lock:
-                _flow_running = False
-                _flow_started_at = None
-
-        job_queue.submit(run_flow_background_job, job_id, job_id, dry_run, release_flow_lock, config_override=flow_config_override)
+        job_queue.submit(run_flow_background_job, job_id, job_id, dry_run, config_override=flow_config_override)
 
         return job_started_response(
             job_id,
             "Workflow queued in background. Monitor progress via job status.",
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         with _flow_lock:
-            _flow_running = False
-            _flow_started_at = None
+            _flow_job = None
         log_error(LogTags.WORKFLOW, f"Failed to start workflow: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail="Failed to start workflow")

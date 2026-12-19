@@ -1,7 +1,8 @@
-import time
 import json
 from datetime import datetime, timezone, timedelta
 from unittest.mock import patch, MagicMock
+
+import pytest
 
 from models.setting import Setting
 from models.job import Job
@@ -713,97 +714,98 @@ def test_flow_config_round_trip(client):
     assert data["detect_unmatched"]["enabled"] is False
 
 
-def test_flow_run_rejects_when_already_running(client, test_db):
-    """Flow run should return 409 while a workflow job is already running."""
-    import api.asset_manager as asset_manager_module
-
-    existing_job = Job(
-        job_type="workflow",
-        status="running",
-        progress=10,
-        message="Running",
+def _flow_runs_queued(monkeypatch):
+    """The workflow jobs the Run button hands to the queue, as (job id, dry run, config)."""
+    queued = []
+    monkeypatch.setattr(
+        "api.asset_manager.job_queue.submit",
+        lambda _run, job_id, _job_id, dry_run, **kwargs: queued.append((job_id, dry_run, kwargs.get("config_override"))),
     )
-    test_db.add(existing_job)
-    test_db.commit()
+    return queued
 
-    asset_manager_module._flow_running = True
-    asset_manager_module._flow_started_at = datetime.now(timezone.utc)
 
-    try:
+def test_flow_run_rejects_when_already_running(client, test_db, monkeypatch):
+    """A second Run is refused while the first one's job is waiting or running."""
+    queued = _flow_runs_queued(monkeypatch)
+
+    assert client.post("/api/posterflow/flow/run", json={"dry_run": False}).status_code == 200
+    for status in ("pending", "running"):
+        test_db.query(Job).filter(Job.id == queued[0][0]).update({"status": status})
+        test_db.commit()
+
         response = client.post("/api/posterflow/flow/run", json={"dry_run": False})
         assert response.status_code == 409
         assert "Workflow is already running" in response.json()["detail"]
-    finally:
-        asset_manager_module._flow_running = False
-        asset_manager_module._flow_started_at = None
+    assert len(queued) == 1
 
 
-def test_flow_run_recovers_stale_lock_and_starts(client, test_db, monkeypatch):
-    """Flow run should recover a stale lock when no running jobs exist and start successfully."""
-    import api.asset_manager as asset_manager_module
+@pytest.mark.parametrize("ended", ["completed", "failed", "cancelled"])
+def test_flow_run_starts_again_once_its_last_job_has_ended(client, test_db, monkeypatch, ended):
+    """Nothing has to release the Run button: its last job's own record says the job is over."""
+    queued = _flow_runs_queued(monkeypatch)
 
-    def _run_flow_now(job_id, dry_run, release_flow_lock, config_override=None):
-        release_flow_lock()
+    assert client.post("/api/posterflow/flow/run", json={"dry_run": True}).status_code == 200
+    test_db.query(Job).filter(Job.id == queued[0][0]).update({"status": ended})
+    test_db.commit()
 
-    monkeypatch.setattr("api.asset_manager.run_flow_background_job", _run_flow_now)
+    response = client.post("/api/posterflow/flow/run", json={"dry_run": True})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["success"] is True
+    assert [job_id for job_id, _dry_run, _config in queued] == [queued[0][0], data["job_id"]]
+    assert all(dry_run is True for _job_id, dry_run, _config in queued)
 
-    asset_manager_module._flow_running = True
-    asset_manager_module._flow_started_at = datetime.now(timezone.utc)
+    job = test_db.query(Job).filter(Job.id == data["job_id"]).first()
+    assert job is not None
+    assert job.job_type == "workflow"
+    assert job.status == "pending"
 
-    try:
-        response = client.post("/api/posterflow/flow/run", json={"dry_run": True})
-        assert response.status_code == 200
-        data = response.json()
-        assert data["success"] is True
-        assert isinstance(data["job_id"], int)
 
-        job = test_db.query(Job).filter(Job.id == data["job_id"]).first()
-        assert job is not None
-        assert job.job_type == "workflow"
-        assert job.status in {"pending", "running"}
+def test_flow_run_is_not_held_by_a_workflow_it_did_not_start(client, test_db, monkeypatch):
+    """A scheduled workflow that is running does not stop the Run button from queueing its own."""
+    queued = _flow_runs_queued(monkeypatch)
+    test_db.add(Job(job_type="workflow", status="running", progress=10, message="Running"))
+    test_db.commit()
 
-        for _ in range(50):
-            if asset_manager_module._flow_running is False:
-                break
-            time.sleep(0.01)
+    assert client.post("/api/posterflow/flow/run", json={"dry_run": False}).status_code == 200
+    assert len(queued) == 1
 
-        assert asset_manager_module._flow_running is False
-        assert asset_manager_module._flow_started_at is None
-    finally:
-        asset_manager_module._flow_running = False
-        asset_manager_module._flow_started_at = None
+
+def test_flow_run_is_not_held_by_a_later_job_that_got_its_last_jobs_id(client, test_db, monkeypatch):
+    """A deleted job's id can be given out again: the Run button's hold goes by the job's start too."""
+    queued = _flow_runs_queued(monkeypatch)
+
+    assert client.post("/api/posterflow/flow/run", json={"dry_run": False}).status_code == 200
+    job_id = queued[0][0]
+    test_db.query(Job).filter(Job.id == job_id).delete()
+    test_db.add(Job(id=job_id, job_type="workflow", status="running", message="Scheduled", started_at=datetime.now(timezone.utc) - timedelta(minutes=1)))
+    test_db.commit()
+
+    assert client.post("/api/posterflow/flow/run", json={"dry_run": False}).status_code == 200
+    assert len(queued) == 2
 
 
 def test_flow_run_forces_release_after_long_lock_age(client, test_db, monkeypatch):
-    """Flow run should force lock release when lock age exceeds threshold and then start."""
+    """A Run whose job has been going for more than 15 minutes no longer holds the button."""
     import api.asset_manager as asset_manager_module
 
-    existing_job = Job(
-        job_type="workflow",
-        status="running",
-        progress=40,
-        message="Long-running",
-    )
-    test_db.add(existing_job)
+    queued = _flow_runs_queued(monkeypatch)
+
+    assert client.post("/api/posterflow/flow/run", json={"dry_run": False}).status_code == 200
+    long_ago = datetime.now(timezone.utc) - timedelta(minutes=16)
+    test_db.query(Job).filter(Job.id == queued[0][0]).update({"status": "running", "started_at": long_ago})
     test_db.commit()
+    asset_manager_module._flow_job = (queued[0][0], long_ago)
 
-    def _run_flow_now(job_id, dry_run, release_flow_lock, config_override=None):
-        release_flow_lock()
+    response = client.post("/api/posterflow/flow/run", json={"dry_run": False})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["success"] is True
+    assert isinstance(data["job_id"], int)
+    assert len(queued) == 2
 
-    monkeypatch.setattr("api.asset_manager.run_flow_background_job", _run_flow_now)
-
-    asset_manager_module._flow_running = True
-    asset_manager_module._flow_started_at = datetime.now(timezone.utc) - timedelta(minutes=16)
-
-    try:
-        response = client.post("/api/posterflow/flow/run", json={"dry_run": False})
-        assert response.status_code == 200
-        data = response.json()
-        assert data["success"] is True
-        assert isinstance(data["job_id"], int)
-    finally:
-        asset_manager_module._flow_running = False
-        asset_manager_module._flow_started_at = None
+    # the newer job holds the button from here on
+    assert client.post("/api/posterflow/flow/run", json={"dry_run": False}).status_code == 409
 
 
 def test_flow_module_delegates_to_module_runners(test_db, monkeypatch):
@@ -957,15 +959,29 @@ def test_flow_run_returns_500_and_releases_lock_when_create_job_fails(client, mo
 
     monkeypatch.setattr(asset_manager_module, "create_job", _fail_create_job)
 
-    asset_manager_module._flow_running = False
-    asset_manager_module._flow_started_at = None
-
     response = client.post("/api/posterflow/flow/run", json={"dry_run": False})
     assert response.status_code == 500
     assert "Failed to start workflow" in response.json()["detail"]
 
-    assert asset_manager_module._flow_running is False
-    assert asset_manager_module._flow_started_at is None
+    assert asset_manager_module._flow_job is None
+
+
+def test_flow_run_lets_go_of_a_job_the_queue_would_not_take(client, test_db, monkeypatch):
+    """A job that never reached the queue does not hold the Run button."""
+    import api.asset_manager as asset_manager_module
+
+    def _refuse(*_args, **_kwargs):
+        raise RuntimeError("simulated queue failure")
+
+    monkeypatch.setattr("api.asset_manager.job_queue.submit", _refuse)
+
+    assert client.post("/api/posterflow/flow/run", json={"dry_run": False}).status_code == 500
+    assert asset_manager_module._flow_job is None
+    assert test_db.query(Job).filter(Job.job_type == "workflow", Job.status == "pending").count() == 1
+
+    queued = _flow_runs_queued(monkeypatch)
+    assert client.post("/api/posterflow/flow/run", json={"dry_run": False}).status_code == 200
+    assert len(queued) == 1
 
 
 # ---------------------------------------------------------------------------
