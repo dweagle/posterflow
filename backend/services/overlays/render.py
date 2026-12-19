@@ -804,15 +804,16 @@ def draws_band(layers: List[Tuple[OverlayBadge, Dict[str, Any]]]) -> bool:
 
 
 def render_badges(image: Image.Image, layers: List[Tuple[OverlayBadge, Dict[str, Any]]], ref_width: int = REF_WIDTH,
-                  border: Shape = NO_SHAPE) -> Tuple[Image.Image, List[Rect]]:
-    """Composite several badges (one per overlay type, in order) onto a copy of `image`.
+                  border: Shape = NO_SHAPE, *, in_place: bool = False) -> Tuple[Image.Image, List[Rect]]:
+    """Composite several badges (one per overlay type, in order) onto a copy of `image`, or onto
+    `image` itself with `in_place`, for a caller that has no further use for it.
     The edge band is painted once per edge for the whole poster, even when more than one overlay
     asks for it: the most opaque one wins (the taller one on a tie, then the first), so two
     banded overlays do not stack into a darker top. `ref_width` is the width the placements
     are measured against. `border` is the poster's rounded border (see poster_borders.Shape):
     the band stays inside it and follows its corners. Returns (image, one rect per badge)."""
     merged = [_merged_placement(badge, placement) for badge, placement in layers]
-    canvas = image.convert("RGB")
+    canvas = image if in_place and image.mode == "RGB" else image.convert("RGB")
     scale = canvas.width / ref_width
     for edge in ("top", "bottom"):
         bands = [m for m in merged if wants_band(m) and _band_edge(m) == edge]
@@ -820,7 +821,7 @@ def render_badges(image: Image.Image, layers: List[Tuple[OverlayBadge, Dict[str,
             _paste_band(canvas, max(bands, key=lambda m: (_fade_color(m)[3], m.get("gradient_band_height", 0), -bands.index(m))), scale, border)
     rects: List[Rect] = []
     for (badge, _placement), m in zip(layers, merged):
-        canvas, rect = render_badge(canvas, badge, m, band=False, ref_width=ref_width)
+        canvas, rect = render_badge(canvas, badge, m, band=False, ref_width=ref_width, in_place=True)  # the one canvas takes every badge
         rects.append(rect)
     return canvas, rects
 
@@ -852,8 +853,10 @@ def _line_ink(line: Dict[str, Any], stroke: int) -> Optional[Tuple[float, float]
     return (min(top for top, _ in rows), max(bottom for _, bottom in rows)) if rows else None
 
 
-def render_badge(image: Image.Image, badge: OverlayBadge, placement: Dict[str, Any], band: bool = True, ref_width: int = REF_WIDTH) -> Tuple[Image.Image, Rect]:
-    """Composite one badge onto a copy of `image`. Returns (image, rect in reference space).
+def render_badge(image: Image.Image, badge: OverlayBadge, placement: Dict[str, Any], band: bool = True, ref_width: int = REF_WIDTH,
+                 *, in_place: bool = False) -> Tuple[Image.Image, Rect]:
+    """Composite one badge onto a copy of `image`, or onto `image` itself with `in_place`.
+    Returns (image, rect in reference space).
     `band=False` leaves the edge band to the caller (render_badges paints it once per poster)."""
     merged = _merged_placement(badge, placement)
     if badge.back_color:
@@ -935,7 +938,7 @@ def render_badge(image: Image.Image, badge: OverlayBadge, placement: Dict[str, A
     y = _anchor(merged["vertical_align"], merged["vertical_offset"] * scale, out_h, image.height)
     x, y = int(round(x)), int(round(y))
 
-    canvas = image.convert("RGB")
+    canvas = image if in_place and image.mode == "RGB" else image.convert("RGB")
     if band and wants_band(merged):
         _paste_band(canvas, merged, scale)
     _paste_clipped(canvas, layer, x - out_m, y - out_mt)  # where the (possibly glow-padded) layer lands

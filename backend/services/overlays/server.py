@@ -697,11 +697,12 @@ class ServerOverlayEngine:
         with Image.open(io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source) as img:
             if canvas == CANVAS_CARD:
                 img.draft("RGB", CANVAS_SIZES[CANVAS_CARD])  # a JPEG twice a card's size or more is decoded smaller
-            out = img.convert("RGB")
+            img.load()
+        out = img if img.mode == "RGB" else img.convert("RGB")  # the decoded picture is the canvas: no second copy of it
         if canvas == CANVAS_CARD:
             out = ServerOverlayEngine.card_base(out)
         layers = join_lines([(otype.key, badge, placement) for otype, badge, placement in resolved])  # badges that share a line become one
-        out, _rects = render_badges(out, [(badge, placement) for _key, badge, placement in layers], CANVAS_SIZES[canvas][0], border)  # the edge band once, then every badge
+        out, _rects = render_badges(out, [(badge, placement) for _key, badge, placement in layers], CANVAS_SIZES[canvas][0], border, in_place=True)  # the edge band once, then every badge
         buf = io.BytesIO()
         out.save(buf, format="JPEG", quality=_JPEG_QUALITY[canvas])
         data = buf.getvalue()
