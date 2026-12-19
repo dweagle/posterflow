@@ -424,6 +424,7 @@ def run_asset_upload(
                 dry_run,
                 "asset_upload",   # triggered_by
                 workflow_config, # config_override
+                db=db,
             )
 
         job = create_job(
@@ -446,6 +447,7 @@ def run_asset_upload(
             dry_run,
             reapply,
             remove_overlay_label,
+            db=db,
         )
 
         return job_started_response(
@@ -816,6 +818,7 @@ def run_plex_single_manual_upload(
             job_id,
             job_id,
             run_payload,
+            db=db,
         )
 
         return job_started_response(
@@ -959,6 +962,7 @@ def _queue_webhook_job(db: Session, parsed: Dict[str, Any]) -> Dict[str, Any]:
         is_webhook_rename_then_upload_enabled(db),
         get_webhook_retry_attempts(db),
         get_webhook_retry_delay_seconds(db),
+        db=db,
     )
 
     return {

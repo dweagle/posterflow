@@ -61,6 +61,43 @@ def _build_progress_callback(
     return sync_progress
 
 
+def run_job_task(job_id: int, start_msg: str, run_fn: Callable[[], Any]) -> None:
+    """Mark the job RUNNING with its start message, call run_fn, mark FAILED on error."""
+    task_db = SessionLocal()
+    try:
+        job_obj = task_db.query(Job).filter(Job.id == job_id).first()
+        if job_obj:
+            update_job_state(task_db, job_obj, status=JOB_STATUS_RUNNING, message=start_msg)
+        task_db.close()
+        run_fn()
+    except JobCancelled:
+        log_debug(LogTags.JOB, f"Job {job_id} stopped by user")
+        task_db = SessionLocal()
+        try:
+            finalize_job_cancelled(task_db, job_id)
+        finally:
+            task_db.close()
+    except Exception as e:
+        log_error(LogTags.JOB, f"Error in job {job_id}: {e}\n{traceback.format_exc()}")
+        task_db = SessionLocal()
+        try:
+            job_obj = task_db.query(Job).filter(Job.id == job_id).first()
+            if job_obj:
+                update_job_state(task_db, job_obj, status=JOB_STATUS_FAILED, error=str(e), completed_at=datetime.now(timezone.utc))
+        finally:
+            task_db.close()
+
+
+def run_sync_one_task(job_id: int, start_msg: str, drive_id: int) -> None:
+    """A sync of one drive asked for on a page: its job says it has started before the sync does."""
+    run_job_task(job_id, start_msg, lambda: run_sync_one_job(drive_id, job_id))
+
+
+def run_sync_all_task(job_id: int, start_msg: str, sync_posters: bool = True, sync_artwork: bool = False) -> None:
+    """A sync of every drive asked for on a page."""
+    run_job_task(job_id, start_msg, lambda: run_sync_all_job(job_id, sync_posters=sync_posters, sync_artwork=sync_artwork))
+
+
 def run_sync_one_job(drive_id: int, job_id: int, triggered_by: str = "manual") -> dict[str, Any]:
     """
     Sync a single drive.

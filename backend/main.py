@@ -310,32 +310,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception as e:
             log_warning(LogTags.STARTUP, f"Could not migrate ignore-collections setting: {e}")
 
-        # Clean up stale jobs from previous runs
+        # Clean up stale jobs from previous runs. A job that was still waiting in the queue keeps its place.
         try:
-            from models.job import Job, JOB_STATUS_FAILED, JOB_STATUSES_ACTIVE, JOB_TYPE_IDARR, prune_job_history
-            from datetime import datetime, timezone
+            from core.job_queue import close_out_unfinished_jobs
 
             db = SessionLocal()
             try:
-                stale_jobs = db.query(Job).filter(
-                    Job.status.in_(JOB_STATUSES_ACTIVE)
-                ).all()
+                stale_jobs, waiting_jobs = close_out_unfinished_jobs(db)
 
                 if stale_jobs:
                     log_info(LogTags.STARTUP, f"Cleaning up {len(stale_jobs)} stale job(s)...")
                     for job in stale_jobs:
-                        job.status = JOB_STATUS_FAILED
-                        if job.job_type == JOB_TYPE_IDARR:
-                            job.error = 'Stale IDarr job after application shutdown; job was not resumed'
-                        else:
-                            job.error = 'Job interrupted by application restart'
-                        job.completed_at = datetime.now(timezone.utc)
                         log_debug(LogTags.STARTUP, f"Marked job {job.id} ({job.job_type}) as failed")
-                    db.commit()
-                    prune_job_history(db)
                     log_success(LogTags.STARTUP, f"Cleaned up {len(stale_jobs)} stale job(s)")
                 else:
                     log_info(LogTags.STARTUP, "No stale jobs to clean up")
+                if waiting_jobs:
+                    log_info(LogTags.STARTUP, f"{waiting_jobs} queued job(s) left waiting by the last run will start now")
             finally:
                 db.close()
         except Exception as e:
@@ -385,6 +376,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception as e:
             log_error(LogTags.STARTUP, f"Failed to start scheduler: {e}\\n{traceback.format_exc()}")
             log_warning(LogTags.STARTUP, "Scheduled jobs will not run")
+
+        # Start the jobs that were waiting in the queue when the app last went down
+        try:
+            from core.job_queue import job_queue
+            job_queue.start()
+        except Exception as e:
+            log_error(LogTags.STARTUP, f"Failed to start the job queue: {e}\\n{traceback.format_exc()}")
     
     log_section_end(LogTags.STARTUP, "Posterflow API Ready")
 
@@ -444,7 +442,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             except Exception as e:
                 log_error(LogTags.SHUTDOWN, f"Error stopping scheduler: {e}\\n{traceback.format_exc()}")
 
-            # Stop background job queue and cancel queued futures so stale jobs never start after shutdown
+            # Stop the job queue: nothing more starts, and the jobs still waiting start when the app is next up
             try:
                 from core.job_queue import job_queue
                 job_queue.shutdown(wait=False, cancel_futures=True)

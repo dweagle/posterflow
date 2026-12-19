@@ -420,13 +420,15 @@ def test_scheduled_artwork_sync_queues_the_artwork_job(test_db, monkeypatch):
     monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
     monkeypatch.setattr(
         scheduler_module.job_queue, "submit",
-        lambda runner, job_id, *a, **k: submitted.append((runner.__name__, job_id)),
+        lambda runner, job_id, *a, **k: submitted.append((runner.__name__, job_id, k)),
     )
 
     scheduler_module.sync_all_artwork_drives_for_schedule()
 
     assert len(submitted) == 1
-    assert submitted[0][0] == "sync_all_artwork_drives_job"
+    assert submitted[0][0] == "run_sync_all_job"
+    kinds = submitted[0][2]
+    assert (kinds["sync_posters"], kinds["sync_artwork"], kinds["triggered_by"]) == (False, True, "scheduled")
 
     from models.job import Job
     job = test_db.query(Job).filter(Job.id == submitted[0][1]).first()

@@ -93,6 +93,8 @@ class Job(Base):
     error = Column(Text, nullable=True)  # Error details if failed
     started_at = Column(UTCDateTime, server_default=func.now())
     completed_at = Column(UTCDateTime, nullable=True)
+    runner = Column(String, nullable=True)  # the function a queued job starts with, one of core/job_table's; empty once it has ended
+    args = Column(Text, nullable=True)  # what that function is called with, as JSON; empty once it has ended
 
     def __repr__(self) -> str:
         return f"<Job(type='{self.job_type}', status='{self.status}', progress={self.progress})>"
@@ -218,6 +220,8 @@ def update_job_state(
         job.error = error
     if completed_at is not None:
         job.completed_at = completed_at
+    if status in JOB_STATUSES_RECENT_TERMINAL:
+        job.runner = job.args = None
     db.commit()
 
     should_prune = False

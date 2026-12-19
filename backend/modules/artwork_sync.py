@@ -6,7 +6,7 @@ from models.job import mark_job_failed
 from core.job_cancel import JobCancelled
 from models.artwork_drive import ArtworkDrive
 from services.artwork_sync import ArtworkSyncService
-from modules.sync import _build_progress_callback
+from modules.sync import _build_progress_callback, run_job_task
 from services.notifications import send_notification, send_major_error_notification
 from core.logging import (
     LogTags,
@@ -16,6 +16,11 @@ from core.logging import (
     add_job_log_handler,
     remove_job_log_handler,
 )
+
+
+def run_artwork_sync_task(job_id: int, start_msg: str, drive_id: int) -> None:
+    """A sync of one artwork drive asked for on a page: its job says it has started before the sync does."""
+    run_job_task(job_id, start_msg, lambda: run_artwork_sync_job(drive_id, job_id))
 
 
 def run_artwork_sync_job(drive_id: int, job_id: int, triggered_by: str = "manual") -> dict[str, Any]:

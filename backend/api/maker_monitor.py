@@ -108,6 +108,7 @@ def run_maker_monitor_scan(request: MakerMonitorRunRequest, db: Session = Depend
             resolved_config.model_dump(),
             bool(request.save_config),
             True,
+            db=db,
         )
 
         return MakerMonitorRunQueuedResponse(

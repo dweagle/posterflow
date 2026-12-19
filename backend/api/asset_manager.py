@@ -235,7 +235,7 @@ def run_border_replacer(
 
         log_job_queued(LogTags.RENAMER, "Border replacer", job_id, f", mode: {mode}")
 
-        job_queue.submit(run_border_replacer_background_job, job_id, job_id, dry_run, mode)
+        job_queue.submit(run_border_replacer_background_job, job_id, job_id, dry_run, mode, db=db)
 
         return job_started_response(
             job_id,
@@ -1042,7 +1042,7 @@ def unmatched_match_report(payload: MatchReportRequest, db: Session = Depends(ge
         )
         job_id = job.id
         log_job_queued(LogTags.UNMATCHED, "Match report", job_id, f": {label}")
-        job_queue.submit(run_match_report_background_job, job_id, job_id, item)
+        job_queue.submit(run_match_report_background_job, job_id, job_id, item, db=db)
         return job_started_response(job_id, "Match report queued in background.")
     except Exception as e:
         log_error(LogTags.UNMATCHED, f"Error starting match report: {e}\n{traceback.format_exc()}")
@@ -1095,7 +1095,7 @@ def start_unmatched_detection(
         log_job_queued(LogTags.UNMATCHED, "Detection", job_id)
 
         # One slot-aware pass: a single Detect refreshes posters AND artwork (renamer parity).
-        job_queue.submit(run_unmatched_detection_background_job, job_id, job_id)
+        job_queue.submit(run_unmatched_detection_background_job, job_id, job_id, db=db)
 
         return job_started_response(
             job_id,
@@ -1898,7 +1898,7 @@ def run_flow(
 
         log_job_queued(LogTags.WORKFLOW, "Workflow", job_id)
 
-        job_queue.submit(run_flow_background_job, job_id, job_id, dry_run, config_override=flow_config_override)
+        job_queue.submit(run_flow_background_job, job_id, job_id, dry_run, config_override=flow_config_override, db=db)
 
         return job_started_response(
             job_id,

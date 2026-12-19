@@ -23,8 +23,17 @@ def _arrs(db, *kinds):
 
 
 def _stub_queue(monkeypatch):
+    """The jobs the routes queue. Each is queued for real, so its record says what it runs, and nothing starts it."""
+    from core.job_queue import job_queue
+
     submitted = []
-    monkeypatch.setattr("api.tools.job_queue", type("Q", (), {"submit": staticmethod(lambda *a: submitted.append(a))})())
+    monkeypatch.setattr(job_queue, "look", lambda: None)
+
+    def submit(*a, **k):
+        submitted.append(a)
+        job_queue.submit(*a, **k)
+
+    monkeypatch.setattr("api.tools.job_queue", type("Q", (), {"submit": staticmethod(submit)})())
     return submitted
 
 
@@ -181,6 +190,42 @@ def test_running_tools_gates_then_queues_jobs(client, test_db, monkeypatch):
     tools = {t["id"]: t for g in client.get("/api/tools").json()["groups"] for t in g["tools"]}
     assert tools["radarr_rename"]["per_instance"] is True and tools["radarr_rename"]["instances"] == ["radarr-1", "radarr-4k"]
     assert tools["plex_cleanup"]["per_instance"] is False and tools["plex_cleanup"]["instances"] == ["plex-srv"]
+
+
+def test_a_tool_is_busy_with_whatever_job_of_its_own_is_waiting_or_running(client, test_db, monkeypatch):
+    """A scheduled run, a run from the page and one left waiting by a restart: the job's own record names its tool."""
+    import core.scheduler as scheduler_module
+    from core.job_queue import job_queue
+    from modules.tools import active_tool_jobs
+
+    monkeypatch.setattr(job_queue, "look", lambda: None)
+    monkeypatch.setattr(scheduler_module, "SessionLocal", lambda: test_db)
+    monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
+    _arrs(test_db, "radarr", "sonarr")
+
+    scheduler_module.run_tool_for_schedule("radarr_rename", True, None)
+    scheduled = test_db.query(Job).one()
+    assert active_tool_jobs(test_db) == {"radarr_rename": scheduled.id}
+
+    resp = client.post("/api/tools/sonarr_rename/run", json={"confirm": True, "dry_run": True})
+    assert active_tool_jobs(test_db) == {"radarr_rename": scheduled.id, "sonarr_rename": resp.json()["job_id"]}
+
+    # the queue has started one: still busy
+    scheduled.status = "running"
+    test_db.commit()
+    assert active_tool_jobs(test_db)["radarr_rename"] == scheduled.id
+
+    # a newer job of the same tool is the one the page names
+    scheduler_module.run_tool_for_schedule("radarr_rename", True, None)
+    newer = test_db.query(Job).order_by(Job.id.desc()).first()
+    assert active_tool_jobs(test_db)["radarr_rename"] == newer.id
+
+    # jobs of other kinds, and tool jobs that are over, name no tool
+    test_db.add(Job(job_type="workflow", status="running", runner="modules.flow:run_flow_background_job", args='{"args": [1], "kwargs": {}}'))
+    for job in test_db.query(Job).filter(Job.job_type == JOB_TYPE_TOOLS):
+        job.status = "completed"
+    test_db.commit()
+    assert active_tool_jobs(test_db) == {}
 
 
 def test_a_scheduled_tool_run_queues_the_tool_job_when_the_tool_is_ready(test_db, monkeypatch):

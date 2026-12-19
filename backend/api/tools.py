@@ -15,7 +15,7 @@ from core.job_queue import job_queue
 from core.logging import log_user_action
 from models.job import create_job, format_start_message
 from models.tool_profile import get_tool_profile
-from modules.tools import GROUPS, TOOLS, Tool, active_tool_jobs, group_instance_names, remember_tool_job, run_tool_background_job
+from modules.tools import GROUPS, TOOLS, Tool, active_tool_jobs, group_instance_names, run_tool_background_job
 from services.arr_renamer import KINDS as ARR_KINDS, set_tagged, tag_label_problem, tag_list, title_list
 from services.arr_upgrader import arr_options
 from services.tool_profiles import create_profile, delete_profile, describe_profile, has_profiles, per_instance, run_settings, update_profile
@@ -119,8 +119,7 @@ def run_tool(tool_id: str, payload: Optional[ToolRunRequest] = None, db: Session
                                                      chosen=named if not instance else None)
     job = create_job(db, job_type=tool.job_type, message=format_start_message(tool.action_for(settings, profile_name, instance), dry_run=dry_run))
     log_user_action(f"Queued {tool.label} (job {job.id}{', dry run' if dry_run else ''}{f', profile {profile_name}' if profile_name else ''}{f', instance {instance}' if instance else ''})")
-    remember_tool_job(job.id, tool.id)
-    job_queue.submit(run_tool_background_job, job.id, job.id, tool.id, dry_run, settings, profile_name, instance)
+    job_queue.submit(run_tool_background_job, job.id, job.id, tool.id, dry_run, settings, profile_name, instance, db=db)
     return {"success": True, "job_id": job.id, "message": f"{tool.label} queued."}
 
 

@@ -21,8 +21,8 @@ from services.artwork_drive_loader import get_artwork_drive_descriptions, load_a
 from services.new_drives import forget_new_drives, record_new_drives
 from services.artwork_sync import ArtworkSyncService, scan_artwork_keys
 from services.sync_base import clear_drive_sync_counters, drive_has_sync_counters
-from modules.artwork_sync import run_artwork_sync_job
-from modules.sync import run_sync_all_job
+from modules.artwork_sync import run_artwork_sync_task
+from modules.sync import run_sync_all_task
 from util.drive_priority import restore_drive_position, stash_drive_position
 
 router = APIRouter(prefix="/api/artwork-drives", tags=["artwork-drives"])
@@ -329,7 +329,6 @@ def subscribe_artwork_drive(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Subscribe to an artwork drive for syncing, optionally limiting which artwork types it pulls."""
-    from api.jobs import _run_job_task
 
     drive = db.query(ArtworkDrive).filter(ArtworkDrive.id == drive_id).first()
     if not drive:
@@ -376,10 +375,7 @@ def subscribe_artwork_drive(
         db.refresh(scan_job)
         scan_job_id = scan_job.id
         log_info(LogTags.JOB, f"Auto-scan queued for local-only artwork drive '{drive.name}'", drive=drive.name, job_id=scan_job_id)
-        job_queue.submit(
-            _run_job_task, scan_job_id, scan_job_id, f"Starting initial scan of {drive.name}",
-            lambda did=captured_drive_id, jid=scan_job_id: run_artwork_sync_job(did, jid),
-        )
+        job_queue.submit(run_artwork_sync_task, scan_job_id, scan_job_id, f"Starting initial scan of {drive.name}", captured_drive_id, db=db)
 
     return {
         "message": f"Subscribed to {drive.name}",
@@ -595,7 +591,6 @@ def refresh_artwork_counts(db: Session = Depends(get_db)) -> Dict[str, Any]:
 @router.post("/{drive_id}/sync")
 def sync_artwork_drive(drive_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Start a sync job for a single artwork drive."""
-    from api.jobs import _run_job_task
 
     drive = db.query(ArtworkDrive).filter(ArtworkDrive.id == drive_id).first()
     if not drive:
@@ -615,17 +610,13 @@ def sync_artwork_drive(drive_id: int, db: Session = Depends(get_db)) -> Dict[str
     captured_drive_id = drive.id
     job_id = job.id
     log_user_action(f"Artwork sync requested for '{drive.name}'")
-    job_queue.submit(
-        _run_job_task, job_id, job_id, f"Starting artwork sync of {drive.name}",
-        lambda: run_artwork_sync_job(captured_drive_id, job_id),
-    )
+    job_queue.submit(run_artwork_sync_task, job_id, job_id, f"Starting artwork sync of {drive.name}", captured_drive_id, db=db)
     return {"job_id": job_id, "message": f"Sync started for {drive.name}"}
 
 
 @router.post("/sync-all")
 def sync_all_artwork_drives(db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Start a sync job for all subscribed artwork drives."""
-    from api.jobs import _run_job_task
 
     drives = db.query(ArtworkDrive).filter(ArtworkDrive.subscribed == True).all()
     if not drives:
@@ -644,10 +635,7 @@ def sync_all_artwork_drives(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
     job_id = job.id
     log_user_action(f"Artwork Sync All requested for {len(drives)} drives")
-    job_queue.submit(
-        _run_job_task, job_id, job_id, f"Starting artwork sync of {len(drives)} drives",
-        lambda: run_sync_all_job(job_id, sync_posters=False, sync_artwork=True),
-    )
+    job_queue.submit(run_sync_all_task, job_id, job_id, f"Starting artwork sync of {len(drives)} drives", sync_posters=False, sync_artwork=True, db=db)
     return {"job_id": job_id, "message": f"Sync started for {len(drives)} artwork drives"}
 
 

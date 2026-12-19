@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisco
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import OperationalError as SQLAlchemyOperationalError
-from typing import Any, Callable, Dict, List
+from typing import Any, Dict, List
 from pydantic import BaseModel, ConfigDict
 from datetime import datetime, timedelta, timezone
 import asyncio
@@ -23,8 +23,6 @@ from models.job import (
     JOB_TYPE_SYNC_ALL,
     all_drives_target,
     JOB_STATUS_PENDING,
-    JOB_STATUS_RUNNING,
-    JOB_STATUS_FAILED,
     JOB_STATUSES_ACTIVE,
     JOB_STATUSES_RECENT_TERMINAL,
     format_start_message,
@@ -34,12 +32,12 @@ from models.job import (
 from models.drive import Drive
 from models.setting import get_setting
 from services import tmdb
-from modules.sync import run_sync_one_job, run_sync_all_job
+from modules.sync import run_sync_all_task, run_sync_one_task
 from modules.idarr import run_idarr_background_job, run_idarr_sync_background_job
 from models.idarr import resolve_idarr_scope_token
 from core.logging import LogTags, log_debug, log_info, log_warning, log_error, log_user_action
 from core.job_queue import job_queue
-from core.job_cancel import JobCancelled, request_cancel, clear_cancel
+from core.job_cancel import request_cancel, clear_cancel
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -69,33 +67,6 @@ def _warn_no_ws(job_id: int) -> None:
     """Log a warning if no WebSocket clients are connected to receive job progress."""
     if _ws.count() == 0:
         log_warning(LogTags.WEBSOCKET, f"Job {job_id} started with no active WebSocket connections - user won't see progress", job_id=job_id)
-
-
-def _run_job_task(job_id: int, start_msg: str, run_fn: Callable[[], None]) -> None:
-    """Thread-pool task wrapper: mark job RUNNING, call run_fn, mark FAILED on error."""
-    task_db = SessionLocal()
-    try:
-        job_obj = task_db.query(Job).filter(Job.id == job_id).first()
-        if job_obj:
-            update_job_state(task_db, job_obj, status=JOB_STATUS_RUNNING, message=start_msg)
-        task_db.close()
-        run_fn()
-    except JobCancelled:
-        log_debug(LogTags.JOB, f"Job {job_id} stopped by user")
-        task_db = SessionLocal()
-        try:
-            finalize_job_cancelled(task_db, job_id)
-        finally:
-            task_db.close()
-    except Exception as e:
-        log_error(LogTags.JOB, f"Error in job {job_id}: {e}\n{traceback.format_exc()}")
-        task_db = SessionLocal()
-        try:
-            job_obj = task_db.query(Job).filter(Job.id == job_id).first()
-            if job_obj:
-                update_job_state(task_db, job_obj, status=JOB_STATUS_FAILED, error=str(e), completed_at=datetime.now(timezone.utc))
-        finally:
-            task_db.close()
 
 
 def _recent_jobs_snapshot() -> List[Dict[str, Any]]:
@@ -419,7 +390,7 @@ def start_sync_one_drive(request: StartSyncRequest, db: Session = Depends(get_db
     job_id = job.id
     
     # Submit to managed thread pool queue
-    job_queue.submit(_run_job_task, job_id, job_id, f"Starting sync of {drive_name}", lambda: run_sync_one_job(drive_id, job_id))
+    job_queue.submit(run_sync_one_task, job_id, job_id, f"Starting sync of {drive_name}", drive_id, db=db)
     _log_job_queued(job_id, f"Sync '{drive_name}'", drive=drive_name)
     _warn_no_ws(job_id)
     
@@ -465,7 +436,7 @@ def start_sync_all_drives(db: Session = Depends(get_db)) -> JobSchema:
     job_id = job.id
     
     # Submit to managed thread pool queue
-    job_queue.submit(_run_job_task, job_id, job_id, f"Starting sync of {len(drives)} drives", lambda: run_sync_all_job(job_id))
+    job_queue.submit(run_sync_all_task, job_id, job_id, f"Starting sync of {len(drives)} drives", db=db)
     _log_job_queued(job_id, f"Sync All ({len(drives)} drives)", drive_count=len(drives))
     _warn_no_ws(job_id)
     
@@ -579,7 +550,7 @@ def start_idarr_job(request: StartIdarrRequest, db: Session = Depends(get_db)) -
         message=format_start_message("idarr native rename", dry_run=request.dry_run),
     )
 
-    job_queue.submit(run_idarr_background_job, job.id, job.id, config_data)
+    job_queue.submit(run_idarr_background_job, job.id, job.id, config_data, db=db)
     _log_job_queued(job.id, "idarr", dry_run=request.dry_run)
     _warn_no_ws(job.id)
 
@@ -653,6 +624,7 @@ def start_idarr_sync_job(request: StartIdarrSyncRequest, db: Session = Depends(g
             "source_dir": source_dir,
             "sync_mode": sync_mode,
         },
+        db=db,
     )
     _log_job_queued(job.id, "idarr personal sync", personal_drive_id=personal_drive_id, mode=sync_mode)
     _warn_no_ws(job.id)
@@ -680,17 +652,14 @@ def cancel_job(job_id: int, db: Session = Depends(get_db)) -> JobSchema:
     # Flag for cooperative cancellation (running jobs notice this at a checkpoint).
     request_cancel(job_id)
 
-    # Try to drop it from the queue if it hasn't started yet.
-    hard_cancelled = job_queue.cancel(job_id)
-
-    if hard_cancelled or job.status == JOB_STATUS_PENDING:
-        # It will never run (removed from queue) or hasn't started — finalize now.
+    if job_queue.cancel(db, job_id):
+        # It was still waiting, so it never starts: finalize now.
         finalize_job_cancelled(db, job_id)
         clear_cancel(job_id)
-        db.refresh(job)
     else:
         # Running — let the worker unwind and finalize. Reflect the intent now.
         update_job_state(db, job, message="Stopping…")
+    db.refresh(job)
 
     return job
 

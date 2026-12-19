@@ -863,6 +863,6 @@ def batch_pull(request: BatchPullRequest, db: Session = Depends(get_db)) -> dict
     }
     from modules.artwork_pull import run_artwork_pull_background_job
     job = create_job(db, JOB_TYPE_ARTWORK_PULL, f"Artwork Pull ({request.source})")
-    job_queue.submit(run_artwork_pull_background_job, job.id, job.id, config_data)
+    job_queue.submit(run_artwork_pull_background_job, job.id, job.id, config_data, db=db)
     log_user_action("Started Artwork Pull", scope=label or str(source_dir), source=request.source, types=types)
     return {"job_id": job.id, "message": f"Artwork Pull queued ({request.source})"}

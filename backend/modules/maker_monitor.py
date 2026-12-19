@@ -1538,6 +1538,7 @@ def run_maker_monitor_scan_for_schedule(db: Session) -> None:
             resolved_config.model_dump(),
             False,
             True,
+            db=db,
         )
         log_info(LogTags.SCHEDULER, f"Queued scheduled Maker Monitor run as job {queued_job.id}", job_id=queued_job.id)
     except MonitorRefused as exc:

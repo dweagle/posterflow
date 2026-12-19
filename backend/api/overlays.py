@@ -92,7 +92,7 @@ def get_overlays_config(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
 def _queue_run(db: Session, mode: str, dry_run: bool = False) -> int:
     job = create_job(db, job_type=JOB_TYPE_OVERLAYS, message=format_start_message("overlays", dry_run=dry_run, qualifier=mode))
-    job_queue.submit(run_overlays_background_job, job.id, job.id, dry_run, mode)
+    job_queue.submit(run_overlays_background_job, job.id, job.id, dry_run, mode, db=db)
     return job.id
 
 

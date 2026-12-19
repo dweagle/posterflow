@@ -228,7 +228,7 @@ def _queue_idarr_for_scope(db, index: int, tmdb_key: str) -> None:
         "tmdb_api_key": tmdb_key,
     })
     new_job = create_job(db, JOB_TYPE_IDARR, "IDarr run after Artwork Pull")
-    job_queue.submit(run_idarr_background_job, new_job.id, new_job.id, config)
+    job_queue.submit(run_idarr_background_job, new_job.id, new_job.id, config, db=db)
     log_info(TAG, f"Queued IDarr run for the scope to rename + upload (job {new_job.id})")
 
 

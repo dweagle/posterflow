@@ -44,7 +44,7 @@ def _episode(number, *, season=2, file=None):
 def _submitted(monkeypatch):
     """The payloads of the jobs the routes and the jobs themselves queue."""
     payloads = []
-    monkeypatch.setattr("core.job_queue.job_queue.submit", lambda _run, _id, _job_id, parsed, *_args: payloads.append(parsed))
+    monkeypatch.setattr("core.job_queue.job_queue.submit", lambda _run, _id, _job_id, parsed, *_args, **_kwargs: payloads.append(parsed))
     return payloads
 
 

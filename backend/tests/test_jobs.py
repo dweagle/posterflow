@@ -88,7 +88,7 @@ def test_start_sync_creates_pending_job(client, test_db, monkeypatch):
 
     queued_calls: list[int] = []
 
-    def _fake_submit(_fn, job_id, *args):
+    def _fake_submit(_fn, job_id, *args, **_kwargs):
         queued_calls.append(job_id)
 
     monkeypatch.setattr("api.jobs.job_queue.submit", _fake_submit)
@@ -122,7 +122,7 @@ def test_start_sync_all_creates_pending_job(client, test_db, monkeypatch):
 
     queued_calls: list[int] = []
 
-    def _fake_submit(_fn, job_id, *args):
+    def _fake_submit(_fn, job_id, *args, **_kwargs):
         queued_calls.append(job_id)
 
     monkeypatch.setattr("api.jobs.job_queue.submit", _fake_submit)
@@ -318,7 +318,7 @@ def test_start_idarr_accepts_scoped_source_filenames(client, test_db, monkeypatc
 
     queued_payloads: list[dict] = []
 
-    def _fake_submit(_fn, _job_id, *_args):
+    def _fake_submit(_fn, _job_id, *_args, **_kwargs):
         queued_payloads.append(dict(_args[-1]))
 
     monkeypatch.setattr("api.jobs.job_queue.submit", _fake_submit)

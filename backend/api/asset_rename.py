@@ -52,7 +52,7 @@ def start_asset_rename(payload: AssetRenameRequest, db: Session = Depends(get_db
         "include": include,
     }
     job = create_job(db, job_type=JOB_TYPE_ASSET_RENAMER, message=format_start_message("asset renamer", dry_run=dry_run))
-    job_queue.submit(run_rename_background_job, job.id, job.id, config_data)
+    job_queue.submit(run_rename_background_job, job.id, job.id, config_data, db=db)
 
     log_user_action("Asset rename requested", dry_run=dry_run, include=include)
     return {

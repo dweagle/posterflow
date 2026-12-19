@@ -1771,7 +1771,7 @@ def test_overlays_api_types_and_config_roundtrip(client, test_db, isolated_overl
 
 def test_saving_overlays_off_does_not_touch_the_servers(client, test_db, isolated_overlay_files, monkeypatch):
     submitted = []
-    monkeypatch.setattr("api.overlays.job_queue", type("Q", (), {"submit": staticmethod(lambda *a: submitted.append(a))})())
+    monkeypatch.setattr("api.overlays.job_queue", type("Q", (), {"submit": staticmethod(lambda *a, **_k: submitted.append(a))})())
     client.post("/api/overlays/config", json={"enabled": True, "types": {"status": {"enabled": True}}})
     _seed_items(test_db, 1, 2)
     resp = client.post("/api/overlays/config", json={"enabled": False, "types": {"status": {"enabled": True}}}).json()
@@ -1783,7 +1783,7 @@ def test_saving_overlays_off_does_not_touch_the_servers(client, test_db, isolate
 
 def test_the_page_counts_badges_without_building_an_engine(client, test_db, isolated_overlay_files, monkeypatch):
     """Opening the page, saving and starting a run count the badge records in the table."""
-    monkeypatch.setattr("api.overlays.job_queue", type("Q", (), {"submit": staticmethod(lambda *a: None)})())
+    monkeypatch.setattr("api.overlays.job_queue", type("Q", (), {"submit": staticmethod(lambda *a, **_k: None)})())
     _seed_items(test_db, 1, 2, 3)
 
     def no_engine(*_args, **_kwargs):
@@ -1838,7 +1838,7 @@ def test_overlays_api_preview_and_run(client, test_db, isolated_overlay_files, m
     assert client.post("/api/overlays/run", json={"mode": "restore"}).status_code == 400  # nothing badged to remove
     client.post("/api/overlays/config", json={"enabled": True, "types": {"status": {"enabled": True}}})
     submitted = {}
-    monkeypatch.setattr("api.overlays.job_queue", type("Q", (), {"submit": staticmethod(lambda *a: submitted.setdefault("args", a))})())
+    monkeypatch.setattr("api.overlays.job_queue", type("Q", (), {"submit": staticmethod(lambda *a, **_k: submitted.setdefault("args", a))})())
     resp = client.post("/api/overlays/run", json={"mode": "full"})
     assert resp.status_code == 200 and resp.json()["job_id"] == submitted["args"][1]
     assert submitted["args"][2:] == (submitted["args"][1], False, "full")

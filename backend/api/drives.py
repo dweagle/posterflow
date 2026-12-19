@@ -351,10 +351,7 @@ def subscribe_drive(drive_id: int, add_to_priority: bool = False, db: Session = 
         db.refresh(scan_job)
         scan_job_id = scan_job.id
         log_info(LogTags.DRIVES, f"Auto-scan queued for local-only drive '{drive.name}'", drive=drive.name, job_id=scan_job_id)
-        job_queue.submit(
-            lambda jid=scan_job_id, did=captured_drive_id: run_sync_one_job(did, jid, triggered_by="auto-scan"),
-            scan_job_id,
-        )
+        job_queue.submit(run_sync_one_job, scan_job_id, captured_drive_id, scan_job_id, triggered_by="auto-scan", db=db)
 
     drive_response = DriveSchema.model_validate(drive).model_dump(mode="json")
     return {

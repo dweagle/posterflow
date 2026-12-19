@@ -2113,7 +2113,7 @@ def ignore_and_upload_maker_idarr_pending_match(
         db.commit()
         db.refresh(job)
         upload_job_id = job.id
-        job_queue.submit(run_idarr_file_upload_job, job.id, job.id, upload_config)
+        job_queue.submit(run_idarr_file_upload_job, job.id, job.id, upload_config, db=db)
 
     log_user_action(
         "Ignored pending IDarr item from the quick-add notice",

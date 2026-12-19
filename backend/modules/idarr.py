@@ -253,7 +253,7 @@ def _queue_idarr_sync_after_run(db: Any, config_data: dict[str, Any], triggered_
         new_job_id = new_job.id
 
         log_info(LogTags.IDARR, f"sync_after_run: queuing personal sync job {new_job_id}", triggered_by=triggered_by_job_id, drive_id=personal_drive_id)
-        job_queue.submit(run_idarr_sync_background_job, new_job_id, new_job_id, sync_config)
+        job_queue.submit(run_idarr_sync_background_job, new_job_id, new_job_id, sync_config, db=db)
 
     except Exception as exc:
         log_error(LogTags.IDARR, f"sync_after_run: failed to queue personal sync: {exc}\n{traceback.format_exc()}", triggered_by=triggered_by_job_id)
@@ -345,6 +345,7 @@ def _queue_idarr_targeted_upload(
                 "idarr_run_id": int(run.id),
                 "triggered_by_job_id": triggered_by_job_id,
             },
+            db=db,
         )
         return upload_job_id
     except Exception as exc:

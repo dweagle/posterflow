@@ -42,7 +42,7 @@ from modules.border import run_border_replacer_background_job
 from modules.overlays import run_overlays_background_job
 from modules.idarr import run_idarr_background_job
 from modules.maker_monitor import run_maker_monitor_scan_for_schedule
-from modules.tools import group_instance_names, remember_tool_job, TOOLS, run_tool_background_job
+from modules.tools import group_instance_names, TOOLS, run_tool_background_job
 from services.tool_profiles import run_settings
 from models.job import JOB_TYPE_TOOLS
 from services.backup import run_backup_to_location
@@ -105,7 +105,7 @@ def _queue_pending_job(
     job = _create_pending_job(db, job_type, target)
     runner_args = args_builder(job) if args_builder else (job.id,)
     kwargs = runner_kwargs or {}
-    job_queue.submit(runner, job.id, *runner_args, **kwargs)
+    job_queue.submit(runner, job.id, *runner_args, db=db, **kwargs)
     return job
 
 
@@ -120,28 +120,6 @@ def _run_scheduled_operation(error_message: str, operation: Callable[[Session], 
     finally:
         db.close()
 
-
-def sync_one_drive_job(drive_id: int, job_id: int) -> dict:
-    """
-    Sync a single drive. Used for both scheduled and manual syncs.
-    Called by APScheduler for scheduled jobs, or as background task for manual syncs.
-    """
-    return run_sync_one_job(drive_id, job_id, triggered_by="scheduled")
-
-def sync_all_drives_job(job_id: int) -> dict:
-    """
-    Sync all subscribed drives. Used for both scheduled and manual syncs.
-    Called by APScheduler for scheduled jobs, or as background task for manual syncs.
-    
-    Args:
-        job_id: ID of the existing job record to track progress
-    """
-    return run_sync_all_job(job_id, triggered_by="scheduled")
-
-def sync_all_artwork_drives_job(job_id: int) -> dict:
-    """Sync all subscribed artwork drives. Artwork is a separate drive type with its own
-    table, so it schedules separately from poster drives (same unified sync entrypoint)."""
-    return run_sync_all_job(job_id, triggered_by="scheduled", sync_posters=False, sync_artwork=True)
 
 def sync_drive_group_for_schedule(drive_group: str) -> None:
     """
@@ -276,14 +254,12 @@ def run_tool_for_schedule(tool_id: str, dry_run: bool = False, profile_id: Optio
         if gone:
             log_warning(LogTags.SCHEDULER, f"Scheduled {tool.label}: profile {', '.join(gone)} no longer exists"
                         + (f"; running '{profile_name}'" if profile_name else ""))
-        job = _queue_pending_job(
+        _queue_pending_job(
             db,
             JOB_TYPE_TOOLS,
             run_tool_background_job,
             args_builder=lambda job: (job.id, tool_id, bool(dry_run and tool.dry_run), settings, profile_name, instance),
         )
-        if job is not None:
-            remember_tool_job(job.id, tool_id)  # busy on the Tools page while it waits in the queue
 
     _run_scheduled_operation("Scheduled tool run failed", _submit)
 
@@ -410,15 +386,16 @@ def run_backup_for_schedule() -> None:
 def sync_one_drive_for_schedule(drive_id: int) -> None:
     """
     Wrapper function for scheduled single-drive syncs.
-    Creates a job record and calls sync_one_drive_job.
+    Creates a job record and queues the sync of that drive.
     """
     def _submit(db: Session) -> None:
         drive = db.query(Drive).filter(Drive.id == drive_id).first()
         _queue_pending_job(
             db,
             JOB_TYPE_SYNC_ONE,
-            sync_one_drive_job,
+            run_sync_one_job,
             args_builder=lambda job: (drive_id, job.id),
+            runner_kwargs={"triggered_by": "scheduled"},
             target=drive.name if drive else None,
         )
 
@@ -427,15 +404,16 @@ def sync_one_drive_for_schedule(drive_id: int) -> None:
 def sync_all_drives_for_schedule() -> None:
     """
     Wrapper function for scheduled all-drives syncs.
-    Creates a job record and calls sync_all_drives_job.
+    Creates a job record and queues the sync of every subscribed drive.
     """
     def _submit(db: Session) -> None:
         drives_count = db.query(Drive).filter(Drive.subscribed == True).count()
         _queue_pending_job(
             db,
             JOB_TYPE_SYNC_ALL,
-            sync_all_drives_job,
+            run_sync_all_job,
             args_builder=lambda job: (job.id,),
+            runner_kwargs={"triggered_by": "scheduled"},
             target=all_drives_target(drives_count),
         )
 
@@ -445,11 +423,13 @@ def sync_all_artwork_drives_for_schedule() -> None:
     """Wrapper for scheduled artwork-drive syncs."""
     def _submit(db: Session) -> None:
         drives_count = db.query(ArtworkDrive).filter(ArtworkDrive.subscribed == True).count()
+        # Artwork is its own kind of drive with its own table, so it has its own schedule; the sync is the same one
         _queue_pending_job(
             db,
             JOB_TYPE_ARTWORK_SYNC,
-            sync_all_artwork_drives_job,
+            run_sync_all_job,
             args_builder=lambda job: (job.id,),
+            runner_kwargs={"triggered_by": "scheduled", "sync_posters": False, "sync_artwork": True},
             target=all_drives_target(drives_count),
         )
 

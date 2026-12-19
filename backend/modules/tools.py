@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from database import SessionLocal
 from core.job_cancel import JobCancelled, check_cancelled
+from core.job_queue import job_arguments, place_of
 from core.logging import (
     LogTags,
     add_job_log_handler,
@@ -54,23 +55,12 @@ Execute = Callable[..., str]  # (db, progress, job_id, dry_run, settings, instan
 
 GROUPS = (("plex", "Plex"), ("jellyfin", "Jellyfin"), ("tofa", "Tofa"), ("sonarr", "Sonarr"), ("radarr", "Radarr"))  # one card per app, in page order
 
-# Tool job id → tool id, for every queued or running tool job: the page shows a tool as busy
-# after a reload. A job row does not say which tool it runs, and stale jobs are failed at startup.
-ACTIVE_TOOL_JOBS: Dict[int, str] = {}
-
-
-def remember_tool_job(job_id: int, tool_id: str) -> None:
-    ACTIVE_TOOL_JOBS[job_id] = tool_id
-
-
 def active_tool_jobs(db: Session) -> Dict[str, int]:
-    """{tool id: job id} for the tool jobs still pending or running."""
-    if not ACTIVE_TOOL_JOBS:
-        return {}
-    live = {job.id for job in db.query(Job.id).filter(Job.id.in_(list(ACTIVE_TOOL_JOBS)), Job.status.in_((JOB_STATUS_PENDING, JOB_STATUS_RUNNING)))}
-    for job_id in [j for j in ACTIVE_TOOL_JOBS if j not in live]:
-        ACTIVE_TOOL_JOBS.pop(job_id, None)
-    return {tool_id: job_id for job_id, tool_id in ACTIVE_TOOL_JOBS.items()}
+    """{tool id: job id} for the tool jobs still pending or running: the page shows a tool as busy
+    after a reload. Which tool a job runs is read from what the job was queued with."""
+    queued_as = place_of(run_tool_background_job)
+    jobs = db.query(Job).filter(Job.runner == queued_as, Job.status.in_((JOB_STATUS_PENDING, JOB_STATUS_RUNNING))).order_by(Job.id)
+    return {tool_id: job.id for job in jobs if (tool_id := job_arguments(job).get("tool_id"))}
 ARR_GROUPS = ("sonarr", "radarr")
 
 
@@ -469,7 +459,6 @@ def run_tool_background_job(job_id: int, tool_id: str, dry_run: bool = False, se
                             profile_name: Optional[str] = None, instance: Optional[str] = None) -> None:
     """`settings` is the profile's (or the run's own) settings, already normalized; `profile_name`
     names the run; `instance` limits a per-instance tool to that one instance."""
-    remember_tool_job(job_id, tool_id)  # a scheduled run is only known from here
     settings = settings or {}
     db = SessionLocal()
     handler_id = add_job_log_handler("tools", job_id, "Tools")
@@ -505,6 +494,5 @@ def run_tool_background_job(job_id: int, tool_id: str, dry_run: bool = False, se
             log_error(LogTags.TOOLS, f"Failed to update job status: {commit_error}\n{traceback.format_exc()}")
             db.rollback()
     finally:
-        ACTIVE_TOOL_JOBS.pop(job_id, None)
         remove_job_log_handler(handler_id, "tools", success=success)
         db.close()

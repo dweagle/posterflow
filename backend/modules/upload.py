@@ -3749,7 +3749,7 @@ def _queue_late_episodes(db: Session, parsed_payload: Dict[str, Any], *, settled
             f"{names} came in while this job ran; job {next_job.id} takes {'it' if len(follow['imported_episodes']) == 1 else 'them'}",
             title=parsed_payload.get("title"),
         )
-        job_queue.submit(run_plex_webhook_background_job, next_job.id, next_job.id, follow, *job_args)
+        job_queue.submit(run_plex_webhook_background_job, next_job.id, next_job.id, follow, *job_args, db=db)
     except Exception as e:
         log_error(LogTags.UPLOADER, f"Could not queue a job for the episodes that came in while this one ran: {e}")
         if follow is not None:

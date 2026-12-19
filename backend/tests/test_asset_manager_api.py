@@ -674,11 +674,6 @@ def test_border_replacer_starts_successfully(client, test_db, monkeypatch, tmp_p
     test_db.add(Setting(key="poster_destination", value=str(tmp_path)))
     test_db.commit()
 
-    def _noop_border_job(job_id, dry_run, mode):
-        return None
-
-    monkeypatch.setattr("api.asset_manager.run_border_replacer_background_job", _noop_border_job)
-
     response = client.post(
         "/api/posterflow/border-replacer/run",
         json={"dry_run": True},
@@ -691,6 +686,9 @@ def test_border_replacer_starts_successfully(client, test_db, monkeypatch, tmp_p
     job = test_db.query(Job).filter(Job.id == data["job_id"]).first()
     assert job is not None
     assert job.job_type == "border_replacer"
+    # the waiting job's own record says what it runs and with what
+    assert (job.status, job.runner) == ("pending", "modules.border:run_border_replacer_background_job")
+    assert json.loads(job.args) == {"args": [job.id, True, "incremental"], "kwargs": {}}
 
 
 def test_flow_config_round_trip(client):
