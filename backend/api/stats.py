@@ -451,10 +451,15 @@ def _thumbnail_for(cache_key: str, image_path: Path, width: int) -> Path:
 
     with Image.open(image_path) as img:
         has_alpha = img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info)
-        img = img.convert("RGBA" if has_alpha else "RGB")
-        if img.width > width:
-            height = max(1, round(img.height * width / img.width))
-            img = img.resize((width, height), Image.LANCZOS)
+        mode = "RGBA" if has_alpha else "RGB"
+        size = (width, max(1, round(img.height * width / img.width)))
+        shrink = img.width > width
+        if shrink:
+            img.draft(None, (size[0] * 2, size[1] * 2))  # a large JPEG is decoded smaller, never under twice the thumbnail: it looks the same
+        if img.mode != mode:
+            img = img.convert(mode)
+        if shrink:
+            img = img.resize(size, Image.LANCZOS)
         thumb_path = cache_dir / f"{stem}.{'png' if has_alpha else 'jpg'}"
         # Write-then-rename so concurrent requests never read a half-written thumb
         tmp_path = thumb_path.with_name(f".{thumb_path.name}.{threading.get_ident()}.tmp")
