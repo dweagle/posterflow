@@ -108,6 +108,19 @@ export interface StartSyncRequest {
   drive_id: number
 }
 
+export interface TmdbSearchResult {
+  tmdb_id: number
+  media_type: 'movie' | 'tv' | 'collection'
+  title: string
+  year: string
+  overview: string
+  poster_url: string
+  homepage: string
+  imdb_id: string | null
+  tvdb_id: number | null
+  auto_matched: boolean
+}
+
 // Every typed route: what it takes and what it answers
 export interface ApiRoutes {
   'GET /api/jobs/': { response: JobSchema[] }
@@ -121,6 +134,8 @@ export interface ApiRoutes {
   'POST /api/maker-tools/reminders': { body: ReminderInput; response: ReminderOut }
   'PUT /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; body: ReminderNoteInput; response: ReminderOut }
   'DELETE /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; response: ReminderDeleted }
+  'GET /api/maker-tools/tmdb/collection-movies': { query: { tmdb_id: number }; response: TmdbSearchResult[] }
+  'GET /api/maker-tools/tmdb/search': { query: { q: string; type?: string; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null }; response: TmdbSearchResult[] }
   'GET /api/schedules/': { query?: { job_type?: string | null }; response: ScheduleResponse[] }
   'POST /api/schedules/': { body: ScheduleCreate; response: ScheduleResponse }
   'GET /api/schedules/{schedule_id}': { path: { schedule_id: number }; response: ScheduleResponse }

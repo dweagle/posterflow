@@ -1,5 +1,5 @@
 import client, { API_URL, deleteData, getData, postData, putData } from './http'
-import type { ReminderInput, ReminderOut } from './generated/apiTypes'
+import type { ReminderInput, ReminderOut, TmdbSearchResult as TmdbSearchAnswer } from './generated/apiTypes'
 import { api } from './typedApi'
 import type { TmdbType } from '../utils/mediaTypes'
 import type { PosterStyleKey } from '../utils/posterStyles'
@@ -113,21 +113,10 @@ export const runMakerMonitor = async (payload: MakerMonitorRunRequest): Promise<
   return postData<MakerMonitorRunQueuedResponse>('/api/maker-tools/monitor/run', payload)
 }
 
-export interface TmdbSearchResult {
-  tmdb_id: number
-  media_type: TmdbType
-  title: string
-  year: string
-  overview: string
-  poster_url: string
-  // Media-server thumb proxy, display fallback only when no public poster URL exists
-  thumb_url?: string | null
-  homepage: string
-  imdb_id: string | null
-  tvdb_id: number | null
-  // True when resolved directly from a carried *arr id (pinned to the top).
-  auto_matched?: boolean
-}
+// A title on a maker card, as the search answers it. A card built here has no auto_matched (true for the
+// title a carried id named, pinned to the top) and may add thumb_url, the media server's own thumb, shown
+// only when there is no public poster.
+export type TmdbSearchResult = Omit<TmdbSearchAnswer, 'auto_matched'> & { auto_matched?: boolean; thumb_url?: string | null }
 
 // A people-collection request on a maker card: the same shape in its own TMDB id namespace. Only
 // the community request cards build one; searches, artwork tools and reminders never see it.
@@ -157,16 +146,14 @@ export function mediaTypeToTmdbFilter(t: string | null | undefined): TmdbSearchF
 }
 
 export const searchTmdb = async (q: string, type: TmdbSearchFilter = 'all', ids?: TmdbSearchIds): Promise<TmdbSearchResult[]> => {
-  const params = new URLSearchParams({ q, type })
-  if (ids?.tmdb_id) params.set('tmdb_id', String(ids.tmdb_id))
-  if (ids?.tvdb_id) params.set('tvdb_id', String(ids.tvdb_id))
-  if (ids?.imdb_id) params.set('imdb_id', ids.imdb_id)
-  return getData<TmdbSearchResult[]>(`/api/maker-tools/tmdb/search?${params.toString()}`)
+  // An id that is empty or 0 is left out
+  const query = { q, type, tmdb_id: ids?.tmdb_id || undefined, tvdb_id: ids?.tvdb_id || undefined, imdb_id: ids?.imdb_id || undefined }
+  return api('GET /api/maker-tools/tmdb/search', { query })
 }
 
 // Movies in a TMDB collection, oldest first — the request card's "Movies in this collection" fold.
 export const getCollectionMovies = async (tmdb_id: number): Promise<TmdbSearchResult[]> =>
-  getData<TmdbSearchResult[]>(`/api/maker-tools/tmdb/collection-movies?tmdb_id=${tmdb_id}`)
+  api('GET /api/maker-tools/tmdb/collection-movies', { query: { tmdb_id } })
 
 export interface TmdbImage {
   file_path: string

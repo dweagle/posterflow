@@ -409,3 +409,27 @@ def test_tmdb_collection_movies_reads_a_collection_once_and_passes_over_parts_th
 
     assert [(a.status_code, [r["tmdb_id"] for r in a.json()]) for a in answers] == [(200, [301]), (200, [301])]
     assert [path for path, _ in asked].count("/collection/8092") == 1
+
+
+def test_a_search_result_and_a_collection_movie_are_answered_with_these_fields_and_no_others(client, test_db):
+    _seed_tmdb_key(test_db)
+    fake_get, _ = _tmdb_at({
+        "/search/movie": {"results": [{"id": 200, "title": "Aliens", "release_date": "1986-07-18", "overview": "More of them.", "poster_path": "/a2.jpg"}]},
+        "/movie/100": {"id": 100, "title": "Alien", "release_date": "1979-05-25", "overview": "One of them."},
+        "/movie/100/external_ids": {"imdb_id": "tt0078748"},
+        "/collection/8092": {"id": 8092, "parts": [{"id": 100, "title": "Alien", "release_date": "1979-05-25"}]},
+    })
+
+    with patch("services.tmdb.requests.get", side_effect=fake_get):
+        found = client.get("/api/maker-tools/tmdb/search", params={"q": "Alien", "type": "movie", "tmdb_id": 100}).json()
+        movies = client.get("/api/maker-tools/tmdb/collection-movies", params={"tmdb_id": 8092}).json()
+
+    alien = {"tmdb_id": 100, "media_type": "movie", "title": "Alien", "year": "1979", "overview": "One of them.", "poster_url": "",
+             "homepage": "https://www.themoviedb.org/movie/100", "imdb_id": "tt0078748", "tvdb_id": None, "auto_matched": True}
+    assert found == [
+        alien,
+        {"tmdb_id": 200, "media_type": "movie", "title": "Aliens", "year": "1986", "overview": "More of them.", "poster_url": "https://image.tmdb.org/t/p/w185/a2.jpg",
+         "homepage": "https://www.themoviedb.org/movie/200", "imdb_id": None, "tvdb_id": None, "auto_matched": False},
+    ]
+    assert movies == [{**alien, "overview": "", "auto_matched": False}]
+

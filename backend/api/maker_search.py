@@ -2,7 +2,7 @@
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -20,17 +20,17 @@ router = APIRouter(prefix="/api/maker-tools", tags=["maker-tools"])
 
 class TmdbSearchResult(BaseModel):
     tmdb_id: int
-    media_type: str  # "movie" | "tv" | "collection"
+    media_type: Literal[*TMDB_TYPES]
     title: str
     year: str
     overview: str
     poster_url: str
     homepage: str
-    imdb_id: str | None = None
-    tvdb_id: int | None = None
+    imdb_id: str | None
+    tvdb_id: int | None
     # True when resolved directly from a carried *arr id (exact, language-independent)
     # rather than from the fuzzy title search — pinned to the top of the results.
-    auto_matched: bool = False
+    auto_matched: bool
 
 
 _YEAR_SUFFIX_RE = re.compile(r"\s+\(?(\d{4})\)?$")
@@ -129,6 +129,9 @@ def _search_result_from_item(item: dict[str, Any], media_type: str) -> TmdbSearc
         overview=str(item.get("overview") or ""),
         poster_url=tmdb.image_url(poster_path, "w185") if poster_path else "",
         homepage=homepage,
+        imdb_id=None,
+        tvdb_id=None,
+        auto_matched=False,
     )
 
 
