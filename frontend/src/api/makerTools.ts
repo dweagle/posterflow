@@ -1,5 +1,5 @@
 import client, { API_URL, deleteData, getData, postData, putData } from './http'
-import type { ReminderInput, ReminderOut, TmdbSearchResult as TmdbSearchAnswer } from './generated/apiTypes'
+import type { PosterCheckItem as PosterCheckBody, PosterStyleEntry, ReminderInput, ReminderOut, TmdbSearchResult as TmdbSearchAnswer } from './generated/apiTypes'
 import { api } from './typedApi'
 import type { TmdbType } from '../utils/mediaTypes'
 import type { PosterStyleKey } from '../utils/posterStyles'
@@ -1084,21 +1084,11 @@ export const openPhotopeaWithPsd = (
   }
 }
 
-export interface PosterStyleEntry {
-  style: string    // "MM2K" | "CL2K" | "Custom"
-  seasons: number[] // sorted season numbers, empty for non-TV
-}
-
-/** PosterAvailability is a list of per-style entries for one item. */
+/** The drive styles one item has a poster in, each with its seasons in order (none for a movie). */
 export type PosterAvailability = PosterStyleEntry[]
 
-export interface PosterCheckItem {
-  tmdb_id?: number | null
-  tvdb_id?: number | null   // a show TMDB doesn't carry is checked by this instead
-  title: string
-  year: string
-  media_type: string
-}
+// A title to check. A card always says its year and kind, though the route takes a title without them
+export type PosterCheckItem = PosterCheckBody & { year: string; media_type: string }
 
 /** The key an item's availability comes back under: its TMDB id, else its TheTVDB id; null for a
  *  custom item with neither, which can't be checked. Mirrors the server. */
@@ -1112,7 +1102,7 @@ export const posterCheckKey = (item: { tmdb_id?: number | null; tvdb_id?: number
 export const checkTmdbPosterAvailability = async (
   items: PosterCheckItem[],
 ): Promise<Record<string, PosterAvailability>> => {
-  return postData<Record<string, PosterAvailability>>('/api/maker-tools/tmdb/poster-check', { items })
+  return api('POST /api/maker-tools/tmdb/poster-check', { body: { items } })
 }
 
 /**

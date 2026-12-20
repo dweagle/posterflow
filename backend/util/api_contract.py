@@ -11,10 +11,12 @@ from typing import Any, Iterable
 from fastapi import APIRouter
 from fastapi.openapi.utils import get_openapi
 
-from api import jobs, maker_search, poster_reminders, schedules
+from api import jobs, maker_poster_check, maker_search, poster_reminders, schedules
 
 # The routers whose routes the frontend calls by type. A router joins by being listed here
-TYPED_ROUTERS: tuple[APIRouter, ...] = (poster_reminders.router, schedules.router, jobs.router, maker_search.router)
+TYPED_ROUTERS: tuple[APIRouter, ...] = (
+    poster_reminders.router, schedules.router, jobs.router, maker_search.router, maker_poster_check.router,
+)
 
 OUTPUT = Path(__file__).resolve().parents[2] / "frontend" / "src" / "api" / "generated" / "apiTypes.ts"
 HEADER = (

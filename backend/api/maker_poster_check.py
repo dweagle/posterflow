@@ -1,6 +1,5 @@
 """The maker tools' poster check: which of a page's titles already have a poster on a synced drive, in which styles and seasons."""
 import re
-from typing import Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, field_validator
@@ -49,7 +48,7 @@ class PosterCheckItem(BaseModel):
     media_type: str = ""  # "movie" | "tv" | "collection" ("person" never matches)
 
     # Cards send whatever the item carries, so a missing id arrives as null.
-    @field_validator("tmdb_id", "tvdb_id", mode="before")
+    @field_validator("tmdb_id", "tvdb_id", mode="before", json_schema_input_type=int | None)
     @classmethod
     def _null_id_is_none(cls, v):
         return 0 if v is None else v
@@ -57,6 +56,11 @@ class PosterCheckItem(BaseModel):
 
 class PosterCheckRequest(BaseModel):
     items: list[PosterCheckItem]
+
+
+class PosterStyleEntry(BaseModel):
+    style: str          # the drive's style; a user's own drive is Custom
+    seasons: list[int]  # the seasons found, lowest first; none for a movie or a collection
 
 
 def poster_check_key(tmdb_id: int | None, tvdb_id: int | None) -> str | None:
@@ -122,7 +126,7 @@ def _names_to_look_for(title: str) -> list[str]:
 def tmdb_poster_check(
     payload: PosterCheckRequest,
     db: Session = Depends(get_db),
-) -> dict[str, list[dict[str, Any]]]:
+) -> dict[str, list[PosterStyleEntry]]:
     """Check the local poster database for matching files for a list of items.
 
     Every synced drive counts, subscribed or not: a group schedule syncs drives the user never
@@ -139,7 +143,7 @@ def tmdb_poster_check(
     """
     from models.poster import Poster
 
-    result: dict[str, list[dict[str, Any]]] = {}
+    result: dict[str, list[PosterStyleEntry]] = {}
     items: list[tuple[str, PosterCheckItem]] = []
     for it in payload.items:
         key = poster_check_key(it.tmdb_id, it.tvdb_id)
@@ -151,7 +155,7 @@ def tmdb_poster_check(
     def _emit(key: str, style_seasons: dict[str, set[int]]) -> None:
         if style_seasons:
             result[key] = [
-                {"style": style, "seasons": sorted(style_seasons[style])}
+                PosterStyleEntry(style=style, seasons=sorted(style_seasons[style]))
                 for style in sorted(style_seasons.keys())
             ]
 

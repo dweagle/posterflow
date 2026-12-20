@@ -13,6 +13,23 @@ export interface JobSchema {
   completed_at: string | null
 }
 
+export interface PosterCheckItem {
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  title: string
+  year?: string
+  media_type?: string
+}
+
+export interface PosterCheckRequest {
+  items: PosterCheckItem[]
+}
+
+export interface PosterStyleEntry {
+  style: string
+  seasons: number[]
+}
+
 export interface ReminderDeleted {
   success: boolean
 }
@@ -135,6 +152,7 @@ export interface ApiRoutes {
   'PUT /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; body: ReminderNoteInput; response: ReminderOut }
   'DELETE /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; response: ReminderDeleted }
   'GET /api/maker-tools/tmdb/collection-movies': { query: { tmdb_id: number }; response: TmdbSearchResult[] }
+  'POST /api/maker-tools/tmdb/poster-check': { body: PosterCheckRequest; response: Record<string, PosterStyleEntry[]> }
   'GET /api/maker-tools/tmdb/search': { query: { q: string; type?: string; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null }; response: TmdbSearchResult[] }
   'GET /api/schedules/': { query?: { job_type?: string | null }; response: ScheduleResponse[] }
   'POST /api/schedules/': { body: ScheduleCreate; response: ScheduleResponse }
