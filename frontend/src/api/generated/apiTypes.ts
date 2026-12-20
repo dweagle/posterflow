@@ -1,6 +1,34 @@
 // Generated from the backend's models by backend/util/api_contract.py. Do not edit by hand.
 // After changing a typed route, run from backend/:  python -m util.api_contract
 
+export interface JobLogContent {
+  content: string
+  filename: string
+}
+
+export interface JobLogFile {
+  name: string
+  path: string
+  size: number
+  modified: number
+  job_id: number | null
+  started_at: string | null
+}
+
+export interface JobLogs {
+  sync_one: JobLogFile[]
+  sync_all: JobLogFile[]
+  asset_upload: JobLogFile[]
+  workflow: JobLogFile[]
+  asset_renamer: JobLogFile[]
+  border_replacer: JobLogFile[]
+  overlays: JobLogFile[]
+  tools: JobLogFile[]
+  unmatched_assets: JobLogFile[]
+  idarr: JobLogFile[]
+  artwork_pull: JobLogFile[]
+}
+
 export interface JobSchema {
   id: number
   job_type: string
@@ -316,6 +344,8 @@ export interface TmdbTvDetails {
 
 // Every typed route: what it takes and what it answers
 export interface ApiRoutes {
+  'GET /api/job-logs/': { response: JobLogs }
+  'GET /api/job-logs/{job_type}/{filename}': { path: { job_type: string; filename: string }; response: JobLogContent }
   'GET /api/jobs/': { response: JobSchema[] }
   'POST /api/jobs/idarr': { body: StartIdarrRequest; response: JobSchema }
   'POST /api/jobs/idarr-sync': { body: StartIdarrSyncRequest; response: JobSchema }

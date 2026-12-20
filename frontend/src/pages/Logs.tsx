@@ -409,13 +409,7 @@ function Logs() {
   const fetchJobLogs = async () => {
     await runWithLoadingState(setJobLogsLoading, async () => {
       try {
-        const data = await getJobLogs()
-        setJobLogs({
-          ...data,
-          asset_renamer: data.asset_renamer ?? [],
-          idarr: data.idarr ?? [],
-          artwork_pull: data.artwork_pull ?? [],
-        })
+        setJobLogs(await getJobLogs())
       } catch (error) {
         console.error('Failed to fetch job logs:', error)
         showToast('Failed to load job logs', 'error')

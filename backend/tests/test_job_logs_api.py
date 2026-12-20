@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from core.config import settings
+from core.job_table import LOG_TYPES
 
 
 def _setup_log_dir(tmp_path: Path, job_type: str) -> Path:
@@ -48,6 +49,46 @@ def test_list_job_logs_returns_files_for_existing_type(client, tmp_path):
         assert data["sync_one"][0]["size"] > 0
     finally:
         settings.log_file = prev
+
+
+def test_the_list_is_answered_with_every_log_type_and_these_fields_for_a_file(client, tmp_path):
+    logs_dir = _setup_log_dir(tmp_path, "workflow")
+    log_file = logs_dir / "workflow" / "workflow.log"
+    log_file.write_text("Job ID: 42\nStarted: 26/12/20 14:05:09\nfirst line\n")
+    (logs_dir / "workflow" / "workflow.1.log").write_text("an older run\n")
+
+    prev = settings.log_file
+    settings.log_file = str(logs_dir / "posterflow.log")
+    try:
+        response = client.get("/api/job-logs/")
+    finally:
+        settings.log_file = prev
+
+    older = logs_dir / "workflow" / "workflow.1.log"
+    assert response.json() == {
+        **{log_type: [] for log_type in LOG_TYPES},
+        "workflow": [
+            {"name": "workflow.log", "path": "workflow/workflow.log", "size": log_file.stat().st_size, "modified": log_file.stat().st_mtime,
+             "job_id": 42, "started_at": "12/20 14:05"},
+            {"name": "workflow.1.log", "path": "workflow/workflow.1.log", "size": older.stat().st_size, "modified": older.stat().st_mtime,
+             "job_id": None, "started_at": None},
+        ],
+    }
+    assert list(response.json()) == list(LOG_TYPES)
+
+
+def test_a_log_is_answered_with_its_text_and_name_and_no_other_field(client, tmp_path):
+    logs_dir = _setup_log_dir(tmp_path, "sync_one")
+    (logs_dir / "sync_one" / "sync_one.log").write_text("log line one\nlog line two\n")
+
+    prev = settings.log_file
+    settings.log_file = str(logs_dir / "posterflow.log")
+    try:
+        response = client.get("/api/job-logs/sync_one/sync_one.log")
+    finally:
+        settings.log_file = prev
+
+    assert response.json() == {"content": "log line one\nlog line two\n", "filename": "sync_one.log"}
 
 
 # ---------------------------------------------------------------------------

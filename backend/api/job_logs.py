@@ -1,7 +1,8 @@
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
+from pydantic import BaseModel, create_model
 from core.config import settings
 from core.logging import log_warning, log_error, LogTags
 from core.job_table import LOG_TYPES
@@ -13,10 +14,25 @@ import re
 
 router = APIRouter(prefix="/api/job-logs", tags=["job-logs"])
 
-JobLogFile = Dict[str, Any]
-JobLogsByType = Dict[str, List[JobLogFile]]
-
 PRIMARY_JOB_TYPES = list(LOG_TYPES)
+
+
+class JobLogFile(BaseModel):
+    name: str
+    path: str               # under the logs folder
+    size: int
+    modified: float         # seconds since 1970
+    job_id: int | None      # read from the file's first lines
+    started_at: str | None  # "MM/DD HH:MM", read from the file's first lines
+
+
+# Every log type's files, oldest run last. A type with no file yet has an empty list
+JobLogs = create_model("JobLogs", **{log_type: (List[JobLogFile], ...) for log_type in LOG_TYPES})
+
+
+class JobLogContent(BaseModel):
+    content: str
+    filename: str
 
 
 def _extract_log_metadata(log_file: Path) -> tuple[Optional[int], Optional[str]]:
@@ -76,14 +92,14 @@ def _collect_log_files(logs_dir: Path, job_type: str) -> List[JobLogFile]:
             continue
 
         job_id, started_at = _extract_log_metadata(log_file)
-        log_files.append({
-            "name": log_file.name,
-            "path": str(log_file.relative_to(logs_dir)),
-            "size": stat.st_size,
-            "modified": stat.st_mtime,
-            "job_id": job_id,
-            "started_at": started_at,
-        })
+        log_files.append(JobLogFile(
+            name=log_file.name,
+            path=str(log_file.relative_to(logs_dir)),
+            size=stat.st_size,
+            modified=stat.st_mtime,
+            job_id=job_id,
+            started_at=started_at,
+        ))
 
     return log_files
 
@@ -92,7 +108,7 @@ def _resolve_job_type_paths(logs_dir: Path, requested_job_type: str) -> List[Pat
     return [logs_dir / requested_job_type]
 
 @router.get("/")
-def list_job_logs() -> JobLogsByType:
+def list_job_logs() -> JobLogs:
     """
     List all job log files organized by job type.
     Returns a dictionary with all job type log files.
@@ -105,11 +121,11 @@ def list_job_logs() -> JobLogsByType:
 
         result[job_type] = log_files
     
-    return result
+    return JobLogs(**result)
 
 
 @router.get("/{job_type}/{filename}")
-def get_job_log(job_type: str, filename: str) -> Dict[str, str]:
+def get_job_log(job_type: str, filename: str) -> JobLogContent:
     """
     Get the contents of a specific job log file.
     """
@@ -133,7 +149,7 @@ def get_job_log(job_type: str, filename: str) -> Dict[str, str]:
     try:
         with open(log_file, 'r') as f:
             content = f.read()
-        return {"content": content, "filename": filename}
+        return JobLogContent(content=content, filename=filename)
     except Exception as e:
         log_error(LogTags.API, f"Failed to read log file {log_file}: {e}")
         raise HTTPException(status_code=500, detail="Failed to read log file")

@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import get_args
 
-from api.job_logs import PRIMARY_JOB_TYPES
+from api.job_logs import PRIMARY_JOB_TYPES, JobLogs
 from api.jobs import JobSchema
 from api.schedules import VALID_JOB_TYPES
 from core import hooks
@@ -260,9 +260,10 @@ def test_frontend_settings_names_a_schedule_from_the_same_labels():
 
 
 def test_frontend_job_logs_are_the_backend_job_logs():
-    listed = _frontend("api/jobs.ts", r"export interface JobLogs \{\n(.*?)\n\}", r"^  (\w+): ")
+    # The list is answered with a field per log type, and the frontend's type is the one written from it
+    assert tuple(JobLogs.model_fields) == LOG_TYPES
+    assert "export type { JobLogFile, JobLogs }" in (FRONTEND / "api/jobs.ts").read_text()
     drawn = set(re.findall(r"toggleSection\('(\w+)'\)", (FRONTEND / "pages/Logs.tsx").read_text()))
-    assert listed == set(LOG_TYPES)
     assert drawn == set(LOG_TYPES)
 
 

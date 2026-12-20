@@ -1,5 +1,5 @@
-import type { JobSchema } from './generated/apiTypes'
-import { downloadFile, getData } from './http'
+import type { JobLogContent, JobLogFile, JobLogs, JobSchema } from './generated/apiTypes'
+import { downloadFile } from './http'
 import { openSocket } from './socket'
 import { api } from './typedApi'
 
@@ -59,35 +59,15 @@ export const startIdarrSync = async (
 }
 
 // Job Logs functions
-export interface JobLogFile {
-  name: string
-  path: string
-  size: number
-  modified: number
-  job_id: number | null
-  started_at: string | null
-}
-
-export interface JobLogs {
-  sync_one: JobLogFile[]
-  sync_all: JobLogFile[]
-  asset_upload: JobLogFile[]
-  workflow: JobLogFile[]
-  asset_renamer: JobLogFile[]
-  border_replacer: JobLogFile[]
-  overlays: JobLogFile[]
-  tools: JobLogFile[]
-  unmatched_assets: JobLogFile[]
-  idarr: JobLogFile[]
-  artwork_pull: JobLogFile[]
-}
+// A log file, and every log type's files, as the backend answers them
+export type { JobLogFile, JobLogs }
 
 export const getJobLogs = async (): Promise<JobLogs> => {
-  return getData('/api/job-logs/')
+  return api('GET /api/job-logs/')
 }
 
-export const getJobLogContent = async (jobType: string, filename: string): Promise<{ content: string; filename: string }> => {
-  return getData(`/api/job-logs/${jobType}/${filename}`)
+export const getJobLogContent = async (jobType: string, filename: string): Promise<JobLogContent> => {
+  return api('GET /api/job-logs/{job_type}/{filename}', { path: { job_type: jobType, filename } })
 }
 
 export const downloadJobLog = (jobType: string, filename: string): Promise<void> => {
