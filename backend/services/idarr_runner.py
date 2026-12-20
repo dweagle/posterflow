@@ -3669,12 +3669,10 @@ class IdarrRunner:
                 self._pending_query().filter(IdarrPendingMatch.asset_key == _pred.asset_key).delete(synchronize_session=False)
                 self.db.delete(_pred)
 
-    def _prune_inactive_cache_keys_for_source(self, source_dir: Path, active_keys: set[str]) -> dict[str, int]:
-        source_files = {
-            entry.name
-            for entry in iter_file_entries(source_dir, recursive=False, strict=True)
-            if not entry.name.startswith(".")
-        }
+    def _prune_inactive_cache_keys_for_source(self, source_dir: Path, active_keys: set[str], *, in_subfolders: bool) -> dict[str, int]:
+        # An artwork drive keeps its files in subfolders, a poster folder at its top.
+        listed = iter_file_entries(source_dir) if in_subfolders else iter_file_entries(source_dir, recursive=False, strict=True)
+        source_files = {entry.name for entry in listed if not entry.name.startswith(".")}
         if not source_files:
             return {"removed_cache": 0, "removed_pending": 0}
 
@@ -5699,7 +5697,7 @@ class IdarrRunner:
                         tmdb_id=_ak_tmdb, tvdb_id=_ak_tvdb, imdb_id=_ak_imdb,
                     ))
             if not single_item_mode:
-                inactive_cache_prune_stats = self._prune_inactive_cache_keys_for_source(source_dir, active_keys)
+                inactive_cache_prune_stats = self._prune_inactive_cache_keys_for_source(source_dir, active_keys, in_subfolders=is_asset_drive)
                 # Full scan = authoritative on-disk set; trim stale current_filenames.
                 disk_filenames = {Path(str(a.get("file_path"))).name for a in assets if a.get("file_path")}
                 trimmed_rows = self._trim_cache_filenames_to_disk(disk_filenames)
