@@ -9,7 +9,7 @@ from fastapi import APIRouter, Header, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
-from util.api_contract import OUTPUT, Unsupported, render, typed_routes
+from util.api_contract import NOT_TYPED, OUTPUT, TYPED_ROUTERS, Unsupported, render, route_names, typed_routes
 from util.api_models import AnswerModel
 
 FRONTEND = Path(__file__).resolve().parent.parent.parent / "frontend" / "src"
@@ -130,6 +130,22 @@ def test_a_route_lists_its_path_query_body_and_answer():
     assert "  'PATCH /api/things/{thing_id}': { path: { thing_id: string }; query: { force: boolean }; body: Part; response: Thing }\n" in text
     assert "  'DELETE /api/things/{thing_id}': { path: { thing_id: number }; response: void }\n" in text
     assert typed_routes([_things()]) == ["PATCH /api/things/{thing_id}", "DELETE /api/things/{thing_id}", "GET /api/things/{thing_id}/parts"]
+
+
+def test_a_route_left_out_has_no_type_and_its_address_may_be_written_by_hand():
+    left_out = ["DELETE /api/things/{thing_id}"]
+
+    assert typed_routes([_things()], left_out) == ["PATCH /api/things/{thing_id}", "GET /api/things/{thing_id}/parts"]
+    assert "DELETE" not in render([_things()], left_out)
+
+
+def test_every_route_left_out_is_a_typed_routers_own_and_one_the_writer_cannot_type():
+    every = {name for router in TYPED_ROUTERS for route in router.routes for name in route_names(route)}
+    assert set(NOT_TYPED) <= every
+
+    for name in NOT_TYPED:
+        with pytest.raises(Unsupported, match=re.escape(name)):
+            render(left_out=[other for other in NOT_TYPED if other != name])
 
 
 def test_an_answer_model_has_a_field_with_a_default_as_always_there():

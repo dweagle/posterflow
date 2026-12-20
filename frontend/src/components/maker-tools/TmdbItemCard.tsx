@@ -141,7 +141,7 @@ const tileStyle = (img: TmdbImage, role: keyof typeof TILE_BOX): CSSProperties |
 // Apple TV keeps its own shapes; a background export folder expects 16:9, so its 4:3 hero can't go there.
 const isWidescreen = (img: TmdbImage): boolean => img.height > 0 && Math.abs(img.width / img.height - 16 / 9) < 0.01
 
-const EMPTY_IMAGES: TmdbImagesResponse = { posters: [], backdrops: [], logos: [] }
+const EMPTY_IMAGES: TmdbImagesResponse = { posters: [], backdrops: [], logos: [], season_posters: null }
 
 // ---------------------------------------------------------------------------
 // Types

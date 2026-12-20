@@ -16,7 +16,7 @@ from models.idarr import normalize_idarr_asset_type
 from services import community_reconcile
 from services.match_report import REFERENCE_SOURCES
 from services.overlays import base as overlay_base
-from util.id_providers import ID_PROVIDER_PATTERN, ID_PROVIDERS, NUMERIC_ID_PROVIDERS
+from util.id_providers import ID_PROVIDER_PATTERN, ID_PROVIDERS, NUMERIC_ID_PROVIDERS, SEASON_PROVIDERS
 from util.image_sources import BROWSE_SOURCES, CANDIDATE_SOURCES, CARD_SOURCES, SQUAREART_SOURCES
 from util.image_types import IMAGE_CONTENT_TYPES, IMAGE_EXTENSIONS, SOURCE_EXTENSIONS
 from util.media_server import jellyfin, plex, tofa, types as server_types
@@ -553,6 +553,13 @@ def test_a_list_of_image_sources_is_a_known_one():
 
 def test_numeric_id_providers_are_the_id_providers_without_imdb():
     assert NUMERIC_ID_PROVIDERS == tuple(provider for provider in ID_PROVIDERS if provider != "imdb")
+
+
+def test_a_season_list_comes_from_an_id_provider_and_the_season_answer_names_them():
+    from api.maker_images import TmdbTvDetails
+
+    assert set(SEASON_PROVIDERS) <= set(ID_PROVIDERS)
+    assert typing.get_args(TmdbTvDetails.model_fields["season_source"].annotation) == SEASON_PROVIDERS
 
 
 def test_frontend_id_providers_are_the_backend_id_providers():

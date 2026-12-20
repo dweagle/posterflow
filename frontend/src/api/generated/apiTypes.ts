@@ -251,6 +251,37 @@ export interface StartSyncRequest {
   drive_id: number
 }
 
+export interface TmdbAppleStorefront {
+  storefront: string
+  iso: string
+  sold_in: string[]
+}
+
+export interface TmdbImage {
+  file_path: string
+  width: number
+  height: number
+  language: string | null
+  vote_average: number
+  url_thumb: string
+  url_full: string
+  origin: string | null
+}
+
+export interface TmdbImagesResponse {
+  posters: TmdbImage[]
+  backdrops: TmdbImage[]
+  logos: TmdbImage[]
+  season_posters: number[] | null
+}
+
+export interface TmdbOverview {
+  overview: string
+  poster_url: string | null
+  original_language: string | null
+  anime: boolean
+}
+
 export interface TmdbSearchResult {
   tmdb_id: number
   media_type: 'movie' | 'tv' | 'collection'
@@ -264,6 +295,25 @@ export interface TmdbSearchResult {
   auto_matched: boolean
 }
 
+export interface TmdbSeasonInfo {
+  season_number: number
+  name: string
+  episode_count: number
+  air_date: string | null
+  poster_url: string | null
+  has_air_date: boolean | null
+}
+
+export interface TmdbTvDetails {
+  season_count: number
+  seasons: TmdbSeasonInfo[]
+  series_type: string | null
+  season_source: 'tmdb' | 'tvdb'
+  tmdb_found: boolean
+  tmdb_seasons: TmdbSeasonInfo[]
+  tvdb_seasons: TmdbSeasonInfo[]
+}
+
 // Every typed route: what it takes and what it answers
 export interface ApiRoutes {
   'GET /api/jobs/': { response: JobSchema[] }
@@ -273,6 +323,10 @@ export interface ApiRoutes {
   'POST /api/jobs/sync-all': { response: JobSchema }
   'GET /api/jobs/{job_id}': { path: { job_id: number }; response: JobSchema }
   'POST /api/jobs/{job_id}/cancel': { path: { job_id: number }; response: JobSchema }
+  'GET /api/maker-tools/apple/images': { query: { media_type: string; title: string; year?: number; tmdb_id?: number; language?: string }; response: TmdbImagesResponse }
+  'GET /api/maker-tools/apple/season-images': { query: { title: string; season_number: number; year?: number; tmdb_id?: number; language?: string }; response: TmdbImagesResponse }
+  'GET /api/maker-tools/fanart/images': { query: { media_type: string; tmdb_id?: number; tvdb_id?: number; imdb_id?: string; language?: string }; response: TmdbImagesResponse }
+  'GET /api/maker-tools/fanart/season-images': { query: { tvdb_id: number; season_number: number; language?: string }; response: TmdbImagesResponse }
   'POST /api/maker-tools/monitor/alert': { body: MonitorAlertRequest; response: MonitorAlert }
   'GET /api/maker-tools/monitor/config': { response: MakerMonitorConfigOutput }
   'POST /api/maker-tools/monitor/config': { body: MakerMonitorConfigInput; response: MakerMonitorConfigOutput }
@@ -283,9 +337,16 @@ export interface ApiRoutes {
   'POST /api/maker-tools/reminders': { body: ReminderInput; response: ReminderOut }
   'PUT /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; body: ReminderNoteInput; response: ReminderOut }
   'DELETE /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; response: ReminderDeleted }
+  'GET /api/maker-tools/tmdb/apple-storefront': { query: { tmdb_id: number; media_type: string }; response: TmdbAppleStorefront }
   'GET /api/maker-tools/tmdb/collection-movies': { query: { tmdb_id: number }; response: TmdbSearchResult[] }
+  'GET /api/maker-tools/tmdb/images': { query: { tmdb_id: number; media_type: string; language?: string }; response: TmdbImagesResponse }
+  'GET /api/maker-tools/tmdb/overview': { query: { tmdb_id: number; media_type: string }; response: TmdbOverview }
   'POST /api/maker-tools/tmdb/poster-check': { body: PosterCheckRequest; response: Record<string, PosterStyleEntry[]> }
   'GET /api/maker-tools/tmdb/search': { query: { q: string; type?: string; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null }; response: TmdbSearchResult[] }
+  'GET /api/maker-tools/tmdb/season-images': { query: { tmdb_id: number; season_number: number; language?: string }; response: TmdbImagesResponse }
+  'GET /api/maker-tools/tv-details': { query?: { tmdb_id?: number; tvdb_id?: number }; response: TmdbTvDetails }
+  'GET /api/maker-tools/tvdb/images': { query: { media_type: string; tvdb_id?: number; imdb_id?: string; language?: string }; response: TmdbImagesResponse }
+  'GET /api/maker-tools/tvdb/season-images': { query: { tvdb_id: number; season_number: number; language?: string }; response: TmdbImagesResponse }
   'GET /api/schedules/': { query?: { job_type?: string | null }; response: ScheduleResponse[] }
   'POST /api/schedules/': { body: ScheduleCreate; response: ScheduleResponse }
   'GET /api/schedules/{schedule_id}': { path: { schedule_id: number }; response: ScheduleResponse }

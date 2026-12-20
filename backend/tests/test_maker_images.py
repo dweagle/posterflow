@@ -116,6 +116,27 @@ def test_tmdb_images_returns_sorted_results(client, test_db):
     assert data["logos"] == []
 
 
+def test_a_gallery_is_answered_with_these_fields_and_no_others(client, test_db):
+    _seed_tmdb_key(test_db)
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = _FAKE_IMAGES_RESPONSE
+
+    with patch("services.tmdb.requests.get", return_value=mock_resp):
+        response = client.get("/api/maker-tools/tmdb/images?tmdb_id=990001&media_type=movie&language=en%2Btextless")
+
+    def image(path, width, height, language, votes, thumb="w300"):
+        return {"file_path": path, "width": width, "height": height, "language": language, "vote_average": votes,
+                "url_thumb": f"https://image.tmdb.org/t/p/{thumb}{path}", "url_full": f"https://image.tmdb.org/t/p/original{path}", "origin": None}
+
+    assert response.json() == {
+        "posters": [image("/p2.jpg", 1000, 1500, None, 9.0), image("/p1.jpg", 1000, 1500, "en", 8.0)],
+        "backdrops": [image("/b1.jpg", 1920, 1080, "en", 7.5, thumb="w780")],
+        "logos": [],
+        "season_posters": None,
+    }
+
+
 def test_tmdb_images_reports_the_seasons_with_a_poster(client, test_db):
     """Shows carry the seasons TMDB has a poster for, read off the show record's per-season
     primary poster (the same cached call tv-details makes)."""
@@ -358,6 +379,26 @@ _FAKE_TV_DETAILS = {
 }
 
 
+def test_a_shows_seasons_are_answered_with_these_fields_and_no_others(client, test_db):
+    _seed_tmdb_key(test_db)
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = _FAKE_TV_DETAILS
+
+    with patch("services.tmdb.requests.get", return_value=mock_resp):
+        response = client.get("/api/maker-tools/tv-details?tmdb_id=990002")
+
+    seasons = [
+        {"season_number": 0, "name": "Specials", "episode_count": 3, "air_date": "2020-01-01", "poster_url": "https://image.tmdb.org/t/p/w185/sp.jpg", "has_air_date": True},
+        {"season_number": 1, "name": "Season 1", "episode_count": 10, "air_date": "2020-06-01", "poster_url": "https://image.tmdb.org/t/p/w185/s1.jpg", "has_air_date": True},
+        {"season_number": 2, "name": "Season 2", "episode_count": 8, "air_date": "2021-06-01", "poster_url": None, "has_air_date": True},
+    ]
+    assert response.json() == {
+        "season_count": 2, "seasons": seasons, "series_type": "Miniseries", "season_source": "tmdb", "tmdb_found": True,
+        "tmdb_seasons": seasons, "tvdb_seasons": [],
+    }
+
+
 def test_tmdb_tv_details_returns_seasons(client, test_db):
     _seed_tmdb_key(test_db)
     mock_resp = MagicMock()
@@ -535,6 +576,21 @@ def test_tmdb_overview_returns_the_description(client, test_db):
 
     assert response.status_code == 200
     assert response.json()["overview"] == "A blade runner must pursue replicants."
+
+
+def test_a_description_is_answered_with_these_fields_and_no_others(client, test_db):
+    _seed_tmdb_key(test_db)
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {"overview": "A blade runner must pursue replicants.", "poster_path": "/br.jpg", "original_language": "EN"}
+
+    with patch("services.tmdb.requests.get", return_value=mock_resp):
+        response = client.get("/api/maker-tools/tmdb/overview?tmdb_id=990003&media_type=movie")
+
+    assert response.json() == {
+        "overview": "A blade runner must pursue replicants.", "poster_url": "https://image.tmdb.org/t/p/w185/br.jpg",
+        "original_language": "en", "anime": False,
+    }
 
 
 def test_tmdb_overview_lets_the_browser_keep_it_for_a_day(client, test_db):

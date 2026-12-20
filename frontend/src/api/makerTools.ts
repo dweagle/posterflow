@@ -13,7 +13,13 @@ import type {
   PosterStyleEntry,
   ReminderInput,
   ReminderOut,
+  TmdbAppleStorefront,
+  TmdbImage as TmdbImageAnswer,
+  TmdbImagesResponse as TmdbImagesAnswer,
+  TmdbOverview,
   TmdbSearchResult as TmdbSearchAnswer,
+  TmdbSeasonInfo,
+  TmdbTvDetails,
 } from './generated/apiTypes'
 import { api } from './typedApi'
 import type { TmdbType } from '../utils/mediaTypes'
@@ -100,69 +106,27 @@ export const searchTmdb = async (q: string, type: TmdbSearchFilter = 'all', ids?
 export const getCollectionMovies = async (tmdb_id: number): Promise<TmdbSearchResult[]> =>
   api('GET /api/maker-tools/tmdb/collection-movies', { query: { tmdb_id } })
 
-export interface TmdbImage {
-  file_path: string
-  width: number
-  height: number
-  language: string | null
-  vote_average: number
-  url_thumb: string
-  url_full: string
-  origin?: string | null   // collection logos: the member movie this came from
-  gemini?: boolean         // a kept Gemini result: gets a remove button, downloads by its canonical name
-  download_name?: string
-}
+// An image in a gallery, as a source answers it. A kept Gemini result is added here: it gets a remove button and downloads by its canonical name
+export type TmdbImage = TmdbImageAnswer & { gemini?: boolean; download_name?: string }
 
-export interface TmdbImagesResponse {
-  posters: TmdbImage[]
-  backdrops: TmdbImage[]
-  logos: TmdbImage[]
-  season_posters?: number[] | null   // shows: seasons this source has a poster for; null/absent = it couldn't say
-}
+// A gallery, as a source answers it. season_posters is a show's seasons the source has a poster for, null when it couldn't say
+export type TmdbImagesResponse = Omit<TmdbImagesAnswer, 'posters' | 'backdrops' | 'logos'> & { posters: TmdbImage[]; backdrops: TmdbImage[]; logos: TmdbImage[] }
 
 export const getTmdbImages = async (tmdb_id: number, media_type: string, language: string = 'en'): Promise<TmdbImagesResponse> => {
-  return getData<TmdbImagesResponse>(`/api/maker-tools/tmdb/images?tmdb_id=${tmdb_id}&media_type=${media_type}&language=${encodeURIComponent(language)}`)
+  return api('GET /api/maker-tools/tmdb/images', { query: { tmdb_id, media_type, language } })
 }
 
 export const getTmdbImageProxyUrl = (file_path: string): string => {
   return `/api/maker-tools/tmdb/image-proxy?path=${encodeURIComponent(file_path)}`
 }
-export interface TmdbSeasonInfo {
-  season_number: number
-  name: string
-  episode_count: number
-  air_date: string | null
-  poster_url: string | null
-  // true = dated episodes exist; false = listed but fully undated (TBA); null = undetermined
-  has_air_date: boolean | null
-}
-
-export interface TmdbTvDetails {
-  season_count: number             // preferred source, excluding specials — drives the card badge
-  seasons: TmdbSeasonInfo[]        // preferred source (TheTVDB when available)
-  series_type: string | null       // TMDB "type": Scripted, Miniseries, Documentary, Reality, etc.
-  season_source: 'tmdb' | 'tvdb'   // which provider the preferred season list came from
-  // False when TMDB has no TV entry for the item's tmdb_id (served from TheTVDB alone); absent on
-  // older servers.
-  tmdb_found?: boolean
-  // Both providers' lists, so the gallery's season picker can follow the source being browsed.
-  tmdb_seasons: TmdbSeasonInfo[]
-  tvdb_seasons: TmdbSeasonInfo[]
-}
+// A show's seasons for its card: the preferred list (TheTVDB's when there is one) and both providers' own lists
+export type { TmdbSeasonInfo, TmdbTvDetails }
 
 /** A title's description on its own — for cards built from data that carries ids but no text. */
-export interface TmdbCardMeta {
-  overview: string
-  poster_url: string | null
-  original_language: string | null   // ISO 639-1; null for collections
-  anime: boolean                      // TMDB anime keyword, or Japanese animation
-}
+export type TmdbCardMeta = TmdbOverview
 
 export const getTmdbOverview = async (tmdb_id: number, media_type: string): Promise<TmdbCardMeta> => {
-  const data = await getData<{ overview: string; poster_url?: string | null; original_language?: string | null; anime?: boolean }>(
-    `/api/maker-tools/tmdb/overview?tmdb_id=${tmdb_id}&media_type=${encodeURIComponent(media_type)}`,
-  )
-  return { overview: data.overview ?? '', poster_url: data.poster_url ?? null, original_language: data.original_language ?? null, anime: data.anime === true }
+  return api('GET /api/maker-tools/tmdb/overview', { query: { tmdb_id, media_type } })
 }
 
 /**
@@ -171,13 +135,11 @@ export const getTmdbOverview = async (tmdb_id: number, media_type: string): Prom
  * Falls back to TMDB when TheTVDB isn't configured or the item has no tvdb_id.
  */
 export const getTvDetails = async (tmdb_id: number, tvdb_id?: number | null): Promise<TmdbTvDetails> => {
-  const params = new URLSearchParams({ tmdb_id: String(tmdb_id) })
-  if (tvdb_id) params.set('tvdb_id', String(tvdb_id))
-  return getData<TmdbTvDetails>(`/api/maker-tools/tv-details?${params.toString()}`)
+  return api('GET /api/maker-tools/tv-details', { query: { tmdb_id, tvdb_id: tvdb_id || undefined } })
 }
 
 export const getSeasonImages = async (tmdb_id: number, season_number: number, language: string = 'en+textless'): Promise<TmdbImagesResponse> => {
-  return getData<TmdbImagesResponse>(`/api/maker-tools/tmdb/season-images?tmdb_id=${tmdb_id}&season_number=${season_number}&language=${encodeURIComponent(language)}`)
+  return api('GET /api/maker-tools/tmdb/season-images', { query: { tmdb_id, season_number, language } })
 }
 
 /** The image sources the gallery can browse. TMDB is always present; TVDB and fanart.tv each need a configured key;
@@ -193,14 +155,13 @@ export const getTvdbImages = async (
   item: { media_type: string; tvdb_id?: number | null; imdb_id?: string | null },
   language: string = 'en+textless',
 ): Promise<TmdbImagesResponse> => {
-  const params = new URLSearchParams({ media_type: item.media_type, language })
-  if (item.tvdb_id) params.set('tvdb_id', String(item.tvdb_id))
-  if (item.imdb_id) params.set('imdb_id', item.imdb_id)
-  return getData<TmdbImagesResponse>(`/api/maker-tools/tvdb/images?${params.toString()}`)
+  // An id the title lacks is left out
+  const query = { media_type: item.media_type, language, tvdb_id: item.tvdb_id || undefined, imdb_id: item.imdb_id || undefined }
+  return api('GET /api/maker-tools/tvdb/images', { query })
 }
 
 export const getTvdbSeasonImages = async (tvdb_id: number, season_number: number, language: string = 'en+textless'): Promise<TmdbImagesResponse> => {
-  return getData<TmdbImagesResponse>(`/api/maker-tools/tvdb/season-images?tvdb_id=${tvdb_id}&season_number=${season_number}&language=${encodeURIComponent(language)}`)
+  return api('GET /api/maker-tools/tvdb/season-images', { query: { tvdb_id, season_number, language } })
 }
 
 /**
@@ -211,15 +172,13 @@ export const getFanartImages = async (
   item: { media_type: string; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null },
   language: string = 'en+textless',
 ): Promise<TmdbImagesResponse> => {
-  const params = new URLSearchParams({ media_type: item.media_type, language })
-  if (item.tmdb_id) params.set('tmdb_id', String(item.tmdb_id))
-  if (item.tvdb_id) params.set('tvdb_id', String(item.tvdb_id))
-  if (item.imdb_id) params.set('imdb_id', item.imdb_id)
-  return getData<TmdbImagesResponse>(`/api/maker-tools/fanart/images?${params.toString()}`)
+  // An id the title lacks is left out
+  const ids = { tmdb_id: item.tmdb_id || undefined, tvdb_id: item.tvdb_id || undefined, imdb_id: item.imdb_id || undefined }
+  return api('GET /api/maker-tools/fanart/images', { query: { media_type: item.media_type, language, ...ids } })
 }
 
 export const getFanartSeasonImages = async (tvdb_id: number, season_number: number, language: string = 'en+textless'): Promise<TmdbImagesResponse> => {
-  return getData<TmdbImagesResponse>(`/api/maker-tools/fanart/season-images?tvdb_id=${tvdb_id}&season_number=${season_number}&language=${encodeURIComponent(language)}`)
+  return api('GET /api/maker-tools/fanart/season-images', { query: { tvdb_id, season_number, language } })
 }
 
 export const getTvdbImageProxyUrl = (url: string): string => {
@@ -228,36 +187,30 @@ export const getTvdbImageProxyUrl = (url: string): string => {
 
 export type AppleImageItem = { media_type: string; title: string; year?: string | number | null; tmdb_id?: number | null }
 
-const appleParams = (item: AppleImageItem, language: string): URLSearchParams => {
-  const params = new URLSearchParams({ media_type: item.media_type, title: item.title, language })
-  if (item.year) params.set('year', String(item.year))
-  if (item.tmdb_id) params.set('tmdb_id', String(item.tmdb_id))   // sharpens which storefronts are searched
-  return params
-}
+// A year or TMDB id the title lacks is left out. The id sharpens which storefronts are searched
+const appleQuery = (item: AppleImageItem, language: string) => ({
+  title: item.title,
+  language,
+  year: item.year ? Number(item.year) : undefined,
+  tmdb_id: item.tmdb_id || undefined,
+})
 
 /** Apple TV images in the gallery's shape, found by title in the storefronts that sell it. A show's
  *  cover art is square and arrives with the posters. Returns empty lists when no store lists it. */
 export const getAppleImages = async (item: AppleImageItem, language: string = 'en+textless'): Promise<TmdbImagesResponse> => {
-  return getData<TmdbImagesResponse>(`/api/maker-tools/apple/images?${appleParams(item, language).toString()}`)
+  return api('GET /api/maker-tools/apple/images', { query: { media_type: item.media_type, ...appleQuery(item, language) } })
 }
 
 export const getAppleSeasonImages = async (item: AppleImageItem, season_number: number, language: string = 'en+textless'): Promise<TmdbImagesResponse> => {
-  const params = appleParams(item, language)
-  params.set('season_number', String(season_number))
-  return getData<TmdbImagesResponse>(`/api/maker-tools/apple/season-images?${params.toString()}`)
+  return api('GET /api/maker-tools/apple/season-images', { query: { ...appleQuery(item, language), season_number } })
 }
 
-/** The Apple TV storefront to open for a title, chosen server-side from where it is sold. */
-export type TmdbAppleStorefront = {
-  storefront: string   // Apple storefront id
-  iso: string          // its country
-  sold_in: string[]    // countries whose Apple TV Store lists the title, preference-ordered
-}
+/** The Apple TV storefront to open for a title, chosen server-side from where it is sold: its id, its country, and the
+ *  countries whose store lists the title, preference-ordered. */
+export type { TmdbAppleStorefront }
 
 export const getTmdbAppleStorefront = (tmdb_id: number, media_type: string): Promise<TmdbAppleStorefront> =>
-  getData<TmdbAppleStorefront>(
-    `/api/maker-tools/tmdb/apple-storefront?tmdb_id=${tmdb_id}&media_type=${encodeURIComponent(media_type)}`,
-  )
+  api('GET /api/maker-tools/tmdb/apple-storefront', { query: { tmdb_id, media_type } })
 
 export type ArtworkSubtype = 'logo' | 'background' | 'squareart'
 // 'poster' is a listable/crop source, not a savable subtype.
@@ -725,7 +678,7 @@ export const geminiFileUrl = (ref: string, download = false): string =>
 /** A kept result as a gallery image. A null language reads as TL (textless) in the grid. */
 export const keptToTmdbImage = (k: KeptGeminiImage): TmdbImage => ({
   file_path: k.ref, width: k.width, height: k.height, language: null, vote_average: 0,
-  url_thumb: k.url_thumb, url_full: k.url_full, gemini: true, download_name: k.download_name,
+  url_thumb: k.url_thumb, url_full: k.url_full, origin: null, gemini: true, download_name: k.download_name,
 })
 
 /** Pin the kept results that belong on this source tab (and season) to the front of their lists. */

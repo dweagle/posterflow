@@ -11,12 +11,17 @@ from typing import Any, Iterable
 from fastapi import APIRouter
 from fastapi.openapi.utils import get_openapi
 
-from api import jobs, maker_monitor, maker_poster_check, maker_search, poster_reminders, schedules, setup
+from api import jobs, maker_images, maker_monitor, maker_poster_check, maker_search, poster_reminders, schedules, setup
 
 # The routers whose routes the frontend calls by type. A router joins by being listed here
 TYPED_ROUTERS: tuple[APIRouter, ...] = (
     poster_reminders.router, schedules.router, jobs.router, maker_search.router, maker_poster_check.router, setup.router,
-    maker_monitor.router,
+    maker_monitor.router, maker_images.router,
+)
+# Routes of a typed router that answer a file. The frontend writes their address itself, as a link or an image's source
+NOT_TYPED: tuple[str, ...] = (
+    "GET /api/maker-tools/tmdb/image-proxy",
+    "GET /api/maker-tools/tvdb/image-proxy",
 )
 
 OUTPUT = Path(__file__).resolve().parents[2] / "frontend" / "src" / "api" / "generated" / "apiTypes.ts"
@@ -149,14 +154,21 @@ def _route(method: str, path: str, operation: dict[str, Any]) -> str:
     return f"  '{where}': {{ {'; '.join(parts)} }}\n"
 
 
-def _description(routers: Iterable[APIRouter]) -> dict[str, Any]:
-    return get_openapi(title="PosterFlow", version="0", routes=[route for router in routers for route in router.routes])
+def route_names(route: Any) -> set[str]:
+    """A route's names, as "GET /api/...". A socket has none."""
+    return {f"{method} {route.path}" for method in getattr(route, "methods", None) or ()}
 
 
-def typed_routes(routers: Iterable[APIRouter] = TYPED_ROUTERS) -> list[str]:
+def _description(routers: Iterable[APIRouter], left_out: Iterable[str]) -> dict[str, Any]:
+    left_out = set(left_out)
+    routes = [route for router in routers for route in router.routes if not route_names(route) & left_out]
+    return get_openapi(title="PosterFlow", version="0", routes=routes)
+
+
+def typed_routes(routers: Iterable[APIRouter] = TYPED_ROUTERS, left_out: Iterable[str] = NOT_TYPED) -> list[str]:
     """Every typed route by name, as "GET /api/...", in the order the frontend file lists them."""
     found = []
-    for path, operations in sorted(_description(routers)["paths"].items()):
+    for path, operations in sorted(_description(routers, left_out)["paths"].items()):
         untyped = sorted(set(operations) - set(METHODS))
         if untyped:
             raise Unsupported(f"{path}: no types for a {untyped[0].upper()} route")
@@ -164,14 +176,14 @@ def typed_routes(routers: Iterable[APIRouter] = TYPED_ROUTERS) -> list[str]:
     return found
 
 
-def render(routers: Iterable[APIRouter] = TYPED_ROUTERS) -> str:
+def render(routers: Iterable[APIRouter] = TYPED_ROUTERS, left_out: Iterable[str] = NOT_TYPED) -> str:
     """The frontend's types file for the typed routes."""
-    routers = tuple(routers)
-    description = _description(routers)
+    routers, left_out = tuple(routers), tuple(left_out)
+    description = _description(routers, left_out)
     # Routes first: what a route cannot have typed is said of the route, not of a model it uses
     routes = "".join(
         _route(method, path, description["paths"][path][method.lower()])
-        for method, path in (route.split(" ", 1) for route in typed_routes(routers))
+        for method, path in (route.split(" ", 1) for route in typed_routes(routers, left_out))
     )
     models = {_model_name(name): body for name, body in description.get("components", {}).get("schemas", {}).items() if name not in ERROR_MODELS}
     blocks = [HEADER] + [_model(name, models[name]) for name in sorted(models)]

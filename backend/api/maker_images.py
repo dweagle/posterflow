@@ -1,11 +1,10 @@
 """The maker tools' image browsers: what TMDB, TheTVDB, fanart.tv and Apple TV hold for a title, with the description
 and the season list its card shows."""
 import re
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from api.maker_shared import _content_disposition, _tmdb_get_json, _tmdb_http_error, _tmdb_raise_http
@@ -16,6 +15,8 @@ from services import fanart
 from services import maker_tmdb
 from services import tmdb
 from services import tvdb
+from util.api_models import AnswerModel
+from util.id_providers import SEASON_PROVIDERS
 from util.media_types import TMDB_LIBRARY_TYPES, TMDB_TYPES
 
 router = APIRouter(prefix="/api/maker-tools", tags=["maker-tools"])
@@ -25,7 +26,7 @@ router = APIRouter(prefix="/api/maker-tools", tags=["maker-tools"])
 # TMDB image browser
 # ---------------------------------------------------------------------------
 
-class TmdbImage(BaseModel):
+class TmdbImage(AnswerModel):
     file_path: str          # e.g. "/abc123.jpg"
     width: int
     height: int
@@ -36,7 +37,7 @@ class TmdbImage(BaseModel):
     origin: str | None = None   # collection logos: the member movie this came from
 
 
-class TmdbImagesResponse(BaseModel):
+class TmdbImagesResponse(AnswerModel):
     posters: list[TmdbImage]
     backdrops: list[TmdbImage]
     logos: list[TmdbImage]
@@ -44,7 +45,7 @@ class TmdbImagesResponse(BaseModel):
     season_posters: list[int] | None = None
 
 
-class TmdbSeasonInfo(BaseModel):
+class TmdbSeasonInfo(AnswerModel):
     season_number: int
     name: str
     episode_count: int    # -1 when the source couldn't say (a failed TVDB episode lookup)
@@ -55,11 +56,11 @@ class TmdbSeasonInfo(BaseModel):
     has_air_date: bool | None = None
 
 
-class TmdbTvDetails(BaseModel):
+class TmdbTvDetails(AnswerModel):
     season_count: int               # preferred source, excluding specials — drives the card badge
     seasons: list[TmdbSeasonInfo]   # preferred source (TheTVDB when available)
     series_type: str | None = None  # TMDB "type": Scripted, Miniseries, Documentary, Reality, etc.
-    season_source: str = "tmdb"     # which provider the preferred season list came from
+    season_source: Literal[*SEASON_PROVIDERS] = "tmdb"  # which provider the preferred season list came from
     # False when TMDB has no TV entry for the tmdb_id (or none was given) — the card then skips
     # the TMDB image tab instead of failing on it.
     tmdb_found: bool = True
@@ -247,7 +248,7 @@ def _tvdb_season_list(tvdb_id: int, db: Session) -> list[TmdbSeasonInfo] | None:
     ]
 
 
-class TmdbOverview(BaseModel):
+class TmdbOverview(AnswerModel):
     overview: str = ""
     # Public CDN poster from the same details response
     poster_url: Optional[str] = None
@@ -381,7 +382,7 @@ def tv_details(tmdb_id: int = 0, tvdb_id: int = 0, db: Session = Depends(get_db)
     )
 
 
-class TmdbAppleStorefront(BaseModel):
+class TmdbAppleStorefront(AnswerModel):
     storefront: str           # Apple storefront id for the artwork-finder link
     iso: str                  # its country
     sold_in: list[str] = []   # countries whose Apple TV Store lists the title, preference-ordered
