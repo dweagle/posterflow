@@ -64,7 +64,7 @@ def _asked(monkeypatch) -> list:
     """Every TMDB id a run verifies from here on."""
     asked = []
 
-    def verify(*, api_key, tmdb_id, asset_type, title, year=None):
+    def verify(*, api_key, tmdb_id, asset_type, title, year=None, **_):
         asked.append(tmdb_id)
         return {"id": tmdb_id, "title": title, "release_date": f"{year}-01-01", "imdb_id": f"tt{tmdb_id:07d}"}, asset_type, None
 

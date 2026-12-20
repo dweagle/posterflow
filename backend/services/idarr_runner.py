@@ -1990,7 +1990,13 @@ class IdarrRunner:
         asset_type: str,
         title: str,
         year: int | None = None,
-    ) -> tuple[dict[str, Any] | None, str | None]:
+        imdb_id: str | None = None,
+        tvdb_id: int | None = None,
+    ) -> tuple[dict[str, Any] | None, str | None, str | None]:
+        """TMDB's record of this id when it is this title, with its type and a note. The title
+        and year must fit. When they no longer do, the id still stands if TMDB lists for it an
+        IMDb or TVDB id the asset has too (the note says "other_ids"): TMDB renames and re-dates
+        titles. With no record the note says why: "title_mismatch" or "not_found"."""
         preferred = TITLE_TMDB_TYPES.get(asset_type)
 
         endpoint_order = [endpoint for endpoint in [preferred, *TMDB_TYPES] if endpoint]
@@ -2016,6 +2022,7 @@ class IdarrRunner:
 
             # The ID exists on TMDB — any failure from here is a mismatch, not a 404.
             found_but_mismatch = True
+            note = None
 
             candidate_title = str(payload.get("title") or payload.get("name") or "")
             if requested_norm and candidate_title:
@@ -2037,19 +2044,31 @@ class IdarrRunner:
                 # title is fully non-ASCII (e.g. Chinese/Japanese).  ratio is 0.0 in that
                 # case, which correctly triggers a mismatch rather than silently accepting
                 # a completely wrong entry.
-                if ratio < 0.80:
-                    continue
-
-                if isinstance(year, int):
+                fits = ratio >= 0.80
+                if fits and isinstance(year, int):
                     candidate_year = IdarrRunner._candidate_year(payload)
-                    if isinstance(candidate_year, int) and abs(candidate_year - year) > 1:
+                    fits = not (isinstance(candidate_year, int) and abs(candidate_year - year) > 1)
+                if not fits:
+                    if not IdarrRunner._lists_an_id_of(api_key=api_key, endpoint=endpoint, tmdb_id=tmdb_id, payload=payload, imdb_id=imdb_id, tvdb_id=tvdb_id):
                         continue
+                    note = "other_ids"
 
             resolved_type = TMDB_TITLE_TYPES.get(endpoint)
-            return payload, resolved_type, None
+            return payload, resolved_type, note
 
         reject_reason = "title_mismatch" if found_but_mismatch else "not_found"
         return None, None, reject_reason
+
+    @staticmethod
+    def _lists_an_id_of(*, api_key: str, endpoint: str, tmdb_id: int, payload: dict[str, Any], imdb_id: str | None, tvdb_id: int | None) -> bool:
+        """Whether TMDB lists, for this record, the IMDb id or the TVDB id given."""
+        if not (imdb_id or tvdb_id):
+            return False
+        listed = payload
+        if endpoint == "tv":  # a show's record does not carry its other ids
+            listed = IdarrRunner._tmdb_external_ids(api_key=api_key, tmdb_id=tmdb_id, asset_type=TMDB_TITLE_TYPES[endpoint])
+        listed_imdb, listed_tvdb = tmdb.other_ids(listed)
+        return bool((imdb_id and imdb_id == listed_imdb) or (tvdb_id and tvdb_id == listed_tvdb))
 
     def _load_cache_map(self, assets: list[dict[str, Any]]) -> dict[str, IdarrAssetCache]:
         keys: set[str] = set()
@@ -2570,17 +2589,19 @@ class IdarrRunner:
                     _verify_cache_key = (_verify_tmdb_id, _verify_asset_type)
                     settled(("verify", _verify_cache_key))
                     if _verify_cache_key in verify_result_cache:
-                        verified_payload, verified_type, verify_reject_reason = verify_result_cache[_verify_cache_key]
+                        verified_payload, verified_type, verify_note = verify_result_cache[_verify_cache_key]
                     else:
-                        verified_payload, verified_type, verify_reject_reason = ask(
+                        verified_payload, verified_type, verify_note = ask(
                             self._tmdb_verify_id, ("verify", _verify_cache_key),
                             api_key=tmdb_api_key,
                             tmdb_id=_verify_tmdb_id,
                             asset_type=_verify_asset_type,
                             title=str(asset.get("title") or ""),
                             year=asset.get("year") if isinstance(asset.get("year"), int) else None,
+                            imdb_id=asset.get("imdb_id") if isinstance(asset.get("imdb_id"), str) else None,
+                            tvdb_id=asset.get("tvdb_id") if isinstance(asset.get("tvdb_id"), int) else None,
                         )
-                        verify_result_cache[_verify_cache_key] = (verified_payload, verified_type, verify_reject_reason)
+                        verify_result_cache[_verify_cache_key] = (verified_payload, verified_type, verify_note)
                         network_lookup_performed = True
 
                     if verified_payload:
@@ -2590,10 +2611,11 @@ class IdarrRunner:
                             _verify_success_log_key = f"{cache_key}::tmdb={int(asset['tmdb_id'])}"
                             if _verify_success_log_key not in verify_success_logged_keys:
                                 verify_success_logged_keys.add(_verify_success_log_key)
+                                _verified_by = " by its IMDb/TVDB ids (TMDB changed its title or year)" if verify_note == "other_ids" else ""
                                 log_info(
                                     LogTags.IDARR,
                                     (
-                                        f"✓ Verified existing TMDB ID {int(asset['tmdb_id'])}: "
+                                        f"✓ Verified existing TMDB ID {int(asset['tmdb_id'])}{_verified_by}: "
                                         f"{_verified_title} ({_verified_year or asset.get('year')})"
                                     ),
                                 )
@@ -2620,7 +2642,7 @@ class IdarrRunner:
                         match_reason = "tmdb_removed"
                         if bool(app_settings.debug):
                             _asset_title = str(asset.get("title") or "")
-                            if verify_reject_reason == "title_mismatch":
+                            if verify_note == "title_mismatch":
                                 log_warning(
                                     LogTags.IDARR,
                                     f"❌ TMDB title mismatch for \"{_asset_title}\": ID {removed_tmdb} exists but title similarity too low — clearing for re-search",

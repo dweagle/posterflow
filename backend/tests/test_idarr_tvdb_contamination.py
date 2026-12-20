@@ -80,7 +80,7 @@ def test_enrich_movie_not_contaminated_by_tv_group_prefill_when_tmdb_differs(tes
     show and does not receive the TV show's TVDB ID."""
     runner = IdarrRunner(test_db)
 
-    def fake_verify(*, api_key, tmdb_id, asset_type, title, year=None):
+    def fake_verify(*, api_key, tmdb_id, asset_type, title, year=None, **_):
         if tmdb_id == 62576:
             return {"id": 62576, "name": title, "first_air_date": "2013-01-01"}, "show", None
         if tmdb_id == 763861:

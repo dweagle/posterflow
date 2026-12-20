@@ -65,7 +65,7 @@ def test_idarr_runner_stale_reverify_picks_up_upstream_relink_with_one_call(test
     monkeypatch.setattr(
         IdarrRunner,
         "_tmdb_verify_id",
-        staticmethod(lambda *, api_key, tmdb_id, asset_type, title, year=None: (
+        staticmethod(lambda *, api_key, tmdb_id, asset_type, title, year=None, **_: (
             {"id": tmdb_id, "name": title, "first_air_date": f"{year}-01-01"}, asset_type, None,
         )),
     )
@@ -307,7 +307,7 @@ def test_a_shows_cards_ask_tmdb_once(test_db, tmp_path, monkeypatch):
         (cards / f"Little House on the Prairie (2026) {{tmdb-283304}} - S01E{number:02d}.jpg").write_bytes(b"x")
     calls = []
     monkeypatch.setattr(IdarrRunner, "_tmdb_external_ids", staticmethod(lambda *, api_key, tmdb_id, asset_type: calls.append(tmdb_id) or {"imdb_id": "tt2431250", "tvdb_id": 459561}))
-    monkeypatch.setattr(IdarrRunner, "_tmdb_verify_id", staticmethod(lambda *, api_key, tmdb_id, asset_type, title, year=None: (
+    monkeypatch.setattr(IdarrRunner, "_tmdb_verify_id", staticmethod(lambda *, api_key, tmdb_id, asset_type, title, year=None, **_: (
         {"id": tmdb_id, "name": title, "first_air_date": f"{year}-01-01"}, asset_type, None)))
 
     assets = runner.scan_asset_drive_subfolders(tmp_path)

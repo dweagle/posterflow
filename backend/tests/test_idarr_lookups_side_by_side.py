@@ -42,7 +42,7 @@ def _tmdb(monkeypatch, *, verify=None, gone=(), wait=lambda tmdb_id: 0.0) -> lis
     """Stand in for TMDB; every ask is noted as (what, id). An id in `gone` no longer exists there."""
     asks = []
 
-    def _verify(*, api_key, tmdb_id, asset_type, title, year=None):
+    def _verify(*, api_key, tmdb_id, asset_type, title, year=None, **_):
         asks.append(("verify", tmdb_id))
         if verify:
             verify(tmdb_id)

@@ -40,7 +40,7 @@ def test_enrich_grouped_assets_reuses_single_tmdb_search(test_db, monkeypatch):
         IdarrRunner,
         "_tmdb_verify_id",
         staticmethod(
-            lambda *, api_key, tmdb_id, asset_type, title, year=None: (
+            lambda *, api_key, tmdb_id, asset_type, title, year=None, **_: (
                 {"id": tmdb_id, "name": title, "first_air_date": "2021-12-19"},
                 "show",
                 None,
@@ -349,7 +349,7 @@ def test_idarr_runner_skips_external_ids_for_collections(test_db, tmp_path, monk
 
     external_calls = 0
 
-    def _fake_tmdb_verify(*, api_key, tmdb_id, asset_type, title, year=None):
+    def _fake_tmdb_verify(*, api_key, tmdb_id, asset_type, title, year=None, **_):
         return {
             "id": 1180834,
             "name": "Troll Collection",
@@ -470,7 +470,7 @@ def test_idarr_runner_reads_a_titles_other_ids_by_the_clients_rule(test_db, tmp_
 def test_idarr_runner_enrichment_emits_progress_callback_updates(test_db, tmp_path, monkeypatch):
     runner = IdarrRunner(test_db)
 
-    def _fake_tmdb_verify(*, api_key, tmdb_id, asset_type, title, year=None):
+    def _fake_tmdb_verify(*, api_key, tmdb_id, asset_type, title, year=None, **_):
         payload = {
             "id": tmdb_id,
             "title": title,
