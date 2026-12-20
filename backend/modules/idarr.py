@@ -1,6 +1,5 @@
 import hashlib
 import os
-import threading
 import traceback
 import json
 from datetime import datetime, timezone
@@ -33,6 +32,7 @@ from models.job import (
     finalize_job_cancelled,
 )
 from core.job_cancel import JobCancelled, check_cancelled
+from core.process_lock import held_by_one
 from models.idarr import IdarrRun, create_idarr_run, prune_idarr_run_history, compact_idarr_run_details_history
 from models.setting import get_setting, upsert_setting
 from services import tmdb
@@ -693,13 +693,13 @@ def _prune_idarr_duplicates(config_data: dict[str, Any]) -> None:
 
 
 # IDarr runs must never overlap (shared source folder + cache table). The default job
-# queue is single-worker so this never blocks, but max_concurrent_jobs can be raised for
-# drive syncs — this lock keeps queued targeted runs serialized regardless.
-_IDARR_JOB_LOCK = threading.Lock()
+# queue runs one job at a time so this never waits, but max_concurrent_jobs can be raised for
+# drive syncs: this lock keeps IDarr runs one after another all the same.
+IDARR_RUN_LOCK = "idarr_run"
 
 
 def run_idarr_background_job(job_id: int, config_data: dict[str, Any]) -> None:
-    with _IDARR_JOB_LOCK:
+    with held_by_one(IDARR_RUN_LOCK):
         _run_idarr_background_job_locked(job_id, config_data)
 
 
