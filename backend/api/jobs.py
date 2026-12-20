@@ -8,7 +8,6 @@ from datetime import datetime, timedelta, timezone
 import asyncio
 import json
 import traceback
-import re
 from pathlib import Path
 from websockets.exceptions import ConnectionClosed
 from uvicorn.protocols.utils import ClientDisconnected
@@ -181,27 +180,6 @@ class JobSchema(BaseModel):
     
     model_config = ConfigDict(from_attributes=True)
 
-class JobDeleted(BaseModel):
-    message: str
-
-
-class WorkflowTimelinePoint(BaseModel):
-    timestamp: str
-    elapsed_seconds: int
-    message: str
-
-
-class WorkflowTimeline(BaseModel):
-    """The last workflow run's steps. A run that was found has its points and duration, a log with no run a message."""
-
-    available: bool
-    source: str
-    points: int | None = None
-    duration_seconds: int | None = None
-    timeline: list[WorkflowTimelinePoint]
-    message: str | None = None
-
-
 class StartSyncRequest(BaseModel):
     drive_id: int
 
@@ -238,101 +216,6 @@ class StartIdarrSyncRequest(BaseModel):
     mode: str | None = None
 
 
-WORKFLOW_START_MARKER = "JOB STARTED: Workflow"
-WORKFLOW_END_MARKERS = [
-    "Workflow completed",
-    "JOB COMPLETED SUCCESSFULLY",
-    "JOB FAILED",
-]
-WORKFLOW_TIME_RE = re.compile(r"^(\d{2}/\d{2}/\d{2} \d{2}:\d{2}:\d{2})")
-
-
-def _workflow_log_path() -> Path:
-    # Matches the sink layout in core/logging.py: <log dir>/<job_type>/<job_type>.log
-    return Path(settings.log_file).parent / "workflow" / "workflow.log"
-
-
-def _parse_workflow_log_timestamp(line: str) -> datetime | None:
-    match = WORKFLOW_TIME_RE.match(line)
-    if not match:
-        return None
-    try:
-        naive = datetime.strptime(match.group(1), "%y/%m/%d %H:%M:%S")
-        return naive.replace(tzinfo=timezone.utc)
-    except Exception:
-        return None
-
-
-def _extract_last_workflow_timeline(log_path: Path) -> list[dict[str, Any]]:
-    if not log_path.exists():
-        return []
-
-    try:
-        lines = log_path.read_text(encoding="utf-8", errors="ignore").splitlines()
-    except Exception:
-        return []
-
-    if not lines:
-        return []
-
-    start_idx = -1
-    for idx, line in enumerate(lines):
-        if WORKFLOW_START_MARKER in line:
-            start_idx = idx
-
-    if start_idx == -1:
-        return []
-
-    end_idx = len(lines) - 1
-    for idx in range(start_idx + 1, len(lines)):
-        line = lines[idx]
-        if any(marker in line for marker in WORKFLOW_END_MARKERS):
-            end_idx = idx
-
-    segment = lines[start_idx : end_idx + 1]
-    start_time = _parse_workflow_log_timestamp(segment[0])
-    if not start_time:
-        return []
-
-    timeline: list[dict[str, Any]] = []
-    last_message: str = ""
-
-    for line in segment:
-        ts = _parse_workflow_log_timestamp(line)
-        if not ts:
-            continue
-
-        if "| [" not in line:
-            continue
-
-        # Keep only operationally-useful transitions to avoid noise
-        relevant = (
-            "Step " in line
-            or "Workflow completed" in line
-            or "JOB COMPLETED SUCCESSFULLY" in line
-            or "JOB FAILED" in line
-            or "Syncing '" in line
-            or "✓ Completed:" in line
-        )
-        if not relevant:
-            continue
-
-        message = line.split("]", 1)[1].strip() if "]" in line else line.strip()
-        if message == last_message:
-            continue
-
-        elapsed = int((ts - start_time).total_seconds())
-        timeline.append(
-            {
-                "timestamp": ts.isoformat(),
-                "elapsed_seconds": max(0, elapsed),
-                "message": message,
-            }
-        )
-        last_message = message
-
-    return timeline
-
 @router.get("/", response_model=List[JobSchema])
 def list_jobs(db: Session = Depends(get_db)) -> List[JobSchema]:
     """List all jobs, most recent first"""
@@ -347,23 +230,6 @@ def get_job(job_id: int, db: Session = Depends(get_db)) -> JobSchema:
         raise HTTPException(status_code=404, detail="Job not found")
     return job
 
-
-# Only the fields a case sets are answered
-@router.get("/workflow/last-run-timeline", response_model_exclude_unset=True)
-def get_last_workflow_timeline() -> WorkflowTimeline:
-    """Return timeline points from the most recent real workflow run log."""
-    log_path = _workflow_log_path()
-    timeline = _extract_last_workflow_timeline(log_path)
-    if not timeline:
-        return WorkflowTimeline(available=False, source=str(log_path), timeline=[], message="No workflow timeline found in log file.")
-
-    return WorkflowTimeline(
-        available=True,
-        source=str(log_path),
-        points=len(timeline),
-        duration_seconds=timeline[-1]["elapsed_seconds"],
-        timeline=timeline,
-    )
 
 @router.post("/sync", response_model=JobSchema)
 def start_sync_one_drive(request: StartSyncRequest, db: Session = Depends(get_db)) -> JobSchema:
@@ -675,16 +541,3 @@ def cancel_job(job_id: int, db: Session = Depends(get_db)) -> JobSchema:
     db.refresh(job)
 
     return job
-
-
-@router.delete("/{job_id}")
-def delete_job(job_id: int, db: Session = Depends(get_db)) -> JobDeleted:
-    """Delete a job record"""
-    job = db.query(Job).filter(Job.id == job_id).first()
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    
-    db.delete(job)
-    db.commit()
-    
-    return JobDeleted(message="Job deleted")

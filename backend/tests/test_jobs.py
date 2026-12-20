@@ -193,25 +193,6 @@ def test_cancel_missing_job_returns_404(client):
     assert response.json()["detail"] == "Job not found"
 
 
-def test_delete_job_success(client, test_db):
-    """Deleting an existing job should return success message."""
-    job = Job(job_type="Delete Me", status="completed", progress=100, message="done")
-    test_db.add(job)
-    test_db.commit()
-    test_db.refresh(job)
-
-    response = client.delete(f"/api/jobs/{job.id}")
-    assert response.status_code == 200
-    assert response.json() == {"message": "Job deleted"}
-
-
-def test_delete_job_404_for_missing_job(client):
-    """Deleting a missing job should return 404."""
-    response = client.delete("/api/jobs/999999")
-    assert response.status_code == 404
-    assert response.json()["detail"] == "Job not found"
-
-
 def test_prune_job_history_removes_old_finished_runs_saved_without_a_finish_time(test_db):
     now = datetime.now(timezone.utc)
     old, recent = now - timedelta(days=40), now - timedelta(days=2)
@@ -526,44 +507,3 @@ def test_a_job_is_answered_with_these_fields_and_no_others(client, test_db):
     }
     assert answered["started_at"].startswith("2026-12-20T06:30:00")
     assert client.get("/api/jobs/").json() == [answered]
-
-
-def test_the_workflow_timeline_says_so_when_the_log_has_no_run(client, monkeypatch, tmp_path):
-    import api.jobs as jobs_module
-
-    log = tmp_path / "workflow.log"
-    monkeypatch.setattr(jobs_module, "_workflow_log_path", lambda: log)
-
-    assert client.get("/api/jobs/workflow/last-run-timeline").json() == {
-        "available": False,
-        "source": str(log),
-        "timeline": [],
-        "message": "No workflow timeline found in log file.",
-    }
-
-
-def test_the_workflow_timeline_lists_the_last_runs_steps(client, monkeypatch, tmp_path):
-    import api.jobs as jobs_module
-
-    log = tmp_path / "workflow.log"
-    log.write_text(
-        "26/12/20 06:30:00 | INFO    | [WORKFLOW ] ▶ JOB STARTED: Workflow\n"
-        "26/12/20 06:30:00 | INFO    | [WORKFLOW ] → Step 1/6: Running IDarr rename\n"
-        "26/12/20 06:30:05 | INFO    | [  IDARR  ] a line that is not a step\n"
-        "26/12/20 06:31:10 | INFO    | [WORKFLOW ] → Step 2/6: Syncing drives\n"
-        "26/12/20 06:35:00 | INFO    | [WORKFLOW ] ✓ Workflow completed\n"
-    )
-    monkeypatch.setattr(jobs_module, "_workflow_log_path", lambda: log)
-
-    assert client.get("/api/jobs/workflow/last-run-timeline").json() == {
-        "available": True,
-        "source": str(log),
-        "points": 3,
-        "duration_seconds": 300,
-        "timeline": [
-            {"timestamp": "2026-12-20T06:30:00+00:00", "elapsed_seconds": 0, "message": "→ Step 1/6: Running IDarr rename"},
-            {"timestamp": "2026-12-20T06:31:10+00:00", "elapsed_seconds": 70, "message": "→ Step 2/6: Syncing drives"},
-            {"timestamp": "2026-12-20T06:35:00+00:00", "elapsed_seconds": 300, "message": "✓ Workflow completed"},
-        ],
-    }
-

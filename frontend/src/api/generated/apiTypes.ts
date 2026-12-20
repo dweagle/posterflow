@@ -1,10 +1,6 @@
 // Generated from the backend's models by backend/util/api_contract.py. Do not edit by hand.
 // After changing a typed route, run from backend/:  python -m util.api_contract
 
-export interface JobDeleted {
-  message: string
-}
-
 export interface JobSchema {
   id: number
   job_type: string
@@ -112,21 +108,6 @@ export interface StartSyncRequest {
   drive_id: number
 }
 
-export interface WorkflowTimeline {
-  available: boolean
-  source: string
-  points?: number | null
-  duration_seconds?: number | null
-  timeline: WorkflowTimelinePoint[]
-  message?: string | null
-}
-
-export interface WorkflowTimelinePoint {
-  timestamp: string
-  elapsed_seconds: number
-  message: string
-}
-
 // Every typed route: what it takes and what it answers
 export interface ApiRoutes {
   'GET /api/jobs/': { response: JobSchema[] }
@@ -134,9 +115,7 @@ export interface ApiRoutes {
   'POST /api/jobs/idarr-sync': { body: StartIdarrSyncRequest; response: JobSchema }
   'POST /api/jobs/sync': { body: StartSyncRequest; response: JobSchema }
   'POST /api/jobs/sync-all': { response: JobSchema }
-  'GET /api/jobs/workflow/last-run-timeline': { response: WorkflowTimeline }
   'GET /api/jobs/{job_id}': { path: { job_id: number }; response: JobSchema }
-  'DELETE /api/jobs/{job_id}': { path: { job_id: number }; response: JobDeleted }
   'POST /api/jobs/{job_id}/cancel': { path: { job_id: number }; response: JobSchema }
   'GET /api/maker-tools/reminders': { response: ReminderOut[] }
   'POST /api/maker-tools/reminders': { body: ReminderInput; response: ReminderOut }
