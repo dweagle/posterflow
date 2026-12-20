@@ -107,6 +107,10 @@ export interface ScheduleUpdate {
   job_config?: string | null
 }
 
+export interface SetupStatus {
+  setup_complete: boolean
+}
+
 export interface StartIdarrRequest {
   dry_run?: boolean
   sync_target_index?: number | null
@@ -159,4 +163,5 @@ export interface ApiRoutes {
   'GET /api/schedules/{schedule_id}': { path: { schedule_id: number }; response: ScheduleResponse }
   'PUT /api/schedules/{schedule_id}': { path: { schedule_id: number }; body: ScheduleUpdate; response: ScheduleResponse }
   'DELETE /api/schedules/{schedule_id}': { path: { schedule_id: number }; response: ScheduleDeleted }
+  'GET /api/setup/status': { response: SetupStatus }
 }

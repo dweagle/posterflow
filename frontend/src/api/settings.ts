@@ -1,6 +1,7 @@
 import type { JobStatus } from '../utils/jobStatuses'
 import type { TitleType } from '../utils/mediaTypes'
 import { getData, postData } from './http'
+import { api } from './typedApi'
 
 
 export interface TestResult {
@@ -48,7 +49,7 @@ export interface RevealSensitiveSettingResponse {
 // API functions
 export const checkSetupComplete = async (): Promise<boolean> => {
   try {
-    const data = await getData<{ setup_complete: boolean }>('/api/setup/status')
+    const data = await api('GET /api/setup/status')
     return data.setup_complete
   } catch (error) {
     return false
