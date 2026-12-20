@@ -281,6 +281,8 @@ export interface MakerIdarrPendingItem {
   created_at?: string | null
   updated_at?: string | null
   source_filenames?: string[] | null
+  // The type the last run gave the title's files
+  files_type?: TitleType | null
   asset_subtype?: 'logo' | 'background' | 'squareart' | 'card' | null
   pending_status?: 'resolved' | 'resolved_renamed' | null
   conflict_files?: string[] | null

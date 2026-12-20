@@ -162,7 +162,7 @@
 .idarr-page .pending-list-card {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;  /* the buttons keep to the top when the file list opens */
   gap: var(--sp-12);
   background: var(--color-surface-inset);
   border: 1px solid var(--color-border);
@@ -320,6 +320,21 @@
   min-width: 0;
   font-size: var(--text-xs);
   padding: var(--sp-4) var(--sp-6);
+}
+
+.idarr-page .pending-list-info {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-12);
+  min-width: 0;
+  flex: 1;
+}
+
+.idarr-page .pending-list-body {
+  display: grid;
+  gap: var(--sp-4);
+  min-width: 0;
+  flex: 1;
 }
 
 .idarr-page .pending-list-main {
@@ -1070,6 +1085,23 @@
 .idarr-page .resolver-asset-header-text div {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.idarr-page .resolver-asset-ids {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-12);
+}
+
+.idarr-page .pending-file-names {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--sp-2);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 
 .idarr-page .resolver-manual-section {

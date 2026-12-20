@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent 
 import { Eye, Play, UploadCloud, Plus, Trash2, FolderOpen, Search, RotateCw, Info, ChevronDown, ChevronRight, AlertTriangle, FileImage } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import IDarrTabs, { IDarrTab } from '../components/IDarr/IDarrTabs'
+import PendingFileNames from '../components/IDarr/PendingFileNames'
 import ConfirmDialog from '../components/ConfirmDialog'
 import UnsavedChangesModal from '../components/asset-manager/UnsavedChangesModal'
 import { useIDarrResolverActions } from '../hooks/useIDarrResolverActions'
@@ -54,6 +55,7 @@ import SaveActions from '../components/SaveActions'
 import { ID_PROVIDER_PATTERN } from '../utils/idProviders'
 import { jobHasEnded } from '../utils/jobStatuses'
 import { tmdbPageUrl, tmdbSearchPageUrl } from '../utils/tmdb'
+import { imdbTitlePageUrl, tvdbSeriesPageUrl } from '../utils/searchLinks'
 
 const IDARR_TAB_STORAGE_KEY = 'posterflow.idarr.activeTab'
 // Pending matches are paginated
@@ -380,6 +382,56 @@ function IDarr() {
       return { label: 'Pending', className: 'chip-pending' }
     }
     return { label: 'Show', className: 'chip-show' }
+  }
+
+  // A pending title's source image: its poster or artwork, a PSD mark, or a placeholder
+  const renderPendingSource = (item: MakerIdarrPendingItem, preview: (url: string | null) => void) => {
+    const subtype = item.asset_subtype ?? null
+    const wide = subtype === 'background' || subtype === 'card'
+    const sourceClass = subtype === 'logo'
+      ? 'resolver-source-asset resolver-source-logo'
+      : wide
+        ? 'resolver-source-asset resolver-source-background'
+        : subtype === 'squareart'
+          ? 'resolver-source-asset resolver-source-squareart'
+          : 'resolver-candidate-poster'
+    const emptyLabel = subtype === 'logo'
+      ? 'No Logo'
+      : subtype === 'background'
+        ? 'No Background'
+        : subtype === 'squareart'
+          ? 'No Square Art'
+          : subtype === 'card'
+            ? 'No Card'
+            : 'No Poster'
+    // PSD sources can't be rendered as an <img>; show a PSD placeholder instead of a broken image.
+    const sourceIsPsd = isPsd(item.preview_url) || (item.source_filenames ?? []).some((f) => isPsd(f))
+    return (
+      <div className="resolver-candidate-poster-wrap">
+        {sourceIsPsd ? (
+          <div className={`${sourceClass} resolver-candidate-poster-placeholder idarr-psd-placeholder`}>
+            <FileImage size={22} />
+            <span>PSD</span>
+          </div>
+        ) : item.preview_url ? (
+          <button
+            type="button"
+            className="resolver-candidate-poster-link resolver-source-preview-trigger"
+            title="Preview source image"
+            onClick={() => preview(getPreviewImageUrl(item.preview_url))}
+          >
+            <img
+              src={getPreviewImageUrl(item.preview_url) || ''}
+              alt={`${item.title} source image`}
+              className={sourceClass}
+              loading="lazy"
+            />
+          </button>
+        ) : (
+          <div className={`${sourceClass} resolver-candidate-poster-placeholder`}>{emptyLabel}</div>
+        )}
+      </div>
+    )
   }
 
   const getPendingReasonChipMeta = (rawReason: string | null | undefined): { label: string; className: string } | null => {
@@ -1942,25 +1994,36 @@ const {
           {pendingItems.map((item, itemIndex) => {
             const globalIndex = pendingPage * PENDING_PAGE_SIZE + itemIndex
             const hasConflictFiles = Array.isArray(item.conflict_files) && item.conflict_files.length > 0
+            const titleAndChips = (
+              <div className="pending-list-main">
+                <span className="pending-list-title">{item.title}{item.year ? ` (${item.year})` : ''}</span>
+                <div className="pending-list-meta">
+                  {(() => {
+                    const reasonChip = getPendingReasonChipMeta(item.pending_reason)
+                    if (!reasonChip) {
+                      return null
+                    }
+                    return <span className={`pending-type-chip pending-status-chip ${reasonChip.className}`}>{reasonChip.label}</span>
+                  })()}
+                  <span
+                    className={`pending-type-chip ${item.type === 'movie' ? 'chip-movie' : item.type === 'collection' ? 'chip-collection' : item.type === 'pending' ? 'chip-pending' : 'chip-show'}`}
+                  >
+                    {item.type === 'movie' ? 'Movie' : item.type === 'collection' ? 'Collection' : item.type === 'pending' ? 'Pending' : 'Show'}
+                  </span>
+                </div>
+              </div>
+            )
             return (
               <div key={item.asset_key} className={`pending-list-card${hasConflictFiles ? ' has-conflict-files' : ''}`}>
-                <div className="pending-list-main">
-                  <span className="pending-list-title">{item.title}{item.year ? ` (${item.year})` : ''}</span>
-                  <div className="pending-list-meta">
-                    {(() => {
-                      const reasonChip = getPendingReasonChipMeta(item.pending_reason)
-                      if (!reasonChip) {
-                        return null
-                      }
-                      return <span className={`pending-type-chip pending-status-chip ${reasonChip.className}`}>{reasonChip.label}</span>
-                    })()}
-                    <span
-                      className={`pending-type-chip ${item.type === 'movie' ? 'chip-movie' : item.type === 'collection' ? 'chip-collection' : item.type === 'pending' ? 'chip-pending' : 'chip-show'}`}
-                    >
-                      {item.type === 'movie' ? 'Movie' : item.type === 'collection' ? 'Collection' : item.type === 'pending' ? 'Pending' : 'Show'}
-                    </span>
+                {hasConflictFiles ? titleAndChips : (
+                  <div className="pending-list-info">
+                    {renderPendingSource(item, setCardPreviewUrl)}
+                    <div className="pending-list-body">
+                      {titleAndChips}
+                      <PendingFileNames names={item.source_filenames} />
+                    </div>
                   </div>
-                </div>
+                )}
                 {hasConflictFiles && (() => {
                   const targetIdTags = extractIdTags(item.conflict_target_name)
                   return (
@@ -2356,28 +2419,9 @@ const {
       return null
     }
 
-    const assetSubtype = resolverItem.asset_subtype ?? null
-    const sourcePosterClass = assetSubtype === 'logo'
-      ? 'resolver-source-asset resolver-source-logo'
-      : assetSubtype === 'background'
-        ? 'resolver-source-asset resolver-source-background'
-        : assetSubtype === 'squareart'
-          ? 'resolver-source-asset resolver-source-squareart'
-          : assetSubtype === 'card'
-            ? 'resolver-source-asset resolver-source-background'
-            : 'resolver-candidate-poster'
-    const sourcePlaceholderLabel = assetSubtype === 'logo'
-      ? 'No Logo'
-      : assetSubtype === 'background'
-        ? 'No Background'
-        : assetSubtype === 'squareart'
-          ? 'No Square Art'
-          : assetSubtype === 'card'
-            ? 'No Card'
-            : 'No Poster'
-    // PSD sources can't be rendered as an <img>; show a PSD placeholder instead of a broken image.
-    const sourceIsPsd = isPsd(resolverItem.preview_url)
-      || (Array.isArray(resolverItem.source_filenames) && resolverItem.source_filenames.some((f) => isPsd(f)))
+    const fileTvdbId = resolverItem.suggested_ids?.tvdb_id || null
+    const fileImdbId = resolverItem.suggested_ids?.imdb_id || null
+    const idsAreFromFiles = !resolverItem.suggested_ids?.tmdb_id && Boolean(fileTvdbId || fileImdbId)
 
     return (
       <Modal onClose={resetResolver} className="resolver-modal" closeOnOverlay={false}>
@@ -2386,30 +2430,7 @@ const {
           <div className="form-group">
             <label className="field-label">Asset</label>
             <div className="resolver-asset-header">
-              <div className="resolver-candidate-poster-wrap">
-                {sourceIsPsd ? (
-                  <div className={`${sourcePosterClass} resolver-candidate-poster-placeholder idarr-psd-placeholder`}>
-                    <FileImage size={22} />
-                    <span>PSD</span>
-                  </div>
-                ) : resolverItem.preview_url ? (
-                  <button
-                    type="button"
-                    className="resolver-candidate-poster-link resolver-source-preview-trigger"
-                    title="Preview source image"
-                    onClick={() => setResolverPreviewUrl(getPreviewImageUrl(resolverItem.preview_url))}
-                  >
-                    <img
-                      src={getPreviewImageUrl(resolverItem.preview_url) || ''}
-                      alt={`${resolverItem.title} source image`}
-                      className={sourcePosterClass}
-                      loading="lazy"
-                    />
-                  </button>
-                ) : (
-                  <div className={`${sourcePosterClass} resolver-candidate-poster-placeholder`}>{sourcePlaceholderLabel}</div>
-                )}
-              </div>
+              {renderPendingSource(resolverItem, setResolverPreviewUrl)}
               <div className="resolver-asset-header-text">
                 <div>{resolverItem.title}{resolverItem.year ? ` (${resolverItem.year})` : ''}</div>
                 <div>
@@ -2418,6 +2439,21 @@ const {
                     return <span className={`pending-type-chip ${chip.className}`}>{chip.label}</span>
                   })()}
                 </div>
+                {(fileTvdbId || fileImdbId) && (
+                  <div className="resolver-asset-ids">
+                    {fileTvdbId && (
+                      <a href={tvdbSeriesPageUrl(fileTvdbId)} target="_blank" rel="noopener noreferrer" className="resolver-candidate-tmdb-link">
+                        TVDB {fileTvdbId} ↗
+                      </a>
+                    )}
+                    {fileImdbId && (
+                      <a href={imdbTitlePageUrl(fileImdbId)} target="_blank" rel="noopener noreferrer" className="resolver-candidate-tmdb-link">
+                        IMDB {fileImdbId} ↗
+                      </a>
+                    )}
+                  </div>
+                )}
+                <PendingFileNames key={resolverItem.asset_key} names={resolverItem.source_filenames} />
               </div>
             </div>
             <small className="resolver-item-count">
@@ -2502,6 +2538,9 @@ const {
                 <input type="text" value={resolverImdbId} onChange={(e) => setResolverImdbId(e.target.value)} placeholder="tt1234567" />
               </div>
             </div>
+            {idsAreFromFiles && (
+              <small className="resolver-type-hint">The TVDB and IMDB IDs are from the file names. Resolve without a TMDB ID to keep the title by them.</small>
+            )}
             <div className="resolver-manual-search-row">
               <input
                 type="text"
@@ -3036,7 +3075,7 @@ const {
       {cardPreviewUrl && (
         <div className="modal-overlay" onClick={() => setCardPreviewUrl(null)}>
           <div className="modal-content resolver-preview-modal">
-            <img src={cardPreviewUrl} alt="Conflict file preview" className={`resolver-preview-image${isTransparentImage(cardPreviewUrl) ? ' idarr-checkered' : ''}`} />
+            <img src={cardPreviewUrl} alt="File preview" className={`resolver-preview-image${isTransparentImage(cardPreviewUrl) ? ' idarr-checkered' : ''}`} />
           </div>
         </div>
       )}

@@ -2232,6 +2232,22 @@ class IdarrRunner:
             rank = min(rank, 0)
         return rank
 
+    @staticmethod
+    def _settled_without_tmdb(cache_payload: dict[str, Any]) -> bool:
+        """Whether the title was last settled by hand with a TVDB or IMDb id alone."""
+        history = cache_payload.get("resolution_history")
+        if not cache_payload.get("resolved_manually") or not isinstance(history, list):
+            return False
+        settled = next((event for event in history if isinstance(event, dict) and event.get("action") == "resolve"), None)
+        return settled is not None and not isinstance(settled.get("tmdb_id"), int)
+
+    @staticmethod
+    def _has_matching_id(asset: dict[str, Any]) -> bool:
+        """Whether a file has an id it is matched by: a TMDB id, or the TVDB or IMDb id its title was settled with by hand."""
+        if isinstance(asset.get("tmdb_id"), int):
+            return True
+        return bool(asset.get("_settled_without_tmdb")) and bool(asset.get("tvdb_id") or asset.get("imdb_id"))
+
     def _cache_row_of(self, asset: dict[str, Any], cache_map: dict[str, IdarrAssetCache], cache_key: str) -> IdarrAssetCache | None:
         """The cache row an asset goes by. With ids already known (from filename tags) it is the
         id-keyed one, so two titles of one name and year with distinct TMDB ids keep their own rows."""
@@ -2518,6 +2534,8 @@ class IdarrRunner:
                     # Manual resolves surface a picker on conflict instead of replacing by mtime.
                     if bool(cache_payload.get("resolved_manually")):
                         asset["_resolved_manually"] = True
+                    if self._settled_without_tmdb(cache_payload):
+                        asset["_settled_without_tmdb"] = True
 
                     # If the item was manually resolved but the canonical title was never
                     # stored (e.g. resolved before the canonical_title fix was added),
@@ -2996,7 +3014,7 @@ class IdarrRunner:
                             if not has_any_id:
                                 cache_state_label = "cached unresolved (no IDs, still unmatched)"
                             elif not has_tmdb_id:
-                                cache_state_label = "cached unchanged (no TMDB ID; using TVDB/IMDB only)"
+                                cache_state_label = "cached unchanged (no TMDB ID; using TVDB/IMDB only)" if self._has_matching_id(asset) else "cached, still pending (no TMDB ID)"
 
                             id_suffix = ""
                             if has_tmdb_id:
@@ -3023,7 +3041,9 @@ class IdarrRunner:
                     enrichment_stats["imdb_assigned"] += 1
 
                 review_required = bool(asset.get("review_required", False))
-                asset["has_id"] = bool(after_tmdb or after_tvdb or after_imdb) and not review_required
+                has_any_id = bool(after_tmdb or after_tvdb or after_imdb) and not review_required
+                # From here has_id says matched: a file with only a TVDB or IMDb id waits in Pending.
+                asset["has_id"] = has_any_id and self._has_matching_id(asset)
                 if not asset["has_id"] and not str(asset.get("match_reason") or "").strip():
                     asset["match_reason"] = "no_match"
 
@@ -3054,7 +3074,7 @@ class IdarrRunner:
                         }
                     )
 
-                if bool(asset.get("has_id")):
+                if has_any_id:
                     canonical_title = str(asset.get("new_title") or asset.get("title") or "").strip()
                     canonical_year = asset.get("new_year") if isinstance(asset.get("new_year"), int) else (asset.get("year") if isinstance(asset.get("year"), int) else None)
                     grouped_resolution_map[cache_key] = {
@@ -3070,6 +3090,7 @@ class IdarrRunner:
                     }
             except Exception as exc:
                 enrichment_stats["errors"] += 1
+                asset["has_id"] = bool(asset.get("has_id")) and self._has_matching_id(asset)
                 log_warning(LogTags.IDARR, f"TMDB enrichment failed for '{asset.get('title', 'unknown')}': {exc}")
 
             asset["_cache_touch"] = network_lookup_performed
@@ -3346,11 +3367,14 @@ class IdarrRunner:
             tvdb_id = int(asset.get("tvdb_id")) if isinstance(asset.get("tvdb_id"), int) else None
             imdb_id = str(asset.get("imdb_id") or "").strip() if isinstance(asset.get("imdb_id"), str) else None
 
-            # ID-keyed when matched; unmatched share the resolver's pending:: key so it's one row,
-            # not an inferred-type row + a pending:: placeholder.
-            entry_type = asset_type if (tmdb_id is not None or tvdb_id is not None or imdb_id) else "pending"
-            key = self._asset_key(asset_type=entry_type, title=title, year=year,
-                                  tmdb_id=tmdb_id, tvdb_id=tvdb_id, imdb_id=imdb_id)
+            # ID-keyed by an id the file is matched by; the rest share the resolver's pending:: key so
+            # it's one row, not an inferred-type row + a pending:: placeholder.
+            if self._has_matching_id(asset):
+                entry_type = asset_type
+                key = self._asset_key(asset_type=entry_type, title=title, year=year, tmdb_id=tmdb_id, tvdb_id=tvdb_id, imdb_id=imdb_id)
+            else:
+                entry_type = "pending"
+                key = self._asset_key(asset_type=entry_type, title=title, year=year)
 
             entry = aggregated.get(key)
             if not entry:
@@ -3363,6 +3387,7 @@ class IdarrRunner:
                     "canonical_title": str(asset.get("new_title") or "").strip(),
                     "canonical_year": asset.get("new_year") if isinstance(asset.get("new_year"), int) else year,
                     "asset_type": entry_type,
+                    "files_type": asset_type,
                     "tmdb_id": None,
                     "tvdb_id": None,
                     "imdb_id": None,
@@ -3615,6 +3640,8 @@ class IdarrRunner:
                 "candidate_reviews": existing_payload.get("candidate_reviews") or predecessor_payload.get("candidate_reviews") or None,
                 "pending_reason": existing_payload.get("pending_reason") or None,
             }
+            if resolved_asset_type == "pending":
+                cache_payload["files_type"] = entry["files_type"]  # the type a resolve by hand saves it as when none is picked
 
             upserted = upsert_idarr_asset_cache(
                 self.db,
@@ -4731,7 +4758,7 @@ class IdarrRunner:
         _rh_tmdb = int(asset["tmdb_id"]) if isinstance(asset.get("tmdb_id"), int) else None
         _rh_tvdb = int(asset["tvdb_id"]) if isinstance(asset.get("tvdb_id"), int) else None
         _rh_imdb = str(asset.get("imdb_id") or "").strip() or None
-        if _rh_tmdb or _rh_tvdb or _rh_imdb:
+        if self._has_matching_id(asset):
             id_keyed = self._asset_key(asset_type=asset_type, title=title, year=year,
                                        tmdb_id=_rh_tmdb, tvdb_id=_rh_tvdb, imdb_id=_rh_imdb)
             row = self._cache_query().filter(IdarrAssetCache.asset_key == id_keyed).first()
@@ -5691,7 +5718,7 @@ class IdarrRunner:
                 _ak_tmdb = int(_aa["tmdb_id"]) if isinstance(_aa.get("tmdb_id"), int) else None
                 _ak_tvdb = int(_aa["tvdb_id"]) if isinstance(_aa.get("tvdb_id"), int) else None
                 _ak_imdb = str(_aa.get("imdb_id") or "").strip() or None
-                if _ak_tmdb or _ak_tvdb or _ak_imdb:
+                if self._has_matching_id(_aa):
                     active_keys.add(self._asset_key(
                         asset_type=_ak_type, title=_ak_title, year=_ak_year,
                         tmdb_id=_ak_tmdb, tvdb_id=_ak_tvdb, imdb_id=_ak_imdb,

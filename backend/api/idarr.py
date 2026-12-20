@@ -257,6 +257,12 @@ def _extract_resolution_history(cache_row: IdarrAssetCache | None) -> list[dict[
     return cleaned
 
 
+def _files_type(cache_payload: dict[str, Any]) -> str | None:
+    """The type the last run gave a pending title's files, when it kept one."""
+    files_type = _normalize_idarr_asset_type(cache_payload.get("files_type"))
+    return files_type if files_type in TITLE_TYPES else None
+
+
 def _extract_candidate_reviews(cache_row: IdarrAssetCache | None) -> dict[str, dict[str, Any]]:
     payload = _extract_payload_dict(cache_row)
     reviews = payload.get("candidate_reviews")
@@ -1454,6 +1460,7 @@ def _build_idarr_pending_items_payload(
                     ),
                 ),
                 "source_filenames": source_filenames,
+                "files_type": _files_type(cache_payload),
                 "asset_subtype": asset_subtype,
                 "pending_status": cache_payload.get("pending_status") or None,
                 "conflict_files": cache_payload.get("conflict_files") if isinstance(cache_payload.get("conflict_files"), list) else None,
@@ -1735,6 +1742,13 @@ def get_maker_idarr_pending_matches_snapshot(sync_target_index: int | None = Non
     }
 
 
+def _pending_base_type(row: IdarrPendingMatch, cache_payload: dict[str, Any]) -> str | None:
+    """The type a pending title goes by: its own, or for one keyed "pending" the type the run gave its files."""
+    if row.asset_type not in (None, "pending"):
+        return row.asset_type
+    return _files_type(cache_payload)
+
+
 @router.post("/pending-matches/resolve")
 def resolve_maker_idarr_pending_match(payload: IdarrPendingResolveRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Resolve or dismiss a pending IDarr match entry."""
@@ -1760,6 +1774,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
         scope_token,
     ).first()
     cache_payload = _extract_payload_dict(existing_cache)
+    base_type = _pending_base_type(row, cache_payload)
     resolution_history = cache_payload.get("resolution_history")
     if not isinstance(resolution_history, list):
         resolution_history = []
@@ -1830,7 +1845,6 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
             tmdb_api_key_for_resolve = tmdb.saved_key(db)
             if tmdb_api_key_for_resolve:
                 explicit_type = _normalize_idarr_asset_type(payload.tmdb_type) if isinstance(payload.tmdb_type, str) and payload.tmdb_type.strip() else None
-                base_type = row.asset_type if row.asset_type not in (None, "pending") else None
                 target_type_for_resolve = explicit_type or inferred_type or base_type or "movie"
                 tmdb_entity = TITLE_TMDB_TYPES.get(target_type_for_resolve, "movie")
                 try:
@@ -1852,7 +1866,6 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
             tmdb_api_key_for_resolve = tmdb.saved_key(db)
             if tmdb_api_key_for_resolve:
                 explicit_type = _normalize_idarr_asset_type(payload.tmdb_type) if isinstance(payload.tmdb_type, str) and payload.tmdb_type.strip() else None
-                base_type = row.asset_type if row.asset_type not in (None, "pending") else None
                 target_type_for_resolve = explicit_type or inferred_type or base_type or "movie"
                 source, external_id = tmdb.id_to_find_by(resolved_imdb_id, resolved_tvdb_id)
                 try:
@@ -1920,8 +1933,7 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
             _cmt = str(selected_candidate.get("media_type") or "").strip().lower()
             if _cmt in TITLE_TYPES:
                 _candidate_type = _cmt
-        _base_type = row.asset_type if row.asset_type not in (None, "pending") else None
-        target_asset_type = _normalize_idarr_asset_type(_explicit_type or inferred_type or _candidate_type or _base_type) or "movie"
+        target_asset_type = _normalize_idarr_asset_type(_explicit_type or inferred_type or _candidate_type or base_type) or "movie"
         # Keep this keyed by the dirty title so the rename run matches the still-dirty file; the
         # runner re-keys it by id and absorbs this row.
         target_asset_key = _idarr_asset_key(target_asset_type, row.title, row.year, scope_token)
@@ -2145,9 +2157,10 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
         log_warning(LogTags.MODULE, "idarr TMDB search blocked: TMDB API key is not configured")
         raise HTTPException(status_code=400, detail="TMDB API key is not configured. Add it in Settings → General → API Keys.")
 
-    # "pending" type searches both movie and tv to cover unmatched items with no type hint
+    # A pending title is searched as movie and TV, or as TV alone when its files are a show's
     if normalized_media_type == "pending":
-        lookup_types = list(LIBRARY_TYPES)
+        waiting = _filter_cache_query_by_scope(db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_key == asset_key), scope_token).first()
+        lookup_types = ["show"] if _files_type(_extract_payload_dict(waiting)) == "show" else list(LIBRARY_TYPES)
     else:
         lookup_types = [normalized_media_type]
 

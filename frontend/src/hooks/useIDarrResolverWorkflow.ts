@@ -61,12 +61,13 @@ export const useIDarrResolverWorkflow = ({
   }
 
   const openResolver = async (item: MakerIdarrPendingItem) => {
-    // Reset the manual section to closed and clear its search when loading a new item.
-    setManualSectionOpen(false)
+    // The manual section opens when an id is filled in, so what Resolve saves is on screen.
+    setManualSectionOpen(Boolean(item.suggested_ids?.tmdb_id || item.suggested_ids?.tvdb_id || item.suggested_ids?.imdb_id))
     setResolverManualSearch('')
     setResolverItem(item)
     setResolverTmdbId(item.suggested_ids?.tmdb_id ? String(item.suggested_ids.tmdb_id) : '')
-    setResolverTmdbType('')
+    // A show's files pick TV Show, so a manual search leaves movies out too.
+    setResolverTmdbType(item.files_type === 'show' ? 'show' : '')
     setResolverTvdbId(item.suggested_ids?.tvdb_id ? String(item.suggested_ids.tvdb_id) : '')
     setResolverImdbId(item.suggested_ids?.imdb_id || '')
     setResolverCandidates(Array.isArray(item.candidates) ? item.candidates : [])

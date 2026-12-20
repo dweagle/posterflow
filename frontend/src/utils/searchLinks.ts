@@ -2,6 +2,10 @@
 // Google carries the year when present (helps disambiguate); ThePosterDB matches poster-set
 // titles, which rarely include a year, so it searches the bare title.
 
+// A title's own page on TheTVDB and on IMDb, by the id each gives it
+export const tvdbSeriesPageUrl = (id: number): string => `https://thetvdb.com/dereferrer/series/${id}`
+export const imdbTitlePageUrl = (id: string): string => `https://www.imdb.com/title/${id}/`
+
 export function googleSearchUrl(title: string, year?: number | string | null): string {
   const t = String(title ?? '').trim()
   const y = year != null && String(year).trim() ? ` ${String(year).trim()}` : ''
