@@ -1,7 +1,8 @@
-"""Stand-in jobs for the runner's tests. Each runs in a process of its own, started by
-tests/job_process_launch.py, so this module is importable without pytest."""
+"""Stand-in jobs for the tests of the runner and of the app's end of it. Each runs in a process of
+its own, started by tests/job_process_launch.py, so this module is importable without pytest."""
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -93,6 +94,15 @@ def queues_another(job_id, next_id):
     _end(job_id)
 
 
+def queues_another_and_waits(job_id, next_id, seconds):
+    db = SessionLocal()
+    try:
+        job_queue.submit(finishes, next_id, next_id, db=db)
+    finally:
+        db.close()
+    waits_for_a_stop(job_id, None, seconds)
+
+
 def says_what_it_runs_with(job_id):
     _end(job_id, message=json.dumps({
         "posters": str(settings.gdrive_dir),
@@ -108,4 +118,48 @@ def leaves_a_thread_running(job_id, seconds):
     _end(job_id)
 
 
-JOBS = (finishes, crashes, logs, prints, waits_for_a_stop, never_looks, queues_another, says_what_it_runs_with, leaves_a_thread_running)
+def logs_and_waits(job_id, seconds):
+    """Logs a line and goes on working: the line is there to read long before the job ends."""
+    log_info(LogTags.SYNC, f"job {job_id} has begun")
+    waits_for_a_stop(job_id, None, seconds)
+
+
+def logs_many(job_id, count):
+    for number in range(count):
+        log_debug(LogTags.SYNC, f"line {number} of job {job_id}")
+    _end(job_id)
+
+
+def returns(job_id):
+    """Ends without closing out its row."""
+
+
+def dies(job_id, how):
+    """Its process ends in the middle of the job: with an exit code, or killed when `how` is below zero."""
+    _say(job_id, f"working in process {os.getpid()}")
+    print("its last words", flush=True)
+    if how < 0:
+        os.kill(os.getpid(), -how)
+    os._exit(how)
+
+
+def dies_under_its_step(job_id, step_id):
+    """A workflow whose process ends while a step of it, a row of its own, runs."""
+    db = SessionLocal()
+    try:
+        update_job_state(db, db.query(Job).filter(Job.id == step_id).first(), status="running", message="Syncing")
+    finally:
+        db.close()
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
+def starts_a_program(job_id, seconds):
+    """A job with no checkpoint, waiting on a program it started."""
+    program = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({seconds})"])  # nosec B603
+    _say(job_id, f"started program {program.pid}")
+    program.wait()
+    _end(job_id, message="its program ran to its end")
+
+
+JOBS = (finishes, crashes, logs, prints, waits_for_a_stop, never_looks, queues_another, queues_another_and_waits, says_what_it_runs_with,
+        leaves_a_thread_running, logs_and_waits, logs_many, returns, dies, dies_under_its_step, starts_a_program)

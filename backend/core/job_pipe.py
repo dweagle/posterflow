@@ -3,7 +3,8 @@
 The job's process writes one JSON object per line on its standard output: a log line it wrote
 ({"log": {...}}), or the id of a job it queued ({"queued": id}). The app writes to the process's
 standard input: `stop <job id>` asks that job to stop at its next checkpoint, and the input
-closing means the app is gone.
+closing means the app is gone. The process ends with 0 once the job has run (its row says how
+it went), 1 when the job raised, or one of the EXIT_ codes below.
 """
 import json
 import os
@@ -13,6 +14,8 @@ from typing import Any, Optional, Tuple
 LOG = "log"
 QUEUED = "queued"
 STOP = "stop"
+EXIT_NOT_WAITING = 3  # the job's row was not waiting, so nothing ran
+EXIT_APP_GONE = 4     # the app's end closed while the job ran
 
 # The format a log writer is put up with for JobPipe.log: a line logged raw comes without the mark
 _MARK = "\x00"

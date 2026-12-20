@@ -1,9 +1,9 @@
 """
-Cooperative job cancellation registry.
+Cooperative job cancellation registry, kept by the process a job runs in.
 
-Jobs run on a thread pool and cannot be force-killed. Instead, a cancel request
-records the job id here; worker code checks `check_cancelled(job_id)` at its
-progress callbacks and loop boundaries and raises `JobCancelled` to unwind.
+A Stop reaches the job's process (core/job_runner.py), which records the job id
+here; worker code checks `check_cancelled(job_id)` at its progress callbacks and
+loop boundaries and raises `JobCancelled` to unwind.
 """
 import threading
 
@@ -33,12 +33,6 @@ def is_cancel_requested(job_id: int) -> bool:
     """Return True if a cancel has been requested for this job."""
     with _lock:
         return int(job_id) in _cancel_requested
-
-
-def clear_cancel(job_id: int) -> None:
-    """Forget any cancel request for a job (call when it reaches a terminal state)."""
-    with _lock:
-        _cancel_requested.discard(int(job_id))
 
 
 def check_cancelled(job_id: int) -> None:

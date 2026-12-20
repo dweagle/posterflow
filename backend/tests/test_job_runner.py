@@ -19,7 +19,7 @@ import core.job_queue as queue_module
 from core import job_pipe
 from core.config import settings
 from core.job_queue import JobQueueManager, saved_args
-from core.job_runner import EXIT_APP_GONE, EXIT_NOT_WAITING
+from core.job_pipe import EXIT_APP_GONE, EXIT_NOT_WAITING
 from core.logging import log_only_to, setup_logging
 from core.process_setup import restore_storage_paths, saved_debug
 from database import Base
@@ -141,7 +141,8 @@ def test_a_job_that_raises_is_closed_out_as_failed(app):
     code, said, errors = _ended(app.start(job_id))
 
     row = app.row(job_id)
-    assert code == 1 and errors == ""
+    assert code == 1
+    assert errors.startswith("Traceback") and errors.rstrip().endswith("RuntimeError: rclone exploded")  # where it raised, for the console
     assert (row.status, row.error, row.runner) == ("failed", "rclone exploded", None)
     assert [value["level"] for _kind, value in said] == ["WARNING"] and "raised RuntimeError" in said[0][1]["message"]
 
@@ -375,7 +376,7 @@ def test_a_queue_that_only_queues_saves_the_job_and_starts_nothing(test_db, monk
     queue.start()
     queue.look()
 
-    assert (told, started, queue._started) == ([row.id], [], set())
+    assert (told, started, queue._started) == ([row.id], [], {})
     assert (row.status, row.runner) == ("pending", "tests.job_process_jobs:finishes")
 
 

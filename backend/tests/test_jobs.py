@@ -158,24 +158,21 @@ def test_cancel_pending_job_marks_cancelled(client, test_db):
     assert refreshed.completed_at is not None
 
 
-def test_cancel_running_job_flags_for_stop(client, test_db):
-    """Cancelling a running job should flag it for cooperative stop, not finalize it here."""
-    from core.job_cancel import is_cancel_requested, clear_cancel
-
+def test_cancel_running_job_tells_its_process_to_stop(client, test_db, monkeypatch):
+    """Cancelling a running job should pass the stop on to its process, not finalize it here."""
     job = Job(job_type="workflow", status="running", progress=42, message="working")
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)
+    told = []
+    monkeypatch.setattr("api.jobs.job_queue.stop", told.append)
 
-    try:
-        response = client.post(f"/api/jobs/{job.id}/cancel")
-        assert response.status_code == 200
-        data = response.json()
-        # Still running from the API's perspective — the worker finalizes it.
-        assert data["status"] == "running"
-        assert is_cancel_requested(job.id)
-    finally:
-        clear_cancel(job.id)
+    response = client.post(f"/api/jobs/{job.id}/cancel")
+    assert response.status_code == 200
+    data = response.json()
+    # Still running from the API's perspective — the worker finalizes it.
+    assert (data["status"], data["message"]) == ("running", "Stopping…")
+    assert told == [job.id]
 
 
 def test_cancel_terminal_job_rejected(client, test_db):

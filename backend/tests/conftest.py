@@ -93,6 +93,15 @@ def _run_button_holds_no_workflow():
 
 
 @pytest.fixture(autouse=True)
+def _no_stop_left_asked():
+    """A job's process forgets its stops when it ends. The tests share one process, and job ids repeat from test to test."""
+    from core import job_cancel
+
+    yield
+    job_cancel._cancel_requested.clear()
+
+
+@pytest.fixture(autouse=True)
 def _clear_upstream_caches():
     """Upstream response caches are process-wide, so one test's fetch must not answer another's.
 

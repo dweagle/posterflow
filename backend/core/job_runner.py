@@ -4,27 +4,25 @@
     python -m core.job_runner <job id> --piped   started by the app: see core/job_pipe.py
 
 The job is whatever its row says, run with the settings saved when this process starts. How the
-job ended is on its row. The process ends with 0 once the job has run, EXIT_NOT_WAITING when the
-row was not waiting, so nothing ran, and 1 when the job raised.
+job ended is on its row, and how the process ends is in core/job_pipe.py.
 """
 import argparse
 import os
 import signal
 import sys
 import threading
+import traceback
 from typing import List, Optional
 
 from core.app_timezone import restore_saved_timezone
 from core.config import settings
 from core.job_cancel import JobCancelled, request_cancel
-from core.job_pipe import LOG_FORMAT, JobPipe, stop_asked
+from core.job_pipe import EXIT_APP_GONE, EXIT_NOT_WAITING, LOG_FORMAT, JobPipe, stop_asked
 from core.job_queue import job_queue, run_job
 from core.logging import log_only_to
 from core.process_setup import pin_plex_client_identity, restore_storage_paths, saved_debug, set_process_name
 from database import SessionLocal
 
-EXIT_NOT_WAITING = 3
-EXIT_APP_GONE = 4
 LEFTOVER_THREAD_SECONDS = 10
 
 
@@ -38,10 +36,17 @@ def _own_standard_output() -> int:
     return out
 
 
+def _end_with_the_app() -> None:
+    """The app's end closed: this process ends at once, and the job's row stays as it is for the
+    app to close out. Started by the app it leads a process group of its own, and the programs
+    the job started end with it."""
+    if os.getpgrp() == os.getpid():
+        os.killpg(0, signal.SIGTERM)
+    os._exit(EXIT_APP_GONE)
+
+
 def _listen(app: int) -> None:
-    """What the app says: a job to stop, flagged for its next checkpoint. When the app's end
-    closes the app is gone, and this process ends at once: the job's row stays 'running' for
-    the app's next start to close out.
+    """What the app says: a job to stop, flagged for its next checkpoint, or nothing more.
     Read straight from the descriptor: a thread waiting inside sys.stdin breaks Python's own exit."""
     unread = b""
     while True:
@@ -50,7 +55,7 @@ def _listen(app: int) -> None:
         except OSError:
             said = b""
         if not said:
-            os._exit(EXIT_APP_GONE)
+            _end_with_the_app()
         *lines, unread = (unread + said).split(b"\n")
         for line in lines:
             job_id = stop_asked(line)
@@ -115,6 +120,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     except JobCancelled:
         code = 0
     except Exception:
+        traceback.print_exc()
         code = 1
     _end_within(LEFTOVER_THREAD_SECONDS, code)
     return code

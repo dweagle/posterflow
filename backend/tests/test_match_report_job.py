@@ -71,11 +71,8 @@ def test_cancel_request_stops_the_job_at_the_next_tick(test_db, monkeypatch):
         raise AssertionError("progress must raise before the scan continues")
 
     monkeypatch.setattr(job_module, "build_match_report", fake_build)
-    try:
-        with pytest.raises(JobCancelled):
-            job_module.run_match_report_background_job(job_id, ITEM)
-    finally:
-        job_cancel.clear_cancel(job_id)
+    with pytest.raises(JobCancelled):
+        job_module.run_match_report_background_job(job_id, ITEM)
 
     assert finalized == [job_id]
     test_db.expire_all()

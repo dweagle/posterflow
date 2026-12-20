@@ -211,10 +211,10 @@ FIELD_LIST: List[Field] = [
           help="TMDB's chart of upcoming movies, and of shows airing today. At most the top 500. For movies you can name a region. Shows have one chart for all."),
     Field("list", "MDBList list", G_LIST, "tag", _HAS, placeholder="https://mdblist.com/lists/name/list", pattern=MDBLIST.pattern,
           op_labels={"is": "has the item", "is_not": "does not have it"},
-          help="The address of a public MDBList list. Lists are read again every six hours."),
+          help="The address of a public MDBList list. Lists are read again on every run."),
     Field("tmdb_list", "TMDB list", G_LIST, "tag", _HAS, placeholder=TMDB_LIST_EXAMPLE, pattern=TMDB_LIST.pattern,
           op_labels={"is": "has the item", "is_not": "does not have it"},
-          help="The address of a public TMDB list, or just its number. Lists are read again every six hours."),
+          help="The address of a public TMDB list, or just its number. Lists are read again on every run."),
     Field("id_list", "List of ids", G_LIST, "tag", _HAS, placeholder="https://example.com/list.txt",
           op_labels={"is": "has the item", "is_not": "does not have it"},
           help="A text file with one id per line: an IMDb id like tt0113277, or tmdb:949, movie:tmdb:949, show:tmdb:1399, tvdb:121361. "

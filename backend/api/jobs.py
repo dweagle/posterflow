@@ -37,7 +37,6 @@ from modules.idarr import run_idarr_background_job, run_idarr_sync_background_jo
 from models.idarr import resolve_idarr_scope_token
 from core.logging import LogTags, log_debug, log_info, log_warning, log_error, log_user_action
 from core.job_queue import job_queue
-from core.job_cancel import request_cancel, clear_cancel
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
@@ -636,9 +635,9 @@ def start_idarr_sync_job(request: StartIdarrSyncRequest, db: Session = Depends(g
 def cancel_job(job_id: int, db: Session = Depends(get_db)) -> JobSchema:
     """Request cancellation of a running or queued job.
 
-    Queued jobs are cancelled immediately. A running job is flagged and stops at
-    its next checkpoint (progress callback / loop boundary), then finalizes as
-    'cancelled' from within its worker.
+    Queued jobs are cancelled immediately. A running job is told to stop: it stops at
+    its next checkpoint (progress callback / loop boundary) and finalizes as 'cancelled'
+    itself, and its process is ended if it has not stopped by then (see core/job_process.py).
     """
     job = db.query(Job).filter(Job.id == job_id).first()
     if not job:
@@ -649,15 +648,12 @@ def cancel_job(job_id: int, db: Session = Depends(get_db)) -> JobSchema:
 
     log_user_action(f"Stop requested for job {job_id} ({job.job_type})")
 
-    # Flag for cooperative cancellation (running jobs notice this at a checkpoint).
-    request_cancel(job_id)
-
     if job_queue.cancel(db, job_id):
         # It was still waiting, so it never starts: finalize now.
         finalize_job_cancelled(db, job_id)
-        clear_cancel(job_id)
     else:
-        # Running — let the worker unwind and finalize. Reflect the intent now.
+        # Running: its process is told, and the job unwinds and finalizes. Reflect the intent now.
+        job_queue.stop(job_id)
         update_job_state(db, job, message="Stopping…")
     db.refresh(job)
 

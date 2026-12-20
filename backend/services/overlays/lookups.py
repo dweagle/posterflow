@@ -4,8 +4,8 @@ episode is a finale) and MDBList lists (who is on one).
 
 Every answer covers all items at once: one request per label and library, one per Arr
 instance, one per list. Server answers live as long as the engine (a run, an upload job). Arr
-and list answers are kept for the whole process for a while, so a string of webhook uploads
-does not ask again each time. A rebuild asks everything again.
+and list answers are kept for the whole process for a while, so the steps of one job do not
+ask again. Every job asks for itself. A rebuild asks everything again.
 
 A name compared in part (contains, begins with, a regex) is settled from the names there are:
 the library's labels (genres, studios, collections) or the instance's tags are listed once, and

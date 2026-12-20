@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from core.job_cancel import JobCancelled, clear_cancel, request_cancel
+from core.job_cancel import JobCancelled, request_cancel
 from models.overlay import OverlayItem
 from test_overlays import FakeClient, FakeMetadata, _engine, _item, _sources, _state_items
 from test_overlays_cards import OwnCardClient, _card, _card_bytes, _config, _episode
@@ -172,11 +172,8 @@ def test_a_cancelled_run_starts_nothing_new_and_records_what_was_sent(test_db, m
 
     monkeypatch.setattr(client, "upload_image", upload_image)
     engine = _side_by_side(test_db, client)
-    try:
-        with pytest.raises(JobCancelled):
-            engine.run(job_id=job_id)
-    finally:
-        clear_cancel(job_id)
+    with pytest.raises(JobCancelled):
+        engine.run(job_id=job_id)
     engine.flush()
     sent = sorted(f"srv|{iid}" for iid, _raw in client.uploads)
     assert 3 <= len(sent) < 16
