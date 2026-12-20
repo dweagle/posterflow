@@ -13,6 +13,128 @@ export interface JobSchema {
   completed_at: string | null
 }
 
+export interface MakerDiscoveryItem {
+  name: string
+  date: string
+  popularity: number
+  overview: string
+  type: string
+  homepage: string
+  language: string
+  poster_url: string
+  imdb_id: string
+  tvdb_id: number | null
+  statuses: MakerDiscoveryTypeStatus[]
+}
+
+export interface MakerDiscoveryTypeStatus {
+  type: string
+  have: boolean
+  have_sources: string[]
+  synced: boolean
+  synced_sources: string[]
+}
+
+export interface MakerMonitorConfigInput {
+  tmdb_api_key?: string
+  lookahead_days?: number
+  drive_ids?: number[]
+  enable_discovery?: boolean
+  discovery_popularity?: number
+  discovery_vote_count?: number
+  discovery_max_results?: number
+  discovery_languages?: string[]
+  missing_retention_days?: number
+}
+
+export interface MakerMonitorConfigOutput {
+  tmdb_api_key: string
+  lookahead_days: number
+  drive_ids: number[]
+  enable_discovery: boolean
+  discovery_popularity: number
+  discovery_vote_count: number
+  discovery_max_results: number
+  discovery_languages: string[]
+  missing_retention_days: number
+}
+
+export interface MakerMonitorDiscoveryResult {
+  shows: MakerDiscoveryItem[]
+  movies: MakerDiscoveryItem[]
+}
+
+export interface MakerMonitorRunQueuedResponse {
+  job_id: number
+  message: string
+}
+
+export interface MakerMonitorRunRequest {
+  config?: MakerMonitorConfigInput | null
+  save_config?: boolean
+}
+
+export interface MonitorAlert {
+  state: 'on' | 'dismissed' | 'later'
+  remind_on: string
+  remind_choices: MonitorRemindChoice[]
+}
+
+export interface MonitorAlertRequest {
+  library_name: string
+  library_type: string
+  tmdb_id: string
+  season_number: number
+  action: 'dismiss' | 'later' | 'restore'
+  remind_days?: number | null
+}
+
+export interface MonitorLibraryWithAlerts {
+  library_name: string
+  library_type: string
+  total_scanned: number
+  premieres_found: number
+  posters_needed: number
+  shows: MonitorShowWithAlert[]
+}
+
+export interface MonitorNeededCount {
+  count: number
+}
+
+export interface MonitorRemindChoice {
+  days: number
+  on: string
+}
+
+export interface MonitorResultWithAlerts {
+  lookahead_days: number
+  range_start: string
+  range_end: string
+  total_scanned: number
+  total_premieres: number
+  total_needed: number
+  libraries: MonitorLibraryWithAlerts[]
+  discovery: MakerMonitorDiscoveryResult | null
+}
+
+export interface MonitorShowWithAlert {
+  tmdb_id: string
+  name: string
+  homepage: string
+  season_number: number
+  date: string
+  first_air_year: string
+  poster_exists: boolean
+  poster_url: string
+  overview: string
+  imdb_id: string
+  tvdb_id: number | null
+  external_sources: string[]
+  date_source: string
+  alert: MonitorAlert | null
+}
+
 export interface PosterCheckItem {
   tmdb_id?: number | null
   tvdb_id?: number | null
@@ -151,6 +273,12 @@ export interface ApiRoutes {
   'POST /api/jobs/sync-all': { response: JobSchema }
   'GET /api/jobs/{job_id}': { path: { job_id: number }; response: JobSchema }
   'POST /api/jobs/{job_id}/cancel': { path: { job_id: number }; response: JobSchema }
+  'POST /api/maker-tools/monitor/alert': { body: MonitorAlertRequest; response: MonitorAlert }
+  'GET /api/maker-tools/monitor/config': { response: MakerMonitorConfigOutput }
+  'POST /api/maker-tools/monitor/config': { body: MakerMonitorConfigInput; response: MakerMonitorConfigOutput }
+  'GET /api/maker-tools/monitor/last-result': { response: MonitorResultWithAlerts | null }
+  'GET /api/maker-tools/monitor/needed-count': { response: MonitorNeededCount }
+  'POST /api/maker-tools/monitor/run': { body: MakerMonitorRunRequest; response: MakerMonitorRunQueuedResponse }
   'GET /api/maker-tools/reminders': { response: ReminderOut[] }
   'POST /api/maker-tools/reminders': { body: ReminderInput; response: ReminderOut }
   'PUT /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; body: ReminderNoteInput; response: ReminderOut }

@@ -203,6 +203,22 @@ def test_get_maker_monitor_config_returns_defaults_when_no_setting(client):
     assert data["drive_ids"] == []
 
 
+DEFAULT_CONFIG_ANSWER = {
+    "tmdb_api_key": "", "lookahead_days": 21, "drive_ids": [], "enable_discovery": True, "discovery_popularity": 1.0,
+    "discovery_vote_count": 0, "discovery_max_results": 25, "discovery_languages": ["en", "ko", "ja", "zh", "es"], "missing_retention_days": 2,
+}
+
+
+def test_the_monitor_config_is_answered_with_these_fields_and_no_others(client):
+    assert client.get("/api/maker-tools/monitor/config").json() == DEFAULT_CONFIG_ANSWER
+
+    saved = client.post("/api/maker-tools/monitor/config", json={"lookahead_days": 9, "drive_ids": [4, 2], "discovery_languages": ["FR"]})
+
+    changed = {**DEFAULT_CONFIG_ANSWER, "lookahead_days": 9, "drive_ids": [4, 2], "discovery_languages": ["fr"]}
+    assert (saved.status_code, saved.json()) == (200, changed)
+    assert client.get("/api/maker-tools/monitor/config").json() == changed
+
+
 def test_get_maker_monitor_config_returns_saved_config(client, test_db):
     config = MakerMonitorConfig(lookahead_days=14, drive_ids=[1, 2])
     test_db.add(Setting(key="maker_tools_monitor_config", value=config.model_dump_json()))
@@ -220,24 +236,65 @@ def test_get_maker_monitor_config_returns_saved_config(client, test_db):
 # ---------------------------------------------------------------------------
 
 
-def test_get_maker_monitor_last_result_returns_empty_when_no_setting(client):
+def test_get_maker_monitor_last_result_returns_nothing_when_no_setting(client):
     response = client.get("/api/maker-tools/monitor/last-result")
     assert response.status_code == 200
-    assert response.json() == {}
+    assert response.json() is None
 
 
-def test_get_maker_monitor_last_result_returns_saved_result(client, test_db):
-    payload = {"range_start": "2026-05-01", "total_premieres": 3}
-    test_db.add(
-        Setting(key="maker_tools_monitor_last_result", value=json.dumps(payload))
-    )
+def _saved_result():
+    """A last result as a run saves it: every field of every model, none left at its default."""
+    show = {
+        "tmdb_id": "10", "name": "Soon", "homepage": "https://www.themoviedb.org/tv/10", "season_number": 2, "date": "2026-07-03",
+        "first_air_year": "2024", "poster_exists": False, "poster_url": "https://image.tmdb.org/t/p/w342/soon.jpg", "overview": "Back soon.",
+        "imdb_id": "tt0000010", "tvdb_id": 1010, "external_sources": ["Plex: TV Shows"], "date_source": "tvdb",
+    }
+    done = {**show, "tmdb_id": "30", "name": "Done", "season_number": 1, "date": "2026-07-10", "poster_exists": True, "date_source": "tmdb"}
+    status = {"type": "CL2K", "have": True, "have_sources": ["My Drive"], "synced": True, "synced_sources": ["CL Drive"]}
+    found = {
+        "name": "New Show", "date": "2026-07-09", "popularity": 12.5, "overview": "Brand new.", "type": "Series",
+        "homepage": "https://www.themoviedb.org/tv/77", "language": "en", "poster_url": "https://image.tmdb.org/t/p/w342/new.jpg",
+        "imdb_id": "tt0000077", "tvdb_id": 7070, "statuses": [status],
+    }
+    return {
+        "lookahead_days": 21, "range_start": "2026-07-01", "range_end": "2026-07-22", "total_scanned": 40, "total_premieres": 2, "total_needed": 1,
+        "libraries": [{"library_name": "My Drive", "library_type": "CL2K", "total_scanned": 40, "premieres_found": 2, "posters_needed": 1, "shows": [show, done]}],
+        "discovery": {"shows": [found], "movies": [{**found, "name": "New Movie", "type": "Movie", "tvdb_id": 8080}]},
+    }
+
+
+def test_the_saved_result_used_here_has_every_field_a_run_saves_and_no_other():
+    saved = _saved_result()
+
+    assert MakerMonitorRunResponse.model_validate(saved).model_dump() == saved
+
+
+def test_the_last_result_is_answered_whole_with_an_alert_on_the_premiere_still_waiting(client, test_db):
+    test_db.add(Setting(key=SETTING_MAKER_MONITOR_LAST_RESULT, value=json.dumps(_saved_result())))
     test_db.commit()
 
-    response = client.get("/api/maker-tools/monitor/last-result")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["range_start"] == "2026-05-01"
-    assert data["total_premieres"] == 3
+    with patch("modules.maker_monitor._monitor_today_local", return_value=date(2026, 7, 1)):
+        response = client.get("/api/maker-tools/monitor/last-result")
+
+    expected = _saved_result()
+    expected["libraries"][0]["shows"][0]["alert"] = {"state": "on", "remind_on": "", "remind_choices": [{"days": 1, "on": "2026-07-02"}]}
+    expected["libraries"][0]["shows"][1]["alert"] = None
+    assert (response.status_code, response.json()) == (200, expected)
+
+
+def test_a_result_saved_before_a_field_existed_is_answered_with_that_field_empty(client, test_db):
+    # The first release saved a premiere and a discovery title with these fields only
+    saved = _saved_result()
+    show = {key: saved["libraries"][0]["shows"][1][key] for key in ("tmdb_id", "name", "homepage", "season_number", "date", "poster_exists", "external_sources")}
+    found = {key: saved["discovery"]["shows"][0][key] for key in ("name", "date", "popularity", "overview", "type", "homepage", "language", "statuses")}
+    saved["libraries"][0]["shows"], saved["discovery"] = [show], {"shows": [found], "movies": []}
+    test_db.add(Setting(key=SETTING_MAKER_MONITOR_LAST_RESULT, value=json.dumps(saved)))
+    test_db.commit()
+
+    answered = client.get("/api/maker-tools/monitor/last-result").json()
+
+    assert answered["libraries"][0]["shows"] == [{**show, "first_air_year": "", "poster_url": "", "overview": "", "imdb_id": "", "tvdb_id": None, "date_source": "", "alert": None}]
+    assert answered["discovery"]["shows"] == [{**found, "poster_url": "", "imdb_id": "", "tvdb_id": None}]
 
 
 # ---------------------------------------------------------------------------
@@ -282,17 +339,10 @@ def test_get_maker_monitor_needed_count_zero_when_total_needed_missing(client, t
 
 def _alert_result(test_db):
     """Two premieres waiting for a poster and one that has it; today is 2026-07-01 in these tests."""
-    payload = {
-        "range_start": "2026-07-01", "total_needed": 2,
-        "libraries": [{
-            "library_name": "My Drive", "library_type": "CL2K",
-            "shows": [
-                {"tmdb_id": "10", "name": "Soon", "season_number": 2, "date": "2026-07-03", "poster_exists": False},
-                {"tmdb_id": "20", "name": "Far", "season_number": 5, "date": "2026-07-20", "poster_exists": False},
-                {"tmdb_id": "30", "name": "Done", "season_number": 1, "date": "2026-07-10", "poster_exists": True},
-            ],
-        }],
-    }
+    payload = _saved_result()
+    soon, done = payload["libraries"][0]["shows"]
+    payload["libraries"][0]["shows"] = [soon, {**soon, "tmdb_id": "20", "name": "Far", "season_number": 5, "date": "2026-07-20"}, done]
+    payload["libraries"][0]["posters_needed"] = payload["total_needed"] = 2
     test_db.add(Setting(key=SETTING_MAKER_MONITOR_LAST_RESULT, value=json.dumps(payload)))
     test_db.commit()
 
@@ -350,8 +400,10 @@ def test_remind_later_holds_a_premiere_until_its_reminder_day(client, test_db):
 
     with patch("modules.maker_monitor._monitor_today_local", return_value=date(2026, 7, 1)):
         held = _change_alert(client, "20", 5, "later", remind_days=7)
-    assert held.json()["state"] == "later"
-    assert held.json()["remind_on"] == "2026-07-13"
+    assert held.json() == {
+        "state": "later", "remind_on": "2026-07-13",
+        "remind_choices": [{"days": 7, "on": "2026-07-13"}, {"days": 3, "on": "2026-07-17"}, {"days": 1, "on": "2026-07-19"}],
+    }
 
     assert _alerts_on(client, date(2026, 7, 12))[1] == 1
     alerts, count = _alerts_on(client, date(2026, 7, 13))
@@ -377,7 +429,7 @@ def test_an_alert_is_kept_per_drive(client, test_db):
     _alert_result(test_db)
     saved = test_db.query(Setting).filter(Setting.key == SETTING_MAKER_MONITOR_LAST_RESULT).one()
     result = json.loads(saved.value)
-    result["libraries"].append({"library_name": "Other Drive", "library_type": "CL2K", "shows": [dict(result["libraries"][0]["shows"][1])]})
+    result["libraries"].append({**result["libraries"][0], "library_name": "Other Drive", "shows": [dict(result["libraries"][0]["shows"][1])]})
     result["total_needed"] = 3
     saved.value = json.dumps(result)
     test_db.commit()
@@ -540,7 +592,8 @@ def test_a_run_started_from_the_page_queues_the_job_with_what_was_asked(client):
         response = client.post("/api/maker-tools/monitor/run", json={"config": {"drive_ids": [4], "lookahead_days": 9}, "save_config": True})
 
     (job_func, job_id, same_id, config, save_config, notify), _ = queue.submit.call_args
-    assert response.json()["job_id"] == job_id == same_id and job_func is maker_monitor.run_maker_monitor_background_job
+    assert response.json() == {"job_id": job_id, "message": "Maker Monitor queued in background. Monitor progress via Jobs."}
+    assert job_id == same_id and job_func is maker_monitor.run_maker_monitor_background_job
     assert (config["drive_ids"], config["lookahead_days"], save_config, notify) == ([4], 9, True, True)
 
 

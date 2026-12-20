@@ -1,6 +1,6 @@
 """The Maker Monitor's routes: its saved settings, its last result, and starting a run."""
 import traceback
-from typing import Any, Literal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -16,6 +16,7 @@ from modules.maker_monitor import (
     MakerMonitorConfig,
     MonitorAlert,
     MonitorAlertRefused,
+    MonitorResultWithAlerts,
     _get_monitor_config,
     _sanitize_monitor_config,
     _send_monitor_error_notification,
@@ -59,8 +60,8 @@ def get_maker_monitor_config(db: Session = Depends(get_db)) -> MakerMonitorConfi
 
 
 @router.get("/monitor/last-result")
-def get_maker_monitor_last_result(db: Session = Depends(get_db)) -> dict[str, Any]:
-    """Return the last successful monitor run result for UI reload persistence."""
+def get_maker_monitor_last_result(db: Session = Depends(get_db)) -> MonitorResultWithAlerts | None:
+    """Return the last successful monitor run result for UI reload persistence, or nothing before the first one."""
     return monitor_result_with_alerts(db)
 
 

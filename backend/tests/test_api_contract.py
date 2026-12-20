@@ -10,6 +10,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
 from util.api_contract import OUTPUT, Unsupported, render, typed_routes
+from util.api_models import AnswerModel
 
 FRONTEND = Path(__file__).resolve().parent.parent.parent / "frontend" / "src"
 # An address written in frontend code, with or without the method that makes it a typed route's name
@@ -41,6 +42,23 @@ def _things() -> APIRouter:
 
     @router.delete("/{thing_id}", status_code=204)
     def remove(thing_id: int) -> None: ...
+
+    return router
+
+
+class Knob(AnswerModel):
+    name: str
+    level: int = 5
+
+
+def _knobs() -> APIRouter:
+    router = APIRouter(prefix="/api/knobs")
+
+    @router.get("")
+    def read() -> Knob | None: ...
+
+    @router.post("")
+    def save(knob: Knob) -> Knob: ...
 
     return router
 
@@ -112,6 +130,15 @@ def test_a_route_lists_its_path_query_body_and_answer():
     assert "  'PATCH /api/things/{thing_id}': { path: { thing_id: string }; query: { force: boolean }; body: Part; response: Thing }\n" in text
     assert "  'DELETE /api/things/{thing_id}': { path: { thing_id: number }; response: void }\n" in text
     assert typed_routes([_things()]) == ["PATCH /api/things/{thing_id}", "DELETE /api/things/{thing_id}", "GET /api/things/{thing_id}/parts"]
+
+
+def test_an_answer_model_has_a_field_with_a_default_as_always_there():
+    text = render([_knobs()])
+    # Answered, the field is always sent. In a body it may still be left out
+    assert "export interface KnobOutput {\n  name: string\n  level: number\n}\n" in text
+    assert "export interface KnobInput {\n  name: string\n  level?: number\n}\n" in text
+    assert "  'GET /api/knobs': { response: KnobOutput | null }\n" in text
+    assert "  'POST /api/knobs': { body: KnobInput; response: KnobOutput }\n" in text
 
 
 @pytest.mark.parametrize(

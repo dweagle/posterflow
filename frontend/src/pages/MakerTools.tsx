@@ -228,8 +228,8 @@ function MakerTools() {
 
   const refreshMonitorLastResult = async () => {
     const lastResult = await getMakerMonitorLastResult()
-    if (lastResult && typeof lastResult === 'object' && 'libraries' in lastResult) {
-      applyMonitorResult(lastResult as MakerMonitorRunResponse)
+    if (lastResult) {
+      applyMonitorResult(lastResult)
     }
   }
 

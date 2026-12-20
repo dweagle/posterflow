@@ -1,5 +1,20 @@
 import client, { API_URL, deleteData, getData, postData, putData } from './http'
-import type { PosterCheckItem as PosterCheckBody, PosterStyleEntry, ReminderInput, ReminderOut, TmdbSearchResult as TmdbSearchAnswer } from './generated/apiTypes'
+import type {
+  MakerMonitorConfigOutput,
+  MakerMonitorRunQueuedResponse,
+  MakerMonitorRunRequest,
+  MonitorAlert,
+  MonitorAlertRequest,
+  MonitorLibraryWithAlerts,
+  MonitorNeededCount,
+  MonitorResultWithAlerts,
+  MonitorShowWithAlert,
+  PosterCheckItem as PosterCheckBody,
+  PosterStyleEntry,
+  ReminderInput,
+  ReminderOut,
+  TmdbSearchResult as TmdbSearchAnswer,
+} from './generated/apiTypes'
 import { api } from './typedApi'
 import type { TmdbType } from '../utils/mediaTypes'
 import type { PosterStyleKey } from '../utils/posterStyles'
@@ -8,137 +23,39 @@ import type { PosterStyleKey } from '../utils/posterStyles'
 // auto-upgrades it to https, the upgrade fails (no TLS), and the button shows with no image.
 import pluginIcon from '../assets/photopea-plugin-icon.png?inline'
 
-export interface MakerMonitorConfig {
-  tmdb_api_key: string
-  lookahead_days: number
-  missing_retention_days: number
-  drive_ids: number[]
-  enable_discovery: boolean
-  discovery_popularity: number
-  discovery_vote_count: number
-  discovery_max_results: number
-  discovery_languages: string[]
-}
-
-export interface MakerMonitorShowResult {
-  tmdb_id: string
-  name: string
-  homepage: string
-  season_number: number
-  date: string
-  first_air_year: string
-  poster_exists: boolean
-  poster_url?: string
-  overview?: string
-  imdb_id?: string
-  tvdb_id?: number | null
-  external_sources: string[]
-  date_source?: string
-  alert?: MonitorAlert | null   // only on a premiere with no poster yet
-}
-
-export interface MonitorRemindChoice {
-  days: number
-  on: string
-}
-
-// Whether a needed premiere is counted and listed in the summary message: counted, dismissed, or held until remind_on
-export interface MonitorAlert {
-  state: 'on' | 'dismissed' | 'later'
-  remind_on: string
-  remind_choices: MonitorRemindChoice[]
-}
-
-export type MonitorAlertAction = 'dismiss' | 'later' | 'restore'
-
-export interface MonitorAlertRequest {
-  library_name: string
-  library_type: string
-  tmdb_id: string
-  season_number: number
-  action: MonitorAlertAction
-  remind_days?: number
-}
-
-export interface MakerMonitorLibraryResult {
-  library_name: string
-  library_type: string
-  total_scanned: number
-  premieres_found: number
-  posters_needed: number
-  shows: MakerMonitorShowResult[]
-}
-
-export interface MakerMonitorRunResponse {
-  lookahead_days: number
-  range_start: string
-  range_end: string
-  total_scanned: number
-  total_premieres: number
-  total_needed: number
-  libraries: MakerMonitorLibraryResult[]
-  discovery?: MakerMonitorDiscoveryResult | null
-}
-export interface MakerDiscoveryTypeStatus {
-  type: string
-  have: boolean
-  have_sources: string[]
-  synced: boolean
-  synced_sources: string[]
-}
-
-export interface MakerDiscoveryItem {
-  name: string
-  date: string
-  popularity: number
-  overview: string
-  type: string
-  homepage: string
-  language: string
-  poster_url?: string
-  imdb_id?: string
-  tvdb_id?: number | null
-  statuses: MakerDiscoveryTypeStatus[]
-}
-
-export interface MakerMonitorDiscoveryResult {
-  shows: MakerDiscoveryItem[]
-  movies: MakerDiscoveryItem[]
-}
-
-export interface MakerMonitorRunRequest {
-  config?: MakerMonitorConfig
-  save_config?: boolean
-}
-
-export interface MakerMonitorRunQueuedResponse {
-  job_id: number
-  message: string
-}
+// The monitor's settings as they are read and saved: every field
+export type MakerMonitorConfig = MakerMonitorConfigOutput
+// A premiere, a drive's premieres and the last result. A premiere with no poster yet carries its alert
+export type MakerMonitorShowResult = MonitorShowWithAlert
+export type MakerMonitorLibraryResult = MonitorLibraryWithAlerts
+export type MakerMonitorRunResponse = MonitorResultWithAlerts
+export type { MonitorAlert }
+export type MonitorAlertAction = MonitorAlertRequest['action']
 
 export const getMakerMonitorConfig = async (): Promise<MakerMonitorConfig> => {
-  return getData<MakerMonitorConfig>('/api/maker-tools/monitor/config')
+  return api('GET /api/maker-tools/monitor/config')
 }
 
-export const getMakerMonitorLastResult = async (): Promise<MakerMonitorRunResponse | Record<string, never>> => {
-  return getData<MakerMonitorRunResponse | Record<string, never>>('/api/maker-tools/monitor/last-result')
+// The last finished run's result, null before the first one
+export const getMakerMonitorLastResult = async (): Promise<MakerMonitorRunResponse | null> => {
+  return api('GET /api/maker-tools/monitor/last-result')
 }
 
 /** Premieres still asking for a poster: the count on the sidebar and the Monitor tab. */
-export const getMakerMonitorNeededCount = async (): Promise<{ count: number }> => {
-  return getData<{ count: number }>('/api/maker-tools/monitor/needed-count')
+export const getMakerMonitorNeededCount = async (): Promise<MonitorNeededCount> => {
+  return api('GET /api/maker-tools/monitor/needed-count')
 }
 
 export const setMakerMonitorAlert = async (payload: MonitorAlertRequest): Promise<MonitorAlert> => {
-  return postData<MonitorAlert>('/api/maker-tools/monitor/alert', payload)
+  return api('POST /api/maker-tools/monitor/alert', { body: payload })
 }
 
 export const saveMakerMonitorConfig = async (config: MakerMonitorConfig): Promise<MakerMonitorConfig> => {
-  return postData<MakerMonitorConfig>('/api/maker-tools/monitor/config', config)
+  return api('POST /api/maker-tools/monitor/config', { body: config })
 }
 
 export const runMakerMonitor = async (payload: MakerMonitorRunRequest): Promise<MakerMonitorRunQueuedResponse> => {
-  return postData<MakerMonitorRunQueuedResponse>('/api/maker-tools/monitor/run', payload)
+  return api('POST /api/maker-tools/monitor/run', { body: payload })
 }
 
 // A title on a maker card, as the search answers it. A card built here has no auto_matched (true for the

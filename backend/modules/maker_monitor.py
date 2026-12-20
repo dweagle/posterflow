@@ -35,6 +35,7 @@ from services import maker_tmdb
 from services import tmdb
 from services import tvdb
 from services.notifications import send_notification, send_major_error_notification
+from util.api_models import AnswerModel
 from util.data.extract import TMDB_TAG_RE, TVDB_TAG_RE
 
 SETTING_MAKER_MONITOR_CONFIG = "maker_tools_monitor_config"
@@ -52,7 +53,7 @@ SEASON_NUMBER_REGEX = re.compile(r"(?i)\s-\sseason\s*(\d+)")
 SPECIALS_REGEX = re.compile(r"(?i)\s-\sspecials")
 
 
-class MakerMonitorConfig(BaseModel):
+class MakerMonitorConfig(AnswerModel):
     tmdb_api_key: str = ""
     lookahead_days: int = 21
     drive_ids: list[int] = Field(default_factory=list)
@@ -64,7 +65,7 @@ class MakerMonitorConfig(BaseModel):
     missing_retention_days: int = MAKER_MONITOR_DEFAULT_MISSING_RETENTION_DAYS
 
 
-class MakerMonitorShowResult(BaseModel):
+class MakerMonitorShowResult(AnswerModel):
     tmdb_id: str
     name: str
     homepage: str
@@ -80,7 +81,7 @@ class MakerMonitorShowResult(BaseModel):
     date_source: str = ""  # "tvdb" or "tmdb": which source dated the premiere
 
 
-class MakerMonitorLibraryResult(BaseModel):
+class MakerMonitorLibraryResult(AnswerModel):
     library_name: str
     library_type: str
     total_scanned: int
@@ -89,7 +90,7 @@ class MakerMonitorLibraryResult(BaseModel):
     shows: list[MakerMonitorShowResult] = Field(default_factory=list)
 
 
-class MakerDiscoveryTypeStatus(BaseModel):
+class MakerDiscoveryTypeStatus(AnswerModel):
     type: str
     have: bool
     have_sources: list[str] = Field(default_factory=list)
@@ -97,7 +98,7 @@ class MakerDiscoveryTypeStatus(BaseModel):
     synced_sources: list[str] = Field(default_factory=list)
 
 
-class MakerDiscoveryItem(BaseModel):
+class MakerDiscoveryItem(AnswerModel):
     name: str
     date: str
     popularity: float
@@ -111,12 +112,12 @@ class MakerDiscoveryItem(BaseModel):
     statuses: list[MakerDiscoveryTypeStatus] = Field(default_factory=list)
 
 
-class MakerMonitorDiscoveryResult(BaseModel):
+class MakerMonitorDiscoveryResult(AnswerModel):
     shows: list[MakerDiscoveryItem] = Field(default_factory=list)
     movies: list[MakerDiscoveryItem] = Field(default_factory=list)
 
 
-class MakerMonitorRunResponse(BaseModel):
+class MakerMonitorRunResponse(AnswerModel):
     lookahead_days: int
     range_start: str
     range_end: str
@@ -435,6 +436,18 @@ class MonitorAlert(BaseModel):
     remind_choices: list[MonitorRemindChoice]
 
 
+class MonitorShowWithAlert(MakerMonitorShowResult):
+    alert: MonitorAlert | None = None  # only a premiere with no poster yet has one
+
+
+class MonitorLibraryWithAlerts(MakerMonitorLibraryResult):
+    shows: list[MonitorShowWithAlert] = Field(default_factory=list)
+
+
+class MonitorResultWithAlerts(MakerMonitorRunResponse):
+    libraries: list[MonitorLibraryWithAlerts]
+
+
 class MonitorAlertRefused(Exception):
     """An alert change that cannot be made; the text says why."""
 
@@ -497,14 +510,16 @@ def _quieted(quiet: dict[str, dict[str, Any]], key: str, premiere: str | None, t
     return key in quiet and _monitor_alert(quiet[key], _parse_iso_date(premiere), today).state != "on"
 
 
-def monitor_result_with_alerts(db: Session) -> dict[str, Any]:
-    """The last result, each premiere with no poster carrying its alert."""
+def monitor_result_with_alerts(db: Session) -> MonitorResultWithAlerts | None:
+    """The last result, each premiere with no poster carrying its alert. None until a run has saved one."""
     last_result = _get_monitor_last_result(db)
+    if not last_result:
+        return None
     quiet = _get_monitor_quiet(db)
     today = _monitor_today_local()
     for key, show in _needed_shows(last_result):
         show["alert"] = _monitor_alert(quiet.get(key), _parse_iso_date(show.get("date")), today).model_dump()
-    return last_result
+    return MonitorResultWithAlerts.model_validate(last_result)
 
 
 def monitor_needed_count(db: Session) -> int:
