@@ -6,6 +6,40 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-20
+### Added
+- IDarr: an optional Recheck Limit caps how many titles a run rechecks against TMDB, the longest unchecked first. Blank by default, which keeps today's behavior.
+
+### Changed
+- Jobs: every job runs in a process of its own.
+  - The memory a job uses is given back when it ends, so the app stays small between runs.
+  - A job still waiting when the app goes down starts when it comes back.
+  - A job that has not stopped a minute after Stop is ended, and a job that dies is marked failed with the reason.
+- IDarr: a file with only a TVDB or IMDb id waits in Pending Matches until it gets a TMDB id, is kept by hand or is ignored. The Pending cards and the resolve popup show the poster, the file names and links to TVDB and IMDb.
+- IDarr: a run checks four titles against TMDB at once, and a run that changes nothing spends far less time in the database.
+- TMDB: the app sends up to 30 requests a second instead of 20.
+- Drives: Drive sync checks four folders at a time.
+- Asset Upload: a job takes far less memory and reads Plex's and Jellyfin's library lists once instead of two or three times.
+- Overlays: a poster or card takes far less memory while its badges are drawn.
+- Overlays: an old episode badged on a video frame is checked for a real card once a week. An episode aired in the last 30 days is still checked at every run.
+- Webhooks: a webhook or Single Poster run renames its own title without merging the whole library first.
+- Dashboard: a thumbnail of a large image takes far less memory and time to make.
+- Dependencies: rclone 1.76.1 and updated backend and frontend packages. Starlette 1.11.2, python-multipart 0.0.37 and psd-tools 1.28.0 bring security fixes.
+
+### Fixed
+- Webhooks: a new title's logo, background and square art upload with its posters. A Single Poster run does the same when artwork uploads are on.
+- Webhooks: a title the server lists under a different year no longer starts a job with nothing to send.
+- Asset Upload: a title's logo, background and square art upload when the server lists it under a different year.
+- Asset Upload: a Radarr upgrade to another edition leaves the movie's other copies alone.
+- Overlays: a title at the edge of an MDBList list no longer gains and loses its badge from run to run.
+- Drives: a stuck Google Drive download is retried after a minute instead of holding the sync for five.
+- Drives: the "files downloaded" count is right, and a first sync no longer lists files as already up to date.
+- Community Requests: a failed TMDB search no longer sends a request with no match. The popup says why the search failed, with a Try again button.
+- IDarr: a title TMDB renamed keeps its id when its IMDb or TVDB id agrees.
+- IDarr: a file is no longer given the cache entry of another TMDB id.
+- IDarr: an artwork drive's leftover cache entries are cleaned up, so a dropped id is no longer asked about on every run.
+- Jobs: the history cleanup after a job no longer leaves the database locked.
+
 ## [0.22.3] - 2026-12-14
 ### Fixed
 - Asset Upload: a title Plex re-matched gets its poster, season posters and artwork again on the next run. A title re-matched before this update needs one Single Poster run with Reapply on.
