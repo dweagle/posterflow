@@ -91,6 +91,10 @@ class ScheduleUpdate(BaseModel):
     job_config: Optional[str] = None
 
 
+class ScheduleDeleted(BaseModel):
+    message: str
+
+
 @router.get("/", response_model=List[ScheduleResponse])
 def get_schedules(job_type: Optional[str] = None, db: Session = Depends(get_db)) -> List[ScheduleResponse]:
     """Get all schedules or filter by job_type"""
@@ -329,7 +333,7 @@ def update_schedule(
 
 
 @router.delete("/{schedule_id}")
-def delete_schedule(schedule_id: int, db: Session = Depends(get_db)) -> dict[str, str]:
+def delete_schedule(schedule_id: int, db: Session = Depends(get_db)) -> ScheduleDeleted:
     """Delete a schedule"""
     schedule = db.query(Schedule).filter(Schedule.id == schedule_id).first()
 
@@ -355,4 +359,4 @@ def delete_schedule(schedule_id: int, db: Session = Depends(get_db)) -> dict[str
         log_error(LogTags.SCHEDULER, f"Failed to update scheduler after deleting schedule: {e}\n{traceback.format_exc()}", schedule_id=schedule_id_for_log)
         log_warning(LogTags.SCHEDULER, f"Schedule '{schedule_name}' deleted from database but may still be in scheduler until restart", schedule_id=schedule_id_for_log)
 
-    return {"message": "Schedule deleted successfully"}
+    return ScheduleDeleted(message="Schedule deleted successfully")

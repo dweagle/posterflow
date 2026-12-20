@@ -1,4 +1,6 @@
-import { getData, postData, putData, deleteData } from './http'
+import type { ScheduleCreate, ScheduleResponse, ScheduleUpdate } from './generated/apiTypes'
+import { getData } from './http'
+import { api } from './typedApi'
 import type { ArtworkUnmatchedScope } from './artwork_unmatched'
 import type { DriveStyleKey } from '../utils/posterStyles'
 
@@ -62,37 +64,21 @@ export const getPosterActivityStats = async (): Promise<PosterActivityStats> => 
   return getData('/api/stats/poster-daily-activity')
 }
 
-// Schedule types
-export interface Schedule {
-  id: number
-  job_type: string
-  name: string
-  enabled: boolean
-  drive_id: number | null  // If set, sync only this drive; if null, check drive_group
-  drive_group: string | null  // 'CL2K', 'MM2K', or 'Custom' - sync all drives of this type
-  schedule_type: string  // 'disabled', 'hourly', 'daily', 'weekly', 'cron'
-  schedule_value: string | null
-  job_config: string | null  // JSON string for job-specific config (e.g. {"sync_after_run": true} for idarr)
-  last_run: string | null
-  next_run: string | null
-}
+// A saved schedule, as the backend answers it
+export type Schedule = ScheduleResponse
 
 export const getSchedules = async (jobType?: string): Promise<Schedule[]> => {
-  const params = jobType ? `?job_type=${jobType}` : ''
-  return getData(`/api/schedules/${params}`)
+  return api('GET /api/schedules/', jobType ? { query: { job_type: jobType } } : undefined)
 }
 
-export const createSchedule = async (data: Partial<Schedule>): Promise<Schedule> => {
-  return postData('/api/schedules/', data)
+export const createSchedule = async (data: ScheduleCreate): Promise<Schedule> => {
+  return api('POST /api/schedules/', { body: data })
 }
 
-export const updateSchedule = async (
-  scheduleId: number,
-  scheduleUpdate: Partial<Schedule>
-): Promise<Schedule> => {
-  return putData(`/api/schedules/${scheduleId}`, scheduleUpdate)
+export const updateSchedule = async (scheduleId: number, scheduleUpdate: ScheduleUpdate): Promise<Schedule> => {
+  return api('PUT /api/schedules/{schedule_id}', { path: { schedule_id: scheduleId }, body: scheduleUpdate })
 }
 
 export const deleteSchedule = async (scheduleId: number): Promise<void> => {
-  await deleteData<void>(`/api/schedules/${scheduleId}`)
+  await api('DELETE /api/schedules/{schedule_id}', { path: { schedule_id: scheduleId } })
 }

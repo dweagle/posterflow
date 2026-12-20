@@ -283,7 +283,7 @@ def test_schedule_create_update_delete_lifecycle(client, monkeypatch):
 
     delete_response = client.delete(f"/api/schedules/{schedule_id}")
     assert delete_response.status_code == 200
-    assert delete_response.json()["message"] == "Schedule deleted successfully"
+    assert delete_response.json() == {"message": "Schedule deleted successfully"}
 
 
 def test_update_schedule_rejects_invalid_schedule_type(client, monkeypatch):
