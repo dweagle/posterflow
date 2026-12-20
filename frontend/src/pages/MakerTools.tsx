@@ -13,11 +13,15 @@ import {
   getMakerMonitorLastResult,
   getSettings,
   MakerMonitorConfig,
+  MakerMonitorLibraryResult,
   MakerMonitorRunResponse,
+  MakerMonitorShowResult,
+  MonitorAlertAction,
   PosterAvailability,
   runMakerMonitor,
   saveBulkSettings,
   saveMakerMonitorConfig,
+  setMakerMonitorAlert,
   downloadPhotoshopPlugin,
   searchTmdb,
   TmdbSearchFilter,
@@ -28,6 +32,7 @@ import TmdbItemCard, { derivePsdConfig, type PsdConfig } from '../components/mak
 import UnmatchedMakerTab from '../components/maker-tools/UnmatchedMakerTab'
 import ArtworkFinderPanel from '../components/maker-tools/ArtworkFinderPanel'
 import RemindersTab from '../components/maker-tools/RemindersTab'
+import MonitorAlertControls from '../components/maker-tools/MonitorAlertControls'
 import { useReminders } from '../contexts/RemindersContext'
 import { useToast } from '../components/Toast'
 import { useAppEvents } from '../contexts/AppEventsContext'
@@ -153,6 +158,7 @@ function MakerTools() {
   const [modalDiscoveryLanguagesInput, setModalDiscoveryLanguagesInput] = useState('en, ko, ja, zh, es')
   const [tmdbQuery, setTmdbQuery] = useState('')
   const [monitorFilter, setMonitorFilter] = useState<MonitorFilter>('all')
+  const [alertBusyKey, setAlertBusyKey] = useState<string | null>(null)
   const [tmdbFilter, setTmdbFilter] = useState<TmdbSearchFilter>('all')
   const [tmdbSearching, setTmdbSearching] = useState(false)
   const [tmdbResults, setTmdbResults] = useState<TmdbSearchResult[] | null>(null)
@@ -188,7 +194,7 @@ function MakerTools() {
   const { showToast } = useToast()
   const reminderCount = useReminders()?.reminders.length ?? 0
 
-  const { jobs, unmatchedStats } = useAppEvents()
+  const { jobs, unmatchedStats, makerMonitorNeededCount, refreshMakerMonitorNeededCount } = useAppEvents()
   const completionHandledRef = useRef(false)
   const prevIsMonitorJobActiveRef = useRef(false)
   const tmdbCacheRef = useRef<Map<string, TmdbSearchResult[]>>(new Map())
@@ -428,6 +434,32 @@ function MakerTools() {
     }
   }, [isMonitorJobActive])
 
+  const changeMonitorAlert = async (library: MakerMonitorLibraryResult, show: MakerMonitorShowResult, action: MonitorAlertAction, remindDays?: number) => {
+    setAlertBusyKey(`${library.library_name}-${show.tmdb_id}-${show.season_number}`)
+    try {
+      const alert = await setMakerMonitorAlert({
+        library_name: library.library_name,
+        library_type: library.library_type,
+        tmdb_id: show.tmdb_id,
+        season_number: show.season_number,
+        action,
+        remind_days: remindDays,
+      })
+      setResult((previous) => previous && {
+        ...previous,
+        libraries: previous.libraries.map((lib) => (lib.library_name !== library.library_name || lib.library_type !== library.library_type ? lib : {
+          ...lib,
+          shows: lib.shows.map((item) => (item.tmdb_id === show.tmdb_id && item.season_number === show.season_number ? { ...item, alert } : item)),
+        })),
+      })
+      void refreshMakerMonitorNeededCount()
+    } catch (error) {
+      showToast(getApiErrorMessage(error, 'Failed to change the alert'), 'error')
+    } finally {
+      setAlertBusyKey(null)
+    }
+  }
+
   const sortedLibraryResults = useMemo(() => {
     if (!result) {
       return []
@@ -647,7 +679,12 @@ function MakerTools() {
               </span>
             ),
           },
-          { key: 'monitor', label: 'Monitor', icon: <Monitor size={16} /> },
+          {
+            key: 'monitor',
+            label: 'Monitor',
+            icon: <Monitor size={16} />,
+            badge: makerMonitorNeededCount > 0 ? <span className="tab-badge" title="Monitored items needing posters">{makerMonitorNeededCount}</span> : undefined,
+          },
         ]}
       />
 
@@ -749,19 +786,27 @@ function MakerTools() {
                         const key = `${libraryResult.library_name}-${show.tmdb_id}-${show.season_number}`
                         const tmdbId = Number(show.tmdb_id)
                         const hasTmdb = Number.isFinite(tmdbId) && tmdbId > 0
+                        const quiet = !!show.alert && show.alert.state !== 'on'
                         return (
-                        <div className={`maker-show-entry ${show.poster_exists ? 'ready' : 'todo'}`} key={key}>
+                        <div className={`maker-show-entry ${show.poster_exists ? 'ready' : quiet ? 'quiet' : 'todo'}`} key={key}>
                         <div className="maker-show-item">
                           <div className="maker-show-main">
                             <a href={show.homepage} target="_blank" rel="noreferrer">{show.name}{show.first_air_year ? <> <span className="tmdb-result-year">{show.first_air_year}</span></> : ''}</a>
                             <span title={show.date_source === 'tvdb' ? 'Premiere date from TheTVDB — the same source Sonarr uses' : show.date_source === 'tmdb' ? 'Premiere date from TMDB' : undefined}>{show.season_number === 0 ? 'Specials' : `Season ${show.season_number}`} starts: {show.date}</span>
                           </div>
-                          <div className="maker-badges">
+                          <div className="maker-badges wrap">
                             <span className="badge badge-grey">Season Premiere</span>
                             <span className={`badge ${show.poster_exists ? 'badge-green' : 'badge-orange'}`}>
                               {show.poster_exists ? <Check size={13} /> : <Paintbrush size={13} />}
                               {show.poster_exists ? 'Poster Ready' : 'Needs Poster'}
                             </span>
+                            {show.alert && (
+                              <MonitorAlertControls
+                                alert={show.alert}
+                                busy={alertBusyKey === key}
+                                onChange={(action, remindDays) => void changeMonitorAlert(libraryResult, show, action, remindDays)}
+                              />
+                            )}
                             <button
                               type="button"
                               className="maker-tmdb-search-btn"

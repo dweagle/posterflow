@@ -393,6 +393,54 @@
   border-left-color: var(--color-warning-strong);
 }
 
+/* Remind later: its choices drop from the button's right edge, over the cards below. */
+
+.monitor-remind-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.monitor-remind-menu-pop {
+  position: absolute;
+  top: calc(100% + var(--sp-4));
+  right: 0;
+  z-index: var(--z-popover);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 11rem;
+  padding: var(--sp-6);
+  background: var(--color-surface-inset);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 6px 18px var(--shadow-color);
+}
+
+.monitor-remind-menu-pop button {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--sp-16);
+  padding: var(--sp-6) var(--sp-8);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-size: var(--text-md);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.monitor-remind-menu-pop button:hover {
+  background: var(--tint);
+  color: var(--color-text);
+}
+
+.monitor-remind-menu-pop small {
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+}
+
 /* Header row inside the combined card — no box of its own. */
 
 .maker-show-item {

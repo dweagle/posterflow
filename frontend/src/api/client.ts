@@ -233,7 +233,11 @@ export {
 
 export {
   type MakerMonitorConfig,
+  type MakerMonitorLibraryResult,
   type MakerMonitorRunResponse,
+  type MakerMonitorShowResult,
+  type MonitorAlert,
+  type MonitorAlertAction,
   type TmdbImage,
   type TmdbImagesResponse,
   type TmdbSearchFilter,
@@ -273,6 +277,7 @@ export {
   applePreviewUrl,
   runMakerMonitor,
   saveMakerMonitorConfig,
+  setMakerMonitorAlert,
   searchTmdb,
   type ArtworkSubtype,
   type ArtworkListType,

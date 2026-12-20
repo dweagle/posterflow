@@ -41,9 +41,10 @@
   border-bottom-color: var(--pf-tab-active-border);
 }
 
-/* A count beside a tab label (Unmatched Assets). */
+/* A count beside a tab label (Unmatched Assets, Monitor). The block margin keeps a strip one height with or without it. */
 .tab-badge {
   margin-left: var(--sp-8);
+  margin-block: calc(-1 * var(--sp-2));
   white-space: nowrap;
   background-color: rgba(var(--rgb-danger), 0.1);
   color: var(--color-text-body);

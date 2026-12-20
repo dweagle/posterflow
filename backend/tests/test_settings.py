@@ -102,6 +102,7 @@ def test_get_settings_omits_internal_job_output(client, test_db):
     test_db.add_all([
         Setting(key="asset_renamer_stats", value='{"total_matched": 1}'),
         Setting(key="maker_tools_monitor_status_cache", value="{}"),
+        Setting(key="maker_tools_monitor_quiet", value="{}"),
         Setting(key="overlays_config", value='{"enabled": true, "badge_server_posters": true}'),
         Setting(key="plex_url", value="http://localhost:32400"),
     ])
@@ -110,6 +111,7 @@ def test_get_settings_omits_internal_job_output(client, test_db):
     data = client.get("/api/settings/").json()
     assert "asset_renamer_stats" not in data
     assert "maker_tools_monitor_status_cache" not in data
+    assert "maker_tools_monitor_quiet" not in data
     assert "overlays_config" not in data
     assert data["plex_url"] == "http://localhost:32400"
     # The Overlays page still gets them from its own route.

@@ -34,6 +34,30 @@ export interface MakerMonitorShowResult {
   tvdb_id?: number | null
   external_sources: string[]
   date_source?: string
+  alert?: MonitorAlert | null   // only on a premiere with no poster yet
+}
+
+export interface MonitorRemindChoice {
+  days: number
+  on: string
+}
+
+// Whether a needed premiere is counted and listed in the summary message: counted, dismissed, or held until remind_on
+export interface MonitorAlert {
+  state: 'on' | 'dismissed' | 'later'
+  remind_on: string
+  remind_choices: MonitorRemindChoice[]
+}
+
+export type MonitorAlertAction = 'dismiss' | 'later' | 'restore'
+
+export interface MonitorAlertRequest {
+  library_name: string
+  library_type: string
+  tmdb_id: string
+  season_number: number
+  action: MonitorAlertAction
+  remind_days?: number
 }
 
 export interface MakerMonitorLibraryResult {
@@ -100,9 +124,13 @@ export const getMakerMonitorLastResult = async (): Promise<MakerMonitorRunRespon
   return getData<MakerMonitorRunResponse | Record<string, never>>('/api/maker-tools/monitor/last-result')
 }
 
-/** Count of monitored items needing posters from the last scan (for the sidebar badge). */
+/** Premieres still asking for a poster: the count on the sidebar and the Monitor tab. */
 export const getMakerMonitorNeededCount = async (): Promise<{ count: number }> => {
   return getData<{ count: number }>('/api/maker-tools/monitor/needed-count')
+}
+
+export const setMakerMonitorAlert = async (payload: MonitorAlertRequest): Promise<MonitorAlert> => {
+  return postData<MonitorAlert>('/api/maker-tools/monitor/alert', payload)
 }
 
 export const saveMakerMonitorConfig = async (config: MakerMonitorConfig): Promise<MakerMonitorConfig> => {

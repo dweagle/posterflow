@@ -9,7 +9,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator, Literal
 
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -40,6 +40,9 @@ from util.data.extract import TMDB_TAG_RE, TVDB_TAG_RE
 SETTING_MAKER_MONITOR_CONFIG = "maker_tools_monitor_config"
 SETTING_MAKER_MONITOR_LAST_RESULT = "maker_tools_monitor_last_result"
 SETTING_MAKER_MONITOR_STATUS_CACHE = "maker_tools_monitor_status_cache"
+SETTING_MAKER_MONITOR_QUIET = "maker_tools_monitor_quiet"  # premieres dismissed or held for a later reminder
+MAKER_MONITOR_REMIND_DAYS = (7, 3, 1)  # the "remind later" choices: days before the premiere
+MAKER_MONITOR_QUIET_KEEP_DAYS = 30  # how long a quieted premiere is remembered after its date once it leaves the results
 MAKER_MONITOR_DEFAULT_MISSING_RETENTION_DAYS = 2
 MAKER_MONITOR_TODAY_GRACE_DAYS = 1
 MAKER_MONITOR_TVDB_SEASON_PROBES = 3  # newest seasons to check before giving up on undated placeholders
@@ -418,6 +421,145 @@ def _get_monitor_last_result(db: Session) -> dict[str, Any]:
         return {}
 
     return payload if isinstance(payload, dict) else {}
+
+
+class MonitorRemindChoice(BaseModel):
+    days: int
+    on: str
+
+
+class MonitorAlert(BaseModel):
+    """Whether a premiere with no poster is counted and listed in the summary: counted, dismissed, or held until its reminder day."""
+    state: Literal["on", "dismissed", "later"]
+    remind_on: str
+    remind_choices: list[MonitorRemindChoice]
+
+
+class MonitorAlertRefused(Exception):
+    """An alert change that cannot be made; the text says why."""
+
+
+def _quiet_key(library_name: str, library_type: str, tmdb_id: str, season_number: int) -> str:
+    return json.dumps([library_name, library_type.upper(), tmdb_id, season_number])
+
+
+def _get_monitor_quiet(db: Session) -> dict[str, dict[str, Any]]:
+    setting = get_setting(db, SETTING_MAKER_MONITOR_QUIET)
+    if not setting or not setting.value:
+        return {}
+    try:
+        payload = json.loads(setting.value)
+    except Exception:
+        payload = None
+    if not isinstance(payload, dict):
+        log_warning(LogTags.MONITOR, "Invalid maker monitor quiet list; ignoring")
+        return {}
+    return {str(key): entry for key, entry in payload.items() if isinstance(entry, dict)}
+
+
+def _needed_shows(last_result: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Each premiere of a saved result with no poster yet, under its quiet-list key."""
+    libraries = last_result.get("libraries")
+    for library in libraries if isinstance(libraries, list) else []:
+        shows = library.get("shows") if isinstance(library, dict) else None
+        for show in shows if isinstance(shows, list) else []:
+            if not isinstance(show, dict) or show.get("poster_exists"):
+                continue
+            try:
+                season_number = int(show.get("season_number"))
+            except (TypeError, ValueError):
+                continue
+            yield _quiet_key(
+                str(library.get("library_name") or ""),
+                str(library.get("library_type") or ""),
+                str(show.get("tmdb_id") or ""),
+                season_number,
+            ), show
+
+
+def _monitor_alert(entry: dict[str, Any] | None, premiere: date | None, today: date) -> MonitorAlert:
+    choices = [
+        MonitorRemindChoice(days=days, on=(premiere - timedelta(days=days)).isoformat())
+        for days in MAKER_MONITOR_REMIND_DAYS
+        if premiere is not None and premiere - timedelta(days=days) > today
+    ]
+    state, remind_on = "on", ""
+    if entry is not None:
+        remind_days = entry.get("remind_days")
+        if not isinstance(remind_days, int):
+            state = "dismissed"
+        elif premiere is not None and premiere - timedelta(days=remind_days) > today:
+            state, remind_on = "later", (premiere - timedelta(days=remind_days)).isoformat()
+    return MonitorAlert(state=state, remind_on=remind_on, remind_choices=choices)
+
+
+def _quieted(quiet: dict[str, dict[str, Any]], key: str, premiere: str | None, today: date) -> bool:
+    return key in quiet and _monitor_alert(quiet[key], _parse_iso_date(premiere), today).state != "on"
+
+
+def monitor_result_with_alerts(db: Session) -> dict[str, Any]:
+    """The last result, each premiere with no poster carrying its alert."""
+    last_result = _get_monitor_last_result(db)
+    quiet = _get_monitor_quiet(db)
+    today = _monitor_today_local()
+    for key, show in _needed_shows(last_result):
+        show["alert"] = _monitor_alert(quiet.get(key), _parse_iso_date(show.get("date")), today).model_dump()
+    return last_result
+
+
+def monitor_needed_count(db: Session) -> int:
+    """The last result's posters needed, less the premieres dismissed or still waiting for their reminder day."""
+    last_result = _get_monitor_last_result(db)
+    total = last_result.get("total_needed")
+    if not isinstance(total, int):
+        return 0
+    quiet = _get_monitor_quiet(db)
+    today = _monitor_today_local()
+    quieted = sum(1 for key, show in _needed_shows(last_result) if _quieted(quiet, key, show.get("date"), today))
+    return max(0, total - quieted)
+
+
+def set_monitor_alert(
+    db: Session,
+    *,
+    library_name: str,
+    library_type: str,
+    tmdb_id: str,
+    season_number: int,
+    action: str,
+    remind_days: int | None = None,
+) -> MonitorAlert | None:
+    """Dismiss a premiere's alert, hold it until some days before the premiere, or restore it. None when the last result has no such premiere waiting for a poster."""
+    key = _quiet_key(library_name, library_type, tmdb_id, season_number)
+    waiting = dict(_needed_shows(_get_monitor_last_result(db)))
+    show = waiting.get(key)
+    if show is None:
+        return None
+
+    today = _monitor_today_local()
+    premiere = _parse_iso_date(show.get("date"))
+    quiet = _get_monitor_quiet(db)
+    if action == "restore":
+        quiet.pop(key, None)
+    elif action == "later":
+        if remind_days is None or remind_days < 1:
+            raise MonitorAlertRefused("Pick how many days before the premiere to be reminded")
+        if premiere is None or premiere - timedelta(days=remind_days) <= today:
+            raise MonitorAlertRefused("That reminder day has already passed")
+        quiet[key] = {"remind_days": remind_days, "date": premiere.isoformat()}
+    else:
+        quiet[key] = {"remind_days": None, "date": premiere.isoformat() if premiere else ""}
+
+    # A premiere that left the results is remembered for a while, in case a later run lists it again.
+    cutoff = today - timedelta(days=MAKER_MONITOR_QUIET_KEEP_DAYS)
+    quiet = {
+        kept: entry
+        for kept, entry in quiet.items()
+        if kept in waiting or (_parse_iso_date(entry.get("date")) or date.min) >= cutoff
+    }
+    upsert_setting(db, SETTING_MAKER_MONITOR_QUIET, json.dumps(quiet))
+    db.commit()
+    return _monitor_alert(quiet.get(key), premiere, today)
 
 
 def _scan_library(path: str, library_name: str) -> tuple[dict[str, set[int]], set[str], dict[str, int]]:
@@ -1096,8 +1238,21 @@ def _send_monitor_summary_notification(
         f"**Upcoming Seasons:**\n**Scanning My Folders:** {folders}\n**Timeframe:** Next {resolved_config.lookahead_days} Days  ·  **Total Scanned:** {response.total_scanned}"
     ]
     max_items = 25
+    quiet = _get_monitor_quiet(db)
+    today = _monitor_today_local()
+    premieres = needed = 0
     for lib in response.libraries:
-        shows_to_report = sorted(lib.shows, key=lambda item: item.date)
+        # A premiere dismissed or held for a later reminder stays out of the summary and its counts
+        shows_to_report = sorted(
+            (
+                show for show in lib.shows
+                if show.poster_exists
+                or not _quieted(quiet, _quiet_key(lib.library_name, lib.library_type, show.tmdb_id, show.season_number), show.date, today)
+            ),
+            key=lambda item: item.date,
+        )
+        premieres += len(shows_to_report)
+        needed += sum(1 for show in shows_to_report if not show.poster_exists)
 
         description_parts.append(f"📂 **{lib.library_name}** ({lib.library_type})")
 
@@ -1118,8 +1273,8 @@ def _send_monitor_summary_notification(
         description_parts.append("\n".join(lines))
 
     fields: list[dict[str, Any]] = [
-        {"name": "🔎 Premieres", "value": f"{response.total_premieres} Found", "inline": False},
-        {"name": "🎨 Action", "value": f"{response.total_needed} Needed", "inline": False},
+        {"name": "🔎 Premieres", "value": f"{premieres} Found", "inline": False},
+        {"name": "🎨 Action", "value": f"{needed} Needed", "inline": False},
     ]
 
     send_notification(
@@ -1129,7 +1284,7 @@ def _send_monitor_summary_notification(
         title="Posters Needed",
         description="\n\n".join(description_parts),
         fields=fields,
-        color=16750592 if response.total_needed > 0 else 5025616,
+        color=16750592 if needed > 0 else 5025616,
         footer_text="Season Monitor Script",
     )
 

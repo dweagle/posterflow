@@ -191,6 +191,7 @@ INTERNAL_SETTING_KEYS: frozenset[str] = frozenset({
     "asset_upload_stats",
     "maker_tools_monitor_status_cache",
     "maker_tools_monitor_last_result",
+    "maker_tools_monitor_quiet",
     "maker_tools_idarr_ignored_titles",
     "poster_collection_tmdb_cache",
     "plex_webhook_dedupe_cache",

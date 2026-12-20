@@ -32,6 +32,13 @@ export function formatMediumDate(value: DateInput): string {
   return parse(value)?.toLocaleDateString(undefined, MEDIUM_DATE) ?? ''
 }
 
+// Oct 3, from a calendar day (YYYY-MM-DD): the same day in every zone
+export function formatDay(value: DateInput): string {
+  const [year, month, day] = (value ?? '').split('-').map(Number)
+  if (!year || !month || !day) return ''
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
 // Oct 3, 2026 · 2:07 PM
 export function formatMediumDateTime(value: DateInput): string {
   const date = parse(value)

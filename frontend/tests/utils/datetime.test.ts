@@ -3,6 +3,7 @@ import {
   formatDate,
   formatDateShortTime,
   formatDateTime,
+  formatDay,
   formatMediumDate,
   formatMediumDateTime,
   formatNextRun,
@@ -28,6 +29,14 @@ describe('datetime formatters', () => {
     expect(formatDateTime('2026-10-03T18:07:33+00:00')).toBe(instant.toLocaleString())
     expect(formatDateTime('2026-10-03T18:07:33.123456Z')).toBe(instant.toLocaleString())
     expect(formatDateTime('2026-10-03T14:07:33-04:00')).toBe(instant.toLocaleString())
+  })
+
+  it('shows a calendar day as that day, whatever the zone', () => {
+    expect(formatDay('2026-10-03')).toBe('Oct 3')
+    expect(formatDay('2027-01-01')).toBe('Jan 1')
+    expect(formatDay('')).toBe('')
+    expect(formatDay(null)).toBe('')
+    expect(formatDay('soon')).toBe('')
   })
 
   it('returns an empty string for missing or unparseable values', () => {

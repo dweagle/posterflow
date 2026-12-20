@@ -1,6 +1,6 @@
 """The Maker Monitor's routes: its saved settings, its last result, and starting a run."""
 import traceback
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -14,11 +14,15 @@ from models.setting import upsert_setting
 from modules.maker_monitor import (
     SETTING_MAKER_MONITOR_CONFIG,
     MakerMonitorConfig,
+    MonitorAlert,
+    MonitorAlertRefused,
     _get_monitor_config,
-    _get_monitor_last_result,
     _sanitize_monitor_config,
     _send_monitor_error_notification,
+    monitor_needed_count,
+    monitor_result_with_alerts,
     run_maker_monitor_background_job,
+    set_monitor_alert,
 )
 from services import tmdb
 
@@ -35,6 +39,19 @@ class MakerMonitorRunQueuedResponse(BaseModel):
     message: str
 
 
+class MonitorAlertRequest(BaseModel):
+    library_name: str
+    library_type: str
+    tmdb_id: str
+    season_number: int
+    action: Literal["dismiss", "later", "restore"]
+    remind_days: int | None = None
+
+
+class MonitorNeededCount(BaseModel):
+    count: int
+
+
 @router.get("/monitor/config", response_model=MakerMonitorConfig)
 def get_maker_monitor_config(db: Session = Depends(get_db)) -> MakerMonitorConfig:
     """Return saved Maker Tools monitor configuration."""
@@ -44,15 +61,36 @@ def get_maker_monitor_config(db: Session = Depends(get_db)) -> MakerMonitorConfi
 @router.get("/monitor/last-result")
 def get_maker_monitor_last_result(db: Session = Depends(get_db)) -> dict[str, Any]:
     """Return the last successful monitor run result for UI reload persistence."""
-    return _get_monitor_last_result(db)
+    return monitor_result_with_alerts(db)
 
 
-@router.get("/monitor/needed-count")
-def get_maker_monitor_needed_count(db: Session = Depends(get_db)) -> dict[str, int]:
-    """Return count of monitored items needing posters from the last scan (for sidebar badge)."""
-    last_result = _get_monitor_last_result(db)
-    count = last_result.get("total_needed")
-    return {"count": count if isinstance(count, int) else 0}
+@router.get("/monitor/needed-count", response_model=MonitorNeededCount)
+def get_maker_monitor_needed_count(db: Session = Depends(get_db)) -> MonitorNeededCount:
+    """The count behind the sidebar and Monitor tab badges."""
+    return MonitorNeededCount(count=monitor_needed_count(db))
+
+
+@router.post("/monitor/alert", response_model=MonitorAlert)
+def change_maker_monitor_alert(request: MonitorAlertRequest, db: Session = Depends(get_db)) -> MonitorAlert:
+    """Dismiss one premiere's alert, hold it for a later reminder, or restore it."""
+    try:
+        alert = set_monitor_alert(db, **request.model_dump())
+    except MonitorAlertRefused as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        db.rollback()
+        log_error(LogTags.MONITOR, f"Failed changing a maker monitor alert: {exc}\n{traceback.format_exc()}")
+        raise HTTPException(status_code=500, detail="Failed to change the alert")
+    if alert is None:
+        raise HTTPException(status_code=404, detail="That premiere is not waiting for a poster in the last scan")
+    log_user_action(
+        f"Maker Monitor alert: {request.action}",
+        library=request.library_name,
+        tmdb_id=request.tmdb_id,
+        season=request.season_number,
+        remind_days=request.remind_days,
+    )
+    return alert
 
 
 @router.post("/monitor/config", response_model=MakerMonitorConfig)

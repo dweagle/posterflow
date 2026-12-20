@@ -12,9 +12,12 @@ from modules import maker_monitor
 from modules.maker_monitor import (
     MAKER_MONITOR_ENDED_RECHECK_DAYS,
     SETTING_MAKER_MONITOR_CONFIG,
+    SETTING_MAKER_MONITOR_LAST_RESULT,
+    SETTING_MAKER_MONITOR_QUIET,
     SETTING_MAKER_MONITOR_STATUS_CACHE,
     MakerMonitorConfig,
     MakerMonitorLibraryResult,
+    MakerMonitorRunResponse,
     MakerMonitorShowResult,
     MonitorRefused,
     SourceTally,
@@ -270,6 +273,221 @@ def test_get_maker_monitor_needed_count_zero_when_total_needed_missing(client, t
     response = client.get("/api/maker-tools/monitor/needed-count")
     assert response.status_code == 200
     assert response.json() == {"count": 0}
+
+
+# ---------------------------------------------------------------------------
+# Alerts: a premiere with no poster can be dismissed or held for a later reminder
+# ---------------------------------------------------------------------------
+
+
+def _alert_result(test_db):
+    """Two premieres waiting for a poster and one that has it; today is 2026-07-01 in these tests."""
+    payload = {
+        "range_start": "2026-07-01", "total_needed": 2,
+        "libraries": [{
+            "library_name": "My Drive", "library_type": "CL2K",
+            "shows": [
+                {"tmdb_id": "10", "name": "Soon", "season_number": 2, "date": "2026-07-03", "poster_exists": False},
+                {"tmdb_id": "20", "name": "Far", "season_number": 5, "date": "2026-07-20", "poster_exists": False},
+                {"tmdb_id": "30", "name": "Done", "season_number": 1, "date": "2026-07-10", "poster_exists": True},
+            ],
+        }],
+    }
+    test_db.add(Setting(key=SETTING_MAKER_MONITOR_LAST_RESULT, value=json.dumps(payload)))
+    test_db.commit()
+
+
+def _change_alert(client, tmdb_id, season, action, remind_days=None, library="My Drive"):
+    return client.post("/api/maker-tools/monitor/alert", json={
+        "library_name": library, "library_type": "CL2K", "tmdb_id": tmdb_id,
+        "season_number": season, "action": action, "remind_days": remind_days,
+    })
+
+
+def _alerts_on(client, today):
+    """Each show's alert in the last result, and the badge count, as read on the given day."""
+    with patch("modules.maker_monitor._monitor_today_local", return_value=today):
+        shows = client.get("/api/maker-tools/monitor/last-result").json()["libraries"][0]["shows"]
+        count = client.get("/api/maker-tools/monitor/needed-count").json()["count"]
+    return {show["name"]: show.get("alert") for show in shows}, count
+
+
+def test_the_last_result_gives_each_needed_premiere_its_alert_and_reminder_choices(client, test_db):
+    _alert_result(test_db)
+
+    alerts, count = _alerts_on(client, date(2026, 7, 1))
+
+    assert count == 2
+    assert alerts["Done"] is None
+    # Two days out: only the day before is still ahead
+    assert alerts["Soon"] == {"state": "on", "remind_on": "", "remind_choices": [{"days": 1, "on": "2026-07-02"}]}
+    assert alerts["Far"]["remind_choices"] == [
+        {"days": 7, "on": "2026-07-13"}, {"days": 3, "on": "2026-07-17"}, {"days": 1, "on": "2026-07-19"},
+    ]
+
+
+def test_a_dismissed_premiere_leaves_the_count_until_it_is_restored(client, test_db):
+    _alert_result(test_db)
+    today = date(2026, 7, 1)
+
+    with patch("modules.maker_monitor._monitor_today_local", return_value=today):
+        dismissed = _change_alert(client, "20", 5, "dismiss")
+    assert (dismissed.status_code, dismissed.json()["state"]) == (200, "dismissed")
+    alerts, count = _alerts_on(client, today)
+    assert (alerts["Far"]["state"], alerts["Soon"]["state"], count) == ("dismissed", "on", 1)
+    # Still dismissed on the premiere day itself
+    assert _alerts_on(client, date(2026, 7, 20))[1] == 1
+
+    with patch("modules.maker_monitor._monitor_today_local", return_value=today):
+        restored = _change_alert(client, "20", 5, "restore")
+    assert restored.json()["state"] == "on"
+    assert _alerts_on(client, today)[1] == 2
+    assert json.loads(test_db.query(Setting).filter(Setting.key == SETTING_MAKER_MONITOR_QUIET).one().value) == {}
+
+
+def test_remind_later_holds_a_premiere_until_its_reminder_day(client, test_db):
+    _alert_result(test_db)
+
+    with patch("modules.maker_monitor._monitor_today_local", return_value=date(2026, 7, 1)):
+        held = _change_alert(client, "20", 5, "later", remind_days=7)
+    assert held.json()["state"] == "later"
+    assert held.json()["remind_on"] == "2026-07-13"
+
+    assert _alerts_on(client, date(2026, 7, 12))[1] == 1
+    alerts, count = _alerts_on(client, date(2026, 7, 13))
+    assert (alerts["Far"]["state"], count) == ("on", 2)
+
+
+def test_a_reminder_follows_the_premiere_when_its_date_moves(client, test_db):
+    _alert_result(test_db)
+    with patch("modules.maker_monitor._monitor_today_local", return_value=date(2026, 7, 1)):
+        _change_alert(client, "20", 5, "later", remind_days=7)
+
+    saved = test_db.query(Setting).filter(Setting.key == SETTING_MAKER_MONITOR_LAST_RESULT).one()
+    moved = json.loads(saved.value)
+    moved["libraries"][0]["shows"][1]["date"] = "2026-07-30"
+    saved.value = json.dumps(moved)
+    test_db.commit()
+
+    alerts, count = _alerts_on(client, date(2026, 7, 14))
+    assert (alerts["Far"]["state"], alerts["Far"]["remind_on"], count) == ("later", "2026-07-23", 1)
+
+
+def test_an_alert_is_kept_per_drive(client, test_db):
+    _alert_result(test_db)
+    saved = test_db.query(Setting).filter(Setting.key == SETTING_MAKER_MONITOR_LAST_RESULT).one()
+    result = json.loads(saved.value)
+    result["libraries"].append({"library_name": "Other Drive", "library_type": "CL2K", "shows": [dict(result["libraries"][0]["shows"][1])]})
+    result["total_needed"] = 3
+    saved.value = json.dumps(result)
+    test_db.commit()
+
+    with patch("modules.maker_monitor._monitor_today_local", return_value=date(2026, 7, 1)):
+        _change_alert(client, "20", 5, "dismiss")
+        shows = [lib["shows"] for lib in client.get("/api/maker-tools/monitor/last-result").json()["libraries"]]
+        count = client.get("/api/maker-tools/monitor/needed-count").json()["count"]
+
+    assert (shows[0][1]["alert"]["state"], shows[1][0]["alert"]["state"], count) == ("dismissed", "on", 2)
+
+
+def test_alert_changes_that_cannot_be_made_are_refused(client, test_db):
+    _alert_result(test_db)
+    with patch("modules.maker_monitor._monitor_today_local", return_value=date(2026, 7, 1)):
+        passed = _change_alert(client, "10", 2, "later", remind_days=3)
+        no_days = _change_alert(client, "20", 5, "later")
+        has_poster = _change_alert(client, "30", 1, "dismiss")
+        unknown = _change_alert(client, "20", 5, "dismiss", library="Not Mine")
+        bad_action = _change_alert(client, "20", 5, "hide")
+
+    assert (passed.status_code, passed.json()["detail"]) == (400, "That reminder day has already passed")
+    assert (no_days.status_code, no_days.json()["detail"]) == (400, "Pick how many days before the premiere to be reminded")
+    assert (has_poster.status_code, unknown.status_code, bad_action.status_code) == (404, 404, 422)
+    assert test_db.query(Setting).filter(Setting.key == SETTING_MAKER_MONITOR_QUIET).first() is None
+
+
+def test_a_quieted_premiere_is_forgotten_a_month_after_it_left_the_results(client, test_db):
+    _alert_result(test_db)
+    key_of = maker_monitor._quiet_key
+    test_db.add(Setting(key=SETTING_MAKER_MONITOR_QUIET, value=json.dumps({
+        key_of("My Drive", "CL2K", "77", 1): {"remind_days": None, "date": "2026-05-20"},
+        key_of("My Drive", "CL2K", "88", 1): {"remind_days": None, "date": "2026-06-20"},
+    })))
+    test_db.commit()
+
+    with patch("modules.maker_monitor._monitor_today_local", return_value=date(2026, 7, 1)):
+        _change_alert(client, "20", 5, "dismiss")
+
+    kept = json.loads(test_db.query(Setting).filter(Setting.key == SETTING_MAKER_MONITOR_QUIET).one().value)
+    assert set(kept) == {key_of("My Drive", "CL2K", "88", 1), key_of("My Drive", "CL2K", "20", 5)}
+
+
+def _summary_sent(test_db, today):
+    """The summary message a finished scan of the alert fixture's three premieres sends on the given day."""
+    shows = [
+        MakerMonitorShowResult(tmdb_id="10", name="Soon", homepage="h/10", season_number=2, date="2026-07-03", poster_exists=False),
+        MakerMonitorShowResult(tmdb_id="20", name="Far", homepage="h/20", season_number=5, date="2026-07-20", poster_exists=False),
+        MakerMonitorShowResult(tmdb_id="30", name="Done", homepage="h/30", season_number=1, date="2026-07-10", poster_exists=True),
+    ]
+    response = MakerMonitorRunResponse(
+        lookahead_days=21, range_start="2026-07-01", range_end="2026-07-22", total_scanned=9, total_premieres=3, total_needed=2,
+        libraries=[MakerMonitorLibraryResult(library_name="My Drive", library_type="CL2K", total_scanned=9, premieres_found=3, posters_needed=2, shows=shows)],
+    )
+    with patch("modules.maker_monitor.send_notification") as send, \
+         patch("modules.maker_monitor._monitor_today_local", return_value=today):
+        maker_monitor._send_monitor_summary_notification(test_db, response, MakerMonitorConfig(), [])
+    sent = send.call_args.kwargs
+    return sent["description"], [field["value"] for field in sent["fields"]], sent["color"]
+
+
+def test_the_summary_lists_every_premiere_while_none_is_quieted(test_db):
+    description, counts, color = _summary_sent(test_db, date(2026, 7, 1))
+
+    assert all(f"[{name}]" in description for name in ("Soon", "Far", "Done"))
+    assert (counts, color) == (["3 Found", "2 Needed"], 16750592)
+
+
+def test_the_summary_leaves_out_a_dismissed_premiere(client, test_db):
+    _alert_result(test_db)
+    with patch("modules.maker_monitor._monitor_today_local", return_value=date(2026, 7, 1)):
+        _change_alert(client, "20", 5, "dismiss")
+
+    description, counts, _ = _summary_sent(test_db, date(2026, 7, 1))
+
+    assert "[Far]" not in description
+    assert "[Soon]" in description and "[Done]" in description
+    assert counts == ["2 Found", "1 Needed"]
+
+
+def test_the_summary_brings_a_held_premiere_back_on_its_reminder_day(client, test_db):
+    _alert_result(test_db)
+    with patch("modules.maker_monitor._monitor_today_local", return_value=date(2026, 7, 1)):
+        _change_alert(client, "20", 5, "later", remind_days=7)
+
+    before, counts_before, _ = _summary_sent(test_db, date(2026, 7, 12))
+    after, counts_after, _ = _summary_sent(test_db, date(2026, 7, 13))
+
+    assert ("[Far]" in before, counts_before) == (False, ["2 Found", "1 Needed"])
+    assert ("[Far]" in after, counts_after) == (True, ["3 Found", "2 Needed"])
+
+
+def test_the_summary_turns_green_once_every_needed_premiere_is_quieted(client, test_db):
+    _alert_result(test_db)
+    with patch("modules.maker_monitor._monitor_today_local", return_value=date(2026, 7, 1)):
+        _change_alert(client, "10", 2, "dismiss")
+        _change_alert(client, "20", 5, "dismiss")
+
+    description, counts, color = _summary_sent(test_db, date(2026, 7, 1))
+
+    assert "[Done]" in description
+    assert (counts, color) == (["1 Found", "0 Needed"], 5025616)
+
+
+def test_a_broken_quiet_list_counts_every_needed_premiere(client, test_db):
+    _alert_result(test_db)
+    test_db.add(Setting(key=SETTING_MAKER_MONITOR_QUIET, value="not json"))
+    test_db.commit()
+
+    assert _alerts_on(client, date(2026, 7, 1))[1] == 2
 
 
 # ---------------------------------------------------------------------------
