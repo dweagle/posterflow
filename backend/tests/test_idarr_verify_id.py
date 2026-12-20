@@ -1,10 +1,13 @@
 """IDarr's check of a TMDB id a file already carries: the id stands while the title and year
 fit, and also when TMDB renamed or re-dated the title but still lists one of the file's other ids for it."""
 
+import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
+from models.idarr import IdarrAssetCache
 from services import tmdb
 from services.idarr_runner import IdarrRunner
 
@@ -122,3 +125,21 @@ def test_files_of_a_show_tmdb_renamed_keep_their_ids_and_take_its_new_title(test
         assert (asset["tmdb_id"], asset["tvdb_id"], asset["imdb_id"]) == (4184, 292186, "tt0211878")
         assert asset["new_title"] == "La usurpadora"
     assert asked.count("/tv/4184") == 1
+
+
+def test_files_are_not_named_by_a_fresh_entry_of_another_tmdb_id_that_holds_their_tvdb_id(test_db, tmdb_says, monkeypatch):
+    """What a wrong rename leaves behind: the special's entry, checked today, still holding the show's TVDB id."""
+    test_db.add(IdarrAssetCache(
+        asset_key="show::tmdb=132232", title="Beyond Deceptions", year=1998, asset_type="show", matched=True,
+        tmdb_id=132232, tvdb_id=292186, imdb_id="tt0261847", last_checked_at=datetime.now(timezone.utc),
+        payload_json=json.dumps({"canonical_title": "Beyond Deceptions", "canonical_year": 1998}),
+    ))
+    test_db.commit()
+    monkeypatch.setattr(IdarrRunner, "_tmdb_search", staticmethod(_never))
+    assets = _poster_files()
+
+    IdarrRunner(test_db)._enrich_assets_with_tmdb(assets, "key", frequency_days=30, tvdb_frequency=7)
+
+    for asset in assets:
+        assert (asset["tmdb_id"], asset["tvdb_id"], asset["imdb_id"]) == (4184, 292186, "tt0211878")
+        assert asset["new_title"] == "La usurpadora"

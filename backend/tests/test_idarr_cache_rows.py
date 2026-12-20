@@ -5,6 +5,8 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 from models.idarr import IdarrAssetCache, IdarrPendingMatch, upsert_idarr_asset_cache
 from services.idarr_runner import IdarrRunner
 
@@ -115,6 +117,59 @@ def test_idarr_runner_load_cache_map_rejects_cross_type_tmdb_collision(test_db):
     }])
     # The movie row must not be handed to the TV asset under any key form.
     assert all(row.asset_type != "movie" for row in cache_map.values())
+
+
+def _special_row(**ids):
+    """The cached row of a special, tmdb 132232, that shares an id at another service with the show tmdb 4184."""
+    return IdarrAssetCache(
+        asset_key="show::tmdb=132232", title="Beyond Deceptions", year=1998, asset_type="show", matched=True,
+        last_checked_at=datetime.now(timezone.utc),
+        payload_json=json.dumps({"canonical_title": "Beyond Deceptions", "canonical_year": 1998}),
+        **{"tmdb_id": 132232, "tvdb_id": None, "imdb_id": None, **ids},
+    )
+
+
+@pytest.mark.parametrize("shared", [{"tvdb_id": 292186}, {"imdb_id": "tt0211878"}])
+def test_load_cache_map_does_not_give_a_file_the_row_of_another_tmdb_id_that_shares_its_tvdb_or_imdb_id(test_db, shared):
+    test_db.add(_special_row(**shared))
+    test_db.commit()
+
+    cache_map = IdarrRunner(test_db)._load_cache_map([{"title": "Deceptions", "year": 1998, "type": "show", "tmdb_id": 4184, "tvdb_id": 292186, "imdb_id": "tt0211878"}])
+
+    assert cache_map == {}
+
+
+@pytest.mark.parametrize("shared", [{"tvdb_id": 292186}, {"imdb_id": "tt0211878"}])
+def test_load_cache_map_gives_a_file_with_no_tmdb_id_the_row_that_shares_its_tvdb_or_imdb_id(test_db, shared):
+    test_db.add(_special_row(**shared))
+    test_db.commit()
+
+    cache_map = IdarrRunner(test_db)._load_cache_map([{"title": "Deceptions", "year": 1998, "type": "show", "tmdb_id": None, **{"tvdb_id": None, "imdb_id": None, **shared}}])
+
+    assert [row.tmdb_id for row in cache_map.values()] == [132232]
+
+
+@pytest.mark.parametrize("shared", [{"tvdb_id": 292186}, {"imdb_id": "tt0211878"}])
+def test_load_cache_map_gives_a_file_the_row_with_no_tmdb_id_that_shares_its_tvdb_or_imdb_id(test_db, shared):
+    test_db.add(_special_row(tmdb_id=None, **shared))
+    test_db.commit()
+
+    cache_map = IdarrRunner(test_db)._load_cache_map([{"title": "Deceptions", "year": 1998, "type": "show", "tmdb_id": 4184, "tvdb_id": 292186, "imdb_id": "tt0211878"}])
+
+    assert [row.title for row in cache_map.values()] == ["Beyond Deceptions"]
+
+
+def test_load_cache_map_does_not_give_a_file_the_row_of_another_tmdb_id_that_shares_its_title_and_year(test_db):
+    runner = IdarrRunner(test_db)
+    test_db.add(IdarrAssetCache(
+        asset_key=runner._asset_key(asset_type="movie", title="Spiral", year=2019), title="Spiral", year=2019, asset_type="movie", matched=True,
+        tmdb_id=730227, imdb_id="tt8405708", last_checked_at=datetime.now(timezone.utc),
+    ))
+    test_db.commit()
+
+    cache_map = runner._load_cache_map([{"title": "Spiral", "year": 2019, "type": "movie", "tmdb_id": 614199, "tvdb_id": None, "imdb_id": "tt9247314"}])
+
+    assert cache_map == {}
 
 
 def test_idarr_runner_heal_cross_type_title_collisions(test_db):

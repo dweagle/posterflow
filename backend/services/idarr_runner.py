@@ -2161,6 +2161,10 @@ class IdarrRunner:
                 return candidates[0]  # asset's own type unknown — can't disambiguate
             return next((row for row in candidates if self._normalize_asset_type(row.asset_type) is None), None)
 
+        def _of_another_title(asset: dict[str, Any], row: IdarrAssetCache) -> bool:
+            """Whether the row goes by another TMDB id than the asset's own: a distinct title, though the two share a title and year, or a TVDB or IMDb id."""
+            return isinstance(asset.get("tmdb_id"), int) and isinstance(row.tmdb_id, int) and int(asset["tmdb_id"]) != int(row.tmdb_id)
+
         resolved_map: dict[str, IdarrAssetCache] = {}
         for asset in assets:
             asset_type = str(asset.get("type") or "")
@@ -2178,11 +2182,11 @@ class IdarrRunner:
                 matched_row = _pick_cached_row(asset_type, by_tmdb.get(int(asset["tmdb_id"]), []))
 
             if not matched_row and isinstance(asset.get("tvdb_id"), int):
-                matched_row = _pick_cached_row(asset_type, by_tvdb.get(int(asset["tvdb_id"]), []))
+                matched_row = _pick_cached_row(asset_type, [row for row in by_tvdb.get(int(asset["tvdb_id"]), []) if not _of_another_title(asset, row)])
 
             if not matched_row and isinstance(asset.get("imdb_id"), str) and str(asset.get("imdb_id") or "").strip():
                 imdb_value = str(asset.get("imdb_id") or "").strip()
-                matched_row = _pick_cached_row(asset_type, by_imdb.get(imdb_value, []))
+                matched_row = _pick_cached_row(asset_type, [row for row in by_imdb.get(imdb_value, []) if not _of_another_title(asset, row)])
 
             if not matched_row:
                 # Fall back to exact key, then the pending:: row, so a re-scanned unmatched asset
@@ -2193,15 +2197,8 @@ class IdarrRunner:
                                                   year=asset.get("year") if isinstance(asset.get("year"), int) else None)
                     if pending_key != asset_key:
                         key_row = by_key.get(pending_key)
-                if key_row is not None:
-                    # Guard: if the asset has a specific TMDB ID and the title/year cache
-                    # row has a *different* known TMDB ID, this is a distinct title sharing
-                    # the same title/year (e.g. two movies titled "Spiral (2019)").  Skip
-                    # this row so we don't inherit its imdb_id or stale freshness timestamp.
-                    asset_tmdb = asset.get("tmdb_id") if isinstance(asset.get("tmdb_id"), int) else None
-                    row_tmdb = int(key_row.tmdb_id) if isinstance(key_row.tmdb_id, int) else None
-                    if asset_tmdb is None or row_tmdb is None or asset_tmdb == row_tmdb:
-                        matched_row = key_row
+                if key_row is not None and not _of_another_title(asset, key_row):
+                    matched_row = key_row
 
             if matched_row:
                 # Store under the ID-keyed form so two items with identical title/year
