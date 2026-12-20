@@ -25,6 +25,7 @@ from models.job import (
     JOB_STATUS_PENDING,
     JOB_STATUSES_ACTIVE,
     JOB_STATUSES_RECENT_TERMINAL,
+    JobStatus,
     format_start_message,
     update_job_state,
     finalize_job_cancelled,
@@ -171,7 +172,7 @@ class JobSchema(BaseModel):
     id: int
     job_type: str
     target: str | None = None
-    status: str
+    status: JobStatus
     progress: int
     message: str | None
     error: str | None
@@ -179,6 +180,27 @@ class JobSchema(BaseModel):
     completed_at: datetime | None
     
     model_config = ConfigDict(from_attributes=True)
+
+class JobDeleted(BaseModel):
+    message: str
+
+
+class WorkflowTimelinePoint(BaseModel):
+    timestamp: str
+    elapsed_seconds: int
+    message: str
+
+
+class WorkflowTimeline(BaseModel):
+    """The last workflow run's steps. A run that was found has its points and duration, a log with no run a message."""
+
+    available: bool
+    source: str
+    points: int | None = None
+    duration_seconds: int | None = None
+    timeline: list[WorkflowTimelinePoint]
+    message: str | None = None
+
 
 class StartSyncRequest(BaseModel):
     drive_id: int
@@ -326,27 +348,22 @@ def get_job(job_id: int, db: Session = Depends(get_db)) -> JobSchema:
     return job
 
 
-@router.get("/workflow/last-run-timeline")
-def get_last_workflow_timeline() -> Dict[str, Any]:
+# Only the fields a case sets are answered
+@router.get("/workflow/last-run-timeline", response_model_exclude_unset=True)
+def get_last_workflow_timeline() -> WorkflowTimeline:
     """Return timeline points from the most recent real workflow run log."""
     log_path = _workflow_log_path()
     timeline = _extract_last_workflow_timeline(log_path)
     if not timeline:
-        return {
-            "available": False,
-            "source": str(log_path),
-            "timeline": [],
-            "message": "No workflow timeline found in log file.",
-        }
+        return WorkflowTimeline(available=False, source=str(log_path), timeline=[], message="No workflow timeline found in log file.")
 
-    duration_seconds = timeline[-1]["elapsed_seconds"] if timeline else 0
-    return {
-        "available": True,
-        "source": str(log_path),
-        "points": len(timeline),
-        "duration_seconds": duration_seconds,
-        "timeline": timeline,
-    }
+    return WorkflowTimeline(
+        available=True,
+        source=str(log_path),
+        points=len(timeline),
+        duration_seconds=timeline[-1]["elapsed_seconds"],
+        timeline=timeline,
+    )
 
 @router.post("/sync", response_model=JobSchema)
 def start_sync_one_drive(request: StartSyncRequest, db: Session = Depends(get_db)) -> JobSchema:
@@ -661,7 +678,7 @@ def cancel_job(job_id: int, db: Session = Depends(get_db)) -> JobSchema:
 
 
 @router.delete("/{job_id}")
-def delete_job(job_id: int, db: Session = Depends(get_db)) -> Dict[str, str]:
+def delete_job(job_id: int, db: Session = Depends(get_db)) -> JobDeleted:
     """Delete a job record"""
     job = db.query(Job).filter(Job.id == job_id).first()
     if not job:
@@ -670,4 +687,4 @@ def delete_job(job_id: int, db: Session = Depends(get_db)) -> Dict[str, str]:
     db.delete(job)
     db.commit()
     
-    return {"message": "Job deleted"}
+    return JobDeleted(message="Job deleted")

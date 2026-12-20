@@ -202,7 +202,7 @@ def test_delete_job_success(client, test_db):
 
     response = client.delete(f"/api/jobs/{job.id}")
     assert response.status_code == 200
-    assert response.json()["message"] == "Job deleted"
+    assert response.json() == {"message": "Job deleted"}
 
 
 def test_delete_job_404_for_missing_job(client):
@@ -501,3 +501,69 @@ def test_overlays_job_writes_progress_once_per_percent_step(test_db, monkeypatch
 
     assert len([fields for fields in writes if str(fields.get("message", "")).startswith("Item ")]) == 101
     assert test_db.query(Job).filter(Job.id == job.id).one().status == "completed"
+
+
+# What the routes answer, field for field
+
+
+def test_a_job_is_answered_with_these_fields_and_no_others(client, test_db):
+    job = Job(job_type="sync_all", target="All Drives", status="running", progress=40, message="Syncing", started_at=datetime(2026, 12, 20, 6, 30, tzinfo=timezone.utc))
+    test_db.add(job)
+    test_db.commit()
+
+    answered = client.get(f"/api/jobs/{job.id}").json()
+
+    assert answered == {
+        "id": job.id,
+        "job_type": "sync_all",
+        "target": "All Drives",
+        "status": "running",
+        "progress": 40,
+        "message": "Syncing",
+        "error": None,
+        "started_at": answered["started_at"],
+        "completed_at": None,
+    }
+    assert answered["started_at"].startswith("2026-12-20T06:30:00")
+    assert client.get("/api/jobs/").json() == [answered]
+
+
+def test_the_workflow_timeline_says_so_when_the_log_has_no_run(client, monkeypatch, tmp_path):
+    import api.jobs as jobs_module
+
+    log = tmp_path / "workflow.log"
+    monkeypatch.setattr(jobs_module, "_workflow_log_path", lambda: log)
+
+    assert client.get("/api/jobs/workflow/last-run-timeline").json() == {
+        "available": False,
+        "source": str(log),
+        "timeline": [],
+        "message": "No workflow timeline found in log file.",
+    }
+
+
+def test_the_workflow_timeline_lists_the_last_runs_steps(client, monkeypatch, tmp_path):
+    import api.jobs as jobs_module
+
+    log = tmp_path / "workflow.log"
+    log.write_text(
+        "26/12/20 06:30:00 | INFO    | [WORKFLOW ] ▶ JOB STARTED: Workflow\n"
+        "26/12/20 06:30:00 | INFO    | [WORKFLOW ] → Step 1/6: Running IDarr rename\n"
+        "26/12/20 06:30:05 | INFO    | [  IDARR  ] a line that is not a step\n"
+        "26/12/20 06:31:10 | INFO    | [WORKFLOW ] → Step 2/6: Syncing drives\n"
+        "26/12/20 06:35:00 | INFO    | [WORKFLOW ] ✓ Workflow completed\n"
+    )
+    monkeypatch.setattr(jobs_module, "_workflow_log_path", lambda: log)
+
+    assert client.get("/api/jobs/workflow/last-run-timeline").json() == {
+        "available": True,
+        "source": str(log),
+        "points": 3,
+        "duration_seconds": 300,
+        "timeline": [
+            {"timestamp": "2026-12-20T06:30:00+00:00", "elapsed_seconds": 0, "message": "→ Step 1/6: Running IDarr rename"},
+            {"timestamp": "2026-12-20T06:31:10+00:00", "elapsed_seconds": 70, "message": "→ Step 2/6: Syncing drives"},
+            {"timestamp": "2026-12-20T06:35:00+00:00", "elapsed_seconds": 300, "message": "✓ Workflow completed"},
+        ],
+    }
+

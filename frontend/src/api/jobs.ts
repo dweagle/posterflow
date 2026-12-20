@@ -1,40 +1,32 @@
-import { downloadFile, getData, postData } from './http'
+import type { JobSchema } from './generated/apiTypes'
+import { downloadFile, getData } from './http'
 import { openSocket } from './socket'
-import type { JobStatus } from '../utils/jobStatuses'
+import { api } from './typedApi'
 
-export interface Job {
-  id: number
-  job_type: string
-  target?: string | null
-  status: JobStatus
-  progress: number
-  message: string | null
-  error: string | null
-  started_at: string
-  completed_at: string | null
-}
+// A job, as the backend answers it
+export type Job = JobSchema
 
 // Jobs functions
 export const getJobs = async (): Promise<Job[]> => {
-  return getData('/api/jobs/')
+  return api('GET /api/jobs/')
 }
 
 export const getJob = async (jobId: number): Promise<Job> => {
-  return getData(`/api/jobs/${jobId}`)
+  return api('GET /api/jobs/{job_id}', { path: { job_id: jobId } })
 }
 
 // Request cancellation of a running or queued job. Queued jobs stop immediately;
 // running jobs stop at their next checkpoint and finalize as 'cancelled'.
 export const cancelJob = async (jobId: number): Promise<Job> => {
-  return postData(`/api/jobs/${jobId}/cancel`)
+  return api('POST /api/jobs/{job_id}/cancel', { path: { job_id: jobId } })
 }
 
 export const startSync = async (driveId: number): Promise<Job> => {
-  return postData('/api/jobs/sync', { drive_id: driveId })
+  return api('POST /api/jobs/sync', { body: { drive_id: driveId } })
 }
 
 export const startSyncAll = async (): Promise<Job> => {
-  return postData('/api/jobs/sync-all')
+  return api('POST /api/jobs/sync-all')
 }
 
 export const startIdarr = async (
@@ -43,11 +35,13 @@ export const startIdarr = async (
   sourceFilenames?: string[],
   syncAfterRun: boolean = false,
 ): Promise<Job> => {
-  return postData('/api/jobs/idarr', {
-    dry_run: dryRun,
-    sync_target_index: syncTargetIndex,
-    source_filenames: Array.isArray(sourceFilenames) && sourceFilenames.length > 0 ? sourceFilenames : undefined,
-    sync_after_run: syncAfterRun,
+  return api('POST /api/jobs/idarr', {
+    body: {
+      dry_run: dryRun,
+      sync_target_index: syncTargetIndex,
+      source_filenames: Array.isArray(sourceFilenames) && sourceFilenames.length > 0 ? sourceFilenames : undefined,
+      sync_after_run: syncAfterRun,
+    },
   })
 }
 
@@ -55,10 +49,12 @@ export const startIdarrSync = async (
   personalDriveId?: string,
   options?: { source_dir?: string; sync_target_index?: number }
 ): Promise<Job> => {
-  return postData('/api/jobs/idarr-sync', {
-    personal_drive_id: personalDriveId,
-    source_dir: options?.source_dir,
-    sync_target_index: options?.sync_target_index,
+  return api('POST /api/jobs/idarr-sync', {
+    body: {
+      personal_drive_id: personalDriveId,
+      source_dir: options?.source_dir,
+      sync_target_index: options?.sync_target_index,
+    },
   })
 }
 

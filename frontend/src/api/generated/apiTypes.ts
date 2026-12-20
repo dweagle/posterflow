@@ -1,6 +1,22 @@
 // Generated from the backend's models by backend/util/api_contract.py. Do not edit by hand.
 // After changing a typed route, run from backend/:  python -m util.api_contract
 
+export interface JobDeleted {
+  message: string
+}
+
+export interface JobSchema {
+  id: number
+  job_type: string
+  target?: string | null
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled'
+  progress: number
+  message: string | null
+  error: string | null
+  started_at: string
+  completed_at: string | null
+}
+
 export interface ReminderDeleted {
   success: boolean
 }
@@ -78,8 +94,50 @@ export interface ScheduleUpdate {
   job_config?: string | null
 }
 
+export interface StartIdarrRequest {
+  dry_run?: boolean
+  sync_target_index?: number | null
+  source_filenames?: string[] | null
+  sync_after_run?: boolean
+}
+
+export interface StartIdarrSyncRequest {
+  personal_drive_id?: string | null
+  source_dir?: string | null
+  sync_target_index?: number | null
+  mode?: string | null
+}
+
+export interface StartSyncRequest {
+  drive_id: number
+}
+
+export interface WorkflowTimeline {
+  available: boolean
+  source: string
+  points?: number | null
+  duration_seconds?: number | null
+  timeline: WorkflowTimelinePoint[]
+  message?: string | null
+}
+
+export interface WorkflowTimelinePoint {
+  timestamp: string
+  elapsed_seconds: number
+  message: string
+}
+
 // Every typed route: what it takes and what it answers
 export interface ApiRoutes {
+  'GET /api/jobs/': { response: JobSchema[] }
+  'POST /api/jobs/idarr': { body: StartIdarrRequest; response: JobSchema }
+  'POST /api/jobs/idarr-sync': { body: StartIdarrSyncRequest; response: JobSchema }
+  'POST /api/jobs/sync': { body: StartSyncRequest; response: JobSchema }
+  'POST /api/jobs/sync-all': { response: JobSchema }
+  'GET /api/jobs/workflow/last-run-timeline': { response: WorkflowTimeline }
+  'GET /api/jobs/{job_id}': { path: { job_id: number }; response: JobSchema }
+  'DELETE /api/jobs/{job_id}': { path: { job_id: number }; response: JobDeleted }
+  'POST /api/jobs/{job_id}/cancel': { path: { job_id: number }; response: JobSchema }
   'GET /api/maker-tools/reminders': { response: ReminderOut[] }
   'POST /api/maker-tools/reminders': { body: ReminderInput; response: ReminderOut }
   'PUT /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; body: ReminderNoteInput; response: ReminderOut }

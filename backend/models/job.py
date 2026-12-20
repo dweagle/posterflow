@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 from datetime import datetime, timezone, timedelta
 import time
-from typing import Callable, Optional
+from typing import Callable, Literal, Optional
 from core.config import settings
 from database import Base
 from util.utc_datetime import UTCDateTime
@@ -35,6 +35,8 @@ JOB_STATUS_CANCELLED = "cancelled"
 
 # Every status a job can have. The frontend keeps the same list
 JOB_STATUSES = (JOB_STATUS_PENDING, JOB_STATUS_RUNNING, JOB_STATUS_COMPLETED, JOB_STATUS_FAILED, JOB_STATUS_CANCELLED)
+# The same list as a type, for the models a route answers with
+JobStatus = Literal[*JOB_STATUSES]
 JOB_STATUSES_ACTIVE = [JOB_STATUS_RUNNING, JOB_STATUS_PENDING]
 JOB_STATUSES_RECENT_TERMINAL = [JOB_STATUS_COMPLETED, JOB_STATUS_FAILED, JOB_STATUS_CANCELLED]
 

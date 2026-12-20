@@ -4,8 +4,10 @@ import ast
 import functools
 import re
 from pathlib import Path
+from typing import get_args
 
 from api.job_logs import PRIMARY_JOB_TYPES
+from api.jobs import JobSchema
 from api.schedules import VALID_JOB_TYPES
 from core import hooks
 from core.job_table import HOOK_LABELS, JOBS, LOG_TYPES, NOTIFICATION_FEATURES, SCHEDULE_TYPES, SYNC_SCHEDULE
@@ -48,6 +50,8 @@ KNOWN_JOB_LISTS = {
 }
 
 STATUS_MASTER = "utils/jobStatuses.ts"
+# The types written from the backend's models, its status list among them
+GENERATED_TYPES = "api/generated/"
 STATUS_CONSTANTS = {name: value for name, value in vars(job_model).items() if name.startswith("JOB_STATUS_")}
 # Backend lines that quote a word a job status also uses, for a status that is not a job's
 KNOWN_QUOTED_STATUSES = {
@@ -141,7 +145,7 @@ def _frontend_status_lines() -> dict[str, int]:
     found: dict[str, int] = {}
     for path in sorted(FRONTEND.rglob("*.ts*")):
         relative = path.relative_to(FRONTEND).as_posix()
-        if relative == STATUS_MASTER:
+        if relative == STATUS_MASTER or relative.startswith(GENERATED_TYPES):
             continue
         code = (re.split(r"(?:^|\s)//", line, maxsplit=1)[0] for line in path.read_text().splitlines())
         lines = sum(1 for line in code if len(set(quoted.findall(line))) >= 2)
@@ -285,8 +289,10 @@ def test_frontend_job_statuses_are_the_backend_job_statuses():
 
 
 def test_frontend_jobs_take_their_status_from_the_list():
-    for path, name in (("api/jobs.ts", "Job"), ("contexts/AppEventsContext.tsx", "JobUpdate")):
-        assert _frontend(path, rf"interface {name} \{{\n(.*?)\n\}}", r"^  status: (.+)$") == {"JobStatus"}
+    # A job a route answers is the backend's own model; a job sent over the socket is typed in the frontend
+    assert get_args(JobSchema.model_fields["status"].annotation) == JOB_STATUSES
+    assert "export type Job = JobSchema\n" in (FRONTEND / "api/jobs.ts").read_text()
+    assert _frontend("contexts/AppEventsContext.tsx", r"interface JobUpdate \{\n(.*?)\n\}", r"^  status: (.+)$") == {"JobStatus"}
 
 
 def test_no_frontend_line_names_two_job_statuses_by_hand():
