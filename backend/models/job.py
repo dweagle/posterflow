@@ -177,8 +177,8 @@ def prune_job_history(
             ~Job.id.in_(keep_ids),
         ).delete(synchronize_session=False)
 
-    if deleted_total > 0:
-        db.commit()
+    # Committed even when nothing went: a delete holds the database's write lock until then
+    db.commit()
 
     return int(deleted_total)
 

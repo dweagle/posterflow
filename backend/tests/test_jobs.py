@@ -1,8 +1,12 @@
 from datetime import datetime, timedelta, timezone
 import json
 
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from database import Base
 from models.drive import Drive
-from models.job import Job, prune_job_history
+from models.job import Job, prune_job_history, update_job_state
 from models.setting import Setting
 
 
@@ -296,6 +300,28 @@ def test_prune_job_history_applies_age_and_per_type_cap(test_db):
 
     still_running = test_db.query(Job).filter(Job.job_type == "Cap Type", Job.status == "running").count()
     assert still_running == 1
+
+
+def test_a_finished_job_with_no_history_to_prune_leaves_the_database_free_to_write(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 'jobs.db'}", connect_args={"timeout": 1})
+    Base.metadata.create_all(bind=engine, tables=[Job.__table__])
+    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    finishing, other = Session(), Session()
+    try:
+        finishing.add_all([Job(job_type="sync_one", status="running"), Job(job_type="sync_one", status="pending")])
+        finishing.commit()
+        running, waiting_job = finishing.query(Job).order_by(Job.id).all()
+        waiting = waiting_job.id
+
+        update_job_state(finishing, running, status="completed", completed_at=datetime.now(timezone.utc))  # its session stays open
+
+        other.query(Job).filter(Job.id == waiting).update({"status": "running"})
+        other.commit()
+        assert other.query(Job.status).filter(Job.id == waiting).scalar() == "running"
+    finally:
+        finishing.close()
+        other.close()
+        engine.dispose()
 
 
 def test_start_idarr_accepts_scoped_source_filenames(client, test_db, monkeypatch, tmp_path):
