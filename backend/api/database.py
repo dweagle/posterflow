@@ -14,7 +14,6 @@ from models.poster import Poster
 from models.drive import Drive
 from models.artwork import Artwork
 from models.artwork_drive import ArtworkDrive
-from models.schedule import Schedule
 from core.logging import LogTags, log_info, log_success, log_warning, log_user_action
 
 
@@ -235,73 +234,3 @@ def execute_cleanup(
         db.rollback()
         log_warning(LogTags.DATABASE, f"Error executing cleanup: {e}")
         raise HTTPException(status_code=500, detail="Error executing cleanup")
-
-
-@router.get("/stats")
-def database_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """
-    Get statistics about the database.
-    
-    Returns counts and breakdowns of poster records.
-    """
-    try:
-        total = db.query(Poster).count()
-        
-        # By location
-        gdrive_count = db.query(Poster).filter(
-            Poster.file_path.like('/posters/gdrive/%')
-        ).count()
-        
-        assets_dir = db.query(Poster).filter(
-            Poster.file_path.like('/posters/assets/%')
-        ).count()
-        
-        assets_tmp = db.query(Poster).filter(
-            Poster.file_path.like('/posters/assets/tmp/%')
-        ).count()
-        
-        # By processing state
-        never_processed = db.query(Poster).filter(
-            Poster.last_processed == None
-        ).count()
-        
-        processed = db.query(Poster).filter(
-            Poster.last_processed != None
-        ).count()
-        
-        # Check for orphaned records
-        all_records = db.query(Poster).all()
-        orphaned = sum(1 for p in all_records if not os.path.exists(p.file_path))
-
-        # Check for schedules pointing to deleted drives
-        all_drive_ids = {d.id for d in db.query(Drive.id).all()}
-        dangling_schedules = (
-            db.query(Schedule)
-            .filter(Schedule.drive_id != None)
-            .all()
-        )
-        dangling_schedule_count = sum(1 for s in dangling_schedules if s.drive_id not in all_drive_ids)
-        
-        return {
-            'total_records': total,
-            'by_location': {
-                'synced_drives': gdrive_count,
-                'assets_total': assets_dir,
-                'assets_tmp': assets_tmp,
-                'assets_processed': assets_dir - assets_tmp
-            },
-            'by_processing_state': {
-                'never_processed': never_processed,
-                'processed': processed
-            },
-            'health': {
-                'orphaned_records': orphaned,
-                'healthy_records': total - orphaned,
-                'orphan_percentage': round((orphaned / total * 100), 2) if total > 0 else 0,
-                'dangling_schedules': dangling_schedule_count,
-            }
-        }
-        
-    except Exception as e:
-        log_warning(LogTags.DATABASE, f"Error getting stats: {e}")
-        raise HTTPException(status_code=500, detail="Error getting database stats")

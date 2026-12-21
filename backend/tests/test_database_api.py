@@ -7,54 +7,6 @@ from models.artwork_drive import ArtworkDrive
 
 
 # ---------------------------------------------------------------------------
-# GET /api/database/stats
-# ---------------------------------------------------------------------------
-
-
-def test_database_stats_returns_zero_counts_when_empty(client):
-    response = client.get("/api/database/stats")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["total_records"] == 0
-    assert data["health"]["orphaned_records"] == 0
-    assert data["health"]["orphan_percentage"] == 0
-
-
-def test_database_stats_counts_records(client, test_db, tmp_path):
-    poster_file = tmp_path / "poster.jpg"
-    poster_file.write_bytes(b"img")
-
-    test_db.add(Poster(
-        drive_id="drv-1",
-        file_name="poster.jpg",
-        file_path=str(poster_file),
-    ))
-    test_db.commit()
-
-    response = client.get("/api/database/stats")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["total_records"] == 1
-    assert data["health"]["healthy_records"] == 1
-    assert data["health"]["orphaned_records"] == 0
-
-
-def test_database_stats_detects_orphaned_record(client, test_db):
-    test_db.add(Poster(
-        drive_id="drv-orphan",
-        file_name="gone.jpg",
-        file_path="/nonexistent/path/gone.jpg",
-    ))
-    test_db.commit()
-
-    response = client.get("/api/database/stats")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["health"]["orphaned_records"] == 1
-    assert data["health"]["orphan_percentage"] == 100.0
-
-
-# ---------------------------------------------------------------------------
 # GET /api/database/cleanup/preview
 # ---------------------------------------------------------------------------
 
