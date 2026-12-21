@@ -8,15 +8,19 @@ Tests for the post-job scripts feature:
 import json
 import subprocess
 from pathlib import Path
+from typing import get_args
 from unittest.mock import MagicMock, patch
 
 
+from api.scripts import HookConfig
 from models.setting import Setting, get_setting_value
 from core.hooks import (
     HOOK_KEY_LABELS,
     HOOK_KEY_SYNC_ONE,
     HOOK_KEY_WORKFLOW,
     HOOK_KEYS,
+    RUN_WHEN,
+    TRIGGER_ON,
     _validate_script,
     run_post_job_hook,
 )
@@ -162,25 +166,25 @@ def test_save_hooks_rejects_unknown_key(client, test_db):
 
 
 def test_save_hooks_rejects_invalid_run_when(client, test_db):
-    """Invalid run_when value is rejected with 400."""
+    """A run_when value outside the list is refused."""
     payload = {
         "hooks": {
             "sync_one": {"enabled": True, "script": "x.sh", "run_when": "whenever", "trigger_on": "always"},
         }
     }
     response = client.put("/api/scripts/hooks", json=payload)
-    assert response.status_code == 400
+    assert response.status_code == 422
 
 
 def test_save_hooks_rejects_invalid_trigger_on(client, test_db):
-    """Invalid trigger_on value is rejected with 400."""
+    """A trigger_on value outside the list is refused."""
     payload = {
         "hooks": {
             "sync_one": {"enabled": True, "script": "x.sh", "run_when": "always", "trigger_on": "sometimes"},
         }
     }
     response = client.put("/api/scripts/hooks", json=payload)
-    assert response.status_code == 400
+    assert response.status_code == 422
 
 
 # ---------------------------------------------------------------------------
@@ -227,9 +231,15 @@ def test_a_refused_hook_says_why(client, test_db):
     def refusal(key: str, **changed) -> dict:
         return client.put("/api/scripts/hooks", json={"hooks": {key: {**UNSET_HOOK, **changed}}}).json()
 
+    def not_a_choice(field: str, value: str) -> tuple[list, str]:
+        (error,) = refusal("sync_one", **{field: value})["detail"]
+        return error["loc"], error["msg"]
+
     assert refusal("made_up") == {"detail": "Unknown hook key: 'made_up'"}
-    assert refusal("sync_one", run_when="whenever") == {"detail": "Invalid run_when 'whenever' for key 'sync_one'"}
-    assert refusal("sync_one", trigger_on="sometimes") == {"detail": "Invalid trigger_on 'sometimes' for key 'sync_one'"}
+    assert not_a_choice("run_when", "whenever") == (
+        ["body", "hooks", "sync_one", "run_when"], "Input should be 'always', 'scheduled' or 'manual'")
+    assert not_a_choice("trigger_on", "sometimes") == (
+        ["body", "hooks", "sync_one", "trigger_on"], "Input should be 'always', 'success' or 'failure'")
     assert test_db.query(Setting).filter(Setting.key == "post_job_hooks").first() is None
 
 
@@ -255,6 +265,59 @@ def test_script_output_logging_is_read_and_switched_with_these_fields_and_no_oth
 
     assert client.put("/api/scripts/logging", json={"enabled": True}).json() == {"enabled": True}
     assert saved() == "true"
+
+
+# ---------------------------------------------------------------------------
+# What a hook can be set to is listed once
+# ---------------------------------------------------------------------------
+
+SCRIPTS_PAGE = Path(__file__).resolve().parents[2] / "frontend/src/components/settings/SettingsScriptsSection.tsx"
+
+# Whether a hook runs, by how its job was started and by whether the job succeeded
+RUNS_WHEN_STARTED = {
+    "always": {"manual": True, "scheduled": True},
+    "scheduled": {"manual": False, "scheduled": True},
+    "manual": {"manual": True, "scheduled": False},
+}
+RUNS_WHEN_ENDED = {
+    "always": {True: True, False: True},
+    "success": {True: True, False: False},
+    "failure": {True: False, False: True},
+}
+
+
+def test_a_hook_takes_the_choices_the_runner_lists():
+    assert get_args(HookConfig.model_fields["run_when"].annotation) == RUN_WHEN
+    assert get_args(HookConfig.model_fields["trigger_on"].annotation) == TRIGGER_ON
+
+
+def test_the_scripts_page_words_every_choice_the_backend_takes():
+    page = SCRIPTS_PAGE.read_text()
+    assert "Record<HookConfig['run_when'], string>" in page
+    assert "Record<HookConfig['trigger_on'], string>" in page
+    assert "<option value=\"" not in page.replace('<option value="">', "")
+
+
+def test_every_choice_has_its_rule_in_the_runner(tmp_path, monkeypatch):
+    assert tuple(RUNS_WHEN_STARTED) == RUN_WHEN
+    assert tuple(RUNS_WHEN_ENDED) == TRIGGER_ON
+    _make_executable_script(tmp_path, "test.sh")
+    monkeypatch.setattr("core.hooks.SCRIPTS_DIR", tmp_path)
+
+    def runs(run_when: str, trigger_on: str, triggered_by: str, success: bool) -> bool:
+        hooks = {HOOK_KEY_SYNC_ONE: {"enabled": True, "script": "test.sh", "run_when": run_when, "trigger_on": trigger_on}}
+        finished = MagicMock(returncode=0, stdout="", stderr="")
+        with patch("models.setting.get_setting_value", return_value=json.dumps(hooks)), \
+             patch("subprocess.run", return_value=finished) as mock_run:
+            run_post_job_hook(HOOK_KEY_SYNC_ONE, success=success, triggered_by=triggered_by, db=MagicMock())
+        return mock_run.called
+
+    for run_when, by_start in RUNS_WHEN_STARTED.items():
+        for triggered_by, expected in by_start.items():
+            assert runs(run_when, "always", triggered_by, True) is expected, (run_when, triggered_by)
+    for trigger_on, by_end in RUNS_WHEN_ENDED.items():
+        for success, expected in by_end.items():
+            assert runs("always", trigger_on, "manual", success) is expected, (trigger_on, success)
 
 
 # ---------------------------------------------------------------------------

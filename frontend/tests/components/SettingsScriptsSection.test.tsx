@@ -29,6 +29,19 @@ describe('SettingsScriptsSection', () => {
     expect(labels).toEqual(['Poster Drive Sync (All)', 'Overlays', 'A New Job'])
   })
 
+  it('lists the same choices in the two dropdowns of every row', async () => {
+    const { container } = render(<SettingsScriptsSection showToast={() => {}} />)
+    await screen.findByText('Overlays')
+    const choices = (select: Element) => [...select.querySelectorAll('option')].map((option) => [option.value, option.textContent])
+    const rows = [...container.querySelectorAll('.scripts-table-row:not(.scripts-table-row--header)')]
+    expect(rows).toHaveLength(3)
+    for (const row of rows) {
+      const [, runWhen, triggerOn] = row.querySelectorAll('select')
+      expect(choices(runWhen)).toEqual([['always', 'Always'], ['scheduled', 'Scheduled only'], ['manual', 'Manual only']])
+      expect(choices(triggerOn)).toEqual([['always', 'Always'], ['success', 'Success only'], ['failure', 'Failure only']])
+    }
+  })
+
   it('saves every hook it shows', async () => {
     const { container } = render(<SettingsScriptsSection showToast={() => {}} />)
     await screen.findByText('Overlays')

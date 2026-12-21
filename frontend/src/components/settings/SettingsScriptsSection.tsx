@@ -12,6 +12,18 @@ interface SettingsScriptsSectionProps {
 
 type HooksState = Record<string, HookConfig>
 
+// The words for every choice the backend takes, in the order the dropdowns list them
+const RUN_WHEN_LABELS: Record<HookConfig['run_when'], string> = {
+  always: 'Always',
+  scheduled: 'Scheduled only',
+  manual: 'Manual only',
+}
+const TRIGGER_ON_LABELS: Record<HookConfig['trigger_on'], string> = {
+  always: 'Always',
+  success: 'Success only',
+  failure: 'Failure only',
+}
+
 function SettingsScriptsSection({ showToast }: SettingsScriptsSectionProps) {
   const [hooks, setHooks] = useState<HooksState>({})
   const [savedHooks, setSavedHooks] = useState<HooksState>({})
@@ -204,9 +216,9 @@ function SettingsScriptsSection({ showToast }: SettingsScriptsSectionProps) {
                   onChange={(e) => updateHook(key, 'run_when', e.target.value)}
                   disabled={!hook.enabled}
                 >
-                  <option value="always">Always</option>
-                  <option value="scheduled">Scheduled only</option>
-                  <option value="manual">Manual only</option>
+                  {Object.entries(RUN_WHEN_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
                 </select>
               </span>
 
@@ -217,9 +229,9 @@ function SettingsScriptsSection({ showToast }: SettingsScriptsSectionProps) {
                   onChange={(e) => updateHook(key, 'trigger_on', e.target.value)}
                   disabled={!hook.enabled}
                 >
-                  <option value="always">Always</option>
-                  <option value="success">Success only</option>
-                  <option value="failure">Failure only</option>
+                  {Object.entries(TRIGGER_ON_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
                 </select>
               </span>
             </div>

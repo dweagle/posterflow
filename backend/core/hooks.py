@@ -32,6 +32,10 @@ HOOK_KEY_UNMATCHED = "unmatched_assets"
 HOOK_KEYS: list[str] = list(HOOK_LABELS)
 HOOK_KEY_LABELS: dict[str, str] = dict(HOOK_LABELS)
 
+# What a hook can be set to: which way of starting its job runs it, and which way of ending
+RUN_WHEN = ("always", "scheduled", "manual")
+TRIGGER_ON = ("always", "success", "failure")
+
 
 def list_available_scripts() -> list[str]:
     """Return sorted list of executable filenames found in the scripts directory."""

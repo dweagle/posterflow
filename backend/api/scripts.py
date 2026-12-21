@@ -2,18 +2,15 @@ import json
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from typing import Dict, List
+from typing import Dict, List, Literal
 
 from database import get_db
 from models.setting import get_setting_value, upsert_setting
-from core.hooks import list_available_scripts, HOOK_KEYS, HOOK_KEY_LABELS, SCRIPTS_DIR
+from core.hooks import list_available_scripts, HOOK_KEYS, HOOK_KEY_LABELS, RUN_WHEN, SCRIPTS_DIR, TRIGGER_ON
 from core.logging import LogTags, log_user_action, log_info
 from util.api_models import AnswerModel
 
 router = APIRouter(prefix="/api/scripts", tags=["scripts"])
-
-_VALID_RUN_WHEN = {"always", "scheduled", "manual"}
-_VALID_TRIGGER_ON = {"always", "success", "failure"}
 
 SETTING_SCRIPT_LOGGING = "hooks_script_logging"
 
@@ -21,8 +18,8 @@ SETTING_SCRIPT_LOGGING = "hooks_script_logging"
 class HookConfig(AnswerModel):
     enabled: bool = False
     script: str = ""
-    run_when: str = "always"
-    trigger_on: str = "always"
+    run_when: Literal[*RUN_WHEN] = "always"
+    trigger_on: Literal[*TRIGGER_ON] = "always"
 
 
 class LabeledHook(HookConfig):
@@ -91,12 +88,6 @@ def save_hooks(payload: HooksPayload, db: Session = Depends(get_db)) -> HooksSav
     for key, config in payload.hooks.items():
         if key not in HOOK_KEYS:
             raise HTTPException(status_code=400, detail=f"Unknown hook key: '{key}'")
-
-        if config.run_when not in _VALID_RUN_WHEN:
-            raise HTTPException(status_code=400, detail=f"Invalid run_when '{config.run_when}' for key '{key}'")
-
-        if config.trigger_on not in _VALID_TRIGGER_ON:
-            raise HTTPException(status_code=400, detail=f"Invalid trigger_on '{config.trigger_on}' for key '{key}'")
 
         validated[key] = {
             "enabled": bool(config.enabled),

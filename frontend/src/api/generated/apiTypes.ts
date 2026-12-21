@@ -18,15 +18,15 @@ export interface DebugToggled {
 export interface HookConfigInput {
   enabled?: boolean
   script?: string
-  run_when?: string
-  trigger_on?: string
+  run_when?: 'always' | 'scheduled' | 'manual'
+  trigger_on?: 'always' | 'success' | 'failure'
 }
 
 export interface HookConfigOutput {
   enabled: boolean
   script: string
-  run_when: string
-  trigger_on: string
+  run_when: 'always' | 'scheduled' | 'manual'
+  trigger_on: 'always' | 'success' | 'failure'
 }
 
 export interface HookSettings {
@@ -86,8 +86,8 @@ export interface JobSchema {
 export interface LabeledHook {
   enabled: boolean
   script: string
-  run_when: string
-  trigger_on: string
+  run_when: 'always' | 'scheduled' | 'manual'
+  trigger_on: 'always' | 'success' | 'failure'
   label: string
 }
 
