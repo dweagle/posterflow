@@ -844,3 +844,80 @@ def test_complete_passes_on_a_refusal(client, test_db, service, monkeypatch):
     assert cleared == []
     assert client.post(f"{BASE}/requests/nope/complete").status_code == 400
     assert client.post(f"{BASE}/people/{REQ}/complete").status_code == 404
+
+
+# ---- every answer, whole ----
+
+def test_a_claim_that_is_a_list_item_answers_with_these_fields_and_no_others(client, test_db, service):
+    _connect(test_db)
+    service.tables["poster_list_items"] = [_item()]
+    assert _claim(client, SPY, "movie").json() == {
+        "status": "match", "type": "list_item", "where": "list-items", "id": ITEM, "label": "The Spy (2019) · list", "has_thread": False,
+        "upload": {"will": "", "aside": "",
+                   "problem": "The Spy (2019) · list is a list item. It has no Discord thread, and Adds to IDarr is off in Posterflow"}}
+    service.tables["poster_list_items"] = [_item(), _item(id=REQ2, title="The Spy Again")]
+    assert _claim(client, SPY, "movie").json() == {
+        "status": "several", "type": "list_item", "labels": ["The Spy (2019) · list", "The Spy Again (2019) · list"]}
+    service.tables["poster_list_items"] = [_item(status="fulfilled")]
+    assert _claim(client, SPY, "movie").json() == {"status": "done", "label": "The Spy (2019) · list"}
+
+
+def test_a_claim_lookup_needs_the_psd_name(client, service):
+    refused = client.get(f"{BASE}/claim")
+    assert refused.status_code == 422 and refused.json()["detail"][0]["loc"] == ["query", "name"]
+    refused = client.get(f"{BASE}/upload")
+    assert refused.status_code == 422 and refused.json()["detail"][0]["loc"] == ["query", "name"]
+    refused = _claim(client, SPY, "season")
+    assert (refused.status_code, refused.json()) == (400, {"detail": "kind must be movie, show, or collection"})
+
+
+def test_a_pick_answers_with_the_claim_and_its_files_or_with_the_claim_alone(client, test_db, service, exports):
+    _connect(test_db)
+    service.tables["poster_requests"] = [_req()]
+    exports.add(exports.cl2k, SPY + ".jpg", 120)
+    assert _pick(client, SPY) == {
+        "status": "match", "type": "request", "where": "requests", "id": REQ, "label": "The Spy (2019)", "has_thread": True,
+        "upload": {"will": "post to Discord", "aside": "", "problem": ""},
+        "folders": 2, "files": [{"name": SPY + ".jpg", "poster": "main", "age": "2m ago"}]}
+    # an upload that cannot run has nothing picked for it
+    service.tables["poster_requests"] = [_req(discord_message_id=None)]
+    assert _pick(client, SPY) == {
+        "status": "match", "type": "request", "where": "requests", "id": REQ, "label": "The Spy (2019)", "has_thread": False,
+        "upload": {"will": "", "aside": "", "problem": "The Spy (2019) has no Discord thread"}}
+    service.tables["poster_requests"] = [_req(), _req(id=REQ2, title="The Spy Again")]
+    assert _pick(client, SPY) == {"status": "several", "type": "request", "labels": ["The Spy (2019)", "The Spy Again (2019)"]}
+    service.tables["poster_requests"] = [_req(status="fulfilled")]
+    assert _pick(client, SPY) == {"status": "done", "label": "The Spy (2019)"}
+
+
+def test_an_upload_answers_with_these_fields_and_no_others(client, test_db, service, exports, idarr):
+    _connect(test_db)
+    service.tables["poster_requests"] = [_req()]
+    exports.add(exports.cl2k, SPY + ".jpg", 60)
+    body = {"files": [{"source": "cl2k", "name": SPY + ".jpg"}]}
+    assert client.post(f"{BASE}/requests/{REQ}/upload", json=body).json() == {
+        "posted": 1, "messages": 1, "idarr": 0, "drive": "", "idarr_job": None, "warnings": [], "did": "posted 1 poster to The Spy (2019)"}
+    files = [("files", ("mine.jpg", b"one", "image/jpeg"))]
+    assert client.post(f"{BASE}/requests/{REQ}/upload-files", files=files).json() == {
+        "posted": 1, "messages": 1, "idarr": 0, "drive": "", "idarr_job": None, "warnings": [], "did": "posted 1 poster to The Spy (2019)"}
+    idarr.on("discord_idarr")
+    assert client.post(f"{BASE}/requests/{REQ}/upload", json=body).json() == {
+        "posted": 1, "messages": 1, "idarr": 1, "drive": "Posters", "idarr_job": {"id": 41, "index": 1, "sync_after": True}, "warnings": [],
+        "did": "posted 1 poster to The Spy (2019) and added it to IDarr (Posters)"}
+    refused = client.post(f"{BASE}/requests/{REQ}/upload", json={"files": [{"source": "cl2k"}]})
+    assert refused.status_code == 422 and refused.json()["detail"][0]["loc"] == ["body", "files", 0, "name"]
+
+
+def test_a_staged_upload_answers_with_these_fields_and_names_what_it_left_out(client, test_db, service):
+    _connect(test_db)
+    service.tables["poster_requests"] = [_req(media_type="season", season_number=2)]
+    _stage(client, DARK + " - Season 1.jpg")
+    _stage(client, DARK + " - Season 2.jpg")
+    assert client.post(f"{BASE}/requests/{REQ}/posters").json() == {
+        "posted": 1, "messages": 1, "idarr": 0, "drive": "", "idarr_job": None, "warnings": [], "did": "posted 1 poster to The Spy (2019) S2",
+        "skipped": [DARK + " - Season 1.jpg"]}
+    _stage(client, DARK + " - Season 1.jpg")
+    # with none of them asked for, nothing is uploaded
+    assert client.post(f"{BASE}/requests/{REQ}/posters").json() == {
+        "posted": 0, "messages": 0, "idarr": 0, "drive": "", "idarr_job": None, "warnings": [], "did": "",
+        "skipped": [DARK + " - Season 1.jpg"]}

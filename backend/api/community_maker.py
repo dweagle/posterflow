@@ -23,6 +23,7 @@ import zlib
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path, PurePosixPath
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
@@ -39,6 +40,7 @@ from models.setting import get_setting_value
 from services.community_reconcile import _load_json_setting, _token_exp
 from services.maker_export_picker import (_EXPORT_COLLECTION, _export_looks_like_person, _export_requested_slots, _export_slot,
                                           _export_slot_requested, list_request_exports)
+from util.api_models import AnswerModel
 from util.constants import year_regex
 from util.data.extract import extract_ids
 from util.image_types import IMAGE_CONTENT_TYPES
@@ -88,6 +90,83 @@ _idarr_sent: dict[str, tuple] = {}
 _parts: dict[str, dict] = {}
 _lock = threading.Lock()
 _sleep = time.sleep
+
+
+# ---- What the routes answer with ----
+
+class ClaimUploadWords(BaseModel):
+    """What an upload for a claimed row would do right now, in words."""
+    will: str
+    aside: str       # a half the settings ask for that cannot run
+    problem: str     # why nothing can run
+
+
+class _MatchedClaim(AnswerModel):
+    status: Literal["match"] = "match"
+    type: Literal["request", "list_item"]
+    where: Literal[*_TABLES]
+    id: str
+    label: str
+    has_thread: bool
+    upload: ClaimUploadWords
+
+
+class ClaimMatch(_MatchedClaim):
+    """The one claimed row a PSD is for."""
+
+
+class PickedExport(BaseModel):
+    name: str
+    poster: str      # main, Season 2, Specials or Collection
+    age: str
+
+
+class ClaimMatchPicked(_MatchedClaim):
+    """A matched claim with the exports picked for its upload."""
+    folders: int     # export folders set
+    files: list[PickedExport]
+
+
+class ClaimSeveral(AnswerModel):
+    status: Literal["several"] = "several"
+    type: Literal["request", "list_item"]
+    labels: list[str]
+
+
+class ClaimDone(AnswerModel):
+    status: Literal["done"] = "done"
+    label: str
+
+
+class ClaimNone(BaseModel):
+    status: Literal["none", "no_id", "not_connected", "expired"]
+
+
+Claim = ClaimMatch | ClaimSeveral | ClaimDone | ClaimNone
+
+
+class ClaimIdarrRun(BaseModel):
+    id: int
+    index: int
+    sync_after: bool
+
+
+class ClaimUploadResult(BaseModel):
+    posted: int      # posters posted to the Discord thread
+    messages: int
+    idarr: int       # posters added to IDarr
+    drive: str       # the IDarr drive's label
+    idarr_job: ClaimIdarrRun | None   # the IDarr run it started
+    warnings: list[str]
+    did: str         # all of it in words
+
+
+class StagedClaimUploadResult(ClaimUploadResult):
+    skipped: list[str]   # staged posters the row did not ask for
+
+
+class PostersStaged(BaseModel):
+    staged: int
 
 
 def _check(where: str, row_id: str) -> str:
@@ -247,16 +326,16 @@ def _fits_name(row: dict, name: str) -> bool:
     return not (named and row.get("year") and int(named.group(1)) != int(row["year"]))
 
 
-def _match(db: Session, where: str, row: dict) -> dict:
+def _match(db: Session, where: str, row: dict) -> ClaimMatch:
     list_item = where != "requests"
     label = _label(row, list_item)
     has_thread = not list_item and bool(row.get("discord_message_id"))
     plan = _upload_plan(db, list_item, has_thread, label)
-    return {"status": "match", "type": "list_item" if list_item else "request", "where": where, "id": row["id"], "label": label,
-            "has_thread": has_thread, "upload": {key: plan[key] for key in ("will", "aside", "problem")}}
+    return ClaimMatch(type="list_item" if list_item else "request", where=where, id=row["id"], label=label, has_thread=has_thread,
+                      upload=ClaimUploadWords(will=plan["will"], aside=plan["aside"], problem=plan["problem"]))
 
 
-def _find_claim(db: Session, kind: str | None, name: str) -> tuple[dict, dict | None]:
+def _find_claim(db: Session, kind: str | None, name: str) -> tuple[Claim, dict | None]:
     """The answer for a PSD's claim lookup, and the row when exactly one matched.
     `kind` is the finish that asks (movie, show, collection); None looks across every type."""
     if kind is None:
@@ -267,19 +346,19 @@ def _find_claim(db: Session, kind: str | None, name: str) -> tuple[dict, dict | 
         raise HTTPException(status_code=400, detail="kind must be movie, show, or collection")
     tmdb_id, _, _ = extract_ids(name)
     if not tmdb_id:
-        return {"status": "no_id"}, None
+        return ClaimNone(status="no_id"), None
     if kind == "movie" and _export_looks_like_person(name):
         types = ["person"]   # TMDB ids are per namespace: a person poster never answers a movie request
     login = _login(db)
     if login["state"] != "ok":
-        return {"status": login["state"]}, None
+        return ClaimNone(status=login["state"]), None
     fits = (lambda row: _fits_name(row, name)) if kind is None else (lambda row: True)
     try:
         with httpx.Client(timeout=15.0) as client:
             requests = [r for r in _claimed_rows(client, "poster_requests", _COLUMNS + ",discord_message_id", login["id"], tmdb_id, types) if fits(r)]
             active = [r for r in requests if r.get("status") == "in_progress"]
             if len(active) > 1:
-                return {"status": "several", "type": "request", "labels": [_label(r) for r in active]}, None
+                return ClaimSeveral(type="request", labels=[_label(r) for r in active]), None
             if active:
                 return _match(db, "requests", active[0]), active[0]
             items = [i for i in _claimed_rows(client, "poster_list_items", _COLUMNS, login["id"], tmdb_id, types) if fits(i)]
@@ -288,18 +367,18 @@ def _find_claim(db: Session, kind: str | None, name: str) -> tuple[dict, dict | 
         raise HTTPException(status_code=502, detail="Could not read your claimed requests.")
     active_items = [i for i in items if i.get("status") == "in_progress"]
     if len(active_items) > 1:
-        return {"status": "several", "type": "list_item", "labels": [_label(i, True) for i in active_items]}, None
+        return ClaimSeveral(type="list_item", labels=[_label(i, True) for i in active_items]), None
     if active_items:
         return _match(db, "list-items", active_items[0]), active_items[0]
     if requests:
-        return {"status": "done", "label": _label(requests[0])}, None
+        return ClaimDone(label=_label(requests[0])), None
     if items:
-        return {"status": "done", "label": _label(items[0], True)}, None
-    return {"status": "none"}, None
+        return ClaimDone(label=_label(items[0], True)), None
+    return ClaimNone(status="none"), None
 
 
 @router.get("/claim")
-def find_claim(name: str = Query(...), kind: str | None = Query(None), db: Session = Depends(get_db)) -> dict:
+def find_claim(name: str = Query(...), kind: str | None = Query(None), db: Session = Depends(get_db)) -> Claim:
     """The maker's claimed, in-progress request (else list item) for a PSD, found by the {tmdb-…} id in
     its name. A finish says its kind; a panel button leaves it out and every type is looked at.
     status: match | several | done | none | no_id | not_connected | expired. A match says where it
@@ -417,7 +496,7 @@ def _did(result: dict, label: str) -> str:
 
 
 def _upload(db: Session, where: str, row: dict, files: list[tuple[str, bytes]], action: str | None = None,
-            drive: str | None = None, token: str | None = None, part: tuple[str, int, int] | None = None) -> dict:
+            drive: str | None = None, token: str | None = None, part: tuple[str, int, int] | None = None) -> ClaimUploadResult:
     """Upload posters for a claimed row as the web app's Upload button is set. Returns the counts
     (`posted`, `messages`, `idarr`), the IDarr `drive` and `idarr_job`, `warnings`, and `did`: all of
     it in words. `action`, `drive`, `token` and `part` (_part: these posters are one part of a larger
@@ -468,7 +547,7 @@ def _upload(db: Session, where: str, row: dict, files: list[tuple[str, bytes]], 
         _idarr_sent.pop(key, None)
     log_user_action("Uploaded posters for a community request", row=key, posted=result["posted"], idarr=result["idarr"])
     result["did"] = _did(result, label)
-    return result
+    return ClaimUploadResult(**result)
 
 
 # ---- The Upload button: the newest export of each poster the request asks for, from the server's export folders ----
@@ -528,21 +607,20 @@ def _purge(held: dict, ttl: float, now: float) -> None:
 
 
 @router.get("/upload")
-def pick_upload(name: str = Query(...), db: Session = Depends(get_db)) -> dict:
+def pick_upload(name: str = Query(...), db: Session = Depends(get_db)) -> ClaimMatchPicked | Claim:
     """What the Upload button would do for a PSD: the claim answer (as GET /claim with no kind), and
     when an upload can run, the picked exports as `files` [{name, poster, age}] plus `folders`, the
     number of export folders set. The pick is held for POST /{where}/{id}/upload."""
     answer, row = _find_claim(db, None, name)
-    if row is None or answer["upload"]["problem"]:
+    if row is None or answer.upload.problem:
         return answer
     picks, folders = _pick_exports(db, row)
     now = time.monotonic()
     with _lock:
         _purge(_picked, PICK_TTL, now)
-        _picked[f"{answer['where']}/{row['id']}"] = {"at": now, "files": [(f["source"], f["name"]) for f in picks]}
-    answer["folders"] = folders
-    answer["files"] = [{"name": f["name"], "poster": _slot_label(f["slot"]), "age": _age(f["mtime"])} for f in picks]
-    return answer
+        _picked[f"{answer.where}/{row['id']}"] = {"at": now, "files": [(f["source"], f["name"]) for f in picks]}
+    files = [PickedExport(name=f["name"], poster=_slot_label(f["slot"]), age=_age(f["mtime"])) for f in picks]
+    return ClaimMatchPicked(**answer.model_dump(), folders=folders, files=files)
 
 
 class ExportRef(BaseModel):
@@ -550,7 +628,7 @@ class ExportRef(BaseModel):
     name: str
 
 
-class UploadRequest(BaseModel):
+class ClaimUploadRequest(BaseModel):
     """What the web app sends with an upload from its picker: the exports ticked there, what its
     Upload and its IDarr drive are set to at that moment, its Discord login, and which part of the
     whole upload this is when it sends more than ten posters."""
@@ -568,7 +646,7 @@ class CompleteRequest(BaseModel):
 
 
 @router.post("/{where}/{row_id}/upload")
-def upload_exports(where: str, row_id: str, body: UploadRequest | None = None, db: Session = Depends(get_db)) -> dict:
+def upload_exports(where: str, row_id: str, body: ClaimUploadRequest | None = None, db: Session = Depends(get_db)) -> ClaimUploadResult:
     """Upload exports from the server's export folders for this row: the ones the web app names, else
     (a panel's second press) what GET /upload picked."""
     key = _check(where, row_id)
@@ -583,7 +661,7 @@ def upload_exports(where: str, row_id: str, body: UploadRequest | None = None, d
         if not entry or not entry["files"]:
             raise HTTPException(status_code=409, detail="Nothing is picked for this request. Press Upload again.")
         refs = entry["files"]
-    sent = body or UploadRequest()
+    sent = body or ClaimUploadRequest()
     part = _part(sent.batch, sent.part, sent.of)
     paths = [(name, _resolve_export_file(db, source, name)) for source, name in refs]
     if sum(path.stat().st_size for _, path in paths) > MAX_UPLOAD_BYTES:
@@ -595,7 +673,7 @@ def upload_exports(where: str, row_id: str, body: UploadRequest | None = None, d
 @router.post("/{where}/{row_id}/upload-files")
 def upload_files(where: str, row_id: str, files: list[UploadFile] = File(...), action: str | None = Form(None),
                  drive: str | None = Form(None), token: str | None = Form(None), batch: str | None = Form(None),
-                 part: int | None = Form(None), of: int | None = Form(None), db: Session = Depends(get_db)) -> dict:
+                 part: int | None = Form(None), of: int | None = Form(None), db: Session = Depends(get_db)) -> ClaimUploadResult:
     """Upload posters the web app sends from the maker's computer (a drop on the card, the file dialog)."""
     _check(where, row_id)
     part_of = _part(batch, part, of)
@@ -617,8 +695,12 @@ def upload_files(where: str, row_id: str, files: list[UploadFile] = File(...), a
 
 # ---- A finish's own JPGs: sent one by one, then uploaded together ----
 
-@router.put("/{where}/{row_id}/posters/{filename}")
-async def stage_poster(where: str, row_id: str, filename: str, request: Request) -> dict:
+# The poster's bytes are the body
+_IMAGE_BODY = {"requestBody": {"required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}}
+
+
+@router.put("/{where}/{row_id}/posters/{filename}", openapi_extra=_IMAGE_BODY)
+async def stage_poster(where: str, row_id: str, filename: str, request: Request) -> PostersStaged:
     """Hold one exported poster for the row's next upload. A name sent twice keeps the later bytes."""
     key = _check(where, row_id)
     if PurePosixPath(filename).name != filename or "\\" in filename or PurePosixPath(filename).suffix.lower() not in _IMAGE_TYPES:
@@ -636,11 +718,11 @@ async def stage_poster(where: str, row_id: str, filename: str, request: Request)
             raise HTTPException(status_code=400, detail=f"More than {MAX_STAGED} posters for one request.")
         entry["at"] = now
         entry["files"][filename] = body
-        return {"staged": len(entry["files"])}
+        return PostersStaged(staged=len(entry["files"]))
 
 
 @router.post("/{where}/{row_id}/posters")
-def upload_staged(where: str, row_id: str, db: Session = Depends(get_db)) -> dict:
+def upload_staged(where: str, row_id: str, db: Session = Depends(get_db)) -> StagedClaimUploadResult:
     """Upload the staged posters the row asks for, in the order they were sent. `skipped` names the
     staged posters it did not ask for; with none asked for, nothing is uploaded."""
     key = _check(where, row_id)
@@ -658,8 +740,8 @@ def upload_staged(where: str, row_id: str, db: Session = Depends(get_db)) -> dic
     wanted = [(name, data) for name, data in files if _export_slot_requested(_export_slot(Path(name).stem, media_type), slots)]
     skipped = [name for name, _ in files if name not in {n for n, _ in wanted}]
     if not wanted:
-        return {"posted": 0, "messages": 0, "idarr": 0, "drive": "", "warnings": [], "did": "", "skipped": skipped}
-    return dict(_upload(db, where, row, wanted), skipped=skipped)
+        return StagedClaimUploadResult(posted=0, messages=0, idarr=0, drive="", idarr_job=None, warnings=[], did="", skipped=skipped)
+    return StagedClaimUploadResult(**_upload(db, where, row, wanted).model_dump(), skipped=skipped)
 
 
 # ---- Complete ----

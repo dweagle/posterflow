@@ -1,5 +1,7 @@
 import type { TitleType } from '../utils/mediaTypes'
+import type { ClaimUploadResult, ExportRef } from './generated/apiTypes'
 import { getData, postData } from './http'
+import { api } from './typedApi'
 
 export interface CommunityRequest {
   id: string
@@ -117,15 +119,8 @@ export interface ClaimUploadSettings {
   drive: string | null          // the IDarr drive picked in the app (its picker value)
 }
 
-export interface ClaimUploadResult {
-  posted: number                // posters posted to the Discord thread
-  messages: number
-  idarr: number                 // posters added to IDarr
-  drive: string                 // the IDarr drive's label
-  idarr_job: { id: number; index: number; sync_after: boolean } | null   // the IDarr run it started
-  warnings: string[]            // a half that did not work while the other did
-  did: string
-}
+// What an upload did: posters posted to Discord and added to IDarr, the IDarr run it started, and `did`, all of it in words
+export type { ClaimUploadResult }
 
 /** Which Discord message a running upload is on (ten posters a message). */
 export interface ClaimUploadProgress {
@@ -140,18 +135,16 @@ export interface ClaimUploadPart {
   of: number
 }
 
-/** An export already on the server, as the upload picker lists it. */
-export interface ExportRef {
-  source: string
-  name: string
-}
-
-const claimPath = (where: ClaimWhere, id: string) => `/api/maker-tools/community/${where}/${encodeURIComponent(id)}`
+// An export already on the server, as the upload picker lists it
+export type { ExportRef }
 
 /** Upload exports the server already has (ticked in the upload picker), by name. `part` says which
  * part of a larger upload these are. */
 export const uploadClaimExports = (where: ClaimWhere, id: string, files: ExportRef[], settings: ClaimUploadSettings, token: string | null, part: ClaimUploadPart | null = null): Promise<ClaimUploadResult> =>
-  postData(`${claimPath(where, id)}/upload`, { files: files.map(({ source, name }) => ({ source, name })), ...settings, token, ...(part ?? {}) })
+  api('POST /api/maker-tools/community/{where}/{row_id}/upload', {
+    path: { where, row_id: id },
+    body: { files: files.map(({ source, name }) => ({ source, name })), ...settings, token, ...(part ?? {}) },
+  })
 
 /** Upload files from this computer (a drop on the card, the file dialog). */
 export const uploadClaimFiles = (where: ClaimWhere, id: string, files: File[], settings: ClaimUploadSettings, token: string | null, part: ClaimUploadPart | null = null): Promise<ClaimUploadResult> => {
@@ -165,11 +158,11 @@ export const uploadClaimFiles = (where: ClaimWhere, id: string, files: File[], s
     form.append('of', String(part.of))
   }
   files.forEach((file) => form.append('files', file))
-  return postData(`${claimPath(where, id)}/upload-files`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+  return postData(`/api/maker-tools/community/${where}/${encodeURIComponent(id)}/upload-files`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
 }
 
 /** Mark a claimed request or list item complete. Answers with the row's new status and names. */
-export const completeClaim = <T>(where: ClaimWhere, id: string, token: string): Promise<T> => postData(`${claimPath(where, id)}/complete`, { token })
+export const completeClaim = <T>(where: ClaimWhere, id: string, token: string): Promise<T> => postData(`/api/maker-tools/community/${where}/${encodeURIComponent(id)}/complete`, { token })
 
 // ── Community Lists ──────────────────────────────────────────────────────────
 

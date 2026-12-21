@@ -40,6 +40,75 @@ export interface BackupSaved {
   path: string
 }
 
+export interface ClaimDone {
+  status: 'done'
+  label: string
+}
+
+export interface ClaimIdarrRun {
+  id: number
+  index: number
+  sync_after: boolean
+}
+
+export interface ClaimMatch {
+  status: 'match'
+  type: 'request' | 'list_item'
+  where: 'requests' | 'list-items'
+  id: string
+  label: string
+  has_thread: boolean
+  upload: ClaimUploadWords
+}
+
+export interface ClaimMatchPicked {
+  status: 'match'
+  type: 'request' | 'list_item'
+  where: 'requests' | 'list-items'
+  id: string
+  label: string
+  has_thread: boolean
+  upload: ClaimUploadWords
+  folders: number
+  files: PickedExport[]
+}
+
+export interface ClaimNone {
+  status: 'none' | 'no_id' | 'not_connected' | 'expired'
+}
+
+export interface ClaimSeveral {
+  status: 'several'
+  type: 'request' | 'list_item'
+  labels: string[]
+}
+
+export interface ClaimUploadRequest {
+  files?: ExportRef[] | null
+  action?: string | null
+  drive?: string | null
+  token?: string | null
+  batch?: string | null
+  part?: number | null
+  of?: number | null
+}
+
+export interface ClaimUploadResult {
+  posted: number
+  messages: number
+  idarr: number
+  drive: string
+  idarr_job: ClaimIdarrRun | null
+  warnings: string[]
+  did: string
+}
+
+export interface ClaimUploadWords {
+  will: string
+  aside: string
+  problem: string
+}
+
 export interface CleanupDone {
   success: boolean
   deleted_count: number
@@ -78,6 +147,11 @@ export interface DebugStatus {
 export interface DebugToggled {
   debug_enabled: boolean
   message: string
+}
+
+export interface ExportRef {
+  source: string
+  name: string
 }
 
 export interface FoundLibrary {
@@ -402,6 +476,12 @@ export interface PhotoshopQueued {
   pending: number
 }
 
+export interface PickedExport {
+  name: string
+  poster: string
+  age: string
+}
+
 export interface PlexTestRequest {
   url: string
   token: string
@@ -521,6 +601,17 @@ export interface SetupStatus {
   setup_complete: boolean
 }
 
+export interface StagedClaimUploadResult {
+  posted: number
+  messages: number
+  idarr: number
+  drive: string
+  idarr_job: ClaimIdarrRun | null
+  warnings: string[]
+  did: string
+  skipped: string[]
+}
+
 export interface StartIdarrRequest {
   dry_run?: boolean
   sync_target_index?: number | null
@@ -636,6 +727,10 @@ export interface ApiRoutes {
   'GET /api/logs/search': { query: { q: string; limit?: number }; response: LogSearchResult }
   'GET /api/maker-tools/apple/images': { query: { media_type: string; title: string; year?: number; tmdb_id?: number; language?: string }; response: TmdbImagesResponse }
   'GET /api/maker-tools/apple/season-images': { query: { title: string; season_number: number; year?: number; tmdb_id?: number; language?: string }; response: TmdbImagesResponse }
+  'GET /api/maker-tools/community/claim': { query: { name: string; kind?: string | null }; response: ClaimMatch | ClaimSeveral | ClaimDone | ClaimNone }
+  'GET /api/maker-tools/community/upload': { query: { name: string }; response: ClaimMatchPicked | ClaimMatch | ClaimSeveral | ClaimDone | ClaimNone }
+  'POST /api/maker-tools/community/{where}/{row_id}/posters': { path: { where: string; row_id: string }; response: StagedClaimUploadResult }
+  'POST /api/maker-tools/community/{where}/{row_id}/upload': { path: { where: string; row_id: string }; body?: ClaimUploadRequest | null; response: ClaimUploadResult }
   'GET /api/maker-tools/fanart/images': { query: { media_type: string; tmdb_id?: number; tvdb_id?: number; imdb_id?: string; language?: string }; response: TmdbImagesResponse }
   'GET /api/maker-tools/fanart/season-images': { query: { tvdb_id: number; season_number: number; language?: string }; response: TmdbImagesResponse }
   'POST /api/maker-tools/gemini-image': { body: GeminiImageRequest; response: GeminiImageResponse }
