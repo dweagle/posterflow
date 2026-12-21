@@ -1,6 +1,69 @@
 // Generated from the backend's models by backend/util/api_contract.py. Do not edit by hand.
 // After changing a typed route, run from backend/:  python -m util.api_contract
 
+export interface AddArtworkRequest {
+  sync_target_index: number
+  title: string
+  media_type: string
+  subtype: string
+  source: string
+  ref: string
+  year?: number | string | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  make_white?: boolean
+  confirm_overwrite?: boolean
+}
+
+export interface AddEpisodeCardRequest {
+  sync_target_index: number
+  title: string
+  season: number
+  episode: number
+  ref: string
+  source?: string
+  year?: number | string | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  confirm_overwrite?: boolean
+}
+
+export interface AddLocalArtworkRequest {
+  sync_target_index: number
+  title: string
+  media_type: string
+  subtype: string
+  path: string
+  source?: string
+  year?: number | string | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  confirm_overwrite?: boolean
+}
+
+export interface AddTextLogoRequest {
+  top?: string
+  main: string
+  suffix?: string
+  top_tracking?: number | null
+  top_scale?: number | null
+  main_tracking?: number | null
+  main_scale?: number | null
+  top_font?: string | null
+  main_font?: string | null
+  sync_target_index: number
+  title: string
+  media_type: string
+  year?: number | string | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  confirm_overwrite?: boolean
+}
+
 export interface ArrFilterOptions {
   instance: string
   tags: ArrOptionCount[]
@@ -81,6 +144,34 @@ export interface ArrUpgradeSettings {
   title_filter: string
   notify: boolean
   notify_grabs_only: boolean
+}
+
+export interface ArtworkAdded {
+  success: boolean
+  status: 'added' | 'exists'
+  written: string
+  subfolder: string
+  archived: boolean
+  source_dir: string
+}
+
+export interface ArtworkCandidate {
+  source: 'tmdb' | 'tvdb' | 'fanart' | 'apple' | 'gracenote'
+  ref: string
+  width: number | null
+  height: number | null
+  language: string | null
+  off_white_pct: number | null
+  is_white: boolean | null
+  origin: string | null
+}
+
+export interface ArtworkCandidates {
+  logos: ArtworkCandidate[]
+  backgrounds: ArtworkCandidate[]
+  squareart: ArtworkCandidate[]
+  posters: ArtworkCandidate[]
+  plex_available: boolean
 }
 
 export interface ArtworkDriveDeleted {
@@ -167,6 +258,42 @@ export interface ArtworkDrivesReloaded {
 
 export interface ArtworkExportExists {
   exists: boolean
+}
+
+export interface ArtworkPullQueued {
+  job_id: number
+  message: string
+}
+
+export interface ArtworkPullRequest {
+  sync_target_index: number
+  source?: string
+  drive_ids?: number[] | null
+  paste?: string | null
+  types?: string[]
+  min_backdrop_width?: number
+  make_white_logos?: boolean
+  skip_unreleased?: boolean
+  force_refetch?: boolean
+  sync_after_run?: boolean
+  dry_run?: boolean
+}
+
+export interface ArtworkScopeItem {
+  title: string
+  year: number | null
+  media_type: 'movie' | 'tv' | 'collection'
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+  missing: ('logo' | 'background' | 'squareart')[]
+}
+
+export interface ArtworkScopeItems {
+  items: ArtworkScopeItem[]
+  total: number
+  scope_label: string
+  source: 'scope' | 'poster_scope' | 'poster_drives'
 }
 
 export interface ArtworkSearchDrive {
@@ -358,6 +485,22 @@ export interface ConnectionTested {
   version: string | null
 }
 
+export interface CropSquareArtRequest {
+  sync_target_index: number
+  title: string
+  media_type: string
+  source: string
+  ref: string
+  x: number
+  y: number
+  size: number
+  year?: number | string | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  confirm_overwrite?: boolean
+}
+
 export interface CustomArtworkDriveRequest {
   name: string
   drive_id?: string | null
@@ -483,6 +626,22 @@ export interface DrivesReloaded {
   deprecated: number
   reactivated: number
   file_counts_updated: number
+}
+
+export interface EpisodeStill {
+  season: number
+  episode: number
+  name: string
+  air_date: string | null
+  source: 'tmdb' | 'tvdb'
+  ref: string
+  filename: string
+  have: boolean
+}
+
+export interface EpisodeStills {
+  season: number
+  episodes: EpisodeStill[]
 }
 
 export interface ExportRef {
@@ -658,6 +817,23 @@ export interface LabeledHook {
 export interface LibrariesFound {
   success: boolean
   libraries: FoundLibrary[]
+}
+
+export interface LocalArtworkFile {
+  name: string
+  path: string
+  source: 'bundled' | 'art' | 'folder'
+  width: number | null
+  height: number | null
+}
+
+export interface LocalArtworkFolder {
+  folder: string
+  art_dir: string
+  backgrounds: LocalArtworkFile[]
+  squareart: LocalArtworkFile[]
+  truncated: boolean
+  error: string | null
 }
 
 export interface LogEntry {
@@ -1124,6 +1300,10 @@ export interface ScriptLogging {
   enabled: boolean
 }
 
+export interface SetLocalArtworkFolderRequest {
+  folder: string
+}
+
 export interface SetPasswordRequest {
   current_password?: string
   new_password: string
@@ -1160,6 +1340,34 @@ export interface StartIdarrSyncRequest {
 
 export interface StartSyncRequest {
   drive_id: number
+}
+
+export interface TextLogoFont {
+  id: string
+  label: string
+  source: 'config' | 'bundled'
+}
+
+export interface TextLogoFonts {
+  fonts: TextLogoFont[]
+}
+
+export interface TextLogoPreview {
+  png_base64: string
+  width: number
+  height: number
+}
+
+export interface TextLogoRequest {
+  top?: string
+  main: string
+  suffix?: string
+  top_tracking?: number | null
+  top_scale?: number | null
+  main_tracking?: number | null
+  main_scale?: number | null
+  top_font?: string | null
+  main_font?: string | null
 }
 
 export interface TmdbAppleStorefront {
@@ -1316,6 +1524,19 @@ export interface ApiRoutes {
   'POST /api/artwork-drives/{drive_id}/subscribe': { path: { drive_id: number }; query?: { add_to_priority?: boolean }; body?: ArtworkSubscribeRequest | null; response: ArtworkDriveSubscribed }
   'POST /api/artwork-drives/{drive_id}/sync': { path: { drive_id: number }; response: ArtworkSyncStarted }
   'POST /api/artwork-drives/{drive_id}/unsubscribe': { path: { drive_id: number }; response: ArtworkDriveUnsubscribed }
+  'POST /api/artwork-finder/add': { body: AddArtworkRequest; response: ArtworkAdded }
+  'POST /api/artwork-finder/add-card': { body: AddEpisodeCardRequest; response: ArtworkAdded }
+  'POST /api/artwork-finder/add-local': { body: AddLocalArtworkRequest; response: ArtworkAdded }
+  'POST /api/artwork-finder/batch-pull': { body: ArtworkPullRequest; response: ArtworkPullQueued }
+  'GET /api/artwork-finder/candidates': { query: { tmdb_id: number; media_type: string; title: string; year?: number | null; tvdb_id?: number | null; imdb_id?: string | null; types?: string; evaluate_white?: boolean; source?: string; language?: string }; response: ArtworkCandidates }
+  'POST /api/artwork-finder/crop-square': { body: CropSquareArtRequest; response: ArtworkAdded }
+  'GET /api/artwork-finder/episodes': { query: { season: number; title: string; tmdb_id?: number | null; year?: number | null; tvdb_id?: number | null; imdb_id?: string | null; sync_target_index?: number | null; source?: string }; response: EpisodeStills }
+  'GET /api/artwork-finder/local-folder': { response: LocalArtworkFolder }
+  'PUT /api/artwork-finder/local-folder': { body: SetLocalArtworkFolderRequest; response: LocalArtworkFolder }
+  'GET /api/artwork-finder/scope-items': { query: { sync_target_index: number; source?: string; item_scope_index?: number | null }; response: ArtworkScopeItems }
+  'POST /api/artwork-finder/text-logo': { body: AddTextLogoRequest; response: ArtworkAdded }
+  'GET /api/artwork-finder/text-logo/fonts': { response: TextLogoFonts }
+  'POST /api/artwork-finder/text-logo/preview': { body: TextLogoRequest; response: TextLogoPreview }
   'POST /api/auth/clear': { body: ClearPasswordRequest; response: AuthActionResult }
   'POST /api/auth/set': { body: SetPasswordRequest; response: AuthActionResult }
   'GET /api/auth/status': { response: AuthStatus }

@@ -10,6 +10,8 @@ type Args<R extends Route> = {} extends Input<R> ? [input?: Input<R> & Limit] : 
 type Parts = { path?: Record<string, string | number>; query?: Record<string, unknown>; body?: unknown } & Limit
 // The query values a typed route reads, for a caller that builds them up one by one
 export type QueryOf<R extends Route> = ApiRoutes[R] extends { query?: infer Q } ? NonNullable<Q> : never
+// A route's body with some of its fields narrowed to the values this app sends. Naming a field the body does not have fails the type check
+export type Narrowed<Body, Fields extends { [K in keyof Fields]: K extends keyof Body ? unknown : never }> = Omit<Body, keyof Fields> & Fields
 
 // Calls a typed route. Its name gives the method, the address, what to send and what comes back.
 export const api = async <R extends Route>(route: R, ...[input]: Args<R>): Promise<ApiRoutes[R]['response']> => {

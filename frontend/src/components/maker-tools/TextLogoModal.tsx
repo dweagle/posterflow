@@ -74,7 +74,7 @@ export default function TextLogoModal({ item, syncTargetIndex, scopeLabel, onClo
   }, [fontSel])
 
   // Blank/invalid tuning boxes fall back to the server's PSD defaults.
-  const renderOptions = useMemo<TextLogoRenderOptions>(() => {
+  const renderOptions = useMemo((): TextLogoRenderOptions => {
     const num = (s: string): number | undefined => {
       const n = Number(s)
       return s.trim() !== '' && Number.isFinite(n) ? n : undefined

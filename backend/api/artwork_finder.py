@@ -7,7 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Literal, Optional
 from urllib.parse import quote, urlparse
 
 import requests
@@ -30,6 +30,7 @@ from services import fanart
 from services import text_logo
 from services import tmdb
 from services import tvdb
+from util.api_models import AnswerModel
 from util.image_sources import BROWSE_SOURCES, CANDIDATE_SOURCES, CARD_SOURCES
 from util.media_types import TMDB_TYPES
 
@@ -38,8 +39,8 @@ router = APIRouter(prefix="/api/artwork-finder", tags=["artwork-finder"])
 
 # ------------------------------------------------------------------ schemas
 
-class Candidate(BaseModel):
-    source: str            # "tmdb" | "gracenote" | "tvdb" | "fanart"
+class ArtworkCandidate(AnswerModel):
+    source: Literal[*CANDIDATE_SOURCES]
     ref: str               # tmdb file_path ("/xxx.png"), or an absolute gracenote/TVDB/fanart.tv CDN url
     width: Optional[int] = None
     height: Optional[int] = None
@@ -61,15 +62,19 @@ def _year_or_none(v):
     return int(v)
 
 
-class CandidatesResponse(BaseModel):
-    logos: list[Candidate]
-    backgrounds: list[Candidate]
-    squareart: list[Candidate]
-    posters: list[Candidate]
+# A year as it may be sent: a number, or TMDB's own text
+YearSent = Optional[int | str]
+
+
+class ArtworkCandidates(BaseModel):
+    logos: list[ArtworkCandidate]
+    backgrounds: list[ArtworkCandidate]
+    squareart: list[ArtworkCandidate]
+    posters: list[ArtworkCandidate]
     plex_available: bool    # False when no Plex token -> no square art from Plex
 
 
-class CropSquareRequest(BaseModel):
+class CropSquareArtRequest(BaseModel):
     sync_target_index: int
     title: str
     media_type: str        # movie | tv | collection
@@ -84,10 +89,10 @@ class CropSquareRequest(BaseModel):
     imdb_id: Optional[str] = None
     confirm_overwrite: bool = False
 
-    _year = field_validator("year", mode="before")(_year_or_none)
+    _year = field_validator("year", mode="before", json_schema_input_type=YearSent)(_year_or_none)
 
 
-class AddRequest(BaseModel):
+class AddArtworkRequest(BaseModel):
     sync_target_index: int
     title: str
     media_type: str        # movie | tv | collection
@@ -101,26 +106,26 @@ class AddRequest(BaseModel):
     make_white: bool = False
     confirm_overwrite: bool = False   # True after the user OKs overwriting an existing file
 
-    _year = field_validator("year", mode="before")(_year_or_none)
+    _year = field_validator("year", mode="before", json_schema_input_type=YearSent)(_year_or_none)
 
 
-class EpisodeStill(BaseModel):
+class EpisodeStill(AnswerModel):
     season: int
     episode: int
     name: str
     air_date: Optional[str] = None
-    source: str
+    source: Literal[*CARD_SOURCES]
     ref: str            # '' when the source has no still for the episode
     filename: str       # the name its card gets in the scope's cards folder
     have: bool          # that file is already there
 
 
-class EpisodeStillsResponse(BaseModel):
+class EpisodeStills(BaseModel):
     season: int
     episodes: List[EpisodeStill]
 
 
-class AddCardRequest(BaseModel):
+class AddEpisodeCardRequest(BaseModel):
     sync_target_index: int
     title: str
     season: int
@@ -133,12 +138,12 @@ class AddCardRequest(BaseModel):
     imdb_id: Optional[str] = None
     confirm_overwrite: bool = False
 
-    _year = field_validator("year", mode="before")(_year_or_none)
+    _year = field_validator("year", mode="before", json_schema_input_type=YearSent)(_year_or_none)
 
 
-class AddResponse(BaseModel):
+class ArtworkAdded(BaseModel):
     success: bool
-    status: str        # "added" | "exists" (exists = same-named file present, needs confirm)
+    status: Literal["added", "exists"]  # exists = same-named file present, needs confirm
     written: str
     subfolder: str
     archived: bool
@@ -210,7 +215,7 @@ def _resolve_poster_scope(db: Session, index: int) -> Path:
 
 # ------------------------------------------------------------------ endpoints
 
-@router.get("/candidates", response_model=CandidatesResponse)
+@router.get("/candidates", response_model=ArtworkCandidates)
 def get_candidates(
     tmdb_id: int,
     media_type: str,
@@ -223,7 +228,7 @@ def get_candidates(
     source: str = "tmdb",
     language: str = "en+textless",   # TMDB image language: all | en+textless | an ISO code
     db: Session = Depends(get_db),
-) -> CandidatesResponse:
+) -> ArtworkCandidates:
     """Browse logo / background / square-art / poster candidates for one title, from one source.
 
     ``source=tmdb`` (the default) lists TMDB logos/backgrounds/posters plus square art from Plex's
@@ -272,11 +277,11 @@ def get_candidates(
         raise HTTPException(status_code=exc.status, detail=str(exc))
     except apple_tv.AppleTvError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc))
-    return CandidatesResponse(**result)
+    return ArtworkCandidates(**result)
 
 
-@router.post("/add", response_model=AddResponse)
-def add_artwork(request: AddRequest, db: Session = Depends(get_db)) -> AddResponse:
+@router.post("/add", response_model=ArtworkAdded)
+def add_artwork(request: AddArtworkRequest, db: Session = Depends(get_db)) -> ArtworkAdded:
     """Download the chosen candidate (optionally recolored to white) and write it into the
     selected artwork scope so IDarr can rename + upload it."""
     if request.subtype not in af.SUBTYPE_EXT:
@@ -305,10 +310,10 @@ def add_artwork(request: AddRequest, db: Session = Depends(get_db)) -> AddRespon
     if result["status"] == "added":
         log_user_action("Added artwork via Artwork Finder", scope=label or str(source_dir),
                         subtype=request.subtype, written=result["written"])
-    return AddResponse(success=True, source_dir=str(source_dir), **result)
+    return ArtworkAdded(success=True, source_dir=str(source_dir), **result)
 
 
-@router.get("/episodes", response_model=EpisodeStillsResponse)
+@router.get("/episodes", response_model=EpisodeStills)
 def get_episode_stills(
     season: int,
     title: str,
@@ -319,7 +324,7 @@ def get_episode_stills(
     sync_target_index: Optional[int] = None,
     source: str = "tmdb",
     db: Session = Depends(get_db),
-) -> EpisodeStillsResponse:
+) -> EpisodeStills:
     """One season's episodes with the still TMDB or TheTVDB has for each, and whether the chosen
     artwork scope already holds a card for the episode."""
     src = str(source or "tmdb").strip().lower()
@@ -341,11 +346,11 @@ def get_episode_stills(
     for row in rows:
         filename = af.build_card_filename(item, row["season"], row["episode"])
         episodes.append(EpisodeStill(**row, filename=filename, have=bool(cards_dir and (cards_dir / filename).is_file())))
-    return EpisodeStillsResponse(season=season, episodes=episodes)
+    return EpisodeStills(season=season, episodes=episodes)
 
 
-@router.post("/add-card", response_model=AddResponse)
-def add_episode_card(request: AddCardRequest, db: Session = Depends(get_db)) -> AddResponse:
+@router.post("/add-card", response_model=ArtworkAdded)
+def add_episode_card(request: AddEpisodeCardRequest, db: Session = Depends(get_db)) -> ArtworkAdded:
     """Download an episode's still and write it into the selected artwork scope's cards folder,
     named for its episode, so IDarr can upload it and the Asset Renamer can place it."""
     if request.source not in CARD_SOURCES:
@@ -367,11 +372,11 @@ def add_episode_card(request: AddCardRequest, db: Session = Depends(get_db)) -> 
         raise HTTPException(status_code=400, detail=str(exc))
     if result["status"] == "added":
         log_user_action("Added an episode card via Artwork Finder", scope=label or str(source_dir), written=result["written"])
-    return AddResponse(success=True, source_dir=str(source_dir), **result)
+    return ArtworkAdded(success=True, source_dir=str(source_dir), **result)
 
 
-@router.post("/crop-square", response_model=AddResponse)
-def crop_square(request: CropSquareRequest, db: Session = Depends(get_db)) -> AddResponse:
+@router.post("/crop-square", response_model=ArtworkAdded)
+def crop_square(request: CropSquareArtRequest, db: Session = Depends(get_db)) -> ArtworkAdded:
     """Crop a chosen image (usually a poster/background) to a square and save it as the item's
     square art — for titles where Plex has no square art."""
     if request.source not in CANDIDATE_SOURCES:
@@ -395,16 +400,33 @@ def crop_square(request: CropSquareRequest, db: Session = Depends(get_db)) -> Ad
     if result["status"] == "added":
         log_user_action("Cropped square art via Artwork Finder", scope=label or str(source_dir),
                         written=result["written"])
-    return AddResponse(success=True, source_dir=str(source_dir), **result)
+    return ArtworkAdded(success=True, source_dir=str(source_dir), **result)
 
 
 SCOPE_ITEM_SOURCES = ("scope", "poster_scope", "poster_drives")
 
 
+class ArtworkScopeItem(BaseModel):
+    title: str
+    year: Optional[int]
+    media_type: Literal[*TMDB_TYPES]
+    tmdb_id: Optional[int]
+    tvdb_id: Optional[int]
+    imdb_id: Optional[str]
+    missing: list[Literal[*ITEM_ARTWORK_TYPES]]
+
+
+class ArtworkScopeItems(BaseModel):
+    items: list[ArtworkScopeItem]
+    total: int
+    scope_label: str
+    source: Literal[*SCOPE_ITEM_SOURCES]
+
+
 @router.get("/scope-items")
 def scope_items(sync_target_index: int, source: str = "scope",
                 item_scope_index: Optional[int] = None,
-                db: Session = Depends(get_db)) -> dict:
+                db: Session = Depends(get_db)) -> ArtworkScopeItems:
     """Enumerate items with what artwork each is missing from the selected scope — the browsable
     counterpart of the batch pull, over the same item sources it offers.
 
@@ -438,17 +460,10 @@ def scope_items(sync_target_index: int, source: str = "scope",
         # hand-made collection logos too, making the tab look like it had found nothing.
         missing = [t for t in ITEM_ARTWORK_TYPES
                    if not af.scope_has_artwork(index, it, t)]
-        items.append({
-            "title": it.title,
-            "year": it.year,
-            "media_type": it.media_type,
-            "tmdb_id": it.tmdb_id,
-            "tvdb_id": it.tvdb_id,
-            "imdb_id": it.imdb_id,
-            "missing": missing,
-        })
-    items.sort(key=lambda x: (x["title"] or "").lower())
-    return {"items": items, "total": len(items), "scope_label": label, "source": src}
+        items.append(ArtworkScopeItem(title=it.title, year=it.year, media_type=it.media_type, tmdb_id=it.tmdb_id,
+                                      tvdb_id=it.tvdb_id, imdb_id=it.imdb_id, missing=missing))
+    items.sort(key=lambda x: (x.title or "").lower())
+    return ArtworkScopeItems(items=items, total=len(items), scope_label=label, source=src)
 
 
 @router.get("/tmdb-download")
@@ -557,28 +572,28 @@ BUNDLED_ARTWORK_DIR = Path(__file__).resolve().parent.parent / "assets" / "artwo
 PICKER_SOURCES = ("bundled", "art", "folder")
 
 
-class PickerFile(BaseModel):
+class LocalArtworkFile(AnswerModel):
     name: str
     path: str          # relative to its own root
-    source: str        # bundled | art | folder — which root `path` is relative to
+    source: Literal[*PICKER_SOURCES]  # which root `path` is relative to
     width: Optional[int] = None
     height: Optional[int] = None
 
 
-class PickerFolderResponse(BaseModel):
+class LocalArtworkFolder(AnswerModel):
     folder: str
     art_dir: str = ""             # config/artwork/art — where reusable artwork can be dropped
-    backgrounds: list[PickerFile] = []
-    squareart: list[PickerFile] = []
+    backgrounds: list[LocalArtworkFile] = []
+    squareart: list[LocalArtworkFile] = []
     truncated: bool = False
     error: Optional[str] = None   # folder configured but currently unusable
 
 
-class SetPickerFolderRequest(BaseModel):
+class SetLocalArtworkFolderRequest(BaseModel):
     folder: str
 
 
-class AddLocalRequest(BaseModel):
+class AddLocalArtworkRequest(BaseModel):
     sync_target_index: int
     title: str
     media_type: str        # movie | tv | collection
@@ -591,7 +606,7 @@ class AddLocalRequest(BaseModel):
     imdb_id: Optional[str] = None
     confirm_overwrite: bool = False
 
-    _year = field_validator("year", mode="before")(_year_or_none)
+    _year = field_validator("year", mode="before", json_schema_input_type=YearSent)(_year_or_none)
 
 
 def _picker_folder(db: Session) -> Optional[Path]:
@@ -661,19 +676,18 @@ def _picker_listing(db: Session, folder: Optional[Path]) -> dict:
             "art_dir": str(_art_dir())}
 
 
-@router.get("/local-folder", response_model=PickerFolderResponse)
-def get_picker_folder(db: Session = Depends(get_db)) -> PickerFolderResponse:
+@router.get("/local-folder", response_model=LocalArtworkFolder)
+def get_picker_folder(db: Session = Depends(get_db)) -> LocalArtworkFolder:
     """The picker's images — bundled artwork and the config/artwork/art stash always, plus the
     configured folder when one is set and usable. A set-but-missing folder still returns its path
     plus an error string, so the UI can prefill the input for fixing."""
     folder = _picker_folder(db)
     error = "Folder not found on the server." if folder is not None and not folder.is_dir() else None
-    return PickerFolderResponse(folder=str(folder) if folder else "", error=error,
-                                **_picker_listing(db, folder))
+    return LocalArtworkFolder(folder=str(folder) if folder else "", error=error, **_picker_listing(db, folder))
 
 
-@router.put("/local-folder", response_model=PickerFolderResponse)
-def set_picker_folder(request: SetPickerFolderRequest, db: Session = Depends(get_db)) -> PickerFolderResponse:
+@router.put("/local-folder", response_model=LocalArtworkFolder)
+def set_picker_folder(request: SetLocalArtworkFolderRequest, db: Session = Depends(get_db)) -> LocalArtworkFolder:
     """Save the picker folder path (absolute, no '..', must exist server-side) and list it."""
     raw = str(request.folder or "").strip()
     if not raw:
@@ -686,7 +700,7 @@ def set_picker_folder(request: SetPickerFolderRequest, db: Session = Depends(get
         raise HTTPException(status_code=400, detail=f"Folder not found on the server: {folder}")
     upsert_setting(db, SETTING_ARTWORK_PICKER_FOLDER, str(folder))
     db.commit()
-    return PickerFolderResponse(folder=str(folder), **_picker_listing(db, folder))
+    return LocalArtworkFolder(folder=str(folder), **_picker_listing(db, folder))
 
 
 @router.get("/local-image")
@@ -696,8 +710,8 @@ def picker_image(path: str, source: str = "folder", db: Session = Depends(get_db
     return FileResponse(str(target), headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
 
 
-@router.post("/add-local", response_model=AddResponse)
-def add_local_artwork(request: AddLocalRequest, db: Session = Depends(get_db)) -> AddResponse:
+@router.post("/add-local", response_model=ArtworkAdded)
+def add_local_artwork(request: AddLocalArtworkRequest, db: Session = Depends(get_db)) -> ArtworkAdded:
     """Copy a picked file from one of the picker roots into the selected artwork scope under
     IDarr's canonical name — the folder-picker counterpart of /add."""
     if request.subtype not in ("background", "squareart"):
@@ -716,7 +730,7 @@ def add_local_artwork(request: AddLocalRequest, db: Session = Depends(get_db)) -
     if result["status"] == "added":
         log_user_action("Added artwork from local folder", scope=label or str(source_dir),
                         subtype=request.subtype, written=result["written"], source_file=src.name)
-    return AddResponse(success=True, source_dir=str(source_dir), **result)
+    return ArtworkAdded(success=True, source_dir=str(source_dir), **result)
 
 
 # ------------------------------------------------------------------ text logo
@@ -736,7 +750,7 @@ class TextLogoRequest(BaseModel):
     main_font: Optional[str] = None
 
 
-class TextLogoPreviewResponse(BaseModel):
+class TextLogoPreview(BaseModel):
     png_base64: str
     width: int
     height: int
@@ -752,24 +766,28 @@ class AddTextLogoRequest(TextLogoRequest):
     imdb_id: Optional[str] = None
     confirm_overwrite: bool = False
 
-    _year = field_validator("year", mode="before")(_year_or_none)
+    _year = field_validator("year", mode="before", json_schema_input_type=YearSent)(_year_or_none)
 
 
 class TextLogoFont(BaseModel):
     id: str        # filename stem — what the render endpoints take as top_font / main_font
     label: str     # the font's own family/style name
-    source: str    # config | bundled
+    source: Literal["config", "bundled"]
+
+
+class TextLogoFonts(BaseModel):
+    fonts: list[TextLogoFont]
 
 
 @router.get("/text-logo/fonts")
-def text_logo_fonts() -> dict:
+def text_logo_fonts() -> TextLogoFonts:
     """Fonts available to the text-logo dialog's pickers: config/artwork/fonts first (those win
     name collisions with the bundled set)."""
-    return {"fonts": [TextLogoFont(**f) for f in text_logo.list_fonts()]}
+    return TextLogoFonts(fonts=[TextLogoFont(**f) for f in text_logo.list_fonts()])
 
 
-@router.post("/text-logo/preview", response_model=TextLogoPreviewResponse)
-def text_logo_preview(request: TextLogoRequest) -> TextLogoPreviewResponse:
+@router.post("/text-logo/preview", response_model=TextLogoPreview)
+def text_logo_preview(request: TextLogoRequest) -> TextLogoPreview:
     """Render the PSD-style text logo and return it inline (base64), so the dialog can live-preview
     without an extra authed image round-trip."""
     try:
@@ -782,12 +800,11 @@ def text_logo_preview(request: TextLogoRequest) -> TextLogoPreviewResponse:
         raise HTTPException(status_code=400, detail=str(exc))
     buf = io.BytesIO()
     image.save(buf, "PNG")
-    return TextLogoPreviewResponse(png_base64=base64.b64encode(buf.getvalue()).decode(),
-                                   width=image.width, height=image.height)
+    return TextLogoPreview(png_base64=base64.b64encode(buf.getvalue()).decode(), width=image.width, height=image.height)
 
 
-@router.post("/text-logo", response_model=AddResponse)
-def add_text_logo(request: AddTextLogoRequest, db: Session = Depends(get_db)) -> AddResponse:
+@router.post("/text-logo", response_model=ArtworkAdded)
+def add_text_logo(request: AddTextLogoRequest, db: Session = Depends(get_db)) -> ArtworkAdded:
     """Render the text logo and write it into the selected artwork scope under IDarr's canonical
     name — same save contract as /add."""
     if not request.main.strip():
@@ -810,10 +827,10 @@ def add_text_logo(request: AddTextLogoRequest, db: Session = Depends(get_db)) ->
     if result["status"] == "added":
         log_user_action("Added text logo via Artwork Finder", scope=label or str(source_dir),
                         written=result["written"], text=request.main)
-    return AddResponse(success=True, source_dir=str(source_dir), **result)
+    return ArtworkAdded(success=True, source_dir=str(source_dir), **result)
 
 
-class BatchPullRequest(BaseModel):
+class ArtworkPullRequest(BaseModel):
     sync_target_index: int
     source: str = "poster_drives"          # poster_drives | libraries | scope | list
     drive_ids: Optional[list[int]] = None  # poster_drives
@@ -827,8 +844,13 @@ class BatchPullRequest(BaseModel):
     dry_run: bool = False
 
 
+class ArtworkPullQueued(BaseModel):
+    job_id: int
+    message: str
+
+
 @router.post("/batch-pull")
-def batch_pull(request: BatchPullRequest, db: Session = Depends(get_db)) -> dict:
+def batch_pull(request: ArtworkPullRequest, db: Session = Depends(get_db)) -> ArtworkPullQueued:
     """Queue a background job that fetches missing logos/backgrounds/square art for a set of items
     (poster drives / Plex libraries / the scope's own items / a pasted list) into the scope."""
     key = _require_tmdb_key(db)
@@ -865,4 +887,4 @@ def batch_pull(request: BatchPullRequest, db: Session = Depends(get_db)) -> dict
     job = create_job(db, JOB_TYPE_ARTWORK_PULL, f"Artwork Pull ({request.source})")
     job_queue.submit(run_artwork_pull_background_job, job.id, job.id, config_data, db=db)
     log_user_action("Started Artwork Pull", scope=label or str(source_dir), source=request.source, types=types)
-    return {"job_id": job.id, "message": f"Artwork Pull queued ({request.source})"}
+    return ArtworkPullQueued(job_id=job.id, message=f"Artwork Pull queued ({request.source})")

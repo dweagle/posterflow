@@ -404,6 +404,14 @@ def _frontend_list(path: str, name: str) -> list[str]:
     return _frontend(path, rf"export const {name}\b[^=]*= \[([^\]]*)\]")
 
 
+def _frontend_field_union(path: str, name: str) -> list[str]:
+    """The values of a frontend type that reads one field of a model written from the backend's."""
+    reads = re.search(rf"export type {name} = (\w+)\['(\w+)'\]", (FRONTEND / path).read_text())
+    assert reads, f"{name} in frontend/src/{path} no longer reads a field of a generated model"
+    model, field = reads.groups()
+    return _frontend(GENERATED_TYPES + "apiTypes.ts", rf"export interface {model} \{{[^}}]*?\n  {field}: ([^\n]+)")
+
+
 def _frontend_accept(path: str, marker: str) -> list[str]:
     """The file types of the one file picker in a page that takes `marker`."""
     pickers = [found for found in re.findall(r'accept="([^"]*)"', (FRONTEND / path).read_text()) if marker in found.split(",")]
@@ -536,8 +544,8 @@ def test_what_a_source_carries_is_said_of_a_source_a_gallery_lists():
 
 def test_frontend_image_sources_are_the_backend_image_sources():
     assert _frontend_union("api/makerTools.ts", "ImageSource") == sorted(BROWSE_SOURCES)
-    assert _frontend_union("api/makerTools.ts", "ArtworkCandidateSource") == sorted(CANDIDATE_SOURCES)
-    assert _frontend_union("api/makerTools.ts", "EpisodeStillSource") == sorted(CARD_SOURCES)
+    assert _frontend_field_union("api/makerTools.ts", "ArtworkCandidateSource") == sorted(CANDIDATE_SOURCES)
+    assert _frontend_field_union("api/makerTools.ts", "EpisodeStillSource") == sorted(CARD_SOURCES)
     assert _frontend_list("utils/imageSources.ts", "EPISODE_STILL_SOURCES") == sorted(CARD_SOURCES)
 
 

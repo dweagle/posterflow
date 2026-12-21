@@ -1,10 +1,26 @@
-import client, { API_URL, getData, postData, putData } from './http'
+import client, { API_URL } from './http'
 import type {
+  AddArtworkRequest as AddArtworkBody,
+  AddEpisodeCardRequest as AddEpisodeCardBody,
+  AddLocalArtworkRequest as AddLocalArtworkBody,
+  AddTextLogoRequest as AddTextLogoBody,
+  ArtworkAdded,
+  ArtworkCandidate,
+  ArtworkCandidates,
+  ArtworkPullQueued,
+  ArtworkPullRequest as ArtworkPullBody,
+  ArtworkScopeItem,
+  ArtworkScopeItems,
+  CropSquareArtRequest,
+  EpisodeStill,
+  EpisodeStills,
   GalleryArtworkSaved,
   GeminiImageResponse,
   GeminiPromptSet,
   GeminiPrompts,
   KeptGeminiImage,
+  LocalArtworkFile,
+  LocalArtworkFolder,
   MakerMonitorConfigOutput,
   MakerMonitorRunQueuedResponse,
   MakerMonitorRunRequest,
@@ -20,6 +36,10 @@ import type {
   PosterStyleEntry,
   ReminderInput,
   ReminderOut,
+  TextLogoFont,
+  TextLogoFonts,
+  TextLogoPreview,
+  TextLogoRequest,
   TmdbAppleStorefront,
   TmdbImage as TmdbImageAnswer,
   TmdbImagesResponse as TmdbImagesAnswer,
@@ -28,7 +48,7 @@ import type {
   TmdbSeasonInfo,
   TmdbTvDetails,
 } from './generated/apiTypes'
-import { api, type QueryOf } from './typedApi'
+import { api, type Narrowed, type QueryOf } from './typedApi'
 import type { TmdbType } from '../utils/mediaTypes'
 // Inlined as a data URI (Vite ?inline) so Photopea renders it without a network fetch.
 // A remote-URL icon at our origin is passive mixed content on an http LAN instance — Chrome
@@ -222,27 +242,13 @@ export type ArtworkSubtype = 'logo' | 'background' | 'squareart'
 // 'poster' is a listable/crop source, not a savable subtype.
 export type ArtworkListType = ArtworkSubtype | 'poster'
 
+// One image a title can take. `language` is ISO 639-1, or null when the image is textless; `off_white_pct` and `is_white` are
+// set for logos only, when evaluated; `origin` is the member movie a collection's logo came from
+export type { ArtworkCandidate }
 /** Where a candidate image comes from — a browsable source, or Plex's Gracenote square art. */
-export type ArtworkCandidateSource = 'tmdb' | 'gracenote' | 'tvdb' | 'fanart' | 'apple'
-
-export interface ArtworkCandidate {
-  source: ArtworkCandidateSource
-  ref: string
-  width: number | null
-  height: number | null
-  language?: string | null        // ISO 639-1, or null when the image is textless
-  off_white_pct?: number | null   // logos only, when evaluated
-  is_white?: boolean | null
-  origin?: string | null          // collection logos: the member movie this came from
-}
-
-export interface ArtworkCandidatesResponse {
-  logos: ArtworkCandidate[]
-  backgrounds: ArtworkCandidate[]
-  squareart: ArtworkCandidate[]
-  posters: ArtworkCandidate[]
-  plex_available: boolean          // false = no Plex token → no square art from Plex
-}
+export type ArtworkCandidateSource = ArtworkCandidate['source']
+// `plex_available` false = no Plex token, so no square art from Plex
+export type ArtworkCandidatesResponse = ArtworkCandidates
 
 export interface ArtworkItemRef {
   tmdb_id: number
@@ -260,151 +266,98 @@ export const getArtworkCandidates = async (
   source: ImageSource = 'tmdb',
   language = 'en+textless',   // TMDB / fanart.tv image language: all | en+textless | an ISO code
 ): Promise<ArtworkCandidatesResponse> => {
-  const params = new URLSearchParams({
-    tmdb_id: String(item.tmdb_id),
-    media_type: item.media_type,
-    title: item.title,
-    types: types.join(','),
-    evaluate_white: String(evaluateWhite),
-    source,
-    language,
+  return api('GET /api/artwork-finder/candidates', {
+    query: {
+      tmdb_id: item.tmdb_id,
+      media_type: item.media_type,
+      title: item.title,
+      types: types.join(','),
+      evaluate_white: evaluateWhite,
+      source,
+      language,
+      year: item.year ? Number(item.year) : undefined,
+      tvdb_id: item.tvdb_id || undefined,
+      imdb_id: item.imdb_id || undefined,
+    },
   })
-  if (item.year) params.set('year', String(item.year))
-  if (item.tvdb_id) params.set('tvdb_id', String(item.tvdb_id))
-  if (item.imdb_id) params.set('imdb_id', item.imdb_id)
-  return getData<ArtworkCandidatesResponse>(`/api/artwork-finder/candidates?${params.toString()}`)
 }
 
-export interface AddArtworkRequest extends ArtworkItemRef {
-  sync_target_index: number
-  subtype: ArtworkSubtype
-  source: ArtworkCandidateSource
-  ref: string
-  make_white?: boolean
-  confirm_overwrite?: boolean   // set true after the user confirms overwriting an existing file
-}
+// `confirm_overwrite` is set after the user confirms overwriting an existing file
+export type AddArtworkRequest = Narrowed<AddArtworkBody, { tmdb_id: number; media_type: TmdbType; subtype: ArtworkSubtype; source: ArtworkCandidateSource }>
 
-export interface AddArtworkResponse {
-  success: boolean
-  status: 'added' | 'exists'    // 'exists' = a same-named file is already there, needs confirm
-  written: string
-  subfolder: string
-  archived: boolean
-  source_dir: string
-}
+// 'exists' = a same-named file is already there, needs confirm
+export type AddArtworkResponse = ArtworkAdded
 
 export const addArtwork = async (req: AddArtworkRequest): Promise<AddArtworkResponse> => {
-  return postData<AddArtworkResponse>('/api/artwork-finder/add', req)
+  return api('POST /api/artwork-finder/add', { body: req })
 }
 
 // One episode of a season with the still its source has: the Artwork Finder's episode cards.
+// `ref` is a TMDB file path or a TheTVDB image address, '' when the source has no still; `filename` is the name its card
+// gets in the scope's cards folder; `have` = that file is already in the scope
+export type { EpisodeStill }
 /** The sources that carry a still per episode. */
-export type EpisodeStillSource = 'tmdb' | 'tvdb'
-
-export interface EpisodeStill {
-  season: number
-  episode: number
-  name: string
-  air_date: string | null
-  source: EpisodeStillSource
-  ref: string        // a TMDB file path or a TheTVDB image address; '' when the source has no still
-  filename: string   // the name its card gets in the scope's cards folder
-  have: boolean      // that file is already in the scope
-}
+export type EpisodeStillSource = EpisodeStill['source']
 
 export const getEpisodeStills = async (
   item: Pick<ArtworkItemRef, 'tmdb_id' | 'title' | 'year' | 'tvdb_id' | 'imdb_id'>,
   season: number,
   syncTargetIndex: number | null,
   source: EpisodeStillSource = 'tmdb',
-): Promise<{ season: number; episodes: EpisodeStill[] }> => {
-  return getData('/api/artwork-finder/episodes', {
-    params: {
-      ...(item.tmdb_id ? { tmdb_id: item.tmdb_id } : {}),
+): Promise<EpisodeStills> => {
+  return api('GET /api/artwork-finder/episodes', {
+    query: {
+      tmdb_id: item.tmdb_id || undefined,
       season,
       source,
       title: item.title,
-      ...(item.year ? { year: item.year } : {}),
-      ...(item.tvdb_id ? { tvdb_id: item.tvdb_id } : {}),
-      ...(item.imdb_id ? { imdb_id: item.imdb_id } : {}),
-      ...(syncTargetIndex != null ? { sync_target_index: syncTargetIndex } : {}),
+      year: item.year ? Number(item.year) : undefined,
+      tvdb_id: item.tvdb_id || undefined,
+      imdb_id: item.imdb_id || undefined,
+      sync_target_index: syncTargetIndex ?? undefined,
     },
   })
 }
 
-export interface AddEpisodeCardRequest extends Pick<ArtworkItemRef, 'tmdb_id' | 'title' | 'year' | 'tvdb_id' | 'imdb_id'> {
-  sync_target_index: number
-  season: number
-  episode: number
-  ref: string
-  source?: EpisodeStillSource
-  confirm_overwrite?: boolean
-}
+export type AddEpisodeCardRequest = Narrowed<AddEpisodeCardBody, { tmdb_id: number; source?: EpisodeStillSource }>
 
 export const addEpisodeCard = async (req: AddEpisodeCardRequest): Promise<AddArtworkResponse> => {
-  return postData<AddArtworkResponse>('/api/artwork-finder/add-card', req)
+  return api('POST /api/artwork-finder/add-card', { body: req })
 }
 
-export interface CropArtworkRequest extends ArtworkItemRef {
-  sync_target_index: number
-  source: ArtworkCandidateSource
-  ref: string
-  x: number       // crop rect in the SOURCE image's own pixels
-  y: number
-  size: number    // square side
-  confirm_overwrite?: boolean
-}
+// `x`, `y` and `size` are the crop square in the SOURCE image's own pixels
+export type CropArtworkRequest = Narrowed<CropSquareArtRequest, { tmdb_id: number; media_type: TmdbType; source: ArtworkCandidateSource }>
 
 /** Crop a chosen image (poster/background) to a square and save it as the item's square art. */
 export const cropArtworkSquare = async (req: CropArtworkRequest): Promise<AddArtworkResponse> => {
-  return postData<AddArtworkResponse>('/api/artwork-finder/crop-square', req)
+  return api('POST /api/artwork-finder/crop-square', { body: req })
 }
 
 export type ArtworkPullSource = 'poster_drives' | 'libraries' | 'scope' | 'list'
 
-export interface ArtworkPullRequest {
-  sync_target_index: number
-  source: ArtworkPullSource
-  drive_ids?: number[]
-  paste?: string
-  types: ArtworkSubtype[]
-  min_backdrop_width?: number
-  make_white_logos?: boolean
-  skip_unreleased?: boolean
-  force_refetch?: boolean
-  sync_after_run?: boolean
-  dry_run?: boolean
-}
+export type ArtworkPullRequest = Narrowed<ArtworkPullBody, { source: ArtworkPullSource; types: ArtworkSubtype[] }>
 
 /** Queue a background job that pulls missing artwork for a set of items into the scope. */
-export const startArtworkPull = async (req: ArtworkPullRequest): Promise<{ job_id: number; message: string }> => {
-  return postData<{ job_id: number; message: string }>('/api/artwork-finder/batch-pull', req)
+export const startArtworkPull = async (req: ArtworkPullRequest): Promise<ArtworkPullQueued> => {
+  return api('POST /api/artwork-finder/batch-pull', { body: req })
 }
 
-export interface ArtworkScopeItem {
-  title: string
-  year: number | null
-  media_type: TmdbType
-  tmdb_id: number | null
-  tvdb_id: number | null
-  imdb_id: string | null
-  missing: ArtworkSubtype[]
-}
+export type { ArtworkScopeItem }
 
 /** Where the browsable gap list draws its items from. 'scope' walks the artwork drive's own files,
  * so it can only report gaps for items that already have some artwork; the others enumerate your
  * poster scopes / drives, which is the only way an item with no artwork yet appears at all.
  * 'poster_scope' needs itemScopeIndex — the sync target whose posters to list. */
-export type ArtworkItemSource = 'scope' | 'poster_scope' | 'poster_drives'
+export type ArtworkItemSource = ArtworkScopeItems['source']
 
 /** Enumerate items from `source` with what artwork each is missing from the scope. */
 export const getArtworkScopeItems = async (
   syncTargetIndex: number,
   source: ArtworkItemSource = 'scope',
   itemScopeIndex?: number | null,
-): Promise<{ items: ArtworkScopeItem[]; total: number; scope_label: string; source: ArtworkItemSource }> => {
-  const scoped = source === 'poster_scope' && itemScopeIndex != null ? `&item_scope_index=${itemScopeIndex}` : ''
-  return getData(`/api/artwork-finder/scope-items?sync_target_index=${syncTargetIndex}&source=${source}${scoped}`)
+): Promise<ArtworkScopeItems> => {
+  const item_scope_index = source === 'poster_scope' && itemScopeIndex != null ? itemScopeIndex : undefined
+  return api('GET /api/artwork-finder/scope-items', { query: { sync_target_index: syncTargetIndex, source, item_scope_index } })
 }
 
 /** Same-origin download of a fanart.tv asset (proper filename, no CORS). */
@@ -430,33 +383,20 @@ export const getGracenoteImageProxyUrl = (url: string): string => {
 
 /** Which root a picked file lives under: artwork shipped with the app, the user's reusable
  * config/artwork/art stash, or the folder they pointed the picker at. */
-export type LocalArtworkSource = 'bundled' | 'art' | 'folder'
-
-export interface LocalArtworkFile {
-  name: string
-  path: string     // relative to its own root
-  source: LocalArtworkSource
-  width: number | null
-  height: number | null
-}
-
-export interface LocalArtworkFolderResponse {
-  folder: string
-  art_dir: string          // config/artwork/art — where reusable artwork can be dropped
-  backgrounds: LocalArtworkFile[]
-  squareart: LocalArtworkFile[]
-  truncated: boolean
-  error?: string | null   // folder configured but currently unusable
-}
+export type LocalArtworkSource = LocalArtworkFile['source']
+// `path` is relative to the file's own root
+export type { LocalArtworkFile }
+// `art_dir` is config/artwork/art, where reusable artwork can be dropped; `error` = the folder is set but cannot be used now
+export type LocalArtworkFolderResponse = LocalArtworkFolder
 
 /** The configured local artwork folder and its images, grouped background / square art. */
 export const getLocalArtworkFolder = async (): Promise<LocalArtworkFolderResponse> => {
-  return getData<LocalArtworkFolderResponse>('/api/artwork-finder/local-folder')
+  return api('GET /api/artwork-finder/local-folder')
 }
 
 /** Save the local artwork folder path (absolute, server-side) and list it. */
 export const setLocalArtworkFolder = async (folder: string): Promise<LocalArtworkFolderResponse> => {
-  return putData<LocalArtworkFolderResponse>('/api/artwork-finder/local-folder', { folder })
+  return api('PUT /api/artwork-finder/local-folder', { body: { folder } })
 }
 
 /** Preview URL for an image inside one of the picker roots. API_URL-prefixed (like the IDarr
@@ -466,18 +406,12 @@ export const getLocalArtworkImageUrl = (path: string, source: LocalArtworkSource
   return `${API_URL}/api/artwork-finder/local-image?path=${encodeURIComponent(path)}&source=${source}`
 }
 
-export interface AddLocalArtworkRequest extends Omit<ArtworkItemRef, 'tmdb_id'> {
-  tmdb_id?: number | null   // custom collections have none
-  sync_target_index: number
-  subtype: Exclude<ArtworkSubtype, 'logo'>
-  path: string     // relative to the root named by `source`
-  source: LocalArtworkSource
-  confirm_overwrite?: boolean
-}
+// `path` is relative to the root named by `source`. Custom collections have no `tmdb_id`
+export type AddLocalArtworkRequest = Narrowed<AddLocalArtworkBody, { media_type: TmdbType; subtype: Exclude<ArtworkSubtype, 'logo'>; source: LocalArtworkSource }>
 
 /** Copy a picked local file into the scope under the canonical IDarr name. */
 export const addLocalArtwork = async (req: AddLocalArtworkRequest): Promise<AddArtworkResponse> => {
-  return postData<AddArtworkResponse>('/api/artwork-finder/add-local', req)
+  return api('POST /api/artwork-finder/add-local', { body: req })
 }
 
 export interface TextLogoFields {
@@ -497,42 +431,29 @@ export const defaultTextLogoFields = (item: { title: string }): TextLogoFields =
 /** Styling overrides for the title lines (the suffix line stays fixed). Tracking is Photoshop
  * 1/1000-em units; scale is a horizontal-width percent for squeezing long titles; fonts are
  * ids from listTextLogoFonts. */
-export interface TextLogoRenderOptions {
-  top_tracking?: number
-  top_scale?: number
-  main_tracking?: number
-  main_scale?: number
-  top_font?: string
-  main_font?: string
-}
+export type TextLogoRenderOptions = Omit<TextLogoRequest, keyof TextLogoFields>
 
-export interface TextLogoFont {
-  id: string       // what the render endpoints take as top_font / main_font
-  label: string    // the font's own family/style name
-  source: 'config' | 'bundled'
-}
+// `id` is what the render routes take as top_font / main_font; `label` is the font's own family and style name
+export type { TextLogoFont }
 
 /** Fonts available to the text-logo dialog's pickers (config/fonts + bundled). */
-export const listTextLogoFonts = async (): Promise<{ fonts: TextLogoFont[] }> => {
-  return getData('/api/artwork-finder/text-logo/fonts')
+export const listTextLogoFonts = async (): Promise<TextLogoFonts> => {
+  return api('GET /api/artwork-finder/text-logo/fonts')
 }
 
-export interface TextLogoRenderRequest extends TextLogoFields, TextLogoRenderOptions {}
+export type TextLogoRenderRequest = Narrowed<TextLogoRequest, TextLogoFields>
 
 /** Server-render the PSD-style text logo for the dialog preview (inline base64 PNG). */
-export const previewTextLogo = async (fields: TextLogoRenderRequest): Promise<{ png_base64: string; width: number; height: number }> => {
-  return postData('/api/artwork-finder/text-logo/preview', fields)
+export const previewTextLogo = async (fields: TextLogoRenderRequest): Promise<TextLogoPreview> => {
+  return api('POST /api/artwork-finder/text-logo/preview', { body: fields })
 }
 
-export interface AddTextLogoRequest extends TextLogoRenderRequest, Omit<ArtworkItemRef, 'tmdb_id'> {
-  tmdb_id?: number | null   // custom collections have none
-  sync_target_index: number
-  confirm_overwrite?: boolean
-}
+// Custom collections have no `tmdb_id`
+export type AddTextLogoRequest = Narrowed<AddTextLogoBody, TextLogoFields & { media_type: TmdbType }>
 
 /** Render the text logo and save it into the scope as the item's logo. */
 export const addTextLogo = async (req: AddTextLogoRequest): Promise<AddArtworkResponse> => {
-  return postData<AddArtworkResponse>('/api/artwork-finder/text-logo', req)
+  return api('POST /api/artwork-finder/text-logo', { body: req })
 }
 
 /** Download a TMDB gallery image with a canonical `Title (Year) {ids}[ - Season N][ - tag].ext`
