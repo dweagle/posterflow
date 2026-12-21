@@ -163,6 +163,16 @@ export interface ConnectionTested {
   version: string | null
 }
 
+export interface CustomDriveRequest {
+  name: string
+  drive_id?: string | null
+  style_type?: 'CL2K' | 'MM2K' | 'Custom'
+  custom_path?: string | null
+  priority?: number
+  subscribed?: boolean
+  sync_enabled?: boolean
+}
+
 export interface DashboardDriveCounts {
   total: number
   subscribed: number
@@ -187,10 +197,83 @@ export interface DebugToggled {
   message: string
 }
 
+export interface DriveDeleted {
+  message: string
+  poster_records_deleted: number
+  schedules_deleted: number
+  files_deleted: boolean
+}
+
+export interface DriveFilesCounted {
+  success: boolean
+  drives_checked: number
+  total_files: number
+}
+
+export interface DriveSchema {
+  id: number
+  name: string
+  display_name: string | null
+  drive_id: string
+  style_type: string
+  description: string | null
+  subscribed: boolean
+  sync_enabled: boolean
+  priority: number
+  custom_path: string | null
+  is_custom: boolean
+  is_deprecated: boolean
+  last_synced: string | null
+  last_rename_processed: string | null
+  sync_file_count: number
+  last_files_transferred: number
+  poster_count: number
+  unprocessed_count: number
+}
+
 export interface DriveStyleCounts {
   cl2k: number
   mm2k: number
   custom: number
+}
+
+export interface DriveSubscribed {
+  message: string
+  drive: DriveSchema
+  restored_to_priority: boolean
+  added_to_priority: boolean
+  scan_job_id: number | null
+}
+
+export interface DriveUnsubscribed {
+  message: string
+  drive: DriveSchema
+  removed_from_priority: boolean
+  files_deleted: boolean
+  poster_records_deleted: number
+}
+
+export interface DriveUpdateRequest {
+  priority?: number | null
+  custom_path?: string | null
+  style_type?: 'CL2K' | 'MM2K' | 'Custom' | null
+  subscribed?: boolean | null
+  sync_enabled?: boolean | null
+  drive_id?: string | null
+}
+
+export interface DrivesReloadFailed {
+  success: false
+  error: string
+}
+
+export interface DrivesReloaded {
+  success: true
+  added: number
+  updated: number
+  deprecated: number
+  reactivated: number
+  file_counts_updated: number
 }
 
 export interface ExportRef {
@@ -491,6 +574,26 @@ export interface MonitorShowWithAlert {
   external_sources: string[]
   date_source: string
   alert: MonitorAlert | null
+}
+
+export interface NewDriveEntry {
+  id: number
+  drive_id: string
+  name: string
+  display_name: string | null
+  style_type: string | null
+  added_at: string
+  seen: boolean
+}
+
+export interface NewDrives {
+  poster: NewDriveEntry[]
+  artwork: NewDriveEntry[]
+  unseen_count: number
+}
+
+export interface NewDrivesUpdated {
+  success: boolean
 }
 
 export interface OrphanedRecord {
@@ -808,6 +911,17 @@ export interface ApiRoutes {
   'POST /api/backup/save': { response: BackupSaved }
   'POST /api/database/cleanup/execute': { query?: { confirm?: boolean }; response: CleanupDone }
   'GET /api/database/cleanup/preview': { query?: { full?: boolean }; response: CleanupPreview }
+  'GET /api/drives/': { response: DriveSchema[] }
+  'POST /api/drives/custom': { body: CustomDriveRequest; response: DriveSchema }
+  'GET /api/drives/new': { response: NewDrives }
+  'POST /api/drives/new/dismiss': { response: NewDrivesUpdated }
+  'POST /api/drives/new/seen': { response: NewDrivesUpdated }
+  'POST /api/drives/refresh-counts': { response: DriveFilesCounted }
+  'POST /api/drives/reload': { response: DrivesReloaded | DrivesReloadFailed }
+  'PATCH /api/drives/{drive_id}': { path: { drive_id: number }; body: DriveUpdateRequest; response: DriveSchema }
+  'DELETE /api/drives/{drive_id}': { path: { drive_id: number }; query?: { delete_files?: boolean; confirm?: boolean }; response: DriveDeleted }
+  'POST /api/drives/{drive_id}/subscribe': { path: { drive_id: number }; query?: { add_to_priority?: boolean }; response: DriveSubscribed }
+  'POST /api/drives/{drive_id}/unsubscribe': { path: { drive_id: number }; query?: { delete_files?: boolean }; response: DriveUnsubscribed }
   'GET /api/job-logs/': { response: JobLogs }
   'GET /api/job-logs/{job_type}/{filename}': { path: { job_type: string; filename: string }; response: JobLogContent }
   'GET /api/jobs/': { response: JobSchema[] }

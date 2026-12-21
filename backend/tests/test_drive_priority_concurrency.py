@@ -97,7 +97,7 @@ def test_concurrent_subscribes_keep_every_drive_in_poster_priority(threaded_sess
 
     results = _run_together(subscribe, drive_ids)
 
-    assert all(r["added_to_priority"] for r in results)
+    assert all(r.added_to_priority for r in results)
     assert sorted(_priority_ids(Session, drives_api.SETTING_POSTER_DRIVE_PRIORITY)) == sorted(drive_ids)
 
 
@@ -125,7 +125,7 @@ def test_concurrent_unsubscribes_prune_every_drive_from_poster_priority(threaded
 
     results = _run_together(unsubscribe, drive_ids)
 
-    assert all(r["removed_from_priority"] for r in results)
+    assert all(r.removed_from_priority for r in results)
     assert _priority_ids(Session, drives_api.SETTING_POSTER_DRIVE_PRIORITY) == []
 
 

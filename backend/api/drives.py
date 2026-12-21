@@ -27,6 +27,7 @@ from services.sync_base import clear_drive_sync_counters, drive_has_sync_counter
 from services.new_drives import (
     clear_new_drives, forget_new_drives, load_new_drives, mark_new_drives_seen, record_new_drives,
 )
+from util.api_models import AnswerModel
 from util.drive_priority import restore_drive_position, stash_drive_position
 from util.image_types import IMAGE_EXTENSIONS
 from util.poster_styles import CUSTOM_STYLE, DRIVE_STYLES
@@ -152,7 +153,7 @@ def _append_drive_to_priority(db: Session, drive_id: int) -> bool:
 
 DriveStyle = Literal[*DRIVE_STYLES]
 
-class DriveSchema(BaseModel):
+class DriveSchema(AnswerModel):
     id: int
     name: str
     display_name: str | None = None
@@ -190,6 +191,70 @@ class CustomDriveRequest(BaseModel):
     priority: int = 0
     subscribed: bool = True
     sync_enabled: bool = True
+
+
+class NewDriveEntry(BaseModel):
+    id: int
+    drive_id: str
+    name: str
+    display_name: str | None
+    style_type: str | None
+    added_at: str
+    seen: bool
+
+
+class NewDrives(BaseModel):
+    poster: list[NewDriveEntry]
+    artwork: list[NewDriveEntry]
+    unseen_count: int
+
+
+class NewDrivesUpdated(BaseModel):
+    success: bool
+
+
+class DriveSubscribed(BaseModel):
+    message: str
+    drive: DriveSchema
+    restored_to_priority: bool
+    added_to_priority: bool
+    scan_job_id: int | None
+
+
+class DriveUnsubscribed(BaseModel):
+    message: str
+    drive: DriveSchema
+    removed_from_priority: bool
+    files_deleted: bool
+    poster_records_deleted: int
+
+
+class DriveDeleted(BaseModel):
+    message: str
+    poster_records_deleted: int
+    schedules_deleted: int
+    files_deleted: bool
+
+
+class DrivesReloaded(BaseModel):
+    success: Literal[True]
+    added: int
+    updated: int
+    deprecated: int
+    reactivated: int
+    file_counts_updated: int
+
+
+class DrivesReloadFailed(BaseModel):
+    success: Literal[False]
+    error: str
+
+
+class DriveFilesCounted(BaseModel):
+    success: bool
+    drives_checked: int
+    total_files: int
+
 
 @router.get("/", response_model=List[DriveSchema])
 def list_drives(db: Session = Depends(get_db)) -> List[DriveSchema]:
@@ -258,59 +323,59 @@ def list_drives(db: Session = Depends(get_db)) -> List[DriveSchema]:
 
     return drive_schemas
 
-def _new_drive_items(db: Session, domain: str, model) -> List[Dict[str, Any]]:
+def _new_drive_items(db: Session, domain: str, model) -> List[NewDriveEntry]:
     """Flagged drives that are still on the community list, oldest flag first."""
     entries = load_new_drives(db, domain)
     if not entries:
         return []
     rows = db.query(model).filter(model.drive_id.in_(list(entries)), model.is_deprecated == False).all()
     items = [
-        {
-            "id": row.id,
-            "drive_id": row.drive_id,
-            "name": row.name,
-            "display_name": row.display_name,
-            "style_type": getattr(row, "style_type", None),
-            "added_at": entries[row.drive_id]["added_at"],
-            "seen": entries[row.drive_id]["seen"],
-        }
+        NewDriveEntry(
+            id=row.id,
+            drive_id=row.drive_id,
+            name=row.name,
+            display_name=row.display_name,
+            style_type=getattr(row, "style_type", None),
+            added_at=entries[row.drive_id]["added_at"],
+            seen=entries[row.drive_id]["seen"],
+        )
         for row in rows
     ]
-    items.sort(key=lambda item: (item["added_at"], item["name"]))
+    items.sort(key=lambda item: (item.added_at, item.name))
     return items
 
 
 @router.get("/new")
-def list_new_drives(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def list_new_drives(db: Session = Depends(get_db)) -> NewDrives:
     """Preset poster + artwork drives that recently joined the community lists.
     Feeds the sidebar badge (unseen_count) and the New tags on the GDrives page."""
     poster = _new_drive_items(db, "poster", Drive)
     artwork = _new_drive_items(db, "artwork", ArtworkDrive)
-    unseen_count = sum(1 for item in poster + artwork if not item["seen"])
-    return {"poster": poster, "artwork": artwork, "unseen_count": unseen_count}
+    unseen_count = sum(1 for item in poster + artwork if not item.seen)
+    return NewDrives(poster=poster, artwork=artwork, unseen_count=unseen_count)
 
 
 @router.post("/new/seen")
-def mark_new_drives_seen_route(db: Session = Depends(get_db)) -> Dict[str, bool]:
+def mark_new_drives_seen_route(db: Session = Depends(get_db)) -> NewDrivesUpdated:
     """The user opened the GDrives page: clear the sidebar badge, keep the New tags."""
     for domain in ("poster", "artwork"):
         mark_new_drives_seen(db, domain)
     db.commit()
-    return {"success": True}
+    return NewDrivesUpdated(success=True)
 
 
 @router.post("/new/dismiss")
-def dismiss_new_drives(db: Session = Depends(get_db)) -> Dict[str, bool]:
+def dismiss_new_drives(db: Session = Depends(get_db)) -> NewDrivesUpdated:
     """Drop every new-drive flag (badge and tags) at the user's request."""
     for domain in ("poster", "artwork"):
         clear_new_drives(db, domain)
     db.commit()
     log_user_action("Dismissed new community drive notices")
-    return {"success": True}
+    return NewDrivesUpdated(success=True)
 
 
 @router.post("/{drive_id}/subscribe")
-def subscribe_drive(drive_id: int, add_to_priority: bool = False, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def subscribe_drive(drive_id: int, add_to_priority: bool = False, db: Session = Depends(get_db)) -> DriveSubscribed:
     """Subscribe to a drive for syncing"""
     drive = db.query(Drive).filter(Drive.id == drive_id).first()
     if not drive:
@@ -353,17 +418,16 @@ def subscribe_drive(drive_id: int, add_to_priority: bool = False, db: Session = 
         log_info(LogTags.DRIVES, f"Auto-scan queued for local-only drive '{drive.name}'", drive=drive.name, job_id=scan_job_id)
         job_queue.submit(run_sync_one_job, scan_job_id, captured_drive_id, scan_job_id, triggered_by="auto-scan", db=db)
 
-    drive_response = DriveSchema.model_validate(drive).model_dump(mode="json")
-    return {
-        "message": f"Subscribed to {drive.name}",
-        "drive": drive_response,
-        "restored_to_priority": restored_to_priority,
-        "added_to_priority": added_to_priority,
-        "scan_job_id": scan_job_id,
-    }
+    return DriveSubscribed(
+        message=f"Subscribed to {drive.name}",
+        drive=DriveSchema.model_validate(drive),
+        restored_to_priority=restored_to_priority,
+        added_to_priority=added_to_priority,
+        scan_job_id=scan_job_id,
+    )
 
 @router.post("/{drive_id}/unsubscribe")
-def unsubscribe_drive(drive_id: int, delete_files: bool = False, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def unsubscribe_drive(drive_id: int, delete_files: bool = False, db: Session = Depends(get_db)) -> DriveUnsubscribed:
     """Unsubscribe from a drive. With delete_files, also remove the downloaded local
     folder and its poster index rows (resubscribing re-syncs from scratch)."""
     drive = db.query(Drive).filter(Drive.id == drive_id).first()
@@ -403,14 +467,13 @@ def unsubscribe_drive(drive_id: int, delete_files: bool = False, db: Session = D
         log_message += f" ({poster_records_deleted} poster records deleted"
         log_message += ", local files deleted)" if files_deleted else ")"
     log_user_action(log_message)
-    drive_response = DriveSchema.model_validate(drive).model_dump(mode="json")
-    return {
-        "message": f"Unsubscribed from {drive.name}",
-        "drive": drive_response,
-        "removed_from_priority": removed_from_priority,
-        "files_deleted": files_deleted,
-        "poster_records_deleted": poster_records_deleted,
-    }
+    return DriveUnsubscribed(
+        message=f"Unsubscribed from {drive.name}",
+        drive=DriveSchema.model_validate(drive),
+        removed_from_priority=removed_from_priority,
+        files_deleted=files_deleted,
+        poster_records_deleted=poster_records_deleted,
+    )
 
 @router.patch("/{drive_id}", response_model=DriveSchema)
 def update_drive(drive_id: int, request: DriveUpdateRequest, db: Session = Depends(get_db)) -> DriveSchema:
@@ -467,7 +530,7 @@ def update_drive(drive_id: int, request: DriveUpdateRequest, db: Session = Depen
     if changes:
         log_user_action(f"Updated drive '{drive.name}': {', '.join(changes)}")
     
-    return drive
+    return DriveSchema.model_validate(drive)
 
 @router.post("/custom", response_model=DriveSchema)
 def create_custom_drive(request: CustomDriveRequest, db: Session = Depends(get_db)) -> DriveSchema:
@@ -502,7 +565,7 @@ def create_custom_drive(request: CustomDriveRequest, db: Session = Depends(get_d
     db.refresh(drive)
     
     log_user_action(f"Created custom drive: {drive.name} (Custom) - Drive ID: {drive.drive_id}")
-    return drive
+    return DriveSchema.model_validate(drive)
 
 @router.delete("/{drive_id}")
 def delete_drive(
@@ -510,7 +573,7 @@ def delete_drive(
     delete_files: bool = False,
     confirm: bool = False,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> DriveDeleted:
     """
     Delete a drive from the database.
     Can delete custom drives or deprecated preset drives.
@@ -574,15 +637,15 @@ def delete_drive(
         log_msg += f" ({schedule_count} schedule(s) removed)"
     log_user_action(log_msg)
     
-    return {
-        "message": f"Deleted {drive_name}",
-        "poster_records_deleted": poster_count,
-        "schedules_deleted": schedule_count,
-        "files_deleted": files_deleted
-    }
+    return DriveDeleted(
+        message=f"Deleted {drive_name}",
+        poster_records_deleted=poster_count,
+        schedules_deleted=schedule_count,
+        files_deleted=files_deleted,
+    )
 
 @router.post("/reload")
-def reload_drives(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def reload_drives(db: Session = Depends(get_db)) -> DrivesReloaded | DrivesReloadFailed:
     """
     Manually reload drives from hybrid source (remote with local fallback).
     Adds new drives but doesn't remove existing ones.
@@ -594,27 +657,26 @@ def reload_drives(db: Session = Depends(get_db)) -> Dict[str, Any]:
     try:
         drives_data = load_drives_data()
         result = load_drives_from_json(db, drives_data)
-        if result.get("success"):
-            log_user_action(f"Drives reloaded: {result.get('added', 0)} added, {result.get('updated', 0)} updated, {result.get('deprecated', 0)} deprecated, {result.get('reactivated', 0)} reactivated")
-        
+        if not result["success"]:
+            return DrivesReloadFailed(success=False, error=result["error"])
+        log_user_action(f"Drives reloaded: {result['added']} added, {result['updated']} updated, {result['deprecated']} deprecated, {result['reactivated']} reactivated")
+
         # Also refresh file counts from filesystem
         count_result = update_file_counts(db)
-        result["file_counts_updated"] = count_result.get("drives_checked", 0)
-        
-        return result
+
+        return DrivesReloaded(**result, file_counts_updated=count_result["drives_checked"])
     except Exception as e:
         log_error(LogTags.DRIVES, f"Failed to reload drives: {e}\n{traceback.format_exc()}")
-        return {"success": False, "error": str(e)}
+        return DrivesReloadFailed(success=False, error=str(e))
 
 @router.post("/refresh-counts")
-def refresh_file_counts(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def refresh_file_counts(db: Session = Depends(get_db)) -> DriveFilesCounted:
     """
     Refresh filesystem file counts for all drives.
     Counts actual files in each drive's directory and updates sync_file_count.
     """
     log_user_action("Refreshing file counts from filesystem...")
-    result = update_file_counts(db)
-    return result
+    return DriveFilesCounted(**update_file_counts(db))
 
 def _count_drive_files(drive_path: Path) -> int:
     # Same extension set as the sync scan; os.walk needs no per-file stat (NFS)
