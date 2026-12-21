@@ -250,12 +250,6 @@ class DrivesReloadFailed(BaseModel):
     error: str
 
 
-class DriveFilesCounted(BaseModel):
-    success: bool
-    drives_checked: int
-    total_files: int
-
-
 @router.get("/", response_model=List[DriveSchema])
 def list_drives(db: Session = Depends(get_db)) -> List[DriveSchema]:
     """
@@ -668,15 +662,6 @@ def reload_drives(db: Session = Depends(get_db)) -> DrivesReloaded | DrivesReloa
     except Exception as e:
         log_error(LogTags.DRIVES, f"Failed to reload drives: {e}\n{traceback.format_exc()}")
         return DrivesReloadFailed(success=False, error=str(e))
-
-@router.post("/refresh-counts")
-def refresh_file_counts(db: Session = Depends(get_db)) -> DriveFilesCounted:
-    """
-    Refresh filesystem file counts for all drives.
-    Counts actual files in each drive's directory and updates sync_file_count.
-    """
-    log_user_action("Refreshing file counts from filesystem...")
-    return DriveFilesCounted(**update_file_counts(db))
 
 def _count_drive_files(drive_path: Path) -> int:
     # Same extension set as the sync scan; os.walk needs no per-file stat (NFS)

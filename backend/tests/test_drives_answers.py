@@ -238,11 +238,16 @@ def test_deleting_a_drive_answers_with_these_fields_and_says_what_it_refuses(cli
     assert test_db.query(Schedule).count() == 0
 
 
-def test_reloading_the_drive_list_answers_with_its_counts_or_with_what_went_wrong(client, test_db, monkeypatch):
+def test_reloading_the_drive_list_answers_with_its_counts_or_with_what_went_wrong(client, test_db, tmp_path, monkeypatch):
     listed = {"drives": [{"name": "Listed A", "drive_id": "answers-a", "style_type": "CL2K"},
                          {"name": "Listed B", "drive_id": "answers-b", "style_type": "MM2K"}]}
+    folder = tmp_path / "counted"
+    folder.mkdir()
+    (folder / "a.jpg").write_bytes(b"x")
+    (folder / "b.png").write_bytes(b"x")
+    (folder / "notes.txt").write_text("x")
     test_db.add_all([
-        Drive(name="Old name", drive_id="answers-a", style_type="CL2K"),
+        Drive(name="Old name", drive_id="answers-a", style_type="CL2K", custom_path=str(folder)),
         Drive(name="Dropped", drive_id="answers-dropped", style_type="MM2K"),
         Drive(name="Back", drive_id="answers-b", style_type="MM2K", is_deprecated=True),
     ])
@@ -256,23 +261,11 @@ def test_reloading_the_drive_list_answers_with_its_counts_or_with_what_went_wron
         "reactivated": 1,
         "file_counts_updated": 3,
     }
+    # a reload also recounts each drive's files on disk
+    assert test_db.query(Drive).filter(Drive.drive_id == "answers-a").one().sync_file_count == 2
 
     def no_list():
         raise RuntimeError("no drive list to read")
 
     monkeypatch.setattr("services.drive_loader.load_drives_data", no_list)
     assert client.post("/api/drives/reload").json() == {"success": False, "error": "no drive list to read"}
-
-
-def test_recounting_the_drive_files_answers_with_these_fields_and_no_others(client, test_db, tmp_path):
-    folder = tmp_path / "counted"
-    folder.mkdir()
-    (folder / "a.jpg").write_bytes(b"x")
-    (folder / "b.png").write_bytes(b"x")
-    (folder / "notes.txt").write_text("x")
-    test_db.add_all([
-        Drive(name="Counted", drive_id="answers-counted", style_type="MM2K", custom_path=str(folder)),
-        Drive(name="No folder", drive_id="answers-none", style_type="MM2K", custom_path=str(tmp_path / "none")),
-    ])
-    test_db.commit()
-    assert client.post("/api/drives/refresh-counts").json() == {"success": True, "drives_checked": 2, "total_files": 2}

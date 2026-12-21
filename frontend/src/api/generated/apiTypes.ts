@@ -204,12 +204,6 @@ export interface DriveDeleted {
   files_deleted: boolean
 }
 
-export interface DriveFilesCounted {
-  success: boolean
-  drives_checked: number
-  total_files: number
-}
-
 export interface DriveSchema {
   id: number
   name: string
@@ -916,7 +910,6 @@ export interface ApiRoutes {
   'GET /api/drives/new': { response: NewDrives }
   'POST /api/drives/new/dismiss': { response: NewDrivesUpdated }
   'POST /api/drives/new/seen': { response: NewDrivesUpdated }
-  'POST /api/drives/refresh-counts': { response: DriveFilesCounted }
   'POST /api/drives/reload': { response: DrivesReloaded | DrivesReloadFailed }
   'PATCH /api/drives/{drive_id}': { path: { drive_id: number }; body: DriveUpdateRequest; response: DriveSchema }
   'DELETE /api/drives/{drive_id}': { path: { drive_id: number }; query?: { delete_files?: boolean; confirm?: boolean }; response: DriveDeleted }
