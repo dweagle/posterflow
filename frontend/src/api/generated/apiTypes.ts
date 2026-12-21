@@ -387,6 +387,21 @@ export interface OrphanedRecord {
   last_processed: string | null
 }
 
+export interface PhotoshopQueue {
+  items: QueuedPsd[]
+}
+
+export interface PhotoshopQueueRequest {
+  filename: string
+  style?: string
+  name?: string
+}
+
+export interface PhotoshopQueued {
+  queued: boolean
+  pending: number
+}
+
 export interface PlexTestRequest {
   url: string
   token: string
@@ -407,6 +422,13 @@ export interface PosterCheckRequest {
 export interface PosterStyleEntry {
   style: string
   seasons: number[]
+}
+
+export interface QueuedPsd {
+  filename: string
+  style: 'CL2K' | 'MM2K'
+  name: string
+  psd_url: string
 }
 
 export interface ReminderDeleted {
@@ -627,6 +649,8 @@ export interface ApiRoutes {
   'GET /api/maker-tools/monitor/last-result': { response: MonitorResultWithAlerts | null }
   'GET /api/maker-tools/monitor/needed-count': { response: MonitorNeededCount }
   'POST /api/maker-tools/monitor/run': { body: MakerMonitorRunRequest; response: MakerMonitorRunQueuedResponse }
+  'GET /api/maker-tools/photoshop-queue': { query?: { client?: string }; response: PhotoshopQueue }
+  'POST /api/maker-tools/photoshop-queue': { body: PhotoshopQueueRequest; response: PhotoshopQueued }
   'GET /api/maker-tools/reminders': { response: ReminderOut[] }
   'POST /api/maker-tools/reminders': { body: ReminderInput; response: ReminderOut }
   'PUT /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; body: ReminderNoteInput; response: ReminderOut }

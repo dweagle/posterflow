@@ -4,10 +4,10 @@ import time
 import zipfile
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -15,6 +15,7 @@ from api.maker_export import _normalize_psd_style, _validate_psd_filename
 from core.auth import mint_psd_access_token
 from core.logging import log_user_action
 from database import get_db
+from util.poster_styles import POSTER_STYLES
 
 router = APIRouter(prefix="/api/maker-tools", tags=["maker-tools"])
 
@@ -80,12 +81,28 @@ class PhotoshopQueueRequest(BaseModel):
     name: str = ""     # display/base name (no extension); defaults to the filename stem
 
 
+class PhotoshopQueued(BaseModel):
+    queued: bool
+    pending: int       # files waiting for the panel, this one included
+
+
+class QueuedPsd(BaseModel):
+    filename: str
+    style: Literal[*POSTER_STYLES]
+    name: str
+    psd_url: str       # ready to fetch, signed when a password is set
+
+
+class PhotoshopQueue(BaseModel):
+    items: list[QueuedPsd]
+
+
 def _prune_ps_queue(now: float) -> None:
     _PS_OPEN_QUEUE[:] = [it for it in _PS_OPEN_QUEUE if now - it["ts"] < _PS_OPEN_TTL]
 
 
 @router.post("/photoshop-queue")
-def enqueue_photoshop_open(payload: PhotoshopQueueRequest, db: Session = Depends(get_db)) -> Response:
+def enqueue_photoshop_open(payload: PhotoshopQueueRequest, db: Session = Depends(get_db)) -> PhotoshopQueued:
     """Queue an exported PSD for the Photoshop panel to open.
 
     The item carries a ready-to-fetch download URL: when a password is set, a signed file-scoped
@@ -112,11 +129,11 @@ def enqueue_photoshop_open(payload: PhotoshopQueueRequest, db: Session = Depends
         })
         pending = len(_PS_OPEN_QUEUE)
     log_user_action("Queued PSD for Photoshop", filename=payload.filename, style=style)
-    return JSONResponse({"queued": True, "pending": pending})
+    return PhotoshopQueued(queued=True, pending=pending)
 
 
 @router.get("/photoshop-queue")
-def poll_photoshop_queue(client: str = "") -> Response:
+def poll_photoshop_queue(client: str = "") -> PhotoshopQueue:
     """Return and CLAIM every pending open request (the poll empties the queue).
 
     Polled by the Photoshop panel every few seconds while it is open. First poller wins a given
@@ -125,8 +142,8 @@ def poll_photoshop_queue(client: str = "") -> Response:
     now = time.time()
     with _PS_OPEN_QUEUE_LOCK:
         _prune_ps_queue(now)
-        items = [{k: it[k] for k in ("filename", "style", "name", "psd_url")} for it in _PS_OPEN_QUEUE]
+        items = [QueuedPsd(filename=it["filename"], style=it["style"], name=it["name"], psd_url=it["psd_url"]) for it in _PS_OPEN_QUEUE]
         _PS_OPEN_QUEUE.clear()
     if items:
         log_user_action("Photoshop panel claimed queued PSDs", count=len(items), client=client or "unknown")
-    return JSONResponse({"items": items})
+    return PhotoshopQueue(items=items)

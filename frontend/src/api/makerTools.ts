@@ -860,7 +860,7 @@ export const downloadPhotoshopPlugin = async (): Promise<void> => {
  * /photoshop-queue every few seconds and downloads + opens claimed items itself.
  */
 export const enqueuePhotoshopOpen = async (filename: string, style: string, name: string): Promise<void> => {
-  await client.post('/api/maker-tools/photoshop-queue', { filename, style, name })
+  await api('POST /api/maker-tools/photoshop-queue', { body: { filename, style, name } })
 }
 
 export const openPhotopeaWithPsd = (

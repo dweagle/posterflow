@@ -197,6 +197,8 @@ KNOWN_NAME_MAPS = {
 
 POSTER_STYLES_MASTER = "util/poster_styles.py"
 FRONTEND_POSTER_STYLES_MASTER = "utils/posterStyles.ts"
+# The types written from the backend's models, its style list among them
+GENERATED_TYPES = "api/generated/"
 # Lists, sets or maps in backend code that name two or more poster styles by hand. None is meant to
 KNOWN_STYLE_LISTS: dict[str, list[tuple[str, ...]]] = {}
 # How many lines of each frontend file name two poster styles in quotes. None is meant to
@@ -372,7 +374,7 @@ def _frontend_style_lines() -> dict[str, int]:
     found: dict[str, int] = {}
     for path in sorted(FRONTEND.rglob("*.ts*")):
         relative = path.relative_to(FRONTEND).as_posix()
-        if relative == FRONTEND_POSTER_STYLES_MASTER:
+        if relative == FRONTEND_POSTER_STYLES_MASTER or relative.startswith(GENERATED_TYPES):
             continue
         code = (re.split(r"(?:^|\s)//", line, maxsplit=1)[0] for line in path.read_text().splitlines())
         lines = sum(1 for line in code if len({_style_name(word) for word in quoted.findall(line)}) >= 2)
