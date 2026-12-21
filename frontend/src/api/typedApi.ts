@@ -8,6 +8,8 @@ type Input<R extends Route> = Omit<ApiRoutes[R], 'response'>
 type Limit = { timeout?: number }
 type Args<R extends Route> = {} extends Input<R> ? [input?: Input<R> & Limit] : [input: Input<R> & Limit]
 type Parts = { path?: Record<string, string | number>; query?: Record<string, unknown>; body?: unknown } & Limit
+// The query values a typed route reads, for a caller that builds them up one by one
+export type QueryOf<R extends Route> = ApiRoutes[R] extends { query?: infer Q } ? NonNullable<Q> : never
 
 // Calls a typed route. Its name gives the method, the address, what to send and what comes back.
 export const api = async <R extends Route>(route: R, ...[input]: Args<R>): Promise<ApiRoutes[R]['response']> => {

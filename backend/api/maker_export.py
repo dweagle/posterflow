@@ -4,6 +4,7 @@ import re
 import traceback
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 from urllib.parse import quote
 
 import requests
@@ -26,7 +27,7 @@ from services import tmdb
 from services import tvdb
 from services import gemini_kept
 from services.maker_export_picker import (SETTING_POSTER_EXPORT_FOLDER, SETTING_PSD_IMAGE_EXPORT_FOLDER, SETTING_PSD_IMAGE_EXPORT_FOLDER_MM2K,
-                                          _EXPORT_PICKER_EXTS, _export_picker_roots, list_request_exports)
+                                          _EXPORT_PICKER_EXTS, _EXPORT_PICKER_SOURCES, _export_picker_roots, list_request_exports)
 from util.data.extract import TMDB_TAG_RE
 from util.image_types import IMAGE_EXTENSIONS
 from util.id_providers import ID_PROVIDER_PATTERN
@@ -710,16 +711,42 @@ async def save_poster_export(filename: str, request: Request, db: Session = Depe
 # server (panel Poster / JPG exports) so makers can post without the OS file dialog.
 # ---------------------------------------------------------------------------
 _EXPORT_THUMB_SIZE = (320, 480)
+PosterExportSource = Literal[*(source for source, _key in _EXPORT_PICKER_SOURCES)]
+
+
+class PosterExportFolder(BaseModel):
+    source: PosterExportSource
+    folder: str
+    exists: bool
+
+
+class PosterExportFile(BaseModel):
+    name: str
+    source: PosterExportSource
+    size: int
+    mtime: float  # unix seconds
+    season: int | None  # 0 = Specials, None = a plain poster
+    collection: bool
+    match: Literal["exact", "item"] | None
+    requested: bool
+    selected: bool
+
+
+class PosterExportList(BaseModel):
+    folders: list[PosterExportFolder]
+    files: list[PosterExportFile]
+    truncated: bool
+    seasons: list[int]
 
 
 @router.get("/poster-exports")
 def list_poster_exports(tmdb_id: int | None = None, tvdb_id: int | None = None, title: str = "",
                         year: int | None = None, media_type: str = "", season_number: int | None = None,
-                        notes: str = "", db: Session = Depends(get_db)) -> JSONResponse:
+                        notes: str = "", db: Session = Depends(get_db)) -> PosterExportList:
     """The request upload picker's file list (list_request_exports). The request is described by its
     ids, title, year, type (movie/show/season/collection/person), season number and notes. Sync on purpose."""
-    return JSONResponse(list_request_exports(db, tmdb_id=tmdb_id, tvdb_id=tvdb_id, title=title, year=year,
-                                             media_type=media_type, season_number=season_number, notes=notes))
+    return PosterExportList(**list_request_exports(db, tmdb_id=tmdb_id, tvdb_id=tvdb_id, title=title, year=year,
+                                                   media_type=media_type, season_number=season_number, notes=notes))
 
 
 def _resolve_export_file(db: Session, source: str, filename: str) -> Path:
@@ -775,8 +802,17 @@ class SaveGalleryArtworkRequest(BaseModel):
     crop_size: int | None = None
 
 
+class GalleryArtworkSaved(BaseModel):
+    status: Literal["added", "exists"]  # exists = the file is already there, and nothing was saved
+    written: str
+
+
+class ArtworkExportExists(BaseModel):
+    exists: bool
+
+
 @router.post("/artwork-exports")
-def save_gallery_artwork(request: SaveGalleryArtworkRequest, db: Session = Depends(get_db)) -> JSONResponse:
+def save_gallery_artwork(request: SaveGalleryArtworkRequest, db: Session = Depends(get_db)) -> GalleryArtworkSaved:
     """Fetch a gallery image (TMDB/TheTVDB/fanart.tv) server-side and save it into the subtype's configured
     export folder under IDarr's canonical artwork name (`Title (Year) {ids} - logo.png` /
     ` - background.jpg` / ` - squareart.jpg`), so the file is ready to drop onto an artwork
@@ -815,7 +851,7 @@ def save_gallery_artwork(request: SaveGalleryArtworkRequest, db: Session = Depen
     filename = af.build_filename(item, request.subtype)
     dest = Path(folder) / filename
     if dest.exists() and not request.confirm_overwrite:
-        return JSONResponse({"status": "exists", "written": filename})
+        return GalleryArtworkSaved(status="exists", written=filename)
 
     try:
         content = _fetch_tmdb_image_bytes(request.path, "")
@@ -841,11 +877,11 @@ def save_gallery_artwork(request: SaveGalleryArtworkRequest, db: Session = Depen
 
     log_user_action("Saved gallery artwork to export folder", subtype=request.subtype,
                     filename=filename, folder=folder)
-    return JSONResponse({"status": "added", "written": filename})
+    return GalleryArtworkSaved(status="added", written=filename)
 
 
 @router.get("/artwork-exports/{subtype}/{filename}")
-def artwork_export_exists(subtype: str, filename: str, db: Session = Depends(get_db)) -> dict:
+def artwork_export_exists(subtype: str, filename: str, db: Session = Depends(get_db)) -> ArtworkExportExists:
     """Whether this file is already in the subtype's export folder (a gallery save, or the panel's
     Save BG). The editor panels' backdrop step asks this instead of looking at the maker's network
     share, where a new file can stay unseen for half a minute."""
@@ -856,4 +892,4 @@ def artwork_export_exists(subtype: str, filename: str, db: Session = Depends(get
     folder = (get_setting_value(db, folder_key) or "").strip()
     if not folder:
         raise HTTPException(status_code=400, detail=f"No {subtype} export folder configured.")
-    return {"exists": (Path(folder) / filename).is_file()}
+    return ArtworkExportExists(exists=(Path(folder) / filename).is_file())

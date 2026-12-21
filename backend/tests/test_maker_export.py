@@ -1,6 +1,5 @@
 """The maker tools' export routes: the PSD export, the files the editor panels save, the gallery's artwork saves and the request
 upload picker's list. The PSD builder is in test_maker_psd.py and the picker's rule in test_maker_export_picker.py."""
-import json
 import os
 import sys
 import tempfile
@@ -948,7 +947,7 @@ def test_save_gallery_logo_writes_canonical_png(tmp_path):
     # JPEG source → re-encoded to PNG under IDarr's canonical " - logo.png" name.
     with patch.object(mt, "get_setting_value", return_value=str(tmp_path)), \
          patch.object(mt, "_fetch_tmdb_image_bytes", return_value=_artwork_image_bytes("RGB", "JPEG")):
-        resp = json.loads(mt.save_gallery_artwork(_artwork_request(path="/logo.jpg"), db=MagicMock()).body)
+        resp = mt.save_gallery_artwork(_artwork_request(path="/logo.jpg"), db=MagicMock()).model_dump()
     assert resp["status"] == "added"
     written = resp["written"]
     assert written.endswith(" - logo.png") and "{tmdb-1}" in written and "Show (2020)" in written
@@ -960,7 +959,7 @@ def test_save_gallery_background_writes_canonical_jpg(tmp_path):
     from api import maker_export as mt
     with patch.object(mt, "get_setting_value", return_value=str(tmp_path)), \
          patch.object(mt, "_fetch_tmdb_image_bytes", return_value=_artwork_image_bytes("RGB", "JPEG")):
-        resp = json.loads(mt.save_gallery_artwork(_artwork_request(subtype="background", path="/bg.jpg"), db=MagicMock()).body)
+        resp = mt.save_gallery_artwork(_artwork_request(subtype="background", path="/bg.jpg"), db=MagicMock()).model_dump()
     written = resp["written"]
     assert written.endswith(" - background.jpg")
     with Image.open(tmp_path / written) as saved:
@@ -972,9 +971,9 @@ def test_save_gallery_squareart_crops_to_square(tmp_path):
     src = _artwork_image_bytes("RGB", "JPEG", size=(1000, 1500))
     with patch.object(mt, "get_setting_value", return_value=str(tmp_path)), \
          patch.object(mt, "_fetch_tmdb_image_bytes", return_value=src):
-        resp = json.loads(mt.save_gallery_artwork(
+        resp = mt.save_gallery_artwork(
             _artwork_request(subtype="squareart", path="/poster.jpg", crop_x=100, crop_y=200, crop_size=800),
-            db=MagicMock()).body)
+            db=MagicMock()).model_dump()
     written = resp["written"]
     assert written.endswith(" - squareart.jpg")
     with Image.open(tmp_path / written) as saved:
@@ -994,14 +993,14 @@ def test_save_gallery_artwork_exists_then_overwrites_on_confirm(tmp_path):
     from api import maker_export as mt
     with patch.object(mt, "get_setting_value", return_value=str(tmp_path)), \
          patch.object(mt, "_fetch_tmdb_image_bytes", return_value=_artwork_image_bytes()) as fetch:
-        first = json.loads(mt.save_gallery_artwork(_artwork_request(), db=MagicMock()).body)
+        first = mt.save_gallery_artwork(_artwork_request(), db=MagicMock()).model_dump()
         existing = tmp_path / first["written"]
         # Same name already on disk → "exists", and nothing is downloaded.
         fetch.reset_mock()
-        second = json.loads(mt.save_gallery_artwork(_artwork_request(), db=MagicMock()).body)
+        second = mt.save_gallery_artwork(_artwork_request(), db=MagicMock()).model_dump()
         assert second == {"status": "exists", "written": first["written"]}
         fetch.assert_not_called()
-        confirmed = json.loads(mt.save_gallery_artwork(_artwork_request(confirm_overwrite=True), db=MagicMock()).body)
+        confirmed = mt.save_gallery_artwork(_artwork_request(confirm_overwrite=True), db=MagicMock()).model_dump()
     assert confirmed["status"] == "added"
     assert existing.exists()
 
@@ -1480,7 +1479,7 @@ def test_save_gallery_squareart_cuts_the_square_from_where_the_crop_says(tmp_pat
     buf = BytesIO()
     source.save(buf, "PNG")
     with patch.object(mt, "get_setting_value", return_value=str(tmp_path)), patch.object(mt, "_fetch_tmdb_image_bytes", return_value=buf.getvalue()):
-        resp = json.loads(mt.save_gallery_artwork(_artwork_request(subtype="squareart", path="/p.png", crop_x=600, crop_y=0, crop_size=600), db=MagicMock()).body)
+        resp = mt.save_gallery_artwork(_artwork_request(subtype="squareart", path="/p.png", crop_x=600, crop_y=0, crop_size=600), db=MagicMock()).model_dump()
 
     with Image.open(tmp_path / resp["written"]) as saved:
         red, _green, blue = saved.convert("RGB").getpixel((saved.width // 2, saved.height // 2))

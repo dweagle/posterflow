@@ -165,6 +165,10 @@ export interface ArtworkDrivesReloaded {
   file_counts_updated: number
 }
 
+export interface ArtworkExportExists {
+  exists: boolean
+}
+
 export interface ArtworkSearchDrive {
   drive_id: string
   drive_name: string
@@ -495,6 +499,11 @@ export interface FoundLibrary {
 
 export interface FulfilledRequestStyles {
   styles: ('CL2K' | 'MM2K' | '')[]
+}
+
+export interface GalleryArtworkSaved {
+  status: 'added' | 'exists'
+  written: string
 }
 
 export interface GeminiImageDeleted {
@@ -921,6 +930,31 @@ export interface PosterCheckRequest {
   items: PosterCheckItem[]
 }
 
+export interface PosterExportFile {
+  name: string
+  source: 'poster' | 'cl2k' | 'mm2k'
+  size: number
+  mtime: number
+  season: number | null
+  collection: boolean
+  match: 'exact' | 'item' | null
+  requested: boolean
+  selected: boolean
+}
+
+export interface PosterExportFolder {
+  source: 'poster' | 'cl2k' | 'mm2k'
+  folder: string
+  exists: boolean
+}
+
+export interface PosterExportList {
+  folders: PosterExportFolder[]
+  files: PosterExportFile[]
+  truncated: boolean
+  seasons: number[]
+}
+
 export interface PosterRequestPayload {
   tmdb_id?: number | null
   media_type: string
@@ -1029,6 +1063,21 @@ export interface RenameTagRequest {
   tag: string
   add?: number[]
   remove?: number[]
+}
+
+export interface SaveGalleryArtworkRequest {
+  path: string
+  subtype?: string
+  title: string
+  media_type?: string
+  year?: number | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  confirm_overwrite?: boolean
+  crop_x?: number | null
+  crop_y?: number | null
+  crop_size?: number | null
 }
 
 export interface ScheduleCreate {
@@ -1308,6 +1357,8 @@ export interface ApiRoutes {
   'GET /api/logs/search': { query: { q: string; limit?: number }; response: LogSearchResult }
   'GET /api/maker-tools/apple/images': { query: { media_type: string; title: string; year?: number; tmdb_id?: number; language?: string }; response: TmdbImagesResponse }
   'GET /api/maker-tools/apple/season-images': { query: { title: string; season_number: number; year?: number; tmdb_id?: number; language?: string }; response: TmdbImagesResponse }
+  'POST /api/maker-tools/artwork-exports': { body: SaveGalleryArtworkRequest; response: GalleryArtworkSaved }
+  'GET /api/maker-tools/artwork-exports/{subtype}/{filename}': { path: { subtype: string; filename: string }; response: ArtworkExportExists }
   'GET /api/maker-tools/community/claim': { query: { name: string; kind?: string | null }; response: ClaimMatch | ClaimSeveral | ClaimDone | ClaimNone }
   'GET /api/maker-tools/community/upload': { query: { name: string }; response: ClaimMatchPicked | ClaimMatch | ClaimSeveral | ClaimDone | ClaimNone }
   'POST /api/maker-tools/community/{where}/{row_id}/posters': { path: { where: string; row_id: string }; response: StagedClaimUploadResult }
@@ -1327,6 +1378,7 @@ export interface ApiRoutes {
   'POST /api/maker-tools/monitor/run': { body: MakerMonitorRunRequest; response: MakerMonitorRunQueuedResponse }
   'GET /api/maker-tools/photoshop-queue': { query?: { client?: string }; response: PhotoshopQueue }
   'POST /api/maker-tools/photoshop-queue': { body: PhotoshopQueueRequest; response: PhotoshopQueued }
+  'GET /api/maker-tools/poster-exports': { query?: { tmdb_id?: number | null; tvdb_id?: number | null; title?: string; year?: number | null; media_type?: string; season_number?: number | null; notes?: string }; response: PosterExportList }
   'GET /api/maker-tools/reminders': { response: ReminderOut[] }
   'POST /api/maker-tools/reminders': { body: ReminderInput; response: ReminderOut }
   'PUT /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; body: ReminderNoteInput; response: ReminderOut }

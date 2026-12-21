@@ -1,5 +1,6 @@
 import client, { API_URL, getData, postData, putData } from './http'
 import type {
+  GalleryArtworkSaved,
   GeminiImageResponse,
   GeminiPromptSet,
   GeminiPrompts,
@@ -14,6 +15,8 @@ import type {
   MonitorResultWithAlerts,
   MonitorShowWithAlert,
   PosterCheckItem as PosterCheckBody,
+  PosterExportFile,
+  PosterExportList,
   PosterStyleEntry,
   ReminderInput,
   ReminderOut,
@@ -25,9 +28,8 @@ import type {
   TmdbSeasonInfo,
   TmdbTvDetails,
 } from './generated/apiTypes'
-import { api } from './typedApi'
+import { api, type QueryOf } from './typedApi'
 import type { TmdbType } from '../utils/mediaTypes'
-import type { PosterStyleKey } from '../utils/posterStyles'
 // Inlined as a data URI (Vite ?inline) so Photopea renders it without a network fetch.
 // A remote-URL icon at our origin is passive mixed content on an http LAN instance — Chrome
 // auto-upgrades it to https, the upgrade fails (no TLS), and the button shows with no image.
@@ -555,10 +557,8 @@ export const getArtworkTaggedDownloadUrl = (
   return `/api/artwork-finder/tmdb-download?${params.toString()}`
 }
 
-export interface SaveGalleryArtworkResponse {
-  status: 'added' | 'exists'
-  written: string
-}
+// 'exists' = a file of that name is already there, and nothing was saved
+export type SaveGalleryArtworkResponse = GalleryArtworkSaved
 
 /** Fetch a gallery image server-side and save it into the subtype's configured export folder
  * under the canonical artwork-drive name (`Title (Year) {ids} - <subtype>.<ext>`). Square art
@@ -569,19 +569,21 @@ export const saveGalleryArtworkToFolder = async (
   subtype: ArtworkSubtype,
   opts?: { confirmOverwrite?: boolean; crop?: { x: number; y: number; size: number } },
 ): Promise<SaveGalleryArtworkResponse> => {
-  return postData<SaveGalleryArtworkResponse>('/api/maker-tools/artwork-exports', {
-    path: filePath,
-    subtype,
-    title: item.title,
-    media_type: item.media_type,
-    year: item.year ? Number(item.year) : undefined,
-    tmdb_id: item.tmdb_id ?? undefined,
-    tvdb_id: item.tvdb_id ?? undefined,
-    imdb_id: item.imdb_id ?? undefined,
-    confirm_overwrite: opts?.confirmOverwrite ?? false,
-    crop_x: opts?.crop?.x,
-    crop_y: opts?.crop?.y,
-    crop_size: opts?.crop?.size,
+  return api('POST /api/maker-tools/artwork-exports', {
+    body: {
+      path: filePath,
+      subtype,
+      title: item.title,
+      media_type: item.media_type,
+      year: item.year ? Number(item.year) : undefined,
+      tmdb_id: item.tmdb_id ?? undefined,
+      tvdb_id: item.tvdb_id ?? undefined,
+      imdb_id: item.imdb_id ?? undefined,
+      confirm_overwrite: opts?.confirmOverwrite ?? false,
+      crop_x: opts?.crop?.x,
+      crop_y: opts?.crop?.y,
+      crop_size: opts?.crop?.size,
+    },
   })
 }
 
@@ -1033,26 +1035,13 @@ export function reminderToSearchResult(r: PosterReminder): TmdbSearchResult {
 // Export picker (Community Requests upload): finished exports already on the server
 // ---------------------------------------------------------------------------
 
-export type PosterExportSource = 'poster' | PosterStyleKey
-
-export interface PosterExportFile {
-  name: string
-  source: PosterExportSource
-  size: number
-  mtime: number                 // unix seconds
-  season: number | null         // 0 = Specials, null = plain poster
-  collection: boolean           // a " - Collection" poster exported beside this title's own; never the requested one
-  match: 'exact' | 'item' | null
-  requested: boolean            // a poster the request asks for
-  selected: boolean             // the newest export of a requested poster: what an upload sends unless changed
-}
-
-export interface PosterExportListResponse {
-  folders: { source: PosterExportSource; folder: string; exists: boolean }[]
-  files: PosterExportFile[]
-  truncated: boolean
-  seasons: number[]             // the season numbers the request asks for (0 = Specials)
-}
+// One finished export, with how it relates to the request: `season` (0 = Specials, null = a plain poster), `collection`
+// (a " - Collection" poster exported beside this title's own, never the requested one), `match`, `requested` (a poster the
+// request asks for) and `selected` (the newest export of a requested poster: what an upload sends unless changed)
+export type { PosterExportFile }
+export type PosterExportSource = PosterExportFile['source']
+// `seasons`: the season numbers the request asks for (0 = Specials)
+export type PosterExportListResponse = PosterExportList
 
 export interface PosterExportQuery {
   tmdb_id?: number | null
@@ -1067,7 +1056,7 @@ export interface PosterExportQuery {
 /** Finished exports on the server, newest first, each tagged with how it relates to the request.
  * The server decides which posters the request asks for and which exports are selected. */
 export const listPosterExports = (q: PosterExportQuery): Promise<PosterExportListResponse> => {
-  const params: Record<string, string | number> = {}
+  const params: QueryOf<'GET /api/maker-tools/poster-exports'> = {}
   if (q.tmdb_id) params.tmdb_id = q.tmdb_id
   if (q.tvdb_id) params.tvdb_id = q.tvdb_id
   if (q.title) params.title = q.title
@@ -1075,7 +1064,7 @@ export const listPosterExports = (q: PosterExportQuery): Promise<PosterExportLis
   if (q.media_type) params.media_type = q.media_type
   if (q.season_number != null) params.season_number = q.season_number
   if (q.notes) params.notes = q.notes.split('\n')[0]   // only the first line names seasons; the rest can be long
-  return getData('/api/maker-tools/poster-exports', { params })
+  return api('GET /api/maker-tools/poster-exports', { query: params })
 }
 
 const posterExportPath = (file: Pick<PosterExportFile, 'name'>) =>
