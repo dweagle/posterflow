@@ -41,7 +41,7 @@ export const useSettingsOperations = ({ showToast }: UseSettingsOperationsParams
     setCleanupLoading(true)
     try {
       const result = await cleanupDatabase()
-      showToast(`Successfully cleaned ${result.deleted} orphaned records`, 'success')
+      showToast(`Successfully cleaned ${result.deleted_count} orphaned records`, 'success')
       await fetchDatabaseStats()
       setShowCleanupConfirm(false)
     } catch (error) {

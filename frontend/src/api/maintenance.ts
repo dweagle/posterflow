@@ -57,6 +57,6 @@ export const getDatabaseStats = async (): Promise<DatabaseStats> => {
   return getData('/api/database/cleanup/preview?full=true')
 }
 
-export const cleanupDatabase = async (): Promise<{ deleted: number; message: string }> => {
+export const cleanupDatabase = async (): Promise<{ deleted_count: number; message: string }> => {
   return postData('/api/database/cleanup/execute?confirm=true')
 }
