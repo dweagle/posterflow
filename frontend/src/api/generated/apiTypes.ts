@@ -1,6 +1,11 @@
 // Generated from the backend's models by backend/util/api_contract.py. Do not edit by hand.
 // After changing a typed route, run from backend/:  python -m util.api_contract
 
+export interface AvailableScripts {
+  scripts: string[]
+  scripts_dir: string
+}
+
 export interface DebugStatus {
   debug_enabled: boolean
 }
@@ -8,6 +13,34 @@ export interface DebugStatus {
 export interface DebugToggled {
   debug_enabled: boolean
   message: string
+}
+
+export interface HookConfigInput {
+  enabled?: boolean
+  script?: string
+  run_when?: string
+  trigger_on?: string
+}
+
+export interface HookConfigOutput {
+  enabled: boolean
+  script: string
+  run_when: string
+  trigger_on: string
+}
+
+export interface HookSettings {
+  hooks: Record<string, LabeledHook>
+  scripts_dir: string
+}
+
+export interface HooksPayload {
+  hooks: Record<string, HookConfigInput>
+}
+
+export interface HooksSaved {
+  message: string
+  hooks: Record<string, HookConfigOutput>
 }
 
 export interface JobLogContent {
@@ -48,6 +81,14 @@ export interface JobSchema {
   error: string | null
   started_at: string
   completed_at: string | null
+}
+
+export interface LabeledHook {
+  enabled: boolean
+  script: string
+  run_when: string
+  trigger_on: string
+  label: string
 }
 
 export interface LogEntry {
@@ -287,6 +328,10 @@ export interface ScheduleUpdate {
   job_config?: string | null
 }
 
+export interface ScriptLogging {
+  enabled: boolean
+}
+
 export interface SetupStatus {
   setup_complete: boolean
 }
@@ -418,5 +463,10 @@ export interface ApiRoutes {
   'GET /api/schedules/{schedule_id}': { path: { schedule_id: number }; response: ScheduleResponse }
   'PUT /api/schedules/{schedule_id}': { path: { schedule_id: number }; body: ScheduleUpdate; response: ScheduleResponse }
   'DELETE /api/schedules/{schedule_id}': { path: { schedule_id: number }; response: ScheduleDeleted }
+  'GET /api/scripts/available': { response: AvailableScripts }
+  'GET /api/scripts/hooks': { response: HookSettings }
+  'PUT /api/scripts/hooks': { body: HooksPayload; response: HooksSaved }
+  'GET /api/scripts/logging': { response: ScriptLogging }
+  'PUT /api/scripts/logging': { body: ScriptLogging; response: ScriptLogging }
   'GET /api/setup/status': { response: SetupStatus }
 }

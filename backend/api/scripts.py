@@ -2,12 +2,13 @@ import json
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from typing import Dict
+from typing import Dict, List
 
 from database import get_db
 from models.setting import get_setting_value, upsert_setting
 from core.hooks import list_available_scripts, HOOK_KEYS, HOOK_KEY_LABELS, SCRIPTS_DIR
 from core.logging import LogTags, log_user_action, log_info
+from util.api_models import AnswerModel
 
 router = APIRouter(prefix="/api/scripts", tags=["scripts"])
 
@@ -17,38 +18,54 @@ _VALID_TRIGGER_ON = {"always", "success", "failure"}
 SETTING_SCRIPT_LOGGING = "hooks_script_logging"
 
 
-class HookConfig(BaseModel):
+class HookConfig(AnswerModel):
     enabled: bool = False
     script: str = ""
     run_when: str = "always"
     trigger_on: str = "always"
 
 
+class LabeledHook(HookConfig):
+    label: str  # the job's name
+
+
 class HooksPayload(BaseModel):
     hooks: Dict[str, HookConfig]
 
 
-class ScriptLoggingPayload(BaseModel):
+class HookSettings(BaseModel):
+    hooks: Dict[str, LabeledHook]  # every hook, in the order the page lists them
+    scripts_dir: str
+
+
+class HooksSaved(BaseModel):
+    message: str
+    hooks: Dict[str, HookConfig]
+
+
+class AvailableScripts(BaseModel):
+    scripts: List[str]
+    scripts_dir: str
+
+
+class ScriptLogging(BaseModel):
     enabled: bool
 
 
 @router.get("/available")
-def get_available_scripts():
+def get_available_scripts() -> AvailableScripts:
     """List files in /config/scripts/ that can be selected as hooks."""
     SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
-    return {"scripts": list_available_scripts(), "scripts_dir": str(SCRIPTS_DIR)}
+    return AvailableScripts(scripts=list_available_scripts(), scripts_dir=str(SCRIPTS_DIR))
 
 
 @router.get("/hooks")
-def get_hooks(db: Session = Depends(get_db)):
+def get_hooks(db: Session = Depends(get_db)) -> HookSettings:
     """Return current post-job hook configuration."""
     raw = get_setting_value(db, "post_job_hooks")
 
     # Build defaults for every key
-    defaults: dict = {
-        key: {"enabled": False, "script": "", "run_when": "always", "trigger_on": "always"}
-        for key in HOOK_KEYS
-    }
+    defaults: dict = {key: HookConfig().model_dump() for key in HOOK_KEYS}
 
     if raw:
         try:
@@ -61,15 +78,13 @@ def get_hooks(db: Session = Depends(get_db)):
             pass
 
     # Attach human-readable labels for the frontend
-    result = {}
-    for key in HOOK_KEYS:
-        result[key] = {**defaults[key], "label": HOOK_KEY_LABELS[key]}
+    hooks = {key: LabeledHook(**{**defaults[key], "label": HOOK_KEY_LABELS[key]}) for key in HOOK_KEYS}
 
-    return {"hooks": result, "scripts_dir": str(SCRIPTS_DIR)}
+    return HookSettings(hooks=hooks, scripts_dir=str(SCRIPTS_DIR))
 
 
 @router.put("/hooks")
-def save_hooks(payload: HooksPayload, db: Session = Depends(get_db)):
+def save_hooks(payload: HooksPayload, db: Session = Depends(get_db)) -> HooksSaved:
     """Persist post-job hook configuration."""
     validated: dict = {}
 
@@ -96,22 +111,22 @@ def save_hooks(payload: HooksPayload, db: Session = Depends(get_db)):
     log_user_action("Updated post-job hooks configuration", hook_count=len(validated))
     log_info(LogTags.API, f"Saved {len(validated)} hook(s)")
 
-    return {"message": "Hooks saved", "hooks": validated}
+    return HooksSaved(message="Hooks saved", hooks=validated)
 
 
 @router.get("/logging")
-def get_script_logging(db: Session = Depends(get_db)):
+def get_script_logging(db: Session = Depends(get_db)) -> ScriptLogging:
     """Return whether script stdout/stderr logging is enabled."""
     raw = get_setting_value(db, SETTING_SCRIPT_LOGGING)
     # Default: enabled
     enabled = raw.lower() == "true" if raw is not None else True
-    return {"enabled": enabled}
+    return ScriptLogging(enabled=enabled)
 
 
 @router.put("/logging")
-def set_script_logging(payload: ScriptLoggingPayload, db: Session = Depends(get_db)):
+def set_script_logging(payload: ScriptLogging, db: Session = Depends(get_db)) -> ScriptLogging:
     """Enable or disable script stdout/stderr logging."""
     upsert_setting(db, SETTING_SCRIPT_LOGGING, "true" if payload.enabled else "false")
     db.commit()
     log_user_action("Updated script logging setting", enabled=payload.enabled)
-    return {"enabled": payload.enabled}
+    return ScriptLogging(enabled=payload.enabled)

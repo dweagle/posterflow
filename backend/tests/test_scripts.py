@@ -11,10 +11,12 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 
-from models.setting import Setting
+from models.setting import Setting, get_setting_value
 from core.hooks import (
+    HOOK_KEY_LABELS,
     HOOK_KEY_SYNC_ONE,
     HOOK_KEY_WORKFLOW,
+    HOOK_KEYS,
     _validate_script,
     run_post_job_hook,
 )
@@ -179,6 +181,80 @@ def test_save_hooks_rejects_invalid_trigger_on(client, test_db):
     }
     response = client.put("/api/scripts/hooks", json=payload)
     assert response.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# API – the answers, field for field
+# ---------------------------------------------------------------------------
+
+UNSET_HOOK = {"enabled": False, "script": "", "run_when": "always", "trigger_on": "always"}
+
+
+def test_the_script_routes_answer_with_these_fields_and_no_others(client, test_db, tmp_path, monkeypatch):
+    script = tmp_path / "notify.sh"
+    script.write_text("#!/bin/bash\necho hi")
+    script.chmod(0o755)
+    monkeypatch.setattr("core.hooks.SCRIPTS_DIR", tmp_path)
+    monkeypatch.setattr("api.scripts.SCRIPTS_DIR", tmp_path)
+
+    assert client.get("/api/scripts/available").json() == {"scripts": ["notify.sh"], "scripts_dir": str(tmp_path)}
+
+    unset = client.get("/api/scripts/hooks").json()
+    assert unset == {
+        "hooks": {key: {**UNSET_HOOK, "label": label} for key, label in HOOK_KEY_LABELS.items()},
+        "scripts_dir": str(tmp_path),
+    }
+    # The page shows one row per hook in the order they are sent
+    assert list(unset["hooks"]) == HOOK_KEYS
+
+    saved_hooks = {
+        "sync_one": {"enabled": True, "script": "notify.sh", "run_when": "scheduled", "trigger_on": "failure"},
+        "workflow": UNSET_HOOK,
+    }
+    sent = {"sync_one": {**saved_hooks["sync_one"], "script": "  notify.sh "}, "workflow": {}}
+    saved = client.put("/api/scripts/hooks", json={"hooks": sent})
+    assert saved.status_code == 200
+    assert saved.json() == {"message": "Hooks saved", "hooks": saved_hooks}
+    assert json.loads(test_db.query(Setting).filter(Setting.key == "post_job_hooks").one().value) == saved_hooks
+
+    after = client.get("/api/scripts/hooks").json()
+    assert after["hooks"]["sync_one"] == {**saved_hooks["sync_one"], "label": HOOK_KEY_LABELS["sync_one"]}
+    assert after["hooks"]["sync_all"] == {**UNSET_HOOK, "label": HOOK_KEY_LABELS["sync_all"]}
+    assert list(after["hooks"]) == HOOK_KEYS
+
+
+def test_a_refused_hook_says_why(client, test_db):
+    def refusal(key: str, **changed) -> dict:
+        return client.put("/api/scripts/hooks", json={"hooks": {key: {**UNSET_HOOK, **changed}}}).json()
+
+    assert refusal("made_up") == {"detail": "Unknown hook key: 'made_up'"}
+    assert refusal("sync_one", run_when="whenever") == {"detail": "Invalid run_when 'whenever' for key 'sync_one'"}
+    assert refusal("sync_one", trigger_on="sometimes") == {"detail": "Invalid trigger_on 'sometimes' for key 'sync_one'"}
+    assert test_db.query(Setting).filter(Setting.key == "post_job_hooks").first() is None
+
+
+def test_saved_hooks_that_cannot_be_read_count_as_unset(client, test_db):
+    test_db.add(Setting(key="post_job_hooks", value="not json"))
+    test_db.commit()
+    hooks = client.get("/api/scripts/hooks").json()["hooks"]
+    assert hooks == {key: {**UNSET_HOOK, "label": label} for key, label in HOOK_KEY_LABELS.items()}
+
+
+def test_script_output_logging_is_read_and_switched_with_these_fields_and_no_others(client, test_db):
+    def saved() -> str | None:
+        return get_setting_value(test_db, "hooks_script_logging")
+
+    assert client.get("/api/scripts/logging").json() == {"enabled": True}
+    assert saved() is None
+
+    switched = client.put("/api/scripts/logging", json={"enabled": False})
+    assert switched.status_code == 200
+    assert switched.json() == {"enabled": False}
+    assert saved() == "false"
+    assert client.get("/api/scripts/logging").json() == {"enabled": False}
+
+    assert client.put("/api/scripts/logging", json={"enabled": True}).json() == {"enabled": True}
+    assert saved() == "true"
 
 
 # ---------------------------------------------------------------------------

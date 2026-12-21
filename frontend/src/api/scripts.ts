@@ -1,34 +1,17 @@
-import { getData, putData } from './http'
+import type { AvailableScripts, HookConfigInput, HookSettings, HooksSaved, LabeledHook, ScriptLogging } from './generated/apiTypes'
+import { api } from './typedApi'
 
-export interface HookConfig {
-  enabled: boolean
-  script: string
-  run_when: 'always' | 'scheduled' | 'manual'
-  trigger_on: 'always' | 'success' | 'failure'
-  label?: string
-}
+// A hook with its job's name, as the backend answers it
+export type HookConfig = LabeledHook
 
-export interface HooksResponse {
-  hooks: Record<string, HookConfig>
-  scripts_dir: string
-}
+export const getAvailableScripts = (): Promise<AvailableScripts> => api('GET /api/scripts/available')
 
-export interface AvailableScriptsResponse {
-  scripts: string[]
-  scripts_dir: string
-}
+export const getHooks = (): Promise<HookSettings> => api('GET /api/scripts/hooks')
 
-export const getAvailableScripts = (): Promise<AvailableScriptsResponse> =>
-  getData<AvailableScriptsResponse>('/api/scripts/available')
+export const saveHooks = (hooks: Record<string, HookConfigInput>): Promise<HooksSaved> =>
+  api('PUT /api/scripts/hooks', { body: { hooks } })
 
-export const getHooks = (): Promise<HooksResponse> =>
-  getData<HooksResponse>('/api/scripts/hooks')
+export const getScriptLogging = (): Promise<ScriptLogging> => api('GET /api/scripts/logging')
 
-export const saveHooks = (hooks: Record<string, Omit<HookConfig, 'label'>>): Promise<{ message: string }> =>
-  putData<{ message: string }>('/api/scripts/hooks', { hooks })
-
-export const getScriptLogging = (): Promise<{ enabled: boolean }> =>
-  getData<{ enabled: boolean }>('/api/scripts/logging')
-
-export const setScriptLogging = (enabled: boolean): Promise<{ enabled: boolean }> =>
-  putData<{ enabled: boolean }>('/api/scripts/logging', { enabled })
+export const setScriptLogging = (enabled: boolean): Promise<ScriptLogging> =>
+  api('PUT /api/scripts/logging', { body: { enabled } })
