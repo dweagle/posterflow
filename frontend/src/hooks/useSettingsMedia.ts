@@ -222,7 +222,7 @@ export const useSettingsMedia = ({ showToast, setSaving, onRevealApiKey, onInsta
     }
   }
 
-  const toggleLibrary = (libraryKey: string) => {
+  const toggleLibrary = (libraryKey: PlexLibrary['key']) => {
     setLibraries(prev => prev.map(lib => (lib.key === libraryKey ? { ...lib, enabled: !lib.enabled } : lib)))
   }
 

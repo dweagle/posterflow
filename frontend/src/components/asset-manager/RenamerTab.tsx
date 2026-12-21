@@ -1,7 +1,7 @@
 import { Eye, Play, X } from 'lucide-react'
 import type { LibraryType } from '../../utils/mediaTypes'
 import { useNavigate } from 'react-router-dom'
-import { PlexLibraryConfig } from '../../api/client'
+import { PlexLibrary, PlexLibraryConfig } from '../../api/client'
 import { ManualMediaEntry } from '../../api/assetManager'
 import LibrarySelectGrid from './LibrarySelectGrid'
 import Toolbar from '../Toolbar'
@@ -40,7 +40,7 @@ type RenamerTabProps = {
   onSetAutoRunBorder: (enabled: boolean) => void
   onSetAutoRunCleanup: (enabled: boolean) => void
   onSetCleanupDeleteUnknown: (enabled: boolean) => void
-  onToggleLibrarySelection: (instanceName: string, libraryKey: string) => void
+  onToggleLibrarySelection: (instanceName: string, libraryKey: PlexLibrary['key']) => void
   onFormTitleChange: (v: string) => void
   onFormYearChange: (v: string) => void
   onFormTypeChange: (type: LibraryType) => void

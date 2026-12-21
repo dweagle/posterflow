@@ -515,7 +515,7 @@ function SetupWizard({ onComplete }: SetupWizardProps) {
     }
   }
 
-  const togglePlexLibrary = (instanceIndex: number, libraryKey: string) => {
+  const togglePlexLibrary = (instanceIndex: number, libraryKey: PlexLibrary['key']) => {
     setPlexLibraries(prev => ({
       ...prev,
       [instanceIndex]: (prev[instanceIndex] || []).map(lib =>

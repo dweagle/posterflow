@@ -1,5 +1,5 @@
 import { MutableRefObject, useEffect, useState } from 'react'
-import { getPlexLibraryConfigs, getSettings, PlexLibraryConfig, saveBulkSettings } from '../api/client'
+import { getPlexLibraryConfigs, getSettings, PlexLibrary, PlexLibraryConfig, saveBulkSettings } from '../api/client'
 import { AssetManagerTab } from '../components/asset-manager/AssetManagerTabs'
 
 type ToastType = 'success' | 'error' | 'info'
@@ -148,7 +148,7 @@ export const useAssetManagerLibraries = ({
     }
   }
 
-  const toggleLibrarySelection = (instanceName: string, libraryKey: string) => {
+  const toggleLibrarySelection = (instanceName: string, libraryKey: PlexLibrary['key']) => {
     const fullKey = `${instanceName}:${libraryKey}`
     setSelectedLibraries(prev => {
       const next = new Set(prev)

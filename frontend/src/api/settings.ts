@@ -1,14 +1,9 @@
 import type { JobStatus } from '../utils/jobStatuses'
 import type { TitleType } from '../utils/mediaTypes'
+import type { ConnectionTested, LibrariesFound } from './generated/apiTypes'
 import { getData, postData } from './http'
 import { api } from './typedApi'
 
-
-export interface TestResult {
-  success: boolean
-  message: string
-  version?: string
-}
 
 export interface DiscordNotificationFeatureConfig {
   enabled: boolean
@@ -145,43 +140,44 @@ export const uploadServiceAccountJson = async (file: File): Promise<ServiceAccou
 }
 
 // Test connections
-export const testPlex = async (url: string, token: string): Promise<TestResult> => {
-  return postData('/api/test/plex', { url, token })
+export const testPlex = async (url: string, token: string): Promise<ConnectionTested> => {
+  return api('POST /api/test/plex', { body: { url, token } })
 }
 
-export const testJellyfin = async (url: string, token: string): Promise<TestResult> => {
-  return postData('/api/test/jellyfin', { url, token })
+export const testJellyfin = async (url: string, token: string): Promise<ConnectionTested> => {
+  return api('POST /api/test/jellyfin', { body: { url, token } })
 }
 
-export const testTofa = async (url: string, token: string): Promise<TestResult> => {
-  return postData('/api/test/tofa', { url, token })
+export const testTofa = async (url: string, token: string): Promise<ConnectionTested> => {
+  return api('POST /api/test/tofa', { body: { url, token } })
 }
 
-export const testSonarr = async (url: string, api_key: string): Promise<TestResult> => {
-  return postData('/api/test/sonarr', { url, api_key })
+export const testSonarr = async (url: string, api_key: string): Promise<ConnectionTested> => {
+  return api('POST /api/test/sonarr', { body: { url, api_key } })
 }
 
-export const testRadarr = async (url: string, api_key: string): Promise<TestResult> => {
-  return postData('/api/test/radarr', { url, api_key })
+export const testRadarr = async (url: string, api_key: string): Promise<ConnectionTested> => {
+  return api('POST /api/test/radarr', { body: { url, api_key } })
 }
 
 export interface PlexLibrary {
   title: string
-  key: string
+  // A Plex key that is all digits is a number, every other key is text
+  key: string | number
   type: string
   enabled: boolean
 }
 
-export const getPlexLibraries = async (url: string, token: string): Promise<{ success: boolean; libraries: PlexLibrary[] }> => {
-  return postData('/api/test/plex/libraries', { url, token })
+export const getPlexLibraries = async (url: string, token: string): Promise<LibrariesFound> => {
+  return api('POST /api/test/plex/libraries', { body: { url, token } })
 }
 
-export const getJellyfinLibraries = async (url: string, token: string): Promise<{ success: boolean; libraries: PlexLibrary[] }> => {
-  return postData('/api/test/jellyfin/libraries', { url, token })
+export const getJellyfinLibraries = async (url: string, token: string): Promise<LibrariesFound> => {
+  return api('POST /api/test/jellyfin/libraries', { body: { url, token } })
 }
 
-export const getTofaLibraries = async (url: string, token: string): Promise<{ success: boolean; libraries: PlexLibrary[] }> => {
-  return postData('/api/test/tofa/libraries', { url, token })
+export const getTofaLibraries = async (url: string, token: string): Promise<LibrariesFound> => {
+  return api('POST /api/test/tofa/libraries', { body: { url, token } })
 }
 
 // Plex Library Config

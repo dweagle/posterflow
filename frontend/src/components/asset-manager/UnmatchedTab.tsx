@@ -1,6 +1,6 @@
 import { AlertCircle, List } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
-import { PlexLibraryConfig, UnmatchedStats } from '../../api/client'
+import { PlexLibrary, PlexLibraryConfig, UnmatchedStats } from '../../api/client'
 import { useCommunityClaimStatus } from '../../hooks/useCommunityClaimStatus'
 import CommunityStatusBadge from './CommunityStatusBadge'
 import ArrMissingBadge from './ArrMissingBadge'
@@ -33,7 +33,7 @@ type UnmatchedTabProps = {
   onCancelSettings: () => void
   onDetectUnmatched: () => void
   onDownloadReport: () => void
-  onToggleLibrarySelection: (instanceName: string, libraryKey: string) => void
+  onToggleLibrarySelection: (instanceName: string, libraryKey: PlexLibrary['key']) => void
   unmatchedIgnoreRootFoldersText: string
   unmatchedIgnoreUnmonitored: boolean
   onSetUnmatchedIgnoreRootFoldersText: (value: string) => void

@@ -1,11 +1,11 @@
-import { PlexLibraryConfig } from '../../api/client'
+import { PlexLibrary, PlexLibraryConfig } from '../../api/client'
 
 type LibrarySelectGridProps = {
   libraryConfigs: PlexLibraryConfig[]
   // Full "instance:key" keys of the currently-selected libraries.
   selected: Set<string>
   // Called with the instance name, library key, and the combined "instance:key".
-  onToggle: (instanceName: string, libraryKey: string, fullKey: string) => void
+  onToggle: (instanceName: string, libraryKey: PlexLibrary['key'], fullKey: string) => void
 }
 
 // Compact grid of enabled Plex libraries grouped by instance, each a checkbox.

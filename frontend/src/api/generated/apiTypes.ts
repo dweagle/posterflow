@@ -1,6 +1,11 @@
 // Generated from the backend's models by backend/util/api_contract.py. Do not edit by hand.
 // After changing a typed route, run from backend/:  python -m util.api_contract
 
+export interface ArrTestRequest {
+  url: string
+  api_key: string
+}
+
 export interface AssetRenameJob {
   job_id: number
   type: string
@@ -55,6 +60,12 @@ export interface ClearPasswordRequest {
   current_password: string
 }
 
+export interface ConnectionTested {
+  success: boolean
+  message: string
+  version: string | null
+}
+
 export interface DebugStatus {
   debug_enabled: boolean
 }
@@ -62,6 +73,13 @@ export interface DebugStatus {
 export interface DebugToggled {
   debug_enabled: boolean
   message: string
+}
+
+export interface FoundLibrary {
+  title: string
+  key: number | string
+  type: 'movie' | 'show'
+  enabled: boolean
 }
 
 export interface HookConfigInput {
@@ -138,6 +156,11 @@ export interface LabeledHook {
   run_when: 'always' | 'scheduled' | 'manual'
   trigger_on: 'always' | 'success' | 'failure'
   label: string
+}
+
+export interface LibrariesFound {
+  success: boolean
+  libraries: FoundLibrary[]
 }
 
 export interface LogEntry {
@@ -293,6 +316,11 @@ export interface OrphanedRecord {
   reason: string
   downloaded_at: string | null
   last_processed: string | null
+}
+
+export interface PlexTestRequest {
+  url: string
+  token: string
 }
 
 export interface PosterCheckItem {
@@ -550,4 +578,12 @@ export interface ApiRoutes {
   'GET /api/scripts/logging': { response: ScriptLogging }
   'PUT /api/scripts/logging': { body: ScriptLogging; response: ScriptLogging }
   'GET /api/setup/status': { response: SetupStatus }
+  'POST /api/test/jellyfin': { body: PlexTestRequest; response: ConnectionTested }
+  'POST /api/test/jellyfin/libraries': { body: PlexTestRequest; response: LibrariesFound }
+  'POST /api/test/plex': { body: PlexTestRequest; response: ConnectionTested }
+  'POST /api/test/plex/libraries': { body: PlexTestRequest; response: LibrariesFound }
+  'POST /api/test/radarr': { body: ArrTestRequest; response: ConnectionTested }
+  'POST /api/test/sonarr': { body: ArrTestRequest; response: ConnectionTested }
+  'POST /api/test/tofa': { body: PlexTestRequest; response: ConnectionTested }
+  'POST /api/test/tofa/libraries': { body: PlexTestRequest; response: LibrariesFound }
 }

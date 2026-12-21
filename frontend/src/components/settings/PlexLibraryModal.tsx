@@ -7,7 +7,7 @@ type PlexLibraryModalProps = {
   loadingLibraries: boolean
   libraries: PlexLibrary[]
   onClose: () => void
-  onToggleLibrary: (libraryKey: string) => void
+  onToggleLibrary: (libraryKey: PlexLibrary['key']) => void
   onSave: () => void
 }
 

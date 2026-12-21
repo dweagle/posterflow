@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 import asyncio
 import httpx
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Literal
 from sqlalchemy.orm import Session
 
 from core.logging import LogTags, log_info, log_error, log_user_action
@@ -23,6 +23,24 @@ class PlexTestRequest(BaseModel):
 class ArrTestRequest(BaseModel):
     url: str
     api_key: str
+
+
+class ConnectionTested(BaseModel):
+    success: bool
+    message: str
+    version: str | None  # as the server names it
+
+
+class FoundLibrary(BaseModel):
+    title: str
+    key: int | str  # a Plex key that is all digits is a number, every other key is text
+    type: Literal[*LIBRARY_TYPES]
+    enabled: bool
+
+
+class LibrariesFound(BaseModel):
+    success: bool
+    libraries: List[FoundLibrary]
 
 
 def _resolve_masked_plex_token(db: Session, url: str, token: str) -> str:
@@ -75,7 +93,7 @@ def _resolve_masked_plex_token(db: Session, url: str, token: str) -> str:
     return str(matched_instance.get("api_key") or "").strip()
 
 @router.post("/plex")
-async def test_plex(config: PlexTestRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+async def test_plex(config: PlexTestRequest, db: Session = Depends(get_db)) -> ConnectionTested:
     """Test Plex connection"""
     try:
         resolved_token = _resolve_masked_plex_token(db, config.url, config.token)
@@ -91,11 +109,11 @@ async def test_plex(config: PlexTestRequest, db: Session = Depends(get_db)) -> D
             data = response.json()
             media_container = data.get('MediaContainer', {})
             server_name = media_container.get('friendlyName', media_container.get('machineIdentifier', 'Plex Server'))
-            return {
-                "success": True,
-                "message": f"Connected to Plex: {server_name}",
-                "version": media_container.get('version', 'Unknown')
-            }
+            return ConnectionTested(
+                success=True,
+                message=f"Connected to Plex: {server_name}",
+                version=media_container.get('version', 'Unknown'),
+            )
         elif response.status_code == 401:
             raise HTTPException(status_code=400, detail="Invalid Plex token - check your X-Plex-Token")
         elif response.status_code == 404:
@@ -120,7 +138,7 @@ async def test_plex(config: PlexTestRequest, db: Session = Depends(get_db)) -> D
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/jellyfin")
-async def test_jellyfin(config: PlexTestRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+async def test_jellyfin(config: PlexTestRequest, db: Session = Depends(get_db)) -> ConnectionTested:
     """Test Jellyfin connection"""
     try:
         from util.media_server.jellyfin import build_auth_header
@@ -136,11 +154,11 @@ async def test_jellyfin(config: PlexTestRequest, db: Session = Depends(get_db)) 
         if response.status_code == 200:
             data = response.json()
             server_name = data.get("ServerName") or "Jellyfin Server"
-            return {
-                "success": True,
-                "message": f"Connected to Jellyfin: {server_name}",
-                "version": data.get("Version", "Unknown"),
-            }
+            return ConnectionTested(
+                success=True,
+                message=f"Connected to Jellyfin: {server_name}",
+                version=data.get("Version", "Unknown"),
+            )
         elif response.status_code in (401, 403):
             raise HTTPException(status_code=400, detail="Invalid Jellyfin API key - create one under Dashboard → API Keys")
         elif response.status_code == 404:
@@ -166,7 +184,7 @@ async def test_jellyfin(config: PlexTestRequest, db: Session = Depends(get_db)) 
 
 
 @router.post("/jellyfin/libraries")
-async def get_jellyfin_libraries(config: PlexTestRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+async def get_jellyfin_libraries(config: PlexTestRequest, db: Session = Depends(get_db)) -> LibrariesFound:
     """Get available libraries from a Jellyfin server"""
     try:
         resolved_token = _resolve_masked_plex_token(db, config.url, config.token)
@@ -194,10 +212,7 @@ async def get_jellyfin_libraries(config: PlexTestRequest, db: Session = Depends(
         libraries = await asyncio.to_thread(fetch_libraries)
 
         log_info(LogTags.API, f"Found {len(libraries)} libraries on Jellyfin server")
-        return {
-            "success": True,
-            "libraries": libraries,
-        }
+        return LibrariesFound(success=True, libraries=libraries)
 
     except Exception as e:
         log_error(LogTags.API, f"Error fetching Jellyfin libraries: {str(e)}")
@@ -205,7 +220,7 @@ async def get_jellyfin_libraries(config: PlexTestRequest, db: Session = Depends(
 
 
 @router.post("/tofa")
-async def test_tofa(config: PlexTestRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+async def test_tofa(config: PlexTestRequest, db: Session = Depends(get_db)) -> ConnectionTested:
     """Test Tofa connection"""
     try:
         resolved_token = _resolve_masked_plex_token(db, config.url, config.token)
@@ -218,11 +233,11 @@ async def test_tofa(config: PlexTestRequest, db: Session = Depends(get_db)) -> D
 
         if response.status_code == 200:
             data = response.json()
-            return {
-                "success": True,
-                "message": "Connected to Tofa",
-                "version": data.get("version", "Unknown"),
-            }
+            return ConnectionTested(
+                success=True,
+                message="Connected to Tofa",
+                version=data.get("version", "Unknown"),
+            )
         elif response.status_code in (401, 403):
             raise HTTPException(status_code=400, detail="Invalid Tofa API key - create one under Server → Settings → API keys")
         elif response.status_code == 404:
@@ -248,7 +263,7 @@ async def test_tofa(config: PlexTestRequest, db: Session = Depends(get_db)) -> D
 
 
 @router.post("/tofa/libraries")
-async def get_tofa_libraries(config: PlexTestRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+async def get_tofa_libraries(config: PlexTestRequest, db: Session = Depends(get_db)) -> LibrariesFound:
     """Get available libraries from a Tofa server"""
     try:
         resolved_token = _resolve_masked_plex_token(db, config.url, config.token)
@@ -275,10 +290,7 @@ async def get_tofa_libraries(config: PlexTestRequest, db: Session = Depends(get_
         libraries = await asyncio.to_thread(fetch_libraries)
 
         log_info(LogTags.API, f"Found {len(libraries)} libraries on Tofa server")
-        return {
-            "success": True,
-            "libraries": libraries,
-        }
+        return LibrariesFound(success=True, libraries=libraries)
 
     except Exception as e:
         log_error(LogTags.API, f"Error fetching Tofa libraries: {str(e)}")
@@ -286,7 +298,7 @@ async def get_tofa_libraries(config: PlexTestRequest, db: Session = Depends(get_
 
 
 @router.post("/plex/libraries")
-async def get_plex_libraries(config: PlexTestRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+async def get_plex_libraries(config: PlexTestRequest, db: Session = Depends(get_db)) -> LibrariesFound:
     """Get available libraries from a Plex server"""
     try:
         resolved_token = _resolve_masked_plex_token(db, config.url, config.token)
@@ -313,10 +325,7 @@ async def get_plex_libraries(config: PlexTestRequest, db: Session = Depends(get_
         libraries = await asyncio.to_thread(fetch_libraries)
         
         log_info(LogTags.API, f"Found {len(libraries)} libraries on Plex server")
-        return {
-            "success": True,
-            "libraries": libraries
-        }
+        return LibrariesFound(success=True, libraries=libraries)
         
     except ImportError:
         log_error(LogTags.API, "plexapi not installed")
@@ -330,7 +339,7 @@ async def get_plex_libraries(config: PlexTestRequest, db: Session = Depends(get_
         raise HTTPException(status_code=500, detail=f"Error fetching libraries: {str(e)}")
 
 @router.post("/sonarr")
-async def test_sonarr(config: ArrTestRequest) -> Dict[str, Any]:
+async def test_sonarr(config: ArrTestRequest) -> ConnectionTested:
     """Test Sonarr connection"""
     try:
         log_info(LogTags.API, f"Testing Sonarr connection to {config.url}")
@@ -342,11 +351,11 @@ async def test_sonarr(config: ArrTestRequest) -> Dict[str, Any]:
         
         if response.status_code == 200:
             data = response.json()
-            return {
-                "success": True,
-                "message": f"Connected to Sonarr v{data.get('version')}",
-                "version": data.get('version')
-            }
+            return ConnectionTested(
+                success=True,
+                message=f"Connected to Sonarr v{data.get('version')}",
+                version=data.get('version'),
+            )
         elif response.status_code in (401, 403):
             raise HTTPException(status_code=400, detail="Invalid API key - check Sonarr Settings → General → Security")
         elif response.status_code == 404:
@@ -370,7 +379,7 @@ async def test_sonarr(config: ArrTestRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/radarr")
-async def test_radarr(config: ArrTestRequest) -> Dict[str, Any]:
+async def test_radarr(config: ArrTestRequest) -> ConnectionTested:
     """Test Radarr connection"""
     try:
         log_info(LogTags.API, f"Testing Radarr connection to {config.url}")
@@ -382,11 +391,11 @@ async def test_radarr(config: ArrTestRequest) -> Dict[str, Any]:
         
         if response.status_code == 200:
             data = response.json()
-            return {
-                "success": True,
-                "message": f"Connected to Radarr v{data.get('version')}",
-                "version": data.get('version')
-            }
+            return ConnectionTested(
+                success=True,
+                message=f"Connected to Radarr v{data.get('version')}",
+                version=data.get('version'),
+            )
         elif response.status_code in (401, 403):
             raise HTTPException(status_code=400, detail="Invalid API key - check Radarr Settings → General → Security")
         elif response.status_code == 404:
