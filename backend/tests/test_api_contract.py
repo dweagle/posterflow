@@ -15,6 +15,8 @@ from util.api_models import AnswerModel
 FRONTEND = Path(__file__).resolve().parent.parent.parent / "frontend" / "src"
 # An address written in frontend code, with or without the method that makes it a typed route's name
 WRITTEN_ADDRESS = re.compile(r"""(['"`])((?:[A-Z]+ )?/api/[^'"`]*)\1""")
+# The frontend's own call for each method, which is how it calls a route left out
+HAND_CALLS = {"getData": "GET", "postData": "POST", "putData": "PUT", "patchData": "PATCH", "deleteData": "DELETE"}
 
 
 class Part(BaseModel):
@@ -93,17 +95,29 @@ def _file_upload(router: APIRouter) -> None:
     def route(file: UploadFile) -> Part: ...
 
 
+def _hand_written(lines: list[str], typed: list[str], left_out: tuple[str, ...]) -> list[int]:
+    """The numbers of the lines that write a typed route's address without the route's name.
+    A route left out may share its address with a typed one: its own call, on one line, may write it."""
+    shapes = {re.sub(r"\{\w+\}", "{}", route.split(" ", 1)[1]) for route in typed}
+    by_hand = {re.sub(r"\{\w+\}", "{}", route) for route in left_out}
+    found = []
+    for number, line in enumerate(lines, 1):
+        for _, written in WRITTEN_ADDRESS.findall(line):
+            address = re.sub(r"\$\{[^}]*\}", "{}", written.split("?")[0])
+            own_call = any(re.search(rf"\b{call}\b", line) and f"{method} {address}" in by_hand for call, method in HAND_CALLS.items())
+            if address in shapes and not own_call:
+                found.append(number)
+    return found
+
+
 def _hand_written_addresses() -> list[str]:
     """Frontend lines that write a typed route's address without the route's name."""
-    shapes = {re.sub(r"\{\w+\}", "{}", route.split(" ", 1)[1]) for route in typed_routes()}
+    typed = typed_routes()
     found = []
     for path in sorted(FRONTEND.rglob("*.ts*")):
         if OUTPUT.parent in path.parents:
             continue
-        for number, line in enumerate(path.read_text().splitlines(), 1):
-            for _, written in WRITTEN_ADDRESS.findall(line):
-                if re.sub(r"\$\{[^}]*\}", "{}", written.split("?")[0]) in shapes:
-                    found.append(f"{path.relative_to(FRONTEND).as_posix()}:{number}")
+        found += [f"{path.relative_to(FRONTEND).as_posix()}:{number}" for number in _hand_written(path.read_text().splitlines(), typed, NOT_TYPED)]
     return found
 
 
@@ -113,6 +127,18 @@ def test_the_frontend_types_are_the_ones_the_backend_writes_now():
 
 def test_the_frontend_calls_a_typed_route_only_by_its_name():
     assert _hand_written_addresses() == []
+
+
+def test_only_a_left_out_routes_own_call_may_write_an_address_it_shares_with_a_typed_route():
+    typed, left_out = ["POST /api/things", "GET /api/things/{thing_id}/parts"], ("GET /api/things",)
+    lines = [
+        "getData('/api/things', { params })",  # the left-out route's own call
+        "postData('/api/things', thing)",  # the typed route, by hand
+        "api('POST /api/things', { body: thing })",  # the typed route, by its name
+        "getData(`/api/things/${id}/parts`)",  # a typed route no left-out route shares
+        "const address = '/api/things'",  # no call beside it to say which route
+    ]
+    assert _hand_written(lines, typed, left_out) == [2, 4, 5]
 
 
 def test_models_become_types():

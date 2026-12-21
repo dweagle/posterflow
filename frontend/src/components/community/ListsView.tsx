@@ -212,7 +212,7 @@ export default function ListsView() {
   // People who want items in the current view — populates the wanter filter.
   const fetchOwners = useCallback(async () => {
     try {
-      const params: Record<string, string> = { status: statusFilter }
+      const params: { status: string; media_type?: string } = { status: statusFilter }
       if (mediaType !== 'all') params.media_type = mediaType
       const data = await getCommunityListOwners(params)
       setOwners(data.owners)

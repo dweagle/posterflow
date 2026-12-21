@@ -4,7 +4,7 @@ import json
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -90,8 +90,44 @@ class DiscordIdentityPayload(BaseModel):
     discord_token: Optional[str] = None
 
 
+class DiscordIdentityStored(BaseModel):
+    ok: bool
+
+
+class CommunityRequestCount(BaseModel):
+    count: int
+
+
+class MyCommunityRequestCounts(BaseModel):
+    pending: int
+    in_progress: int
+
+
+class FulfilledRequestStyles(BaseModel):
+    styles: list[Literal[*POSTER_STYLES, ""]]  # "" = made, in a style its request did not name
+
+
+class CommunityCacheCleared(BaseModel):
+    ok: bool
+
+
+class CommunityRequestSubmitted(BaseModel):
+    status: Literal["created", "upgraded", "already_requested"]
+    request_id: str
+
+
+class CommunityListOwner(BaseModel):
+    id: str
+    name: str
+    count: int
+
+
+class CommunityListOwners(BaseModel):
+    owners: list[CommunityListOwner]
+
+
 @router.post("/identity")
-def store_discord_identity(payload: DiscordIdentityPayload, db: Session = Depends(get_db)):
+def store_discord_identity(payload: DiscordIdentityPayload, db: Session = Depends(get_db)) -> DiscordIdentityStored:
     """Persist the connected Discord identity + signed token so background scan
     jobs can reconcile this user's own published list items headlessly.
 
@@ -108,7 +144,7 @@ def store_discord_identity(payload: DiscordIdentityPayload, db: Session = Depend
         "discord_token": (payload.discord_token or "").strip() or None,
     }))
     db.commit()
-    return {"ok": True}
+    return DiscordIdentityStored(ok=True)
 
 
 class PosterRequestPayload(BaseModel):
@@ -151,7 +187,7 @@ class SubmitListItemsPayload(BaseModel):
 
 
 @router.get("/requests/count")
-async def get_community_requests_count():
+async def get_community_requests_count() -> CommunityRequestCount:
     """Return a lightweight count of unclaimed (pending) community requests.
 
     Only pending requests count toward the sidebar badge — once a request is
@@ -170,13 +206,13 @@ async def get_community_requests_count():
             )
             resp.raise_for_status()
             count = int(resp.headers.get("content-range", "0/0").split("/")[-1] or 0)
-            return {"count": count}
+            return CommunityRequestCount(count=count)
     except Exception:
-        return {"count": 0}
+        return CommunityRequestCount(count=0)
 
 
 @router.get("/requests/my-counts")
-async def get_my_request_counts(discord_id: str = ""):
+async def get_my_request_counts(discord_id: str = "") -> MyCommunityRequestCounts:
     """Counts of the caller's own active requests, split by status.
 
     Powers the requester sidebar badges (own pending + in_progress). The
@@ -185,7 +221,7 @@ async def get_my_request_counts(discord_id: str = ""):
     """
     result = {"pending": 0, "in_progress": 0}
     if not discord_id.strip():
-        return result
+        return MyCommunityRequestCounts(**result)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(
@@ -202,9 +238,9 @@ async def get_my_request_counts(discord_id: str = ""):
                 status = row.get("status")
                 if status in result:
                     result[status] += 1
-            return result
+            return MyCommunityRequestCounts(**result)
     except Exception:
-        return result
+        return MyCommunityRequestCounts(**result)
 
 
 @router.get("/requests/fulfilled-styles")
@@ -213,7 +249,7 @@ async def get_fulfilled_request_styles(
     tmdb_id: Optional[int] = Query(None),
     season_number: Optional[int] = Query(None),
     title: Optional[str] = Query(None),
-):
+) -> FulfilledRequestStyles:
     """Styles (CL2K/MM2K) this item has already been fulfilled in.
 
     Powers the "already made" warning in the request modals. An empty string in
@@ -233,7 +269,7 @@ async def get_fulfilled_request_styles(
         params["tmdb_id"] = "is.null"
         params["title"] = f"ilike.{title.strip()}"
     else:
-        return {"styles": []}
+        return FulfilledRequestStyles(styles=[])
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(
@@ -242,9 +278,9 @@ async def get_fulfilled_request_styles(
                 params=params,
             )
             resp.raise_for_status()
-            return {"styles": sorted({_request_style(r.get("style_tags")) for r in resp.json()})}
+            return FulfilledRequestStyles(styles=sorted({_request_style(r.get("style_tags")) for r in resp.json()}))
     except Exception:
-        return {"styles": []}
+        return FulfilledRequestStyles(styles=[])
 
 
 @router.get("/requests")
@@ -384,16 +420,16 @@ async def get_claim_index():
 
 
 @router.post("/cache/clear")
-def clear_community_read_cache():
+def clear_community_read_cache() -> CommunityCacheCleared:
     """Frontend pings this after a Supabase edge-function mutation (claim,
     complete, remove, …) — those bypass this backend, so without the ping a
     cached read could serve the pre-mutation state for up to its TTL."""
     _cache_clear()
-    return {"ok": True}
+    return CommunityCacheCleared(ok=True)
 
 
 @router.post("/requests")
-async def submit_community_request(payload: PosterRequestPayload):
+async def submit_community_request(payload: PosterRequestPayload) -> CommunityRequestSubmitted:
     """Submit a new poster request to the shared community database."""
     if payload.media_type not in ("movie", "show", "season", "collection", "person"):
         raise HTTPException(status_code=400, detail="Invalid media_type")
@@ -510,7 +546,7 @@ async def submit_community_request(payload: PosterRequestPayload):
 
             if result.get("is_new"):
                 log_info(LogTags.API, f"New community request: {payload.title}", tmdb_id=payload.tmdb_id)
-                return {"status": "created", "request_id": result["request_id"]}
+                return CommunityRequestSubmitted(status="created", request_id=result["request_id"])
             if result.get("upgraded"):
                 # The RPC upgraded the show's open season request in place —
                 # the show-level request now covers it.
@@ -519,11 +555,11 @@ async def submit_community_request(payload: PosterRequestPayload):
                     f"Show request absorbed the open season request: {payload.title}",
                     tmdb_id=payload.tmdb_id,
                 )
-                return {"status": "upgraded", "request_id": result.get("request_id", "")}
+                return CommunityRequestSubmitted(status="upgraded", request_id=result.get("request_id", ""))
             # Race condition: another instance submitted between our check and
             # insert (also covers a season request absorbed by an active show
             # request in the RPC backstop).
-            return {"status": "already_requested", "request_id": result.get("request_id", "")}
+            return CommunityRequestSubmitted(status="already_requested", request_id=result.get("request_id", ""))
 
     except httpx.HTTPStatusError as e:
         status = e.response.status_code
@@ -727,7 +763,7 @@ async def get_community_lists(
 async def get_community_list_owners(
     status: Optional[str] = Query(None),
     media_type: Optional[str] = Query(None),
-):
+) -> CommunityListOwners:
     """Distinct people who *want* items in the current list view (id, name, count)
     — populates the wanter filter independent of which items are loaded.
 
@@ -735,7 +771,7 @@ async def get_community_list_owners(
     response instead of paging every wanter row through PostgREST."""
     cache_key = ("owners", status, media_type)
     if (hit := _cache_get(cache_key, _TTL_OWNERS)) is not None:
-        return hit
+        return CommunityListOwners(**hit)
 
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
@@ -754,7 +790,7 @@ async def get_community_list_owners(
             owners.sort(key=lambda o: (o["name"] or "").lower())
             result = {"owners": owners}
             _cache_store(cache_key, result)
-            return result
+            return CommunityListOwners(**result)
     except httpx.HTTPStatusError as e:
         log_error(LogTags.API, f"Supabase list owners fetch failed: {e.response.text}", status_code=e.response.status_code)
         raise HTTPException(status_code=502, detail="Failed to fetch list owners")

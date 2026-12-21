@@ -325,6 +325,29 @@ export interface ClearPasswordRequest {
   current_password: string
 }
 
+export interface CommunityCacheCleared {
+  ok: boolean
+}
+
+export interface CommunityListOwner {
+  id: string
+  name: string
+  count: number
+}
+
+export interface CommunityListOwners {
+  owners: CommunityListOwner[]
+}
+
+export interface CommunityRequestCount {
+  count: number
+}
+
+export interface CommunityRequestSubmitted {
+  status: 'created' | 'upgraded' | 'already_requested'
+  request_id: string
+}
+
 export interface ConnectionTested {
   success: boolean
   message: string
@@ -373,6 +396,16 @@ export interface DebugStatus {
 export interface DebugToggled {
   debug_enabled: boolean
   message: string
+}
+
+export interface DiscordIdentityPayload {
+  discord_user_id: string
+  discord_username?: string | null
+  discord_token?: string | null
+}
+
+export interface DiscordIdentityStored {
+  ok: boolean
 }
 
 export interface DriveDeleted {
@@ -458,6 +491,10 @@ export interface FoundLibrary {
   key: number | string
   type: 'movie' | 'show'
   enabled: boolean
+}
+
+export interface FulfilledRequestStyles {
+  styles: ('CL2K' | 'MM2K' | '')[]
 }
 
 export interface GeminiImageDeleted {
@@ -757,6 +794,11 @@ export interface MonitorShowWithAlert {
   alert: MonitorAlert | null
 }
 
+export interface MyCommunityRequestCounts {
+  pending: number
+  in_progress: number
+}
+
 export interface NewDriveEntry {
   id: number
   drive_id: string
@@ -877,6 +919,22 @@ export interface PosterCheckItem {
 
 export interface PosterCheckRequest {
   items: PosterCheckItem[]
+}
+
+export interface PosterRequestPayload {
+  tmdb_id?: number | null
+  media_type: string
+  title: string
+  year?: number | null
+  season_number?: number | null
+  poster_path?: string | null
+  imdb_id?: string | null
+  tvdb_id?: number | null
+  notes?: string | null
+  style_tags?: string[] | null
+  requested_by?: string | null
+  ping_discord_id?: string | null
+  discord_token?: string | null
 }
 
 export interface PosterSearchDrive {
@@ -1214,6 +1272,13 @@ export interface ApiRoutes {
   'GET /api/auth/status': { response: AuthStatus }
   'POST /api/auth/verify': { body: VerifyPasswordRequest; response: VerifyResult }
   'POST /api/backup/save': { response: BackupSaved }
+  'POST /api/community/cache/clear': { response: CommunityCacheCleared }
+  'POST /api/community/identity': { body: DiscordIdentityPayload; response: DiscordIdentityStored }
+  'GET /api/community/lists/owners': { query?: { status?: string | null; media_type?: string | null }; response: CommunityListOwners }
+  'POST /api/community/requests': { body: PosterRequestPayload; response: CommunityRequestSubmitted }
+  'GET /api/community/requests/count': { response: CommunityRequestCount }
+  'GET /api/community/requests/fulfilled-styles': { query: { media_type: string; tmdb_id?: number | null; season_number?: number | null; title?: string | null }; response: FulfilledRequestStyles }
+  'GET /api/community/requests/my-counts': { query?: { discord_id?: string }; response: MyCommunityRequestCounts }
   'POST /api/database/cleanup/execute': { query?: { confirm?: boolean }; response: CleanupDone }
   'GET /api/database/cleanup/preview': { query?: { full?: boolean }; response: CleanupPreview }
   'GET /api/drives/': { response: DriveSchema[] }

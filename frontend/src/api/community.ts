@@ -1,5 +1,8 @@
 import type { TitleType } from '../utils/mediaTypes'
-import type { ClaimUploadResult, ExportRef } from './generated/apiTypes'
+import type {
+  ClaimUploadResult, CommunityCacheCleared, CommunityListOwner, CommunityListOwners, CommunityRequestCount, CommunityRequestSubmitted, DiscordIdentityStored, ExportRef,
+  FulfilledRequestStyles, MyCommunityRequestCounts,
+} from './generated/apiTypes'
 import { getData, postData } from './http'
 import { api } from './typedApi'
 
@@ -66,34 +69,32 @@ export interface SubmitRequestPayload {
   discord_token: string
 }
 
-export interface SubmitRequestResponse {
-  // 'upgraded' = an open season request for this series was upgraded to
-  // show-level in place (a show request covers its seasons).
-  status: 'created' | 'already_requested' | 'upgraded'
-  request_id: string
-}
+// 'upgraded' = an open season request for this series was upgraded to
+// show-level in place (a show request covers its seasons).
+export type SubmitRequestResponse = CommunityRequestSubmitted
 
-export const getCommunityRequestCount = (): Promise<{ count: number }> =>
-  getData('/api/community/requests/count')
+export const getCommunityRequestCount = (): Promise<CommunityRequestCount> => api('GET /api/community/requests/count')
 
 // The connected user's own active-request counts, for the requester sidebar badges.
-export const getMyCommunityRequestCounts = (discordId: string): Promise<{ pending: number; in_progress: number }> =>
-  getData(`/api/community/requests/my-counts?discord_id=${encodeURIComponent(discordId)}`)
+export const getMyCommunityRequestCounts = (discordId: string): Promise<MyCommunityRequestCounts> =>
+  api('GET /api/community/requests/my-counts', { query: { discord_id: discordId } })
 
+// The rows are the community service's own, passed on as they are
 export const getCommunityRequests = (
   params?: Record<string, string | number>,
 ): Promise<{ requests: CommunityRequest[] }> =>
   getData('/api/community/requests', { params })
 
 export const submitCommunityRequest = (payload: SubmitRequestPayload): Promise<SubmitRequestResponse> =>
-  postData('/api/community/requests', payload)
+  api('POST /api/community/requests', { body: payload })
+
+// Which title to ask about: by its TMDB id (and season), or by its title when it has no id
+export type FulfilledStylesQuery = { media_type: string; tmdb_id?: number; season_number?: number; title?: string }
 
 // Styles (CL2K/MM2K) an item has already been fulfilled in — powers the
 // "already made" warning in the request modals. "" = fulfilled, style unknown.
-export const getFulfilledRequestStyles = (
-  params: Record<string, string | number>,
-): Promise<{ styles: string[] }> =>
-  getData('/api/community/requests/fulfilled-styles', { params })
+export const getFulfilledRequestStyles = (query: FulfilledStylesQuery): Promise<FulfilledRequestStyles> =>
+  api('GET /api/community/requests/fulfilled-styles', { query })
 
 // Persist the connected Discord identity + token so headless scan jobs can
 // reconcile this user's own published list items (remove ones resolved locally).
@@ -102,8 +103,8 @@ export const storeDiscordIdentity = (
   discord_user_id: string,
   discord_username?: string | null,
   discord_token?: string | null,
-): Promise<{ ok: boolean }> =>
-  postData('/api/community/identity', { discord_user_id, discord_username, discord_token })
+): Promise<DiscordIdentityStored> =>
+  api('POST /api/community/identity', { body: { discord_user_id, discord_username, discord_token } })
 
 // ── Upload and complete, through Posterflow ─────────────────────────────────
 // One implementation on the server (backend/api/community_maker.py), shared with the editor
@@ -227,21 +228,15 @@ export interface SubmitListItemsResponse {
   message?: string
 }
 
-export interface CommunityListOwner {
-  id: string
-  name: string
-  count: number
-}
+export type { CommunityListOwner }
 
 export const getCommunityListItems = (
   params?: Record<string, string | number>,
 ): Promise<{ items: CommunityListItem[]; total: number }> =>
   getData('/api/community/lists', { params })
 
-export const getCommunityListOwners = (
-  params?: Record<string, string | number>,
-): Promise<{ owners: CommunityListOwner[] }> =>
-  getData('/api/community/lists/owners', { params })
+export const getCommunityListOwners = (query?: { status?: string; media_type?: string }): Promise<CommunityListOwners> =>
+  api('GET /api/community/lists/owners', { query })
 
 export const submitCommunityListItems = (payload: SubmitListItemsPayload): Promise<SubmitListItemsResponse> =>
   postData('/api/community/lists', payload)
@@ -268,5 +263,4 @@ export const getClaimIndex = (): Promise<{ requests: ClaimIndexRow[]; list_items
 // that goes straight to a Supabase edge function (claim/complete/remove), which
 // the backend can't see — without this, a reload inside the cache TTL would
 // briefly show the pre-mutation state.
-export const clearCommunityCache = (): Promise<{ ok: boolean }> =>
-  postData('/api/community/cache/clear', {})
+export const clearCommunityCache = (): Promise<CommunityCacheCleared> => api('POST /api/community/cache/clear')

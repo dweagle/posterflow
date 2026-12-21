@@ -2,7 +2,7 @@
 // surface (the New Community Request modal and the Lists "Move to Request" flow)
 // so the two never drift.
 import { useCallback, useEffect, useState } from 'react'
-import { getFulfilledRequestStyles } from '../../api/community'
+import { getFulfilledRequestStyles, type FulfilledStylesQuery } from '../../api/community'
 import { isPosterStyleHidden, useHiddenPosterStyles } from '../../hooks/useHiddenPosterStyles'
 import { POSTER_STYLES, styleTag, type PosterStyle } from '../../utils/posterStyles'
 
@@ -124,7 +124,7 @@ export function useAlreadyMadeWarning(
     // Multi-season list items carry no season number; a show-wide lookup would
     // false-warn off any one fulfilled season, so skip the check for those.
     if (mediaType === 'season' && seasonNumber == null) return
-    const params: Record<string, string | number> = { media_type: mediaType }
+    const params: FulfilledStylesQuery = { media_type: mediaType }
     if (tmdbId != null) {
       params.tmdb_id = tmdbId
       if (seasonNumber != null) params.season_number = seasonNumber
