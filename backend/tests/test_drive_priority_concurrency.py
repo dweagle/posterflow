@@ -152,5 +152,5 @@ def test_concurrent_subscribes_keep_every_artwork_drive_in_priority(threaded_ses
 
     results = _run_together(subscribe, drive_ids)
 
-    assert all(r["added_to_priority"] for r in results)
+    assert all(r.added_to_priority for r in results)
     assert sorted(_priority_ids(Session, artwork_api.SETTING_ARTWORK_DRIVE_PRIORITY)) == sorted(drive_ids)

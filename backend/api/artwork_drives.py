@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Literal, Optional
 from uuid import uuid4
 import traceback
 import shutil
@@ -23,6 +23,7 @@ from services.artwork_sync import ArtworkSyncService, scan_artwork_keys
 from services.sync_base import clear_drive_sync_counters, drive_has_sync_counters
 from modules.artwork_sync import run_artwork_sync_task
 from modules.sync import run_sync_all_task
+from util.api_models import AnswerModel
 from util.drive_priority import restore_drive_position, stash_drive_position
 
 router = APIRouter(prefix="/api/artwork-drives", tags=["artwork-drives"])
@@ -34,7 +35,10 @@ SETTING_ARTWORK_DRIVE_PRIORITY_REMOVED = "artwork_drive_priority_removed"
 _ARTWORK_PRIORITY_LOCK = threading.Lock()
 
 
-class ArtworkDriveSchema(BaseModel):
+ArtworkTypeName = Literal[*ARTWORK_TYPES]
+
+
+class ArtworkDriveSchema(AnswerModel):
     id: int
     name: str
     display_name: str | None = None
@@ -43,7 +47,7 @@ class ArtworkDriveSchema(BaseModel):
     subscribed: bool
     sync_enabled: bool
     priority: int
-    synced_types: List[str] = list(ITEM_ARTWORK_TYPES)
+    synced_types: list[ArtworkTypeName] = list(ITEM_ARTWORK_TYPES)
     custom_path: str | None
     is_custom: bool
     is_deprecated: bool
@@ -94,6 +98,62 @@ class ArtworkSubscribeRequest(BaseModel):
 
 class ArtworkDrivePriorityRequest(BaseModel):
     drive_ids: List[int]
+
+
+class ArtworkDriveSubscribed(BaseModel):
+    message: str
+    drive: ArtworkDriveSchema
+    added_to_priority: bool
+    restored_to_priority: bool
+    scan_job_id: int | None
+    removed_types: list[ArtworkTypeName]
+    files_deleted: int
+    records_deleted: int
+
+
+class ArtworkDriveUnsubscribed(BaseModel):
+    message: str
+    drive: ArtworkDriveSchema
+    removed_from_priority: bool
+
+
+class ArtworkDriveDeleted(BaseModel):
+    message: str
+    artwork_records_deleted: int
+    files_deleted: bool
+
+
+class ArtworkDrivesReloaded(BaseModel):
+    success: Literal[True]
+    added: int
+    updated: int
+    deprecated: int
+    reactivated: int
+    file_counts_updated: int
+
+
+class ArtworkDrivesReloadFailed(BaseModel):
+    success: Literal[False]
+    error: str
+
+
+class ArtworkFilesCounted(BaseModel):
+    success: bool
+    drives_checked: int
+    total_files: int
+
+
+class ArtworkSyncStarted(BaseModel):
+    job_id: int
+    message: str
+
+
+class ArtworkDrivePriority(BaseModel):
+    drive_ids: list[int]
+
+
+class ArtworkDrivePrioritySaved(BaseModel):
+    success: bool
 
 
 @router.get("/", response_model=List[ArtworkDriveSchema])
@@ -327,7 +387,7 @@ def subscribe_artwork_drive(
     add_to_priority: bool = False,
     request: ArtworkSubscribeRequest | None = None,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> ArtworkDriveSubscribed:
     """Subscribe to an artwork drive for syncing, optionally limiting which artwork types it pulls."""
 
     drive = db.query(ArtworkDrive).filter(ArtworkDrive.id == drive_id).first()
@@ -377,18 +437,18 @@ def subscribe_artwork_drive(
         log_info(LogTags.JOB, f"Auto-scan queued for local-only artwork drive '{drive.name}'", drive=drive.name, job_id=scan_job_id)
         job_queue.submit(run_artwork_sync_task, scan_job_id, scan_job_id, f"Starting initial scan of {drive.name}", captured_drive_id, db=db)
 
-    return {
-        "message": f"Subscribed to {drive.name}",
-        "drive": ArtworkDriveSchema.model_validate(drive).model_dump(mode="json"),
-        "added_to_priority": added_to_priority,
-        "restored_to_priority": restored_to_priority,
-        "scan_job_id": scan_job_id,
+    return ArtworkDriveSubscribed(
+        message=f"Subscribed to {drive.name}",
+        drive=ArtworkDriveSchema.model_validate(drive),
+        added_to_priority=added_to_priority,
+        restored_to_priority=restored_to_priority,
+        scan_job_id=scan_job_id,
         **cleanup,
-    }
+    )
 
 
 @router.post("/{drive_id}/unsubscribe")
-def unsubscribe_artwork_drive(drive_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def unsubscribe_artwork_drive(drive_id: int, db: Session = Depends(get_db)) -> ArtworkDriveUnsubscribed:
     """Unsubscribe from an artwork drive, pruning it from artwork priority (position stashed)."""
     drive = db.query(ArtworkDrive).filter(ArtworkDrive.id == drive_id).first()
     if not drive:
@@ -404,11 +464,11 @@ def unsubscribe_artwork_drive(drive_id: int, db: Session = Depends(get_db)) -> D
         f"Unsubscribed from artwork drive: {drive.name}"
         + (" (removed from artwork priority)" if removed_from_priority else "")
     )
-    return {
-        "message": f"Unsubscribed from {drive.name}",
-        "drive": ArtworkDriveSchema.model_validate(drive).model_dump(mode="json"),
-        "removed_from_priority": removed_from_priority,
-    }
+    return ArtworkDriveUnsubscribed(
+        message=f"Unsubscribed from {drive.name}",
+        drive=ArtworkDriveSchema.model_validate(drive),
+        removed_from_priority=removed_from_priority,
+    )
 
 
 @router.patch("/{drive_id}", response_model=ArtworkDriveSchema)
@@ -461,7 +521,7 @@ def update_artwork_drive(drive_id: int, request: ArtworkDriveUpdateRequest, db: 
     if changes:
         log_user_action(f"Updated artwork drive '{drive.name}': {', '.join(changes)}")
 
-    return drive
+    return ArtworkDriveSchema.model_validate(drive)
 
 
 @router.post("/custom", response_model=ArtworkDriveSchema)
@@ -488,7 +548,7 @@ def create_custom_artwork_drive(request: CustomArtworkDriveRequest, db: Session 
     db.refresh(drive)
 
     log_user_action(f"Created custom artwork drive: {drive.name} - Drive ID: {drive.drive_id}")
-    return drive
+    return ArtworkDriveSchema.model_validate(drive)
 
 
 @router.delete("/{drive_id}")
@@ -497,7 +557,7 @@ def delete_artwork_drive(
     delete_files: bool = False,
     confirm: bool = False,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> ArtworkDriveDeleted:
     """Delete a custom or deprecated artwork drive, optionally removing its files."""
     if not confirm:
         raise HTTPException(status_code=400, detail="Must pass confirm=true to delete artwork drive")
@@ -535,21 +595,22 @@ def delete_artwork_drive(
     if removed_from_priority:
         log_message += " (removed from artwork priority)"
     log_user_action(log_message)
-    return {"message": f"Deleted {drive_name}", "artwork_records_deleted": artwork_records, "files_deleted": files_deleted}
+    return ArtworkDriveDeleted(message=f"Deleted {drive_name}", artwork_records_deleted=artwork_records, files_deleted=files_deleted)
 
 
 @router.post("/reload")
-def reload_artwork_drives(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def reload_artwork_drives(db: Session = Depends(get_db)) -> ArtworkDrivesReloaded | ArtworkDrivesReloadFailed:
     """Reload artwork drives from remote/cache/bundled source, adding new and refreshing counts."""
     log_user_action("Reloading artwork drives from source...")
     try:
         result = load_artwork_drives_from_json(db, load_artwork_drives_data())
+        if not result["success"]:
+            return ArtworkDrivesReloadFailed(success=False, error=result["error"])
         count_result = refresh_artwork_counts(db)
-        result["file_counts_updated"] = count_result.get("drives_checked", 0)
-        return result
+        return ArtworkDrivesReloaded(**result, file_counts_updated=count_result.drives_checked)
     except Exception as e:
         log_error(LogTags.DRIVES, f"Failed to reload artwork drives: {e}\n{traceback.format_exc()}")
-        return {"success": False, "error": str(e)}
+        return ArtworkDrivesReloadFailed(success=False, error=str(e))
 
 
 def refresh_artwork_drive_counters(db: Session, drives: List[ArtworkDrive], reindex: bool = False) -> Dict[str, int]:
@@ -580,16 +641,16 @@ def refresh_artwork_drive_counters(db: Session, drives: List[ArtworkDrive], rein
 
 
 @router.post("/refresh-counts")
-def refresh_artwork_counts(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def refresh_artwork_counts(db: Session = Depends(get_db)) -> ArtworkFilesCounted:
     """Re-index all artwork drives from disk (rescan subfolders, upsert the assets table)."""
     counts = refresh_artwork_drive_counters(db, db.query(ArtworkDrive).all(), reindex=True)
     db.commit()
     log_info(LogTags.DRIVES, f"Artwork drives re-indexed: {counts['drives_checked']} drives, {counts['total_files']} files")
-    return {"success": True, **counts}
+    return ArtworkFilesCounted(success=True, **counts)
 
 
 @router.post("/{drive_id}/sync")
-def sync_artwork_drive(drive_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def sync_artwork_drive(drive_id: int, db: Session = Depends(get_db)) -> ArtworkSyncStarted:
     """Start a sync job for a single artwork drive."""
 
     drive = db.query(ArtworkDrive).filter(ArtworkDrive.id == drive_id).first()
@@ -611,11 +672,11 @@ def sync_artwork_drive(drive_id: int, db: Session = Depends(get_db)) -> Dict[str
     job_id = job.id
     log_user_action(f"Artwork sync requested for '{drive.name}'")
     job_queue.submit(run_artwork_sync_task, job_id, job_id, f"Starting artwork sync of {drive.name}", captured_drive_id, db=db)
-    return {"job_id": job_id, "message": f"Sync started for {drive.name}"}
+    return ArtworkSyncStarted(job_id=job_id, message=f"Sync started for {drive.name}")
 
 
 @router.post("/sync-all")
-def sync_all_artwork_drives(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def sync_all_artwork_drives(db: Session = Depends(get_db)) -> ArtworkSyncStarted:
     """Start a sync job for all subscribed artwork drives."""
 
     drives = db.query(ArtworkDrive).filter(ArtworkDrive.subscribed == True).all()
@@ -636,24 +697,24 @@ def sync_all_artwork_drives(db: Session = Depends(get_db)) -> Dict[str, Any]:
     job_id = job.id
     log_user_action(f"Artwork Sync All requested for {len(drives)} drives")
     job_queue.submit(run_sync_all_task, job_id, job_id, f"Starting artwork sync of {len(drives)} drives", sync_posters=False, sync_artwork=True, db=db)
-    return {"job_id": job_id, "message": f"Sync started for {len(drives)} artwork drives"}
+    return ArtworkSyncStarted(job_id=job_id, message=f"Sync started for {len(drives)} artwork drives")
 
 
 @router.get("/priority")
-def get_artwork_drive_priority(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_artwork_drive_priority(db: Session = Depends(get_db)) -> ArtworkDrivePriority:
     """Get the artwork drive priority order (list of artwork drive ids, highest priority first)."""
     setting = get_setting(db, SETTING_ARTWORK_DRIVE_PRIORITY)
     if setting and setting.value:
         try:
             data = json.loads(setting.value)
-            return {"drive_ids": data.get("drive_ids", [])}
+            return ArtworkDrivePriority(drive_ids=data.get("drive_ids", []))
         except json.JSONDecodeError:
             log_warning(LogTags.DRIVES, "Invalid artwork_drive_priority JSON; returning empty order")
-    return {"drive_ids": []}
+    return ArtworkDrivePriority(drive_ids=[])
 
 
 @router.post("/priority")
-def save_artwork_drive_priority(priority: ArtworkDrivePriorityRequest, db: Session = Depends(get_db)) -> Dict[str, bool]:
+def save_artwork_drive_priority(priority: ArtworkDrivePriorityRequest, db: Session = Depends(get_db)) -> ArtworkDrivePrioritySaved:
     """Save the artwork drive priority order."""
     try:
         with _ARTWORK_PRIORITY_LOCK:
@@ -662,7 +723,7 @@ def save_artwork_drive_priority(priority: ArtworkDrivePriorityRequest, db: Sessi
             _save_removed_artwork_priority_map(db, {})
             db.commit()
         log_user_action(f"Updated artwork drive priority: {len(priority.drive_ids)} drives")
-        return {"success": True}
+        return ArtworkDrivePrioritySaved(success=True)
     except Exception as e:
         db.rollback()
         log_error(LogTags.DRIVES, f"Error saving artwork drive priority: {e}\n{traceback.format_exc()}")

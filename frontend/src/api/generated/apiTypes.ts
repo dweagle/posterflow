@@ -6,6 +6,94 @@ export interface ArrTestRequest {
   api_key: string
 }
 
+export interface ArtworkDriveDeleted {
+  message: string
+  artwork_records_deleted: number
+  files_deleted: boolean
+}
+
+export interface ArtworkDrivePriority {
+  drive_ids: number[]
+}
+
+export interface ArtworkDrivePriorityRequest {
+  drive_ids: number[]
+}
+
+export interface ArtworkDrivePrioritySaved {
+  success: boolean
+}
+
+export interface ArtworkDriveSchema {
+  id: number
+  name: string
+  display_name: string | null
+  drive_id: string
+  description: string | null
+  subscribed: boolean
+  sync_enabled: boolean
+  priority: number
+  synced_types: ('logo' | 'background' | 'squareart' | 'card')[]
+  custom_path: string | null
+  is_custom: boolean
+  is_deprecated: boolean
+  last_synced: string | null
+  last_rename_processed: string | null
+  sync_file_count: number
+  last_files_transferred: number
+  artwork_count: number
+  logo_count: number
+  background_count: number
+  squareart_count: number
+  card_count: number
+}
+
+export interface ArtworkDriveSubscribed {
+  message: string
+  drive: ArtworkDriveSchema
+  added_to_priority: boolean
+  restored_to_priority: boolean
+  scan_job_id: number | null
+  removed_types: ('logo' | 'background' | 'squareart' | 'card')[]
+  files_deleted: number
+  records_deleted: number
+}
+
+export interface ArtworkDriveUnsubscribed {
+  message: string
+  drive: ArtworkDriveSchema
+  removed_from_priority: boolean
+}
+
+export interface ArtworkDriveUpdateRequest {
+  priority?: number | null
+  custom_path?: string | null
+  subscribed?: boolean | null
+  sync_enabled?: boolean | null
+  drive_id?: string | null
+  synced_types?: string[] | null
+}
+
+export interface ArtworkDrivesReloadFailed {
+  success: false
+  error: string
+}
+
+export interface ArtworkDrivesReloaded {
+  success: true
+  added: number
+  updated: number
+  deprecated: number
+  reactivated: number
+  file_counts_updated: number
+}
+
+export interface ArtworkFilesCounted {
+  success: boolean
+  drives_checked: number
+  total_files: number
+}
+
 export interface ArtworkSearchDrive {
   drive_id: string
   drive_name: string
@@ -27,6 +115,15 @@ export interface ArtworkSearchResponse {
   query: string
   count: number
   items: ArtworkSearchItem[]
+}
+
+export interface ArtworkSubscribeRequest {
+  synced_types?: string[] | null
+}
+
+export interface ArtworkSyncStarted {
+  job_id: number
+  message: string
 }
 
 export interface AssetRenameJob {
@@ -161,6 +258,16 @@ export interface ConnectionTested {
   success: boolean
   message: string
   version: string | null
+}
+
+export interface CustomArtworkDriveRequest {
+  name: string
+  drive_id?: string | null
+  custom_path?: string | null
+  priority?: number
+  subscribed?: boolean
+  sync_enabled?: boolean
+  synced_types?: string[] | null
 }
 
 export interface CustomDriveRequest {
@@ -898,6 +1005,18 @@ export interface VerifyResult {
 
 // Every typed route: what it takes and what it answers
 export interface ApiRoutes {
+  'GET /api/artwork-drives/': { response: ArtworkDriveSchema[] }
+  'POST /api/artwork-drives/custom': { body: CustomArtworkDriveRequest; response: ArtworkDriveSchema }
+  'GET /api/artwork-drives/priority': { response: ArtworkDrivePriority }
+  'POST /api/artwork-drives/priority': { body: ArtworkDrivePriorityRequest; response: ArtworkDrivePrioritySaved }
+  'POST /api/artwork-drives/refresh-counts': { response: ArtworkFilesCounted }
+  'POST /api/artwork-drives/reload': { response: ArtworkDrivesReloaded | ArtworkDrivesReloadFailed }
+  'POST /api/artwork-drives/sync-all': { response: ArtworkSyncStarted }
+  'PATCH /api/artwork-drives/{drive_id}': { path: { drive_id: number }; body: ArtworkDriveUpdateRequest; response: ArtworkDriveSchema }
+  'DELETE /api/artwork-drives/{drive_id}': { path: { drive_id: number }; query?: { delete_files?: boolean; confirm?: boolean }; response: ArtworkDriveDeleted }
+  'POST /api/artwork-drives/{drive_id}/subscribe': { path: { drive_id: number }; query?: { add_to_priority?: boolean }; body?: ArtworkSubscribeRequest | null; response: ArtworkDriveSubscribed }
+  'POST /api/artwork-drives/{drive_id}/sync': { path: { drive_id: number }; response: ArtworkSyncStarted }
+  'POST /api/artwork-drives/{drive_id}/unsubscribe': { path: { drive_id: number }; response: ArtworkDriveUnsubscribed }
   'POST /api/auth/clear': { body: ClearPasswordRequest; response: AuthActionResult }
   'POST /api/auth/set': { body: SetPasswordRequest; response: AuthActionResult }
   'GET /api/auth/status': { response: AuthStatus }
