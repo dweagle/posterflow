@@ -1,6 +1,15 @@
 // Generated from the backend's models by backend/util/api_contract.py. Do not edit by hand.
 // After changing a typed route, run from backend/:  python -m util.api_contract
 
+export interface DebugStatus {
+  debug_enabled: boolean
+}
+
+export interface DebugToggled {
+  debug_enabled: boolean
+  message: string
+}
+
 export interface JobLogContent {
   content: string
   filename: string
@@ -39,6 +48,27 @@ export interface JobSchema {
   error: string | null
   started_at: string
   completed_at: string | null
+}
+
+export interface LogEntry {
+  timestamp: string
+  level: string
+  message: string
+}
+
+export interface LogHistoryPage {
+  entries: LogEntry[]
+  cursor: number
+}
+
+export interface LogSearchResult {
+  entries: LogEntry[]
+  total: number
+  truncated: boolean
+}
+
+export interface LogsCleared {
+  message: string
 }
 
 export interface MakerDiscoveryItem {
@@ -353,6 +383,12 @@ export interface ApiRoutes {
   'POST /api/jobs/sync-all': { response: JobSchema }
   'GET /api/jobs/{job_id}': { path: { job_id: number }; response: JobSchema }
   'POST /api/jobs/{job_id}/cancel': { path: { job_id: number }; response: JobSchema }
+  'GET /api/logs/': { query?: { lines?: number; level?: string | null }; response: LogEntry[] }
+  'POST /api/logs/clear': { query?: { confirm?: boolean }; response: LogsCleared }
+  'GET /api/logs/debug-status': { response: DebugStatus }
+  'POST /api/logs/debug-toggle': { query: { enable: boolean }; response: DebugToggled }
+  'GET /api/logs/history': { query: { end: number }; response: LogHistoryPage }
+  'GET /api/logs/search': { query: { q: string; limit?: number }; response: LogSearchResult }
   'GET /api/maker-tools/apple/images': { query: { media_type: string; title: string; year?: number; tmdb_id?: number; language?: string }; response: TmdbImagesResponse }
   'GET /api/maker-tools/apple/season-images': { query: { title: string; season_number: number; year?: number; tmdb_id?: number; language?: string }; response: TmdbImagesResponse }
   'GET /api/maker-tools/fanart/images': { query: { media_type: string; tmdb_id?: number; tvdb_id?: number; imdb_id?: string; language?: string }; response: TmdbImagesResponse }

@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from core.config import settings
 from models.drive import Drive
@@ -117,6 +118,56 @@ def test_clear_logs_requires_confirm_and_truncates_file(client, tmp_path):
         assert log_file.read_text() == ""
     finally:
         settings.log_file = previous_log_file
+
+
+def test_the_log_routes_answer_with_these_fields_and_no_others(client, tmp_path):
+    log_file = tmp_path / "posterflow.log"
+    log_file.write_text(
+        "26/02/15 10:00:00 | INFO    | [ RENAMER ] ✓ Placed The Aviator (2004)\n"
+        "not a log line\n"
+        "26/02/15 10:00:02 | ERROR   | [ RENAMER ] ✗ aviator artwork failed\n",
+        encoding="utf-8",
+    )
+    placed = {"timestamp": "26/02/15 10:00:00", "level": "INFO", "message": "[ RENAMER ] ✓ Placed The Aviator (2004)"}
+    failed = {"timestamp": "26/02/15 10:00:02", "level": "ERROR", "message": "[ RENAMER ] ✗ aviator artwork failed"}
+
+    previous_log_file = settings.log_file
+    settings.log_file = str(log_file)
+    try:
+        assert client.get("/api/logs/?lines=50").json() == [placed, failed]
+        assert client.get("/api/logs/?level=ERROR").json() == [failed]
+        assert client.get("/api/logs/search?q=aviator").json() == {"entries": [placed, failed], "total": 2, "truncated": False}
+        assert client.get("/api/logs/search?q=aviator&limit=1").json() == {"entries": [failed], "total": 2, "truncated": True}
+        size = log_file.stat().st_size
+        assert client.get(f"/api/logs/history?end={size}").json() == {"entries": [placed, failed], "cursor": 0}
+        assert client.get("/api/logs/history?end=0").json() == {"entries": [], "cursor": 0}
+
+        assert client.post("/api/logs/clear?confirm=true").json() == {"message": "Logs cleared successfully"}
+        log_file.unlink()
+        assert client.post("/api/logs/clear?confirm=true").json() == {"message": "Log file does not exist"}
+        assert client.get("/api/logs/").json() == []
+        assert client.get("/api/logs/search?q=aviator").json() == {"entries": [], "total": 0, "truncated": False}
+    finally:
+        settings.log_file = previous_log_file
+
+
+def test_debug_mode_is_read_and_switched_with_these_fields_and_no_others(client, test_db):
+    from models.setting import Setting
+
+    previous = settings.debug
+    try:
+        with patch("core.logging.setup_logging") as setup_logging:
+            switched_on = client.post("/api/logs/debug-toggle?enable=true")
+            assert client.get("/api/logs/debug-status").json() == {"debug_enabled": True}
+            switched_off = client.post("/api/logs/debug-toggle?enable=false")
+            assert client.get("/api/logs/debug-status").json() == {"debug_enabled": False}
+    finally:
+        settings.debug = previous
+
+    assert switched_on.json() == {"debug_enabled": True, "message": "Debug mode enabled"}
+    assert switched_off.json() == {"debug_enabled": False, "message": "Debug mode disabled"}
+    assert [call.kwargs for call in setup_logging.call_args_list] == [{"debug_enabled": True}, {"debug_enabled": False}]
+    assert test_db.query(Setting).filter(Setting.key == "debug_enabled").one().value == "false"
 
 
 def test_job_logs_list_and_missing_file_behavior(client, tmp_path):

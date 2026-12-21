@@ -26,6 +26,30 @@ class LogEntry(BaseModel):
     message: str
 
 
+class LogSearchResult(BaseModel):
+    entries: List[LogEntry]  # the newest matches, oldest first
+    total: int               # every match in the file
+    truncated: bool          # there are more matches than entries
+
+
+class LogHistoryPage(BaseModel):
+    entries: List[LogEntry]
+    cursor: int  # where the page before this one ends; 0 at the start of the file
+
+
+class DebugStatus(BaseModel):
+    debug_enabled: bool
+
+
+class DebugToggled(BaseModel):
+    debug_enabled: bool
+    message: str
+
+
+class LogsCleared(BaseModel):
+    message: str
+
+
 LOG_LINE_PATTERN = r'(\d{2}[/:]\d{2}[/:]\d{2} \d{2}:\d{2}:\d{2}) \| (\w+)\s+\| (.+)'
 LOG_WINDOW_BYTES = 1_000_000
 # Keep the initial window modest: Safari's Reader-availability scan repeatedly forces
@@ -119,13 +143,13 @@ def get_logs(
         return []
 
 @router.get("/search")
-def search_logs(q: str = Query(min_length=2), limit: int = Query(default=10000, le=10000)) -> dict:
+def search_logs(q: str = Query(min_length=2), limit: int = Query(default=10000, le=10000)) -> LogSearchResult:
     """Case-insensitive substring search over the WHOLE log file (the page's live search
     only covers loaded lines). Streams the file once; keeps the newest `limit` matches."""
     log_file = Path(settings.log_file)
     needle = q.strip().lower()
     if not log_file.exists() or not needle:
-        return {"entries": [], "total": 0, "truncated": False}
+        return LogSearchResult(entries=[], total=0, truncated=False)
 
     matches: deque = deque(maxlen=limit)
     total = 0
@@ -138,25 +162,25 @@ def search_logs(q: str = Query(min_length=2), limit: int = Query(default=10000, 
             if needle in message.lower():
                 total += 1
                 matches.append({'timestamp': timestamp, 'level': log_level, 'message': message})
-    return {"entries": list(matches), "total": total, "truncated": total > len(matches)}
+    return LogSearchResult(entries=list(matches), total=total, truncated=total > len(matches))
 
 
 @router.get("/history")
-def get_log_history(end: int = Query(ge=0)) -> dict:
+def get_log_history(end: int = Query(ge=0)) -> LogHistoryPage:
     """Page backwards through the log file: `end` is the cursor a previous window returned
     (the WS backlog frame carries the first one). Returns older entries plus the next cursor;
     cursor 0 means the file start was reached."""
     entries, cursor = read_log_window(end_offset=end)
-    return {"entries": entries, "cursor": cursor}
+    return LogHistoryPage(entries=entries, cursor=cursor)
 
 
 @router.get("/debug-status")
-def get_debug_status() -> dict[str, bool]:
+def get_debug_status() -> DebugStatus:
     """Get current debug mode status"""
-    return {"debug_enabled": settings.debug}
+    return DebugStatus(debug_enabled=settings.debug)
 
 @router.post("/debug-toggle")
-def toggle_debug(enable: bool, db: Session = Depends(get_db)) -> dict[str, str | bool]:
+def toggle_debug(enable: bool, db: Session = Depends(get_db)) -> DebugToggled:
     """
     Toggle debug mode and update logging level.
     """
@@ -172,10 +196,10 @@ def toggle_debug(enable: bool, db: Session = Depends(get_db)) -> dict[str, str |
     
     log_user_action(f"Debug logging {'enabled' if enable else 'disabled'}")
     
-    return {"debug_enabled": enable, "message": f"Debug mode {'enabled' if enable else 'disabled'}"}
+    return DebugToggled(debug_enabled=enable, message=f"Debug mode {'enabled' if enable else 'disabled'}")
 
 @router.post("/clear")
-def clear_logs(confirm: bool = False) -> dict[str, str]:
+def clear_logs(confirm: bool = False) -> LogsCleared:
     """Clear all log entries from the log file"""
     if not confirm:
         raise HTTPException(status_code=400, detail="Must pass confirm=true to clear logs")
@@ -188,9 +212,9 @@ def clear_logs(confirm: bool = False) -> dict[str, str]:
             with open(log_file, 'w') as f:
                 f.write('')
             log_user_action("Log file cleared")
-            return {"message": "Logs cleared successfully"}
+            return LogsCleared(message="Logs cleared successfully")
         else:
-            return {"message": "Log file does not exist"}
+            return LogsCleared(message="Log file does not exist")
     except Exception as e:
         log_error(LogTags.LOGGING, f"Error clearing logs: {str(e)}")
         raise HTTPException(status_code=500, detail="Failed to clear logs")
