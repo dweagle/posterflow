@@ -590,14 +590,20 @@ export const saveGalleryArtworkToFolder = async (
 export type { GeminiImageResponse, GeminiPromptSet, KeptGeminiImage }
 export type GeminiImageSize = GeminiImageResponse['image_size']
 export type GeminiOperation = GeminiImageResponse['operation']
+export type GeminiModel = GeminiImageResponse['model']
 
-/** Gemini's image models as offered in the Gemini modal (first = default). */
-export const GEMINI_IMAGE_MODELS: { id: string; label: string }[] = [
-  { id: 'gemini-nano-banana-2.1', label: 'Nano Banana 2.1' },
-  { id: 'gemini-nano-banana-3', label: 'Nano Banana 3' },
-  { id: 'gemini-3.1-flash-image', label: 'Nano Banana 2' },
-  { id: 'gemini-3-pro-image', label: 'Nano Banana Pro' },
-]
+// The Gemini modal's name for every model the backend takes. The first is the one it starts on
+const GEMINI_MODEL_LABELS: Record<GeminiModel, string> = {
+  'gemini-nano-banana-2.1': 'Nano Banana 2.1',
+  'gemini-nano-banana-3': 'Nano Banana 3',
+  'gemini-3.1-flash-image': 'Nano Banana 2',
+  'gemini-3-pro-image': 'Nano Banana Pro',
+}
+export const GEMINI_IMAGE_MODELS = (Object.keys(GEMINI_MODEL_LABELS) as GeminiModel[]).map((id) => ({ id, label: GEMINI_MODEL_LABELS[id] }))
+
+// Every output size the backend takes, in the order the Gemini modal lists them
+const GEMINI_SIZES_LISTED: Record<GeminiImageSize, true> = { '1K': true, '2K': true, '4K': true }
+export const GEMINI_IMAGE_SIZES = Object.keys(GEMINI_SIZES_LISTED) as GeminiImageSize[]
 
 /** The built-in prompts per operation: `detailed` is the server default, `simple` the plain
  *  alternative for when the detailed one makes Gemini balk. */
@@ -609,7 +615,7 @@ export const runGeminiImageEdit = async (
   item: { title: string; media_type: string; year?: string | number | null; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null },
   filePath: string,
   role: 'poster' | 'background',
-  opts: { operation: GeminiOperation; imageSize: GeminiImageSize; model: string; prompt?: string; season?: number | null; source: ImageSource },
+  opts: { operation: GeminiOperation; imageSize: GeminiImageSize; model: GeminiModel; prompt?: string; season?: number | null; source: ImageSource },
 ): Promise<GeminiImageResponse> => {
   return api('POST /api/maker-tools/gemini-image', {
     body: {

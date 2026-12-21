@@ -58,6 +58,33 @@ describe('GeminiImageModal', () => {
     expect(screen.getByRole('button', { name: /run again/i })).toBeTruthy()
   })
 
+  it('lists every model by its name, starts on the first and sends the one picked', async () => {
+    mockedRun.mockResolvedValue(response({ model: 'gemini-3-pro-image' }))
+    render(<GeminiImageModal mode="remove_text" image={image} role="poster" source="tmdb" item={item} onClose={() => {}} />)
+
+    const models = screen.getByLabelText('Gemini model') as HTMLSelectElement
+    expect([...models.options].map((option) => [option.value, option.textContent])).toEqual([
+      ['gemini-nano-banana-2.1', 'Nano Banana 2.1'],
+      ['gemini-nano-banana-3', 'Nano Banana 3'],
+      ['gemini-3.1-flash-image', 'Nano Banana 2'],
+      ['gemini-3-pro-image', 'Nano Banana Pro'],
+    ])
+    expect(models.value).toBe('gemini-nano-banana-2.1')
+    fireEvent.change(models, { target: { value: 'gemini-3-pro-image' } })
+    fireEvent.click(screen.getByRole('button', { name: /remove text/i }))
+
+    await waitFor(() => expect(mockedRun).toHaveBeenCalled())
+    expect(mockedRun.mock.calls[0][3].model).toBe('gemini-3-pro-image')
+  })
+
+  it('lists every output size and starts on 2K', () => {
+    render(<GeminiImageModal mode="remove_text" image={image} role="poster" source="tmdb" item={item} onClose={() => {}} />)
+
+    const sizes = screen.getByLabelText('Output size') as HTMLSelectElement
+    expect([...sizes.options].map((option) => [option.value, option.textContent])).toEqual([['1K', '1K'], ['2K', '2K'], ['4K', '4K']])
+    expect(sizes.value).toBe('2K')
+  })
+
   it('tells the user a small poster will be scaled up to the floor', () => {
     render(<GeminiImageModal mode="remove_text" image={{ ...image, width: 680, height: 1000 }} role="poster" source="tmdb" item={item} onClose={() => {}} />)
     expect(screen.getByText(/under 1000×1500, so the result is scaled up to at least that size/)).toBeTruthy()

@@ -1,6 +1,9 @@
 """Tests for services/gemini_image.py and the maker-tools Gemini image route."""
 import base64
 import io
+import re
+from pathlib import Path
+from typing import get_args
 from unittest.mock import patch
 
 import pytest
@@ -10,7 +13,12 @@ from PIL import Image
 
 import services.gemini_image as gi
 import services.gemini_kept as gk
+from api.maker_gemini import GeminiImageRequest, GeminiImageResponse
 from models.setting import upsert_setting
+
+FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "src"
+MAKER_CALLS = FRONTEND / "api" / "makerTools.ts"
+GEMINI_MODAL = FRONTEND / "components" / "maker-tools" / "GeminiImageModal.tsx"
 
 
 @pytest.fixture(autouse=True)
@@ -692,3 +700,20 @@ def test_the_kept_list_asked_for_no_title_is_empty_and_a_removal_needs_its_ref(c
     assert refused.status_code == 422 and refused.json()["detail"][0]["loc"] == ["query", "ref"]
     refused = client.post("/api/maker-tools/gemini-image/keep", json={})
     assert refused.status_code == 422 and refused.json()["detail"][0]["loc"] == ["body", "ref"]
+
+
+def test_the_modal_names_the_models_the_backend_takes_and_starts_on_its_default():
+    assert get_args(GeminiImageResponse.model_fields["model"].annotation) == gi.MODELS
+    calls = MAKER_CALLS.read_text()
+    assert "export type GeminiModel = GeminiImageResponse['model']" in calls
+    names = re.search(r"GEMINI_MODEL_LABELS: Record<GeminiModel, string> = \{\n(.*?)\n\}", calls, re.S).group(1)
+    assert re.findall(r"^\s*'([^']+)':", names, re.M)[0] == gi.DEFAULT_MODEL
+
+
+def test_the_modal_lists_the_sizes_the_backend_takes_and_starts_on_its_default():
+    assert get_args(GeminiImageResponse.model_fields["image_size"].annotation) == gi.IMAGE_SIZES
+    calls = MAKER_CALLS.read_text()
+    assert "export type GeminiImageSize = GeminiImageResponse['image_size']" in calls
+    assert "GEMINI_SIZES_LISTED: Record<GeminiImageSize, true>" in calls
+    default = GeminiImageRequest.model_fields["image_size"].default
+    assert f"useState<GeminiImageSize>('{default}')" in GEMINI_MODAL.read_text()

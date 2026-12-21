@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { Check, Download, Pin, RefreshCw, Type as TypeIcon, WandSparkles } from 'lucide-react'
 import {
   GEMINI_IMAGE_MODELS,
+  GEMINI_IMAGE_SIZES,
   type GeminiImageSize,
+  type GeminiModel,
   type GeminiImageResponse,
   type GeminiOperation,
   type GeminiPromptSet,
@@ -31,7 +33,6 @@ type Props = {
   onClose: () => void
 }
 
-const SIZES: GeminiImageSize[] = ['1K', '2K', '4K']
 // Mirrors the backend's POSTER_MIN_SIZE: a textless poster never comes back smaller than this.
 const POSTER_MIN = { w: 1000, h: 1500 }
 
@@ -162,14 +163,14 @@ export default function GeminiImageModal({ image, role, season, source, item, mo
               {isLogo && resultFigure}
               <label className="gemini-field-label">
                 Model
-                <select aria-label="Gemini model" className="gemini-field-select gemini-field-input" value={model} onChange={(e) => setModel(e.target.value)} disabled={running}>
+                <select aria-label="Gemini model" className="gemini-field-select gemini-field-input" value={model} onChange={(e) => setModel(e.target.value as GeminiModel)} disabled={running}>
                   {GEMINI_IMAGE_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
                 </select>
               </label>
               <label className="gemini-field-label">
                 Output
                 <select aria-label="Output size" className="gemini-field-select gemini-field-input" value={size} onChange={(e) => setSize(e.target.value as GeminiImageSize)} disabled={running}>
-                  {SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
+                  {GEMINI_IMAGE_SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
                 </select>
               </label>
               <p className="gemini-note">
