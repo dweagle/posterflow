@@ -68,6 +68,7 @@ def _normalize_features(features: Dict[str, Any] | None) -> Dict[str, Dict[str, 
         merged["mention"] = str(value.get("mention", "")).strip()
         merged["mention_on_error"] = bool(value.get("mention_on_error", True))
         merged["mention_on_success"] = bool(value.get("mention_on_success", False))
+        merged["mention_on_info"] = bool(value.get("mention_on_info", False))
         normalized[key] = merged
 
     return normalized
@@ -101,6 +102,7 @@ def _read_discord_config(db: Session) -> Dict[str, Any]:
     mention_raw = get_setting(db, "discord_notifications_mention")
     mention_on_error_raw = get_setting(db, "discord_notifications_mention_on_error")
     mention_on_success_raw = get_setting(db, "discord_notifications_mention_on_success")
+    mention_on_info_raw = get_setting(db, "discord_notifications_mention_on_info")
 
     enabled = (
         enabled_raw.value.strip().lower() == "true"
@@ -119,6 +121,11 @@ def _read_discord_config(db: Session) -> Dict[str, Any]:
         if mention_on_success_raw and mention_on_success_raw.value
         else False
     )
+    mention_on_info = (
+        mention_on_info_raw.value.strip().lower() == "true"
+        if mention_on_info_raw and mention_on_info_raw.value
+        else False
+    )
 
     parsed_features: Dict[str, Any] | None = None
     if features_raw and features_raw.value:
@@ -135,6 +142,7 @@ def _read_discord_config(db: Session) -> Dict[str, Any]:
         "mention": mention,
         "mention_on_error": mention_on_error,
         "mention_on_success": mention_on_success,
+        "mention_on_info": mention_on_info,
         "features": _normalize_features(parsed_features),
     }
 

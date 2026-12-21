@@ -711,6 +711,7 @@ class DiscordNotificationSettings(BaseModel):
     mention: str
     mention_on_error: bool
     mention_on_success: bool
+    mention_on_info: bool
     features: Dict[str, DiscordNotificationFeatureConfig]
 
 
@@ -769,6 +770,7 @@ def get_discord_notification_config(db: Session = Depends(get_db)) -> DiscordNot
     mention_raw = get_setting(db, "discord_notifications_mention")
     mention_on_error_raw = get_setting(db, "discord_notifications_mention_on_error")
     mention_on_success_raw = get_setting(db, "discord_notifications_mention_on_success")
+    mention_on_info_raw = get_setting(db, "discord_notifications_mention_on_info")
 
     enabled = (
         enabled_raw.value.strip().lower() == "true"
@@ -787,6 +789,11 @@ def get_discord_notification_config(db: Session = Depends(get_db)) -> DiscordNot
         if mention_on_success_raw and mention_on_success_raw.value
         else False
     )
+    mention_on_info = (
+        mention_on_info_raw.value.strip().lower() == "true"
+        if mention_on_info_raw and mention_on_info_raw.value
+        else False
+    )
 
     features: Dict[str, Any] | None = None
     if features_raw and features_raw.value:
@@ -803,6 +810,7 @@ def get_discord_notification_config(db: Session = Depends(get_db)) -> DiscordNot
         mention=mention,
         mention_on_error=mention_on_error,
         mention_on_success=mention_on_success,
+        mention_on_info=mention_on_info,
         features={
             fkey: DiscordNotificationFeatureConfig(**{
                 **fval,
@@ -863,6 +871,7 @@ def save_discord_notification_config(
     upsert_setting(db, "discord_notifications_mention", payload.mention.strip())
     upsert_setting(db, "discord_notifications_mention_on_error", "true" if payload.mention_on_error else "false")
     upsert_setting(db, "discord_notifications_mention_on_success", "true" if payload.mention_on_success else "false")
+    upsert_setting(db, "discord_notifications_mention_on_info", "true" if payload.mention_on_info else "false")
     upsert_setting(db, "discord_notifications_features", json.dumps(features))
 
     try:

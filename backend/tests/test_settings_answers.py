@@ -27,7 +27,7 @@ def _store(db, **settings):
 
 def test_the_discord_settings_answer_with_these_fields_and_no_others(client, test_db):
     assert client.get("/api/settings/notifications/discord").json() == {
-        "enabled": False, "webhook_url": "", "mention": "", "mention_on_error": True, "mention_on_success": False,
+        "enabled": False, "webhook_url": "", "mention": "", "mention_on_error": True, "mention_on_success": False, "mention_on_info": False,
         "features": _features(_DISCORD_FEATURE),
     }
 
@@ -38,6 +38,7 @@ def test_the_discord_settings_answer_with_these_fields_and_no_others(client, tes
         discord_notifications_mention=" <@&5> ",
         discord_notifications_mention_on_error="false",
         discord_notifications_mention_on_success="true",
+        discord_notifications_mention_on_info="true",
         discord_notifications_features={
             "sync": {"enabled": True, "webhook_url": f"{_HOOK}d", "mention": "<@7>", "mention_on_info": True},
             "idarr": {"on_success": False},
@@ -45,7 +46,7 @@ def test_the_discord_settings_answer_with_these_fields_and_no_others(client, tes
         },
     )
     assert client.get("/api/settings/notifications/discord").json() == {
-        "enabled": True, "webhook_url": "***masked***", "mention": "<@&5>", "mention_on_error": False, "mention_on_success": True,
+        "enabled": True, "webhook_url": "***masked***", "mention": "<@&5>", "mention_on_error": False, "mention_on_success": True, "mention_on_info": True,
         "features": _features(
             _DISCORD_FEATURE,
             sync={"enabled": True, "webhook_url": "***masked***", "mention": "<@7>", "mention_on_info": True},

@@ -661,6 +661,7 @@ export interface DiscordNotificationSettings {
   mention: string
   mention_on_error: boolean
   mention_on_success: boolean
+  mention_on_info: boolean
   features: Record<string, DiscordNotificationFeatureConfigOutput>
 }
 

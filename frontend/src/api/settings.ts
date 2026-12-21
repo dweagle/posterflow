@@ -75,8 +75,7 @@ export type AppriseNotificationFeatureConfig = AppriseNotificationFeatureConfigO
 // The Apprise settings a page keeps and saves: every field a save takes
 export type AppriseNotificationConfig = Narrowed<Required<AppriseNotificationConfigRequest>, { features: Record<string, AppriseNotificationFeatureConfig> }>
 
-// The saved settings come back without "Ping on info"
-export const getDiscordNotificationConfig = async (): Promise<Omit<DiscordNotificationConfig, 'mention_on_info'>> => {
+export const getDiscordNotificationConfig = async (): Promise<DiscordNotificationConfig> => {
   return api('GET /api/settings/notifications/discord')
 }
 
