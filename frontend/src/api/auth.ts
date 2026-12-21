@@ -1,39 +1,13 @@
-import { getData, postData } from './http'
+import type { AuthActionResult, AuthStatus, VerifyResult } from './generated/apiTypes'
+import { api } from './typedApi'
 
-export interface AuthStatus {
-  password_set: boolean
-}
+export const getAuthStatus = async (): Promise<AuthStatus> => api('GET /api/auth/status')
 
-export interface VerifyResult {
-  valid: boolean
-}
+export const verifyPassword = async (password: string): Promise<VerifyResult> =>
+  api('POST /api/auth/verify', { body: { password } })
 
-export interface AuthActionResult {
-  message: string
-}
+export const setAppPassword = async (currentPassword: string, newPassword: string): Promise<AuthActionResult> =>
+  api('POST /api/auth/set', { body: { current_password: currentPassword, new_password: newPassword } })
 
-export const getAuthStatus = async (): Promise<AuthStatus> => {
-  return getData<AuthStatus>('/api/auth/status')
-}
-
-export const verifyPassword = async (password: string): Promise<VerifyResult> => {
-  return postData<VerifyResult>('/api/auth/verify', { password })
-}
-
-export const setAppPassword = async (
-  currentPassword: string,
-  newPassword: string
-): Promise<AuthActionResult> => {
-  return postData<AuthActionResult>('/api/auth/set', {
-    current_password: currentPassword,
-    new_password: newPassword,
-  })
-}
-
-export const clearAppPassword = async (
-  currentPassword: string
-): Promise<AuthActionResult> => {
-  return postData<AuthActionResult>('/api/auth/clear', {
-    current_password: currentPassword,
-  })
-}
+export const clearAppPassword = async (currentPassword: string): Promise<AuthActionResult> =>
+  api('POST /api/auth/clear', { body: { current_password: currentPassword } })

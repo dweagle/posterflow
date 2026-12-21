@@ -17,6 +17,7 @@ from core.auth import (
     _cache,
     APP_PASSWORD_HASH_KEY,
 )
+from core.rate_limiter import limiter
 from models.setting import upsert_setting
 
 
@@ -283,6 +284,55 @@ class TestStatusEndpoint:
             set_password(test_db, "")
             test_db.commit()
             invalidate_auth_cache()
+
+
+@pytest.fixture
+def fresh_limit():
+    """The unlock and the password change count their calls for a minute; a test starts and ends at none."""
+    limiter.reset()
+    yield
+    limiter.reset()
+
+
+def test_the_auth_routes_answer_with_these_fields_and_no_others(client, test_db, fresh_limit):
+    def post(address: str, **body) -> tuple[int, dict]:
+        answer = client.post(f"/api/auth/{address}", json=body)
+        return answer.status_code, answer.json()
+
+    def status() -> dict:
+        return client.get("/api/auth/status").json()
+
+    try:
+        assert status() == {"password_set": False}
+        assert post("verify", password="anything") == (200, {"valid": True})
+        assert post("clear", current_password="") == (200, {"message": "No password was set"})
+
+        assert post("set", new_password=" first ") == (200, {"message": "Password set successfully"})
+        assert status() == {"password_set": True}
+        assert post("verify", password="first") == (200, {"valid": True})
+        assert post("verify", password="wrong") == (200, {"valid": False})
+
+        assert post("set", current_password="wrong", new_password="second") == (403, {"detail": "Current password is incorrect"})
+        assert post("set", current_password="first", new_password="  ") == (400, {"detail": "New password cannot be empty"})
+        assert post("set", current_password="first", new_password="second") == (200, {"message": "Password changed successfully"})
+        assert post("verify", password="first") == (200, {"valid": False})
+
+        assert post("clear", current_password="first") == (403, {"detail": "Current password is incorrect"})
+        assert status() == {"password_set": True}
+        assert post("clear", current_password="second") == (200, {"message": "Password removed successfully"})
+        assert status() == {"password_set": False}
+    finally:
+        set_password(test_db, "")
+        test_db.commit()
+        invalidate_auth_cache()
+
+
+def test_the_unlock_and_the_password_change_are_refused_after_ten_tries_in_a_minute(client, fresh_limit):
+    unlocks = [client.post("/api/auth/verify", json={"password": "x"}) for _ in range(11)]
+    assert [answer.status_code for answer in unlocks] == [200] * 10 + [429]
+    changes = [client.post("/api/auth/set", json={"new_password": ""}) for _ in range(11)]
+    assert [answer.status_code for answer in changes] == [400] * 10 + [429]
+    assert unlocks[-1].json() == changes[-1].json() == {"error": "Rate limit exceeded: 10 per 1 minute"}
 
 
 def test_artwork_local_image_exempt_from_password(client):

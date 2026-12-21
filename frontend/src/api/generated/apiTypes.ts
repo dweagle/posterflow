@@ -1,9 +1,21 @@
 // Generated from the backend's models by backend/util/api_contract.py. Do not edit by hand.
 // After changing a typed route, run from backend/:  python -m util.api_contract
 
+export interface AuthActionResult {
+  message: string
+}
+
+export interface AuthStatus {
+  password_set: boolean
+}
+
 export interface AvailableScripts {
   scripts: string[]
   scripts_dir: string
+}
+
+export interface ClearPasswordRequest {
+  current_password: string
 }
 
 export interface DebugStatus {
@@ -332,6 +344,11 @@ export interface ScriptLogging {
   enabled: boolean
 }
 
+export interface SetPasswordRequest {
+  current_password?: string
+  new_password: string
+}
+
 export interface SetupStatus {
   setup_complete: boolean
 }
@@ -417,8 +434,20 @@ export interface TmdbTvDetails {
   tvdb_seasons: TmdbSeasonInfo[]
 }
 
+export interface VerifyPasswordRequest {
+  password: string
+}
+
+export interface VerifyResult {
+  valid: boolean
+}
+
 // Every typed route: what it takes and what it answers
 export interface ApiRoutes {
+  'POST /api/auth/clear': { body: ClearPasswordRequest; response: AuthActionResult }
+  'POST /api/auth/set': { body: SetPasswordRequest; response: AuthActionResult }
+  'GET /api/auth/status': { response: AuthStatus }
+  'POST /api/auth/verify': { body: VerifyPasswordRequest; response: VerifyResult }
   'GET /api/job-logs/': { response: JobLogs }
   'GET /api/job-logs/{job_type}/{filename}': { path: { job_type: string; filename: string }; response: JobLogContent }
   'GET /api/jobs/': { response: JobSchema[] }

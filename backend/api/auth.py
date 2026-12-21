@@ -7,7 +7,6 @@ check status and unlock the app even before a password has been entered.
 import traceback
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
-from typing import Dict, Any
 from pydantic import BaseModel
 from database import get_db
 from core.auth import (
@@ -35,10 +34,22 @@ class ClearPasswordRequest(BaseModel):
     current_password: str
 
 
+class AuthStatus(BaseModel):
+    password_set: bool
+
+
+class VerifyResult(BaseModel):
+    valid: bool
+
+
+class AuthActionResult(BaseModel):
+    message: str
+
+
 @router.get("/status")
-def get_auth_status(db: Session = Depends(get_db)) -> Dict[str, bool]:
+def get_auth_status(db: Session = Depends(get_db)) -> AuthStatus:
     """Returns whether a password has been configured. Always unauthenticated."""
-    return {"password_set": is_password_set(db)}
+    return AuthStatus(password_set=is_password_set(db))
 
 
 @router.post("/verify")
@@ -47,12 +58,12 @@ def verify_password_endpoint(
     request: Request,
     payload: VerifyPasswordRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, bool]:
+) -> VerifyResult:
     """Verify a password without changing anything. Returns {valid: bool}. Always unauthenticated."""
     valid = check_password(db, payload.password)
     if not valid:
         log_warning(LogTags.API, "Failed unlock attempt")
-    return {"valid": valid}
+    return VerifyResult(valid=valid)
 
 
 @router.post("/set")
@@ -61,7 +72,7 @@ def set_password_endpoint(
     request: Request,
     payload: SetPasswordRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> AuthActionResult:
     """
     Set or change the app password.
 
@@ -85,7 +96,7 @@ def set_password_endpoint(
         invalidate_auth_cache()
         action = "changed" if password_currently_set else "set"
         log_user_action(f"App password {action}")
-        return {"message": f"Password {action} successfully"}
+        return AuthActionResult(message=f"Password {action} successfully")
     except Exception as e:
         db.rollback()
         log_error(LogTags.API, f"Failed to set app password: {e}\n{traceback.format_exc()}")
@@ -96,10 +107,10 @@ def set_password_endpoint(
 def clear_password_endpoint(
     payload: ClearPasswordRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> AuthActionResult:
     """Remove the app password. Requires the current password to confirm."""
     if not is_password_set(db):
-        return {"message": "No password was set"}
+        return AuthActionResult(message="No password was set")
 
     if not check_password(db, payload.current_password):
         log_warning(LogTags.API, "Failed password removal attempt – wrong current password")
@@ -110,7 +121,7 @@ def clear_password_endpoint(
         db.commit()
         invalidate_auth_cache()
         log_user_action("App password removed")
-        return {"message": "Password removed successfully"}
+        return AuthActionResult(message="Password removed successfully")
     except Exception as e:
         db.rollback()
         log_error(LogTags.API, f"Failed to remove app password: {e}\n{traceback.format_exc()}")
