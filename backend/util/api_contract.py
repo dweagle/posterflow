@@ -11,16 +11,18 @@ from typing import Any, Iterable
 from fastapi import APIRouter
 from fastapi.openapi.utils import get_openapi
 
-from api import asset_rename, auth, database, job_logs, jobs, logs, maker_images, maker_monitor, maker_poster_check, maker_search, poster_reminders, schedules, scripts, setup, test
+from api import asset_rename, auth, backup, database, job_logs, jobs, logs, maker_images, maker_monitor, maker_poster_check, maker_search, poster_reminders, schedules, scripts, setup, test
 
 # The routers whose routes the frontend calls by type. A router joins by being listed here
 TYPED_ROUTERS: tuple[APIRouter, ...] = (
     poster_reminders.router, schedules.router, jobs.router, maker_search.router, maker_poster_check.router, setup.router,
     maker_monitor.router, maker_images.router, job_logs.router, logs.router, scripts.router, auth.router,
-    asset_rename.router, database.router, test.router,
+    asset_rename.router, database.router, test.router, backup.router,
 )
-# Routes of a typed router that answer a file. The frontend writes their address itself, as a link or an image's source
+# Routes of a typed router that answer a file or take one. The frontend writes their address itself
 NOT_TYPED: tuple[str, ...] = (
+    "GET /api/backup/",
+    "POST /api/backup/",
     "GET /api/job-logs/{job_type}/{filename}/download",
     "GET /api/maker-tools/tmdb/image-proxy",
     "GET /api/maker-tools/tvdb/image-proxy",

@@ -35,6 +35,11 @@ export interface AvailableScripts {
   scripts_dir: string
 }
 
+export interface BackupSaved {
+  message: string
+  path: string
+}
+
 export interface CleanupDone {
   success: boolean
   deleted_count: number
@@ -525,6 +530,7 @@ export interface ApiRoutes {
   'POST /api/auth/set': { body: SetPasswordRequest; response: AuthActionResult }
   'GET /api/auth/status': { response: AuthStatus }
   'POST /api/auth/verify': { body: VerifyPasswordRequest; response: VerifyResult }
+  'POST /api/backup/save': { response: BackupSaved }
   'POST /api/database/cleanup/execute': { query?: { confirm?: boolean }; response: CleanupDone }
   'GET /api/database/cleanup/preview': { query?: { full?: boolean }; response: CleanupPreview }
   'GET /api/job-logs/': { response: JobLogs }

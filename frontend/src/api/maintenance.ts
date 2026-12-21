@@ -1,4 +1,4 @@
-import type { CleanupDone, CleanupPreview } from './generated/apiTypes'
+import type { BackupSaved, CleanupDone, CleanupPreview } from './generated/apiTypes'
 import { getData, postData } from './http'
 import { api } from './typedApi'
 
@@ -9,8 +9,8 @@ export const downloadBackup = async (): Promise<Blob> => {
   })
 }
 
-export const saveBackupToLocation = async (): Promise<{ message: string; path: string }> => {
-  return postData('/api/backup/save')
+export const saveBackupToLocation = async (): Promise<BackupSaved> => {
+  return api('POST /api/backup/save')
 }
 
 export const uploadBackup = async (file: File): Promise<{ message: string; restored_files: Record<string, boolean> }> => {

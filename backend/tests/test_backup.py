@@ -386,3 +386,15 @@ def test_save_endpoint_writes_backup_to_configured_location(client, test_db, tmp
     assert data["path"].startswith(str(dest_dir))
     assert "saved" in data["message"].lower()
     assert len(list(dest_dir.glob("posterflow_backup_*.zip"))) == 1
+
+
+def test_the_save_answers_with_these_fields_and_no_others(client, test_db, tmp_path, monkeypatch):
+    _make_config_dir(tmp_path, monkeypatch)
+    dest_dir = tmp_path / "manual-backups"
+    upsert_setting(test_db, "backup_location", str(dest_dir))
+    test_db.commit()
+
+    answer = client.post("/api/backup/save").json()
+
+    (saved,) = dest_dir.glob("posterflow_backup_*.zip")
+    assert answer == {"message": f"Backup saved to {saved}", "path": str(saved)}

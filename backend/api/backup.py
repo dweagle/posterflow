@@ -3,6 +3,7 @@ Backup and restore endpoints for PosterFlow configuration
 """
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 from pathlib import Path
@@ -34,6 +35,11 @@ DRIVES_CACHE = CONFIG_DIR / "drives_cache.json"
 ARTWORK_DRIVES_CACHE = CONFIG_DIR / "artwork_drives_cache.json"
 
 
+class BackupSaved(BaseModel):
+    message: str
+    path: str  # where the zip was written
+
+
 @router.get("/")
 def create_backup() -> FileResponse:
     """
@@ -58,17 +64,14 @@ def create_backup() -> FileResponse:
 
 
 @router.post("/save")
-def save_backup_to_location(db: Session = Depends(get_db)) -> Dict[str, str]:
+def save_backup_to_location(db: Session = Depends(get_db)) -> BackupSaved:
     """
     Create a backup zip in the configured backup location (same as scheduled backups)
     """
     try:
         backup_path = run_backup_to_location(db)
         log_user_action("Manual backup saved to backup location", path=str(backup_path))
-        return {
-            "message": f"Backup saved to {backup_path}",
-            "path": str(backup_path),
-        }
+        return BackupSaved(message=f"Backup saved to {backup_path}", path=str(backup_path))
     except UnsupportedDatabaseBackup as e:
         raise HTTPException(status_code=501, detail=str(e))
     except Exception as e:
