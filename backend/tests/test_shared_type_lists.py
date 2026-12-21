@@ -60,6 +60,8 @@ KNOWN_PARTIAL_LISTS = {
         "services/artwork_finder.py": [ITEM, ITEM],
         "services/match_report.py": [ITEM],
         "util/posters/scanner.py": [ITEM],
+        # what a kept Gemini result is filed as, which a poster is too
+        "services/gemini_kept.py": [("background", "logo")],
         # the types one step leaves out on purpose
         "api/artwork_finder.py": [("background", "squareart")],
         "services/idarr_runner.py": [("background", "card", "squareart")],

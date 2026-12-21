@@ -9,10 +9,13 @@ const call = api as unknown as (route: string, input?: unknown) => Promise<unkno
 
 const originalAdapter = client.defaults.adapter
 let sent: Sent[] = []
+let limits: unknown[] = []
 
 beforeEach(() => {
   sent = []
+  limits = []
   client.defaults.adapter = async (config) => {
+    limits.push(config.timeout)
     sent.push({ call: `${config.method} ${config.url}`, data: config.data, params: config.params })
     return { data: { ok: true }, status: 200, statusText: 'OK', headers: {}, config }
   }
@@ -39,6 +42,15 @@ describe('api', () => {
     await call('PATCH /api/things/{thing_id}', { path: { thing_id: 7 }, query: { force: true }, body: { name: 'x' } })
 
     expect(sent).toEqual([{ call: 'patch /api/things/7', data: JSON.stringify({ name: 'x' }), params: { force: true } }])
+  })
+
+  it('gives a call its time limit, with or without a query, and none when it names none', async () => {
+    await call('POST /api/things', { body: { name: 'x' }, timeout: 5000 })
+    await call('GET /api/things', { query: { force: true }, timeout: 250 })
+    await call('GET /api/things', { query: { force: true } })
+
+    expect(limits).toEqual([5000, 250, 0])
+    expect(sent.map((request) => request.params)).toEqual([undefined, { force: true }, { force: true }])
   })
 
   it('refuses a route whose method it cannot send', async () => {

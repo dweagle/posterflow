@@ -16,8 +16,9 @@ REF_PREFIX = "gemini:"
 PENDING_TTL = 60 * 60            # a result the user never kept
 KEPT_TTL = 7 * 24 * 60 * 60      # a kept result never exported
 MIME = {"jpg": "image/jpeg", "png": "image/png"}
+ROLES = ("poster", "background", "logo")   # what a result is filed as
 _KEY_RE = re.compile(r"^(tmdb|tvdb|title)-[a-z0-9-]{1,60}$")
-_NAME_RE = re.compile(r"^(poster|background|logo)-[0-9a-f]{12}\.(jpg|png)$")
+_NAME_RE = re.compile(rf"^({'|'.join(ROLES)})-[0-9a-f]{{12}}\.(jpg|png)$")
 
 
 def folder() -> Path:

@@ -1,5 +1,9 @@
-import client, { API_URL, deleteData, getData, postData, putData } from './http'
+import client, { API_URL, getData, postData, putData } from './http'
 import type {
+  GeminiImageResponse,
+  GeminiPromptSet,
+  GeminiPrompts,
+  KeptGeminiImage,
   MakerMonitorConfigOutput,
   MakerMonitorRunQueuedResponse,
   MakerMonitorRunRequest,
@@ -583,8 +587,9 @@ export const saveGalleryArtworkToFolder = async (
 
 // ── Gemini image edits (experimental) ───────────────────────────────────────
 
-export type GeminiImageSize = '1K' | '2K' | '4K'
-export type GeminiOperation = 'remove_text' | 'extract_logo'
+export type { GeminiImageResponse, GeminiPromptSet, KeptGeminiImage }
+export type GeminiImageSize = GeminiImageResponse['image_size']
+export type GeminiOperation = GeminiImageResponse['operation']
 
 /** Gemini's image models as offered in the Gemini modal (first = default). */
 export const GEMINI_IMAGE_MODELS: { id: string; label: string }[] = [
@@ -594,28 +599,9 @@ export const GEMINI_IMAGE_MODELS: { id: string; label: string }[] = [
   { id: 'gemini-3-pro-image', label: 'Nano Banana Pro' },
 ]
 
-export interface GeminiImageResponse {
-  operation: GeminiOperation
-  ref: string              // the parked server copy ('gemini:<item>/<file>'); Keep turns it into a gallery tile
-  file_url: string
-  image_base64: string
-  mime_type: string        // image/jpeg for a textless redraw, image/png for a logo
-  width: number            // the result's size: the source's for a redraw, the trimmed mark for a logo
-  height: number
-  output_width: number     // what Gemini actually rendered
-  output_height: number
-  model: string
-  image_size: GeminiImageSize
-  elapsed_seconds: number
-  filename: string         // the gallery download name (+ " - textless" for a redraw)
-}
-
 /** The built-in prompts per operation: `detailed` is the server default, `simple` the plain
  *  alternative for when the detailed one makes Gemini balk. */
-export interface GeminiPromptSet { detailed: string; simple: string }
-
-export const getGeminiPrompts = (): Promise<Record<GeminiOperation, GeminiPromptSet>> =>
-  getData<Record<GeminiOperation, GeminiPromptSet>>('/api/maker-tools/gemini-image/prompts')
+export const getGeminiPrompts = (): Promise<GeminiPrompts> => api('GET /api/maker-tools/gemini-image/prompts')
 
 /** Ask Gemini to redraw a gallery image without its text, or to lift its title logo out.
  *  Slow (10 to 60 s) and billed to the user's key. */
@@ -625,50 +611,36 @@ export const runGeminiImageEdit = async (
   role: 'poster' | 'background',
   opts: { operation: GeminiOperation; imageSize: GeminiImageSize; model: string; prompt?: string; season?: number | null; source: ImageSource },
 ): Promise<GeminiImageResponse> => {
-  return postData<GeminiImageResponse>('/api/maker-tools/gemini-image', {
-    path: filePath,
-    operation: opts.operation,
-    role,
-    source: opts.source,
-    image_size: opts.imageSize,
-    model: opts.model,
-    prompt: opts.prompt || undefined,
-    title: item.title,
-    media_type: item.media_type,
-    year: item.year ? Number(item.year) : undefined,
-    tmdb_id: item.tmdb_id ?? undefined,
-    tvdb_id: item.tvdb_id ?? undefined,
-    imdb_id: item.imdb_id ?? undefined,
-    season: opts.season ?? undefined,
-  }, { timeout: 300_000 })
+  return api('POST /api/maker-tools/gemini-image', {
+    body: {
+      path: filePath,
+      operation: opts.operation,
+      role,
+      source: opts.source,
+      image_size: opts.imageSize,
+      model: opts.model,
+      prompt: opts.prompt || undefined,
+      title: item.title,
+      media_type: item.media_type,
+      year: item.year ? Number(item.year) : undefined,
+      tmdb_id: item.tmdb_id ?? undefined,
+      tvdb_id: item.tvdb_id ?? undefined,
+      imdb_id: item.imdb_id ?? undefined,
+      season: opts.season ?? undefined,
+    },
+    timeout: 300_000,
+  })
 }
 
-/** A Gemini result the user kept. It lives in the server's gemini folder until a PSD export uses it. */
-export interface KeptGeminiImage {
-  ref: string
-  role: 'poster' | 'background' | 'logo'
-  source: ImageSource
-  season: number | null
-  operation: GeminiOperation
-  width: number
-  height: number
-  download_name: string
-  url_full: string
-  url_thumb: string
-}
-
+// A kept result lives in the server's gemini folder until a PSD export uses it
 export const keepGeminiImage = (ref: string): Promise<KeptGeminiImage> =>
-  postData<KeptGeminiImage>('/api/maker-tools/gemini-image/keep', { ref })
+  api('POST /api/maker-tools/gemini-image/keep', { body: { ref } })
 
-export const getKeptGeminiImages = (item: { title: string; tmdb_id?: number | null; tvdb_id?: number | null }): Promise<KeptGeminiImage[]> => {
-  const params = new URLSearchParams({ title: item.title })
-  if (item.tmdb_id) params.set('tmdb_id', String(item.tmdb_id))
-  if (item.tvdb_id) params.set('tvdb_id', String(item.tvdb_id))
-  return getData<KeptGeminiImage[]>(`/api/maker-tools/gemini-image/kept?${params.toString()}`)
-}
+export const getKeptGeminiImages = (item: { title: string; tmdb_id?: number | null; tvdb_id?: number | null }): Promise<KeptGeminiImage[]> =>
+  api('GET /api/maker-tools/gemini-image/kept', { query: { title: item.title, tmdb_id: item.tmdb_id || undefined, tvdb_id: item.tvdb_id || undefined } })
 
 export const deleteKeptGeminiImage = (ref: string): Promise<{ deleted: boolean }> =>
-  deleteData<{ deleted: boolean }>(`/api/maker-tools/gemini-image/kept?ref=${encodeURIComponent(ref)}`)
+  api('DELETE /api/maker-tools/gemini-image/kept', { query: { ref } })
 
 export const isGeminiRef = (path: string): boolean => path.startsWith('gemini:')
 

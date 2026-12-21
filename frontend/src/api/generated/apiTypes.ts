@@ -87,6 +87,57 @@ export interface FoundLibrary {
   enabled: boolean
 }
 
+export interface GeminiImageDeleted {
+  deleted: boolean
+}
+
+export interface GeminiImageRequest {
+  path: string
+  operation?: string
+  role?: string
+  image_size?: string
+  model?: string | null
+  prompt?: string | null
+  source?: string
+  title?: string
+  media_type?: string
+  year?: number | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  season?: number | null
+}
+
+export interface GeminiImageResponse {
+  operation: 'remove_text' | 'extract_logo'
+  ref: string
+  file_url: string
+  image_base64: string
+  mime_type: string
+  width: number
+  height: number
+  output_width: number
+  output_height: number
+  model: 'gemini-nano-banana-2.1' | 'gemini-nano-banana-3' | 'gemini-3.1-flash-image' | 'gemini-3-pro-image'
+  image_size: '1K' | '2K' | '4K'
+  elapsed_seconds: number
+  filename: string
+}
+
+export interface GeminiKeepRequest {
+  ref: string
+}
+
+export interface GeminiPromptSet {
+  detailed: string
+  simple: string
+}
+
+export interface GeminiPrompts {
+  remove_text: GeminiPromptSet
+  extract_logo: GeminiPromptSet
+}
+
 export interface HookConfigInput {
   enabled?: boolean
   script?: string
@@ -153,6 +204,19 @@ export interface JobSchema {
   error: string | null
   started_at: string
   completed_at: string | null
+}
+
+export interface KeptGeminiImage {
+  ref: string
+  role: 'poster' | 'background' | 'logo'
+  source: 'tmdb' | 'tvdb' | 'fanart' | 'apple'
+  season: number | null
+  operation: 'remove_text' | 'extract_logo'
+  width: number
+  height: number
+  download_name: string
+  url_full: string
+  url_thumb: string
 }
 
 export interface LabeledHook {
@@ -552,6 +616,11 @@ export interface ApiRoutes {
   'GET /api/maker-tools/apple/season-images': { query: { title: string; season_number: number; year?: number; tmdb_id?: number; language?: string }; response: TmdbImagesResponse }
   'GET /api/maker-tools/fanart/images': { query: { media_type: string; tmdb_id?: number; tvdb_id?: number; imdb_id?: string; language?: string }; response: TmdbImagesResponse }
   'GET /api/maker-tools/fanart/season-images': { query: { tvdb_id: number; season_number: number; language?: string }; response: TmdbImagesResponse }
+  'POST /api/maker-tools/gemini-image': { body: GeminiImageRequest; response: GeminiImageResponse }
+  'POST /api/maker-tools/gemini-image/keep': { body: GeminiKeepRequest; response: KeptGeminiImage }
+  'GET /api/maker-tools/gemini-image/kept': { query?: { title?: string; tmdb_id?: number | null; tvdb_id?: number | null }; response: KeptGeminiImage[] }
+  'DELETE /api/maker-tools/gemini-image/kept': { query: { ref: string }; response: GeminiImageDeleted }
+  'GET /api/maker-tools/gemini-image/prompts': { response: GeminiPrompts }
   'POST /api/maker-tools/monitor/alert': { body: MonitorAlertRequest; response: MonitorAlert }
   'GET /api/maker-tools/monitor/config': { response: MakerMonitorConfigOutput }
   'POST /api/maker-tools/monitor/config': { body: MakerMonitorConfigInput; response: MakerMonitorConfigOutput }

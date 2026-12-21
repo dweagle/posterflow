@@ -660,3 +660,35 @@ def test_a_ref_that_does_not_start_with_gemini_is_not_kept_served_or_removed(cli
     assert client.get("/api/maker-tools/gemini-image/file", params={"ref": disguised}).status_code == 404
     assert client.delete("/api/maker-tools/gemini-image/kept", params={"ref": disguised}).json() == {"deleted": False}
     assert gk.is_valid_ref(ref)
+
+
+def _file_address(ref: str) -> str:
+    return "/api/maker-tools/gemini-image/file?ref=" + ref.replace(":", "%3A").replace("/", "%2F")
+
+
+def test_keeping_a_result_answers_with_these_fields_and_the_list_carries_the_same(client, test_db):
+    _save_key(test_db)
+    ref = _edit(client, **_kept_item_json())[0].json()["ref"]
+    tile = {
+        "ref": ref, "role": "poster", "source": "tvdb", "season": 2, "operation": "remove_text",
+        "width": 20, "height": 30, "download_name": "Fight Club (1999) {tmdb-550} - Season 2 - textless.jpg",
+        "url_full": _file_address(ref), "url_thumb": _file_address(ref),
+    }
+    assert _keep(client, ref) == tile
+    assert client.get("/api/maker-tools/gemini-image/kept", params={"tmdb_id": 550}).json() == [tile]
+
+
+def test_a_kept_result_whose_note_says_only_its_kind_reads_as_a_redraw_from_the_tmdb_tab(client):
+    ref = gk.save_pending(b"\xff\xd8kept", ext="jpg", key="tmdb-550", meta={"role": "background"})
+    assert _keep(client, ref) == {
+        "ref": ref, "role": "background", "source": "tmdb", "season": None, "operation": "remove_text",
+        "width": 0, "height": 0, "download_name": "", "url_full": _file_address(ref), "url_thumb": _file_address(ref),
+    }
+
+
+def test_the_kept_list_asked_for_no_title_is_empty_and_a_removal_needs_its_ref(client):
+    assert client.get("/api/maker-tools/gemini-image/kept").json() == []
+    refused = client.delete("/api/maker-tools/gemini-image/kept")
+    assert refused.status_code == 422 and refused.json()["detail"][0]["loc"] == ["query", "ref"]
+    refused = client.post("/api/maker-tools/gemini-image/keep", json={})
+    assert refused.status_code == 422 and refused.json()["detail"][0]["loc"] == ["body", "ref"]
