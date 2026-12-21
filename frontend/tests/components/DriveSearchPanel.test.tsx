@@ -66,6 +66,25 @@ describe('DriveSearchPanel', () => {
     expect(screen.getByText('Pinned · Elsewhere (2001)')).toBeTruthy()
   })
 
+  it('filters poster drives by their style', async () => {
+    const own = { ...hit.drives[0], drive_id: 'own-1', drive_name: 'My Posters', drive_type: 'custom', style_type: 'Custom', is_custom: true }
+    const other = { ...hit.drives[0], drive_id: 'xx-1', drive_name: 'Other Style Drive', drive_type: 'xx2k', style_type: 'XX2K' }
+    searchPosters.mockResolvedValue({ query: 'Movie One', count: 1, items: [{ ...hit, drive_count: 3, drives: [hit.drives[0], own, other] }] })
+    const user = userEvent.setup()
+    render(<DriveSearchPanel initialQuery="Movie One" />)
+    await screen.findByText('CL Drive')
+    expect(screen.getByText('My Posters')).toBeTruthy()
+    // a style with no filter here stays out
+    expect(screen.queryByText('Other Style Drive')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Custom' }))
+    expect(screen.queryByText('My Posters')).toBeNull()
+    expect(screen.getByText('CL Drive')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'CL2K' }))
+    expect(screen.queryByText('CL Drive')).toBeNull()
+  })
+
   it('stays read-only without a handler', async () => {
     searchPosters.mockResolvedValue({ query: 'Movie One', count: 1, items: [hit] })
     render(<DriveSearchPanel initialQuery="Movie One" />)
@@ -131,6 +150,21 @@ describe('DriveSearchPanel artwork mode', () => {
     await waitFor(() => expect(searchArtwork).toHaveBeenLastCalledWith('Movie One', ['logo', 'background', 'squareart', 'card']))
     expect(await screen.findByText('Movie One (2020) - S01E01')).toBeTruthy()
     expect(screen.getByText('Card')).toBeTruthy()
+  })
+
+  it("keeps a user's own artwork drive when Custom is switched off for posters", async () => {
+    const ownArt = { ...artHit, drives: [{ ...artHit.drives[0], drive_id: 'art-own', drive_name: 'My Own Art', drive_type: 'custom', is_custom: true }] }
+    searchPosters.mockResolvedValue({ query: 'Movie One', count: 1, items: [hit] })
+    searchArtwork.mockResolvedValue({ query: 'Movie One', count: 1, items: [ownArt] })
+    const user = userEvent.setup()
+    render(<DriveSearchPanel initialQuery="Movie One" />)
+    await screen.findByText('CL Drive')
+
+    await user.click(screen.getByRole('button', { name: 'Custom' }))
+    await user.click(screen.getByRole('tab', { name: 'Artwork' }))
+
+    expect(await screen.findByText('My Own Art')).toBeTruthy()
+    expect(screen.getByText('CUSTOM')).toBeTruthy()
   })
 
   it('hides the kind toggle when locked to posters', async () => {

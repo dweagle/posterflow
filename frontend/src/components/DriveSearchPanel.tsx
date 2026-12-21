@@ -128,8 +128,8 @@ export default function DriveSearchPanel({
         return
       }
       hit.drives.forEach((drive) => {
-        // Poster drives filter by style; artwork drives have no style scheme.
-        if (drive.drive_type !== 'artwork' && (!shownStyles[drive.drive_type] || hiddenStyles.has(drive.drive_type.toUpperCase()))) {
+        // Only poster hits filter by drive style. An artwork drive has none, a user's own included
+        if (hit.type === null && (!shownStyles[drive.drive_type] || hiddenStyles.has(drive.drive_type.toUpperCase()))) {
           return
         }
 
