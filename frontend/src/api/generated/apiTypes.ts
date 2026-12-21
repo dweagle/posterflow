@@ -30,6 +30,27 @@ export interface AvailableScripts {
   scripts_dir: string
 }
 
+export interface CleanupDone {
+  success: boolean
+  deleted_count: number
+  poster_records_deleted: number
+  artwork_records_deleted: number
+  deleted_ids: number[]
+  by_location: Record<string, number>
+  drive_counters_refreshed: number
+  message: string
+}
+
+export interface CleanupPreview {
+  total_records: number
+  orphaned_count: number
+  by_location: Record<string, number>
+  by_drive: Record<string, number>
+  would_delete: number
+  orphaned_records: OrphanedRecord[] | null
+  sample_records: OrphanedRecord[] | null
+}
+
 export interface ClearPasswordRequest {
   current_password: string
 }
@@ -262,6 +283,18 @@ export interface MonitorShowWithAlert {
   alert: MonitorAlert | null
 }
 
+export interface OrphanedRecord {
+  id: number
+  asset_type: string
+  file_name: string
+  file_path: string
+  drive_id: string
+  drive_name: string
+  reason: string
+  downloaded_at: string | null
+  last_processed: string | null
+}
+
 export interface PosterCheckItem {
   tmdb_id?: number | null
   tvdb_id?: number | null
@@ -464,6 +497,8 @@ export interface ApiRoutes {
   'POST /api/auth/set': { body: SetPasswordRequest; response: AuthActionResult }
   'GET /api/auth/status': { response: AuthStatus }
   'POST /api/auth/verify': { body: VerifyPasswordRequest; response: VerifyResult }
+  'POST /api/database/cleanup/execute': { query?: { confirm?: boolean }; response: CleanupDone }
+  'GET /api/database/cleanup/preview': { query?: { full?: boolean }; response: CleanupPreview }
   'GET /api/job-logs/': { response: JobLogs }
   'GET /api/job-logs/{job_type}/{filename}': { path: { job_type: string; filename: string }; response: JobLogContent }
   'GET /api/jobs/': { response: JobSchema[] }

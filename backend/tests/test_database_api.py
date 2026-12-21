@@ -237,3 +237,65 @@ def test_cleanup_execute_resets_counters_of_an_artwork_drive_whose_folder_is_gon
 
     test_db.refresh(drive)
     assert (drive.sync_file_count, drive.last_files_transferred, drive.last_synced) == (0, 0, None)
+
+
+# ---------------------------------------------------------------------------
+# The answers, field for field
+# ---------------------------------------------------------------------------
+
+WHEN = datetime(2026, 2, 15, 10, 0, tzinfo=timezone.utc)
+WHEN_SENT = "2026-02-15T10:00:00+00:00"
+
+
+def _two_gone_and_one_kept(test_db, tmp_path) -> tuple[dict, dict]:
+    """A poster and an artwork whose files are gone, as the preview lists them, beside a poster whose file is there."""
+    kept = tmp_path / "kept.jpg"
+    kept.write_bytes(b"img")
+    poster = Poster(drive_id="drv-1", file_name="gone.jpg", file_path="/no/such/Movies/gone.jpg", downloaded_at=WHEN, last_processed=WHEN)
+    artwork = Artwork(artwork_drive_id="art-1", artwork_type="logo", file_name="gone - logo.png",
+                      file_path="/no/such/gone - logo.png", downloaded_at=WHEN)
+    test_db.add_all([
+        Drive(name="Maker", drive_id="drv-1", style_type="MM2K", subscribed=True),
+        ArtworkDrive(name="Art", drive_id="art-1", subscribed=False),
+        Poster(drive_id="drv-1", file_name="kept.jpg", file_path=str(kept)),
+        poster,
+        artwork,
+    ])
+    test_db.commit()
+    return (
+        {"id": poster.id, "asset_type": "poster", "file_name": "gone.jpg", "file_path": "/no/such/Movies/gone.jpg",
+         "drive_id": "drv-1", "drive_name": "Maker", "reason": "File deleted from disk",
+         "downloaded_at": WHEN_SENT, "last_processed": WHEN_SENT},
+        {"id": artwork.id, "asset_type": "artwork", "file_name": "gone - logo.png", "file_path": "/no/such/gone - logo.png",
+         "drive_id": "art-1", "drive_name": "Art", "reason": "Drive unsubscribed",
+         "downloaded_at": WHEN_SENT, "last_processed": None},
+    )
+
+
+def test_the_cleanup_preview_answers_with_these_fields_and_no_others(client, test_db, tmp_path):
+    gone = list(_two_gone_and_one_kept(test_db, tmp_path))
+    counts = {"total_records": 3, "orphaned_count": 2, "by_location": {"Maker": 1, "Art": 1}, "by_drive": {"Maker": 1, "Art": 1},
+              "would_delete": 2}
+
+    full = client.get("/api/database/cleanup/preview?full=true").json()
+    assert full == {**counts, "orphaned_records": gone, "sample_records": None}
+    assert client.get("/api/database/cleanup/preview").json() == {**counts, "orphaned_records": None, "sample_records": gone}
+
+
+def test_the_cleanup_answers_with_these_fields_and_no_others(client, test_db, tmp_path):
+    poster, artwork = _two_gone_and_one_kept(test_db, tmp_path)
+
+    refused = client.post("/api/database/cleanup/execute")
+    assert (refused.status_code, refused.json()) == (400, {"detail": "Must pass confirm=true to execute cleanup"})
+
+    answer = client.post("/api/database/cleanup/execute?confirm=true").json()
+    assert answer == {
+        "success": True,
+        "deleted_count": 2,
+        "poster_records_deleted": 1,
+        "artwork_records_deleted": 1,
+        "deleted_ids": [poster["id"], artwork["id"]],
+        "by_location": {"other": 1, "artwork": 1},
+        "drive_counters_refreshed": 2,
+        "message": "Successfully deleted 2 orphaned records (1 poster, 1 artwork)",
+    }

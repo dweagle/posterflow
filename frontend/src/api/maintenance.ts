@@ -1,4 +1,6 @@
+import type { CleanupDone, CleanupPreview } from './generated/apiTypes'
 import { getData, postData } from './http'
+import { api } from './typedApi'
 
 // Backup and Restore
 export const downloadBackup = async (): Promise<Blob> => {
@@ -23,40 +25,13 @@ export const uploadBackup = async (file: File): Promise<{ message: string; resto
 }
 
 // Database Maintenance
-export interface DatabaseStats {
-  total_records: number
-  orphaned_count: number
-  by_location: Record<string, number>
-  by_drive: Record<string, number>
-  would_delete: number
-  sample_records?: Array<{
-    id: number
-    asset_type?: 'poster' | 'artwork'
-    file_name: string
-    file_path: string
-    drive_id: string
-    drive_name: string
-    reason?: string
-    downloaded_at: string | null
-    last_processed: string | null
-  }>
-  orphaned_records?: Array<{
-    id: number
-    asset_type?: 'poster' | 'artwork'
-    file_name: string
-    file_path: string
-    drive_id: string
-    drive_name: string
-    reason?: string
-    downloaded_at: string | null
-    last_processed: string | null
-  }>
-}
+// The records whose file is gone, as the backend's cleanup preview answers them
+export type DatabaseStats = CleanupPreview
 
 export const getDatabaseStats = async (): Promise<DatabaseStats> => {
-  return getData('/api/database/cleanup/preview?full=true')
+  return api('GET /api/database/cleanup/preview', { query: { full: true } })
 }
 
-export const cleanupDatabase = async (): Promise<{ deleted_count: number; message: string }> => {
-  return postData('/api/database/cleanup/execute?confirm=true')
+export const cleanupDatabase = async (): Promise<CleanupDone> => {
+  return api('POST /api/database/cleanup/execute', { query: { confirm: true } })
 }

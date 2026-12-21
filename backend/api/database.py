@@ -5,8 +5,9 @@ Endpoints for database cleanup and maintenance operations.
 """
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from typing import Any, Dict
+from typing import Any, Dict, List
 import os
 
 from database import get_db
@@ -31,8 +32,41 @@ def _orphan_reason(drive: Any, fallback_id: str | None) -> tuple[str, str]:
 router = APIRouter(prefix="/api/database", tags=["database"])
 
 
+class OrphanedRecord(BaseModel):
+    id: int
+    asset_type: str  # "poster" or "artwork"
+    file_name: str
+    file_path: str
+    drive_id: str
+    drive_name: str
+    reason: str
+    downloaded_at: str | None
+    last_processed: str | None
+
+
+class CleanupPreview(BaseModel):
+    total_records: int
+    orphaned_count: int
+    by_location: Dict[str, int]  # how many per drive name, the same as by_drive
+    by_drive: Dict[str, int]
+    would_delete: int
+    orphaned_records: List[OrphanedRecord] | None  # every record, when the full list is asked for
+    sample_records: List[OrphanedRecord] | None    # the first ten, when it is not
+
+
+class CleanupDone(BaseModel):
+    success: bool
+    deleted_count: int
+    poster_records_deleted: int
+    artwork_records_deleted: int
+    deleted_ids: List[int]  # the first 100
+    by_location: Dict[str, int]
+    drive_counters_refreshed: int
+    message: str
+
+
 @router.get("/cleanup/preview")
-def preview_cleanup(full: bool = False, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def preview_cleanup(full: bool = False, db: Session = Depends(get_db)) -> CleanupPreview:
     """
     Preview orphaned poster records that would be deleted.
     Shows records where the file_path doesn't exist on disk.
@@ -104,21 +138,16 @@ def preview_cleanup(full: bool = False, db: Session = Depends(get_db)) -> Dict[s
             orphaned=len(orphaned)
         )
         
-        result = {
-            'total_records': total_records,
-            'orphaned_count': len(orphaned),
-            'by_location': by_drive_name,
-            'by_drive': by_drive_name,
-            'would_delete': len(orphaned)
-        }
-        
         # Include all records if full=True, otherwise just first 10
-        if full:
-            result['orphaned_records'] = orphaned
-        else:
-            result['sample_records'] = orphaned[:10]
-        
-        return result
+        return CleanupPreview(
+            total_records=total_records,
+            orphaned_count=len(orphaned),
+            by_location=by_drive_name,
+            by_drive=by_drive_name,
+            would_delete=len(orphaned),
+            orphaned_records=orphaned if full else None,
+            sample_records=None if full else orphaned[:10],
+        )
         
     except Exception as e:
         log_warning(LogTags.DATABASE, f"Error previewing cleanup: {e}")
@@ -129,7 +158,7 @@ def preview_cleanup(full: bool = False, db: Session = Depends(get_db)) -> Dict[s
 def execute_cleanup(
     confirm: bool = False,
     db: Session = Depends(get_db)
-) -> Dict[str, Any]:
+) -> CleanupDone:
     """
     Execute cleanup of orphaned poster records.
     Deletes records where the file_path doesn't exist on disk.
@@ -219,16 +248,16 @@ def execute_cleanup(
         )
         log_user_action("Database cleanup completed", deleted_count=total_deleted)
 
-        return {
-            'success': True,
-            'deleted_count': total_deleted,
-            'poster_records_deleted': poster_deleted,
-            'artwork_records_deleted': artwork_deleted,
-            'deleted_ids': deleted_ids[:100],  # First 100 IDs
-            'by_location': by_location,
-            'drive_counters_refreshed': drives_refreshed,
-            'message': f'Successfully deleted {total_deleted} orphaned records ({poster_deleted} poster, {artwork_deleted} artwork)'
-        }
+        return CleanupDone(
+            success=True,
+            deleted_count=total_deleted,
+            poster_records_deleted=poster_deleted,
+            artwork_records_deleted=artwork_deleted,
+            deleted_ids=deleted_ids[:100],
+            by_location=by_location,
+            drive_counters_refreshed=drives_refreshed,
+            message=f'Successfully deleted {total_deleted} orphaned records ({poster_deleted} poster, {artwork_deleted} artwork)',
+        )
         
     except Exception as e:
         db.rollback()
