@@ -1,9 +1,86 @@
 // Generated from the backend's models by backend/util/api_contract.py. Do not edit by hand.
 // After changing a typed route, run from backend/:  python -m util.api_contract
 
+export interface ArrFilterOptions {
+  instance: string
+  tags: ArrOptionCount[]
+  quality_profiles: ArrOptionCount[]
+}
+
+export interface ArrOptionCount {
+  name: string
+  count: number
+}
+
+export interface ArrRenameSettings {
+  count: number
+  batch: boolean
+  tag_name: string
+  ignore_tag: string
+  scope: 'files' | 'folders' | 'both' | 'tba'
+  max_renames: number
+  scan_to_limit: boolean
+  ignore_case: boolean
+  ignore_punctuation: boolean
+  allow_irregular: boolean
+  hold_tba: boolean
+  refresh_first: boolean
+  title_filter: string
+  notify: boolean
+  notify_all: boolean
+}
+
+export interface ArrTaggedItem {
+  id: number
+  title: string
+  year: number | null
+  tagged: boolean
+}
+
+export interface ArrTaggedItems {
+  instance: string
+  tag: string
+  items: ArrTaggedItem[]
+}
+
+export interface ArrTagsChanged {
+  success: boolean
+  added: number
+  removed: number
+}
+
 export interface ArrTestRequest {
   url: string
   api_key: string
+}
+
+export interface ArrTitle {
+  id: number
+  title: string
+  year: number | null
+}
+
+export interface ArrTitles {
+  instance: string
+  items: ArrTitle[]
+}
+
+export interface ArrUpgradeSettings {
+  count: number
+  mode: 'all' | 'cutoff' | 'missing'
+  search_unit: 'series' | 'seasons'
+  season_threshold: number
+  tag_name: string
+  ignore_tag: string
+  monitored: 'yes' | 'any' | 'no'
+  only_tags: string
+  quality_profiles: string
+  min_age_days: number
+  max_grabs: number
+  skip_queued: boolean
+  title_filter: string
+  notify: boolean
+  notify_grabs_only: boolean
 }
 
 export interface ArtworkDriveDeleted {
@@ -462,6 +539,15 @@ export interface HooksSaved {
   hooks: Record<string, HookConfigOutput>
 }
 
+export interface ImageKindSettings {
+  kinds: ('poster' | 'background' | 'logo' | 'squareart' | 'card')[]
+}
+
+export interface ImageResetSettings {
+  kinds: ('poster' | 'background' | 'logo' | 'squareart' | 'card')[]
+  posterflow_only: boolean
+}
+
 export interface JobLogContent {
   content: string
   filename: string
@@ -724,6 +810,42 @@ export interface PickedExport {
   age: string
 }
 
+export interface PlexImageResetSettings {
+  kinds: ('poster' | 'background' | 'logo' | 'squareart' | 'card')[]
+  posterflow_only: boolean
+  check_all: boolean
+}
+
+export interface PlexMetadataPathFound {
+  ok: true
+  reason: string
+  verified_title: string | null
+}
+
+export interface PlexMetadataPathRefused {
+  ok: false
+  reason: string
+}
+
+export interface PlexMetadataPaths {
+  instances: string[]
+  paths: Record<string, string>
+}
+
+export interface PlexMetadataPathsSaved {
+  success: boolean
+  paths: Record<string, string>
+}
+
+export interface PlexPathCheckRequest {
+  instance: string
+  path: string
+}
+
+export interface PlexPathsRequest {
+  paths: Record<string, string>
+}
+
 export interface PlexTestRequest {
   url: string
   token: string
@@ -842,6 +964,13 @@ export interface ReminderOut {
   note: string
   created_at: string | null
   updated_at: string | null
+}
+
+export interface RenameTagRequest {
+  instance: string
+  tag: string
+  add?: number[]
+  remove?: number[]
 }
 
 export interface ScheduleCreate {
@@ -989,6 +1118,76 @@ export interface TmdbTvDetails {
   tvdb_seasons: TmdbSeasonInfo[]
 }
 
+export interface ToolCatalog {
+  groups: ToolGroup[]
+}
+
+export interface ToolGroup {
+  id: 'plex' | 'jellyfin' | 'tofa' | 'sonarr' | 'radarr'
+  label: string
+  instances: string[]
+  tools: ToolInfo[]
+}
+
+export interface ToolInfo {
+  id: string
+  label: string
+  description: string
+  job_type: string
+  group: 'plex' | 'jellyfin' | 'tofa' | 'sonarr' | 'radarr'
+  confirm: string | null
+  destructive: boolean
+  dry_run: boolean
+  kinds: ('poster' | 'background' | 'logo' | 'squareart' | 'card')[]
+  run_label: string
+  per_instance: boolean
+  instances: string[]
+  available: boolean
+  reason: string
+  active_job: number | null
+  profiles: ToolProfileSchema[]
+  defaults: ImageKindSettings | ImageResetSettings | PlexImageResetSettings | ArrRenameSettings | ArrUpgradeSettings | null
+}
+
+export interface ToolProfileCreateRequest {
+  name: string
+  settings?: Record<string, unknown> | null
+  instance?: string | null
+}
+
+export interface ToolProfileDeleted {
+  success: boolean
+}
+
+export interface ToolProfileSchema {
+  id: number
+  name: string
+  instance: string | null
+  is_default: boolean
+  settings: ImageKindSettings | ImageResetSettings | PlexImageResetSettings | ArrRenameSettings | ArrUpgradeSettings
+}
+
+export interface ToolProfileUpdateRequest {
+  name?: string | null
+  settings?: Record<string, unknown> | null
+  is_default?: boolean | null
+}
+
+export interface ToolRunQueued {
+  success: boolean
+  job_id: number
+  message: string
+}
+
+export interface ToolRunRequest {
+  dry_run?: boolean
+  confirm?: boolean
+  profile_id?: number | null
+  settings?: Record<string, unknown> | null
+  instance?: string | null
+  profiles?: Record<string, number> | null
+}
+
 export interface VerifyPasswordRequest {
   password: string
 }
@@ -1103,4 +1302,16 @@ export interface ApiRoutes {
   'POST /api/test/sonarr': { body: ArrTestRequest; response: ConnectionTested }
   'POST /api/test/tofa': { body: PlexTestRequest; response: ConnectionTested }
   'POST /api/test/tofa/libraries': { body: PlexTestRequest; response: LibrariesFound }
+  'GET /api/tools': { response: ToolCatalog }
+  'GET /api/tools/plex-metadata-paths': { response: PlexMetadataPaths }
+  'PUT /api/tools/plex-metadata-paths': { body: PlexPathsRequest; response: PlexMetadataPathsSaved }
+  'POST /api/tools/plex-metadata-paths/check': { body: PlexPathCheckRequest; response: PlexMetadataPathFound | PlexMetadataPathRefused }
+  'GET /api/tools/{tool_id}/arr-options': { path: { tool_id: string }; query: { instance: string }; response: ArrFilterOptions }
+  'POST /api/tools/{tool_id}/profiles': { path: { tool_id: string }; body: ToolProfileCreateRequest; response: ToolProfileSchema }
+  'PUT /api/tools/{tool_id}/profiles/{profile_id}': { path: { tool_id: string; profile_id: number }; body: ToolProfileUpdateRequest; response: ToolProfileSchema }
+  'DELETE /api/tools/{tool_id}/profiles/{profile_id}': { path: { tool_id: string; profile_id: number }; response: ToolProfileDeleted }
+  'POST /api/tools/{tool_id}/run': { path: { tool_id: string }; body?: ToolRunRequest | null; response: ToolRunQueued }
+  'GET /api/tools/{tool_id}/tagged': { path: { tool_id: string }; query: { instance: string; tag: string }; response: ArrTaggedItems }
+  'PUT /api/tools/{tool_id}/tagged': { path: { tool_id: string }; body: RenameTagRequest; response: ArrTagsChanged }
+  'GET /api/tools/{tool_id}/titles': { path: { tool_id: string }; query: { instance: string }; response: ArrTitles }
 }

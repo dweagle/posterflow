@@ -11,14 +11,14 @@ from typing import Any, Iterable
 from fastapi import APIRouter
 from fastapi.openapi.utils import get_openapi
 
-from api import artwork_drives, asset_rename, auth, backup, community_maker, database, drives, job_logs, jobs, logs, maker_gemini, maker_images, maker_monitor, maker_photoshop, maker_poster_check, maker_search, poster_reminders, schedules, scripts, setup, stats, test
+from api import artwork_drives, asset_rename, auth, backup, community_maker, database, drives, job_logs, jobs, logs, maker_gemini, maker_images, maker_monitor, maker_photoshop, maker_poster_check, maker_search, poster_reminders, schedules, scripts, setup, stats, test, tools
 
 # The routers whose routes the frontend calls by type. A router joins by being listed here
 TYPED_ROUTERS: tuple[APIRouter, ...] = (
     poster_reminders.router, schedules.router, jobs.router, maker_search.router, maker_poster_check.router, setup.router,
     maker_monitor.router, maker_images.router, job_logs.router, logs.router, scripts.router, auth.router,
     asset_rename.router, database.router, test.router, backup.router, maker_gemini.router, maker_photoshop.router, community_maker.router,
-    stats.router, drives.router, artwork_drives.router,
+    stats.router, drives.router, artwork_drives.router, tools.router,
 )
 # Routes of a typed router that answer a file, take one, or pass on another service's answer. The frontend writes their address itself
 NOT_TYPED: tuple[str, ...] = (

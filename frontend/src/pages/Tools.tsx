@@ -370,7 +370,10 @@ function Tools() {
     edit(tool, (s) => ({ ...s, kinds: tool.kinds.filter((k) => (k === kind ? on : (s.kinds ?? tool.kinds).includes(k))) }))
   // A reset's switches: the ones the tool offers, and whether the shown profile has one on.
   const switchesOf = (tool: ToolInfo) => RESET_SWITCHES.filter((s) => tool.defaults != null && s.key in tool.defaults)
-  const switchOn = (tool: ToolInfo, key: 'posterflow_only' | 'check_all') => settingsOf(tool)[key] ?? tool.defaults?.[key] === true
+  const switchOn = (tool: ToolInfo, key: 'posterflow_only' | 'check_all') => {
+    const defaults: ToolSettings = tool.defaults ?? {}
+    return settingsOf(tool)[key] ?? defaults[key] === true
+  }
   // Arr renamers: the settings of the profile an instance shows.
   const renameSettingsOf = (tool: ToolInfo, instance: string) => ({ ...(tool.defaults ?? {}), ...settingsOf(tool, instance) }) as ArrRenameSettings
   const setRenameField = <K extends keyof ArrRenameSettings>(tool: ToolInfo, instance: string, field: K, value: ArrRenameSettings[K]) =>
