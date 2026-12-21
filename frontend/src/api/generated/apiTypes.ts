@@ -64,6 +64,38 @@ export interface AddTextLogoRequest {
   confirm_overwrite?: boolean
 }
 
+export interface AppriseNotificationConfigRequest {
+  enabled?: boolean
+  urls?: string
+  features: Record<string, AppriseNotificationFeatureConfigInput>
+}
+
+export interface AppriseNotificationFeatureConfigInput {
+  enabled?: boolean
+  on_success?: boolean
+  on_error?: boolean
+  include_summary?: boolean
+  include_details?: boolean
+  urls?: string
+  tags?: string
+}
+
+export interface AppriseNotificationFeatureConfigOutput {
+  enabled: boolean
+  on_success: boolean
+  on_error: boolean
+  include_summary: boolean
+  include_details: boolean
+  urls: string
+  tags: string
+}
+
+export interface AppriseNotificationSettings {
+  enabled: boolean
+  urls: string
+  features: Record<string, AppriseNotificationFeatureConfigOutput>
+}
+
 export interface ArrFilterOptions {
   instance: string
   tags: ArrOptionCount[]
@@ -344,6 +376,20 @@ export interface AssetRenameStarted {
   message: string
 }
 
+export interface AssetUploadInstanceMapEntry {
+  plex_instance: string
+  library_key: string
+}
+
+export interface AssetUploadInstanceRouting {
+  map: Record<string, AssetUploadInstanceMapEntry[]>
+}
+
+export interface AssetUploadInstanceRoutingSaved {
+  message: string
+  map: Record<string, AssetUploadInstanceMapEntry[]>
+}
+
 export interface AuthActionResult {
   message: string
 }
@@ -360,6 +406,24 @@ export interface AvailableScripts {
 export interface BackupSaved {
   message: string
   path: string
+}
+
+export interface BackupStorage {
+  path: string
+  retention: number
+  default_path: string
+  is_docker: boolean
+}
+
+export interface BackupStorageRequest {
+  path: string
+  retention: number
+}
+
+export interface BackupStorageSaved {
+  path: string
+  retention: number
+  default_path: string
 }
 
 export interface ClaimDone {
@@ -555,6 +619,51 @@ export interface DiscordIdentityStored {
   ok: boolean
 }
 
+export interface DiscordNotificationConfigRequest {
+  enabled?: boolean
+  webhook_url?: string
+  mention?: string
+  mention_on_error?: boolean
+  mention_on_success?: boolean
+  mention_on_info?: boolean
+  features: Record<string, DiscordNotificationFeatureConfigInput>
+}
+
+export interface DiscordNotificationFeatureConfigInput {
+  enabled?: boolean
+  on_success?: boolean
+  on_error?: boolean
+  include_summary?: boolean
+  include_details?: boolean
+  webhook_url?: string
+  mention?: string
+  mention_on_error?: boolean
+  mention_on_success?: boolean
+  mention_on_info?: boolean
+}
+
+export interface DiscordNotificationFeatureConfigOutput {
+  enabled: boolean
+  on_success: boolean
+  on_error: boolean
+  include_summary: boolean
+  include_details: boolean
+  webhook_url: string
+  mention: string
+  mention_on_error: boolean
+  mention_on_success: boolean
+  mention_on_info: boolean
+}
+
+export interface DiscordNotificationSettings {
+  enabled: boolean
+  webhook_url: string
+  mention: string
+  mention_on_error: boolean
+  mention_on_success: boolean
+  features: Record<string, DiscordNotificationFeatureConfigOutput>
+}
+
 export interface DriveDeleted {
   message: string
   poster_records_deleted: number
@@ -581,6 +690,16 @@ export interface DriveSchema {
   last_files_transferred: number
   poster_count: number
   unprocessed_count: number
+}
+
+export interface DriveStorageFolder {
+  path: string
+  default_path: string
+  is_docker: boolean
+}
+
+export interface DriveStorageFolderSaved {
+  path: string
 }
 
 export interface DriveStyleCounts {
@@ -663,6 +782,10 @@ export interface FulfilledRequestStyles {
 export interface GalleryArtworkSaved {
   status: 'added' | 'exists'
   written: string
+}
+
+export interface GdriveStoragePathRequest {
+  path: string
 }
 
 export interface GeminiImageDeleted {
@@ -817,6 +940,11 @@ export interface LabeledHook {
 export interface LibrariesFound {
   success: boolean
   libraries: FoundLibrary[]
+}
+
+export interface LibraryConfigSaved {
+  message: string
+  instance: string
 }
 
 export interface LocalArtworkFile {
@@ -1002,6 +1130,15 @@ export interface NewDrives {
 
 export interface NewDrivesUpdated {
   success: boolean
+}
+
+export interface NotificationSettingsSaved {
+  message: string
+}
+
+export interface NotificationTestSent {
+  success: true
+  message: string
 }
 
 export interface OrphanedRecord {
@@ -1241,6 +1378,13 @@ export interface RenameTagRequest {
   remove?: number[]
 }
 
+export interface RevealSensitiveSettingRequest {
+  setting_key: string
+  field?: string | null
+  instance_name?: string | null
+  index?: number | null
+}
+
 export interface SaveGalleryArtworkRequest {
   path: string
   subtype?: string
@@ -1254,6 +1398,27 @@ export interface SaveGalleryArtworkRequest {
   crop_x?: number | null
   crop_y?: number | null
   crop_size?: number | null
+}
+
+export interface SaveLibraryConfigRequest {
+  instance_name: string
+  libraries: Record<string, unknown>[]
+}
+
+export interface SavedLibrary {
+  title: string
+  key: number | string
+  type: 'movie' | 'show' | null
+  enabled: boolean
+}
+
+export interface SavedLibraryConfig {
+  instance_name: string
+  libraries: SavedLibrary[]
+}
+
+export interface SavedLibraryConfigs {
+  configs: SavedLibraryConfig[]
 }
 
 export interface ScheduleCreate {
@@ -1300,6 +1465,13 @@ export interface ScriptLogging {
   enabled: boolean
 }
 
+export interface SensitiveSettingRevealed {
+  setting_key: string
+  field: string | null
+  instance_name: string | null
+  value: string
+}
+
 export interface SetLocalArtworkFolderRequest {
   folder: string
 }
@@ -1307,6 +1479,11 @@ export interface SetLocalArtworkFolderRequest {
 export interface SetPasswordRequest {
   current_password?: string
   new_password: string
+}
+
+export interface SettingsSaved {
+  message: string
+  count: number
 }
 
 export interface SetupStatus {
@@ -1625,6 +1802,26 @@ export interface ApiRoutes {
   'PUT /api/scripts/hooks': { body: HooksPayload; response: HooksSaved }
   'GET /api/scripts/logging': { response: ScriptLogging }
   'PUT /api/scripts/logging': { body: ScriptLogging; response: ScriptLogging }
+  'GET /api/settings/': { response: Record<string, string> }
+  'GET /api/settings/artwork-gdrive-storage': { response: DriveStorageFolder }
+  'POST /api/settings/artwork-gdrive-storage': { body: GdriveStoragePathRequest; response: DriveStorageFolderSaved }
+  'GET /api/settings/asset-upload-instance-map': { response: AssetUploadInstanceRouting }
+  'POST /api/settings/asset-upload-instance-map': { body: AssetUploadInstanceRouting; response: AssetUploadInstanceRoutingSaved }
+  'GET /api/settings/backup-storage': { response: BackupStorage }
+  'POST /api/settings/backup-storage': { body: BackupStorageRequest; response: BackupStorageSaved }
+  'POST /api/settings/bulk': { body: Record<string, string>; response: SettingsSaved }
+  'GET /api/settings/gdrive-storage': { response: DriveStorageFolder }
+  'POST /api/settings/gdrive-storage': { body: GdriveStoragePathRequest; response: DriveStorageFolderSaved }
+  'GET /api/settings/notifications/apprise': { response: AppriseNotificationSettings }
+  'POST /api/settings/notifications/apprise': { body: AppriseNotificationConfigRequest; response: NotificationSettingsSaved }
+  'POST /api/settings/notifications/apprise/test': { body: AppriseNotificationConfigRequest; response: NotificationTestSent }
+  'GET /api/settings/notifications/discord': { response: DiscordNotificationSettings }
+  'POST /api/settings/notifications/discord': { body: DiscordNotificationConfigRequest; response: NotificationSettingsSaved }
+  'POST /api/settings/notifications/discord/test': { body: DiscordNotificationConfigRequest; response: NotificationTestSent }
+  'GET /api/settings/plex-libraries': { response: SavedLibraryConfigs }
+  'POST /api/settings/plex-libraries': { body: SaveLibraryConfigRequest; response: LibraryConfigSaved }
+  'POST /api/settings/reveal': { body: RevealSensitiveSettingRequest; response: SensitiveSettingRevealed }
+  'GET /api/settings/timezones': { response: string[] }
   'GET /api/setup/status': { response: SetupStatus }
   'GET /api/stats/': { response: DashboardStats }
   'GET /api/stats/artwork-search': { query: { q: string; types?: string | null; limit?: number }; response: ArtworkSearchResponse }

@@ -450,7 +450,7 @@ function Overlays() {
   const selectOverlay = (key: string, index: number) => setOverlayByType((prev) => ({ ...prev, [key]: index }))
   // The libraries overlays cover (the selection at the top), with titles for the picker; only
   // the kind this type badges (a movies-only type lists no TV library, and the other way round).
-  const fits = (libraryType: string) =>
+  const fits = (libraryType: string | null) =>
     !current || (isCard ? libraryType === 'show' : libraryType === 'movie' ? current.targets.includes('movie') : current.targets.includes('show') || current.targets.includes('season'))
   const coveredLibraries = libraryConfigs.flatMap((c) =>
     c.libraries

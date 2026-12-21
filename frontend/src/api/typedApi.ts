@@ -12,6 +12,8 @@ type Parts = { path?: Record<string, string | number>; query?: Record<string, un
 export type QueryOf<R extends Route> = ApiRoutes[R] extends { query?: infer Q } ? NonNullable<Q> : never
 // A route's body with some of its fields narrowed to the values this app sends. Naming a field the body does not have fails the type check
 export type Narrowed<Body, Fields extends { [K in keyof Fields]: K extends keyof Body ? unknown : never }> = Omit<Body, keyof Fields> & Fields
+// A generated model's fields as a plain object type, which a body that takes rows of anything accepts
+export type Plain<Model> = { [K in keyof Model]: Model[K] }
 
 // Calls a typed route. Its name gives the method, the address, what to send and what comes back.
 export const api = async <R extends Route>(route: R, ...[input]: Args<R>): Promise<ApiRoutes[R]['response']> => {

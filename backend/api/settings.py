@@ -4,11 +4,12 @@ from pathlib import Path
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
-from typing import Dict, List, Any
+from typing import Dict, List, Any, Literal
 from pydantic import BaseModel
 import requests
 from database import get_db
 from models.setting import Setting, get_setting, upsert_setting
+from util.api_models import AnswerModel
 from util.library_configs import media_libraries_only
 from core.config import Settings, settings as app_settings, running_in_container
 from core.logging import LogTags, log_user_action, log_error, log_info, log_warning
@@ -627,9 +628,30 @@ def cleanup_stale_plex_name_keys(db: Session) -> None:
     _sync_plex_name_keyed_settings(db, setting.value)
 
 
-class PlexLibraryConfig(BaseModel):
+class SaveLibraryConfigRequest(BaseModel):
     instance_name: str
     libraries: List[Dict[str, Any]]
+
+
+class SavedLibrary(AnswerModel):
+    title: str
+    key: int | str  # a Plex key that is all digits is a number, every other key is text
+    type: Literal[*LIBRARY_TYPES] | None = None  # a row saved before types were kept has none
+    enabled: bool
+
+
+class SavedLibraryConfig(BaseModel):
+    instance_name: str
+    libraries: List[SavedLibrary]
+
+
+class SavedLibraryConfigs(BaseModel):
+    configs: List[SavedLibraryConfig]
+
+
+class LibraryConfigSaved(BaseModel):
+    message: str
+    instance: str
 
 
 class RevealSensitiveSettingRequest(BaseModel):
@@ -639,7 +661,28 @@ class RevealSensitiveSettingRequest(BaseModel):
     index: int | None = None
 
 
-class DiscordNotificationFeatureConfig(BaseModel):
+class SensitiveSettingRevealed(BaseModel):
+    setting_key: str
+    field: str | None  # the field read, for a setting that holds JSON
+    instance_name: str | None  # the entry read, for a setting that holds entries by name
+    value: str
+
+
+class SettingsSaved(BaseModel):
+    message: str
+    count: int
+
+
+class NotificationSettingsSaved(BaseModel):
+    message: str
+
+
+class NotificationTestSent(BaseModel):
+    success: Literal[True]
+    message: str
+
+
+class DiscordNotificationFeatureConfig(AnswerModel):
     enabled: bool = False
     on_success: bool = True
     on_error: bool = True
@@ -659,6 +702,15 @@ class DiscordNotificationConfigRequest(BaseModel):
     mention_on_error: bool = True
     mention_on_success: bool = False
     mention_on_info: bool = False
+    features: Dict[str, DiscordNotificationFeatureConfig]
+
+
+class DiscordNotificationSettings(BaseModel):
+    enabled: bool
+    webhook_url: str  # the mask when one is saved
+    mention: str
+    mention_on_error: bool
+    mention_on_success: bool
     features: Dict[str, DiscordNotificationFeatureConfig]
 
 
@@ -709,7 +761,7 @@ def _mask_webhook(webhook_url: str) -> str:
 
 
 @router.get("/notifications/discord")
-def get_discord_notification_config(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_discord_notification_config(db: Session = Depends(get_db)) -> DiscordNotificationSettings:
     """Get Discord notification configuration and per-feature toggles."""
     enabled_raw = get_setting(db, "discord_notifications_enabled")
     webhook_raw = get_setting(db, "discord_notifications_webhook_url")
@@ -745,27 +797,27 @@ def get_discord_notification_config(db: Session = Depends(get_db)) -> Dict[str, 
         except json.JSONDecodeError:
             log_warning(LogTags.API, "Invalid JSON for discord_notifications_features; using defaults")
 
-    return {
-        "enabled": enabled,
-        "webhook_url": MASKED_VALUE if webhook_url else webhook_url,
-        "mention": mention,
-        "mention_on_error": mention_on_error,
-        "mention_on_success": mention_on_success,
-        "features": {
-            fkey: {
+    return DiscordNotificationSettings(
+        enabled=enabled,
+        webhook_url=MASKED_VALUE if webhook_url else webhook_url,
+        mention=mention,
+        mention_on_error=mention_on_error,
+        mention_on_success=mention_on_success,
+        features={
+            fkey: DiscordNotificationFeatureConfig(**{
                 **fval,
                 "webhook_url": MASKED_VALUE if fval.get("webhook_url") else fval.get("webhook_url", ""),
-            }
+            })
             for fkey, fval in _normalize_discord_features(features).items()
         },
-    }
+    )
 
 
 @router.post("/notifications/discord")
 def save_discord_notification_config(
     payload: DiscordNotificationConfigRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, str]:
+) -> NotificationSettingsSaved:
     """Save Discord notification configuration and per-feature preferences."""
     webhook_url = payload.webhook_url.strip()
 
@@ -821,7 +873,7 @@ def save_discord_notification_config(
             webhook=_mask_webhook(webhook_url) if webhook_url else "",
         )
         log_info(LogTags.API, "Discord notification settings saved")
-        return {"message": "Discord notification settings saved"}
+        return NotificationSettingsSaved(message="Discord notification settings saved")
     except Exception as e:
         db.rollback()
         log_error(LogTags.API, f"Failed to save Discord notification settings: {e}\n{traceback.format_exc()}")
@@ -832,7 +884,7 @@ def save_discord_notification_config(
 def test_discord_notification(
     payload: DiscordNotificationConfigRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> NotificationTestSent:
     """Send a test Discord notification to validate webhook settings."""
     webhook_url = payload.webhook_url.strip()
 
@@ -887,7 +939,7 @@ def test_discord_notification(
         )
         raise HTTPException(status_code=400, detail=f"Discord webhook returned {response.status_code}: {detail}")
 
-    return {"success": True, "message": "Discord test notification sent successfully"}
+    return NotificationTestSent(success=True, message="Discord test notification sent successfully")
 
 
 # ---------------------------------------------------------------------------
@@ -895,7 +947,7 @@ def test_discord_notification(
 # ---------------------------------------------------------------------------
 
 
-class AppriseNotificationFeatureConfig(BaseModel):
+class AppriseNotificationFeatureConfig(AnswerModel):
     enabled: bool = False
     on_success: bool = True
     on_error: bool = True
@@ -908,6 +960,12 @@ class AppriseNotificationFeatureConfig(BaseModel):
 class AppriseNotificationConfigRequest(BaseModel):
     enabled: bool = False
     urls: str = ""
+    features: Dict[str, AppriseNotificationFeatureConfig]
+
+
+class AppriseNotificationSettings(BaseModel):
+    enabled: bool
+    urls: str  # the mask when any are saved
     features: Dict[str, AppriseNotificationFeatureConfig]
 
 
@@ -974,7 +1032,7 @@ def _reject_unmatched_apprise_tags(feature_key: str, feature: Dict[str, Any], *,
 
 
 @router.get("/notifications/apprise")
-def get_apprise_notification_config(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_apprise_notification_config(db: Session = Depends(get_db)) -> AppriseNotificationSettings:
     """Get Apprise notification configuration with every URL list masked."""
     enabled_raw = get_setting(db, "apprise_notifications_enabled")
     urls_raw = get_setting(db, "apprise_notifications_urls")
@@ -985,21 +1043,21 @@ def get_apprise_notification_config(db: Session = Depends(get_db)) -> Dict[str, 
     )
     urls = urls_raw.value if urls_raw and urls_raw.value else ""
     features = _normalize_apprise_features(_load_json_dict_setting(db, "apprise_notifications_features"))
-    return {
-        "enabled": enabled,
-        "urls": MASKED_VALUE if urls else "",
-        "features": {
-            fkey: {**fval, "urls": MASKED_VALUE if fval.get("urls") else ""}
+    return AppriseNotificationSettings(
+        enabled=enabled,
+        urls=MASKED_VALUE if urls else "",
+        features={
+            fkey: AppriseNotificationFeatureConfig(**{**fval, "urls": MASKED_VALUE if fval.get("urls") else ""})
             for fkey, fval in features.items()
         },
-    }
+    )
 
 
 @router.post("/notifications/apprise")
 def save_apprise_notification_config(
     payload: AppriseNotificationConfigRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, str]:
+) -> NotificationSettingsSaved:
     """Save Apprise notification configuration and per-feature preferences."""
     urls = _resolve_apprise_urls(db, payload.urls)
     if payload.enabled and not parse_apprise_urls(urls):
@@ -1025,7 +1083,7 @@ def save_apprise_notification_config(
             url_count=len(parse_apprise_urls(urls)),
         )
         log_info(LogTags.API, "Apprise notification settings saved")
-        return {"message": "Apprise notification settings saved"}
+        return NotificationSettingsSaved(message="Apprise notification settings saved")
     except Exception as e:
         db.rollback()
         log_error(LogTags.API, f"Failed to save Apprise notification settings: {e}\n{traceback.format_exc()}")
@@ -1036,7 +1094,7 @@ def save_apprise_notification_config(
 def test_apprise_notification(
     payload: AppriseNotificationConfigRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> NotificationTestSent:
     """Send a test through every global Apprise URL and report each service's outcome."""
     urls_text = _resolve_apprise_urls(db, payload.urls)
     urls = parse_apprise_urls(urls_text)
@@ -1071,8 +1129,8 @@ def test_apprise_notification(
         raise HTTPException(status_code=400, detail=f"Apprise test failed for {failed_names}.{reason}")
     sent = len(results) - len(failed)
     if failed:
-        return {"success": True, "message": f"Apprise test sent to {sent} of {len(results)} services. Failed: {failed_names}.{reason}"}
-    return {"success": True, "message": f"Apprise test notification sent to {sent} service{'s' if sent != 1 else ''}"}
+        return NotificationTestSent(success=True, message=f"Apprise test sent to {sent} of {len(results)} services. Failed: {failed_names}.{reason}")
+    return NotificationTestSent(success=True, message=f"Apprise test notification sent to {sent} service{'s' if sent != 1 else ''}")
 
 
 @router.get("/")
@@ -1096,7 +1154,7 @@ def get_timezones() -> List[str]:
 def reveal_sensitive_setting(
     payload: RevealSensitiveSettingRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> SensitiveSettingRevealed:
     """Reveal a specific sensitive value on explicit user request."""
     setting_key = payload.setting_key.strip()
     if not setting_key:
@@ -1107,10 +1165,12 @@ def reveal_sensitive_setting(
 
     if setting_key in SENSITIVE_PLAIN_KEYS:
         setting = get_setting(db, setting_key)
-        return {
-            "setting_key": setting_key,
-            "value": setting.value if setting and setting.value is not None else "",
-        }
+        return SensitiveSettingRevealed(
+            setting_key=setting_key,
+            field=None,
+            instance_name=None,
+            value=setting.value if setting and setting.value is not None else "",
+        )
 
     if setting_key in SENSITIVE_JSON_KEYS:
         allowed_fields = SENSITIVE_JSON_KEYS[setting_key]
@@ -1120,7 +1180,7 @@ def reveal_sensitive_setting(
 
         setting = get_setting(db, setting_key)
         if not setting or not setting.value:
-            return {"setting_key": setting_key, "field": field, "value": ""}
+            return SensitiveSettingRevealed(setting_key=setting_key, field=field, instance_name=None, value="")
 
         try:
             parsed = json.loads(setting.value)
@@ -1133,17 +1193,13 @@ def reveal_sensitive_setting(
                 sub_dict = parsed.get(payload.instance_name.strip())
                 if not isinstance(sub_dict, dict):
                     raise HTTPException(status_code=404, detail="Requested item was not found")
-                return {
-                    "setting_key": setting_key,
-                    "field": field,
-                    "instance_name": payload.instance_name.strip(),
-                    "value": str(sub_dict.get(field) or ""),
-                }
-            return {
-                "setting_key": setting_key,
-                "field": field,
-                "value": str(parsed.get(field) or ""),
-            }
+                return SensitiveSettingRevealed(
+                    setting_key=setting_key,
+                    field=field,
+                    instance_name=payload.instance_name.strip(),
+                    value=str(sub_dict.get(field) or ""),
+                )
+            return SensitiveSettingRevealed(setting_key=setting_key, field=field, instance_name=None, value=str(parsed.get(field) or ""))
 
         if isinstance(parsed, list):
             target_item: Dict[str, Any] | None = None
@@ -1165,18 +1221,14 @@ def reveal_sensitive_setting(
             if target_item is None:
                 raise HTTPException(status_code=404, detail="Requested instance was not found")
 
-            return {
-                "setting_key": setting_key,
-                "field": field,
-                "value": str(target_item.get(field) or ""),
-            }
+            return SensitiveSettingRevealed(setting_key=setting_key, field=field, instance_name=None, value=str(target_item.get(field) or ""))
 
         raise HTTPException(status_code=400, detail="Unsupported setting format")
 
     raise HTTPException(status_code=400, detail="Setting is not marked as sensitive/revealable")
 
 @router.post("/bulk")
-def save_bulk_settings(settings: Dict[str, str], db: Session = Depends(get_db)) -> Dict[str, Any]:
+def save_bulk_settings(settings: Dict[str, str], db: Session = Depends(get_db)) -> SettingsSaved:
     """Save multiple settings at once.
 
     Only keys in BULK_SETTINGS_ALLOWLIST are accepted; unknown keys are dropped
@@ -1198,7 +1250,7 @@ def save_bulk_settings(settings: Dict[str, str], db: Session = Depends(get_db)) 
         )
 
     if not allowed:
-        return {"message": "Settings saved", "count": 0}
+        return SettingsSaved(message="Settings saved", count=0)
 
     if "timezone" in allowed:
         allowed["timezone"] = (allowed["timezone"] or "").strip()
@@ -1242,7 +1294,7 @@ def save_bulk_settings(settings: Dict[str, str], db: Session = Depends(get_db)) 
             # the settings are saved and in force, so a failed rebuild is not a failed save
             log_warning(LogTags.SCHEDULER, "Settings saved, but schedules were not rebuilt. They pick the change up on the next schedule change or restart.")
 
-    return {"message": "Settings saved", "count": len(allowed)}
+    return SettingsSaved(message="Settings saved", count=len(allowed))
 
 
 @router.post("/service-account/upload")
@@ -1300,27 +1352,27 @@ async def upload_service_account_json(
         raise HTTPException(status_code=500, detail="Failed to upload service account JSON")
 
 @router.get("/plex-libraries")
-def get_plex_library_config(db: Session = Depends(get_db)) -> Dict[str, List[Dict[str, Any]]]:
+def get_plex_library_config(db: Session = Depends(get_db)) -> SavedLibraryConfigs:
     """Get Plex library configurations for all instances"""
     # Get stored library configurations
     config = get_setting(db, "plex_library_config")
     
     if not config or not config.value:
         log_warning(LogTags.API, "No media server library configurations found")
-        return {"configs": []}
+        return SavedLibraryConfigs(configs=[])
     
     try:
         configs = media_libraries_only(json.loads(config.value))
-        return {"configs": configs}
     except json.JSONDecodeError as e:
         log_error(LogTags.API, f"Invalid JSON in plex_library_config: {e}\n{traceback.format_exc()}")
-        return {"configs": []}
+        return SavedLibraryConfigs(configs=[])
     except Exception as e:
         log_error(LogTags.API, f"Error parsing plex_library_config: {e}\n{traceback.format_exc()}")
-        return {"configs": []}
+        return SavedLibraryConfigs(configs=[])
+    return SavedLibraryConfigs(configs=configs)
 
 @router.post("/plex-libraries")
-def save_plex_library_config(config: PlexLibraryConfig, db: Session = Depends(get_db)) -> Dict[str, str]:
+def save_plex_library_config(config: SaveLibraryConfigRequest, db: Session = Depends(get_db)) -> LibraryConfigSaved:
     """Save library configuration for a Plex instance"""
     log_user_action(f"Saving library config for instance: {config.instance_name}")
     
@@ -1364,7 +1416,7 @@ def save_plex_library_config(config: PlexLibraryConfig, db: Session = Depends(ge
         log_error(LogTags.API, f"Database error saving library config: {e}\n{traceback.format_exc()}", instance=config.instance_name)
         raise HTTPException(status_code=500, detail="Failed to save library configuration")
     
-    return {"message": "Library configuration saved", "instance": config.instance_name}
+    return LibraryConfigSaved(message="Library configuration saved", instance=config.instance_name)
 
 
 # ---------------------------------------------------------------------------
@@ -1379,29 +1431,34 @@ class AssetUploadInstanceMapEntry(BaseModel):
     library_key: str
 
 
-class AssetUploadInstanceMapRequest(BaseModel):
-    # Full replacement of the map: { "<arr instance name>": [ {plex_instance, library_key}, ... ] }
+class AssetUploadInstanceRouting(BaseModel):
+    # The whole map: { "<arr instance name>": [ {plex_instance, library_key}, ... ] }. A save replaces it
+    map: Dict[str, List[AssetUploadInstanceMapEntry]]
+
+
+class AssetUploadInstanceRoutingSaved(BaseModel):
+    message: str
     map: Dict[str, List[AssetUploadInstanceMapEntry]]
 
 
 @router.get("/asset-upload-instance-map")
-def get_asset_upload_instance_map(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_asset_upload_instance_map(db: Session = Depends(get_db)) -> AssetUploadInstanceRouting:
     """Return the Radarr/Sonarr instance -> Plex library routing map for Asset Upload."""
     setting = get_setting(db, ASSET_UPLOAD_INSTANCE_MAP_KEY)
     if not setting or not setting.value:
-        return {"map": {}}
+        return AssetUploadInstanceRouting(map={})
     try:
         parsed = json.loads(setting.value)
-        return {"map": parsed if isinstance(parsed, dict) else {}}
     except json.JSONDecodeError as e:
         log_error(LogTags.API, f"Invalid JSON in {ASSET_UPLOAD_INSTANCE_MAP_KEY}: {e}\n{traceback.format_exc()}")
-        return {"map": {}}
+        return AssetUploadInstanceRouting(map={})
+    return AssetUploadInstanceRouting(map=parsed if isinstance(parsed, dict) else {})
 
 
 @router.post("/asset-upload-instance-map")
 def save_asset_upload_instance_map(
-    payload: AssetUploadInstanceMapRequest, db: Session = Depends(get_db)
-) -> Dict[str, Any]:
+    payload: AssetUploadInstanceRouting, db: Session = Depends(get_db)
+) -> AssetUploadInstanceRoutingSaved:
     """Replace the Asset Upload instance -> library routing map.
 
     Instances absent from the map fall back to uploading to all enabled libraries.
@@ -1428,7 +1485,7 @@ def save_asset_upload_instance_map(
         db.rollback()
         log_error(LogTags.API, f"Database error saving {ASSET_UPLOAD_INSTANCE_MAP_KEY}: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail="Failed to save instance routing map")
-    return {"message": "Instance routing map saved", "map": cleaned}
+    return AssetUploadInstanceRoutingSaved(message="Instance routing map saved", map=cleaned)
 
 
 # ---------------------------------------------------------------------------
@@ -1439,23 +1496,33 @@ class GdriveStoragePathRequest(BaseModel):
     path: str
 
 
+class DriveStorageFolder(BaseModel):
+    path: str  # "" = the default folder
+    default_path: str
+    is_docker: bool
+
+
+class DriveStorageFolderSaved(BaseModel):
+    path: str  # the folder now in use
+
+
 @router.get("/gdrive-storage")
-def get_gdrive_storage_path(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_gdrive_storage_path(db: Session = Depends(get_db)) -> DriveStorageFolder:
     """Return the current GDrive poster storage path setting."""
     setting = get_setting(db, "gdrive_storage_path")
     current_path = setting.value.strip() if setting and setting.value else ""
-    return {
-        "path": current_path,
-        "default_path": str(app_settings.config_dir / "posters" / "gdrive"),
-        "is_docker": running_in_container(),
-    }
+    return DriveStorageFolder(
+        path=current_path,
+        default_path=str(app_settings.config_dir / "posters" / "gdrive"),
+        is_docker=running_in_container(),
+    )
 
 
 @router.post("/gdrive-storage")
 def save_gdrive_storage_path(
     payload: GdriveStoragePathRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, str]:
+) -> DriveStorageFolderSaved:
     """Persist the GDrive poster storage path and apply it immediately."""
     from pathlib import Path as _Path
     from core.config import settings as app_settings
@@ -1492,26 +1559,26 @@ def save_gdrive_storage_path(
     new_dir.mkdir(parents=True, exist_ok=True)
 
     log_user_action("Updated GDrive storage path", path=str(new_dir))
-    return {"path": str(new_dir)}
+    return DriveStorageFolderSaved(path=str(new_dir))
 
 
 @router.get("/artwork-gdrive-storage")
-def get_artwork_gdrive_storage_path(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_artwork_gdrive_storage_path(db: Session = Depends(get_db)) -> DriveStorageFolder:
     """Return the current GDrive artwork (logo/backdrop/squareart) storage path setting."""
     setting = get_setting(db, "artwork_gdrive_storage_path")
     current_path = setting.value.strip() if setting and setting.value else ""
-    return {
-        "path": current_path,
-        "default_path": str(app_settings.config_dir / "artwork" / "gdrive"),
-        "is_docker": running_in_container(),
-    }
+    return DriveStorageFolder(
+        path=current_path,
+        default_path=str(app_settings.config_dir / "artwork" / "gdrive"),
+        is_docker=running_in_container(),
+    )
 
 
 @router.post("/artwork-gdrive-storage")
 def save_artwork_gdrive_storage_path(
     payload: GdriveStoragePathRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, str]:
+) -> DriveStorageFolderSaved:
     """Persist the GDrive artwork storage path and apply it immediately."""
     from pathlib import Path as _Path
     from core.config import settings as app_settings
@@ -1546,7 +1613,7 @@ def save_artwork_gdrive_storage_path(
     new_dir.mkdir(parents=True, exist_ok=True)
 
     log_user_action("Updated GDrive artwork storage path", path=str(new_dir))
-    return {"path": str(new_dir)}
+    return DriveStorageFolderSaved(path=str(new_dir))
 
 
 # ---------------------------------------------------------------------------
@@ -1558,26 +1625,39 @@ class BackupStorageRequest(BaseModel):
     retention: int
 
 
+class BackupStorage(BaseModel):
+    path: str  # "" = the default folder
+    retention: int
+    default_path: str
+    is_docker: bool
+
+
+class BackupStorageSaved(BaseModel):
+    path: str
+    retention: int
+    default_path: str
+
+
 @router.get("/backup-storage")
-def get_backup_storage(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_backup_storage(db: Session = Depends(get_db)) -> BackupStorage:
     """Return the scheduled-backup location ('' = default) and retention count."""
     from services.backup import default_backup_dir, get_backup_retention
 
     setting = get_setting(db, "backup_location")
     current_path = setting.value.strip() if setting and setting.value else ""
-    return {
-        "path": current_path,
-        "retention": get_backup_retention(db),
-        "default_path": str(default_backup_dir()),
-        "is_docker": running_in_container(),
-    }
+    return BackupStorage(
+        path=current_path,
+        retention=get_backup_retention(db),
+        default_path=str(default_backup_dir()),
+        is_docker=running_in_container(),
+    )
 
 
 @router.post("/backup-storage")
 def save_backup_storage(
     payload: BackupStorageRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> BackupStorageSaved:
     """Persist the scheduled-backup location and retention count."""
     from pathlib import Path as _Path
     from services.backup import default_backup_dir
@@ -1614,4 +1694,4 @@ def save_backup_storage(
     new_dir.mkdir(parents=True, exist_ok=True)
 
     log_user_action("Updated backup storage settings", path=str(new_dir), retention=payload.retention)
-    return {"path": raw, "retention": payload.retention, "default_path": str(default_backup_dir())}
+    return BackupStorageSaved(path=raw, retention=payload.retention, default_path=str(default_backup_dir()))

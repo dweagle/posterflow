@@ -1,4 +1,6 @@
+import type { AssetUploadInstanceMapEntry, AssetUploadInstanceRouting, AssetUploadInstanceRoutingSaved } from './generated/apiTypes'
 import { downloadFile, getData, postData } from './http'
+import { api } from './typedApi'
 import type { LibraryType, TitleType } from '../utils/mediaTypes'
 
 export interface AssetUploadRunOptions {
@@ -192,21 +194,17 @@ export interface AssetUploadLibraryOverridePayload {
   configs: AssetUploadLibraryConfig[]
 }
 
-export interface AssetUploadInstanceMapEntry {
-  plex_instance: string
-  library_key: string
+export type { AssetUploadInstanceMapEntry }
+
+// Each Radarr or Sonarr instance by name, with the libraries its uploads go to
+export type AssetUploadInstanceMap = AssetUploadInstanceRouting['map']
+
+export const getAssetUploadInstanceMap = async (): Promise<AssetUploadInstanceRouting> => {
+  return api('GET /api/settings/asset-upload-instance-map')
 }
 
-export type AssetUploadInstanceMap = Record<string, AssetUploadInstanceMapEntry[]>
-
-export const getAssetUploadInstanceMap = async (): Promise<{ map: AssetUploadInstanceMap }> => {
-  return getData('/api/settings/asset-upload-instance-map')
-}
-
-export const saveAssetUploadInstanceMap = async (
-  map: AssetUploadInstanceMap,
-): Promise<{ message: string; map: AssetUploadInstanceMap }> => {
-  return postData('/api/settings/asset-upload-instance-map', { map })
+export const saveAssetUploadInstanceMap = async (map: AssetUploadInstanceMap): Promise<AssetUploadInstanceRoutingSaved> => {
+  return api('POST /api/settings/asset-upload-instance-map', { body: { map } })
 }
 
 export interface AssetUploadCacheEntry {

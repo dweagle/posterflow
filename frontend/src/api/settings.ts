@@ -1,45 +1,34 @@
 import type { JobStatus } from '../utils/jobStatuses'
 import type { TitleType } from '../utils/mediaTypes'
-import type { ConnectionTested, LibrariesFound } from './generated/apiTypes'
+import type {
+  AppriseNotificationConfigRequest,
+  AppriseNotificationFeatureConfigOutput,
+  BackupStorage,
+  BackupStorageSaved,
+  ConnectionTested,
+  DiscordNotificationConfigRequest,
+  DiscordNotificationFeatureConfigOutput,
+  DriveStorageFolder,
+  DriveStorageFolderSaved,
+  LibrariesFound,
+  NotificationTestSent,
+  RevealSensitiveSettingRequest,
+  SaveLibraryConfigRequest,
+  SavedLibrary,
+  SensitiveSettingRevealed,
+} from './generated/apiTypes'
 import { getData, postData } from './http'
-import { api } from './typedApi'
+import { api, type Narrowed, type Plain } from './typedApi'
 
 
-export interface DiscordNotificationFeatureConfig {
-  enabled: boolean
-  on_success: boolean
-  on_error: boolean
-  include_summary: boolean
-  include_details: boolean
-  webhook_url?: string
-  mention?: string
-  mention_on_error?: boolean
-  mention_on_success?: boolean
-  mention_on_info?: boolean
-}
+export type DiscordNotificationFeatureConfig = DiscordNotificationFeatureConfigOutput
 
-export interface DiscordNotificationConfig {
-  enabled: boolean
-  webhook_url: string
-  mention?: string
-  mention_on_error?: boolean
-  mention_on_success?: boolean
-  mention_on_info?: boolean
-  features: Record<string, DiscordNotificationFeatureConfig>
-}
+// The Discord settings a page keeps and saves: every field a save takes
+export type DiscordNotificationConfig = Narrowed<Required<DiscordNotificationConfigRequest>, { features: Record<string, DiscordNotificationFeatureConfig> }>
 
-export interface RevealSensitiveSettingRequest {
-  setting_key: string
-  field?: string
-  instance_name?: string
-  index?: number
-}
+export type { RevealSensitiveSettingRequest }
 
-export interface RevealSensitiveSettingResponse {
-  setting_key: string
-  field?: string
-  value: string
-}
+export type RevealSensitiveSettingResponse = SensitiveSettingRevealed
 
 // API functions
 export const checkSetupComplete = async (): Promise<boolean> => {
@@ -52,7 +41,7 @@ export const checkSetupComplete = async (): Promise<boolean> => {
 }
 
 export const saveSettings = async (settings: Record<string, string>) => {
-  return postData('/api/settings/bulk', settings)
+  return api('POST /api/settings/bulk', { body: settings })
 }
 
 // Several readers ask for settings in the same render pass (Asset Manager mounts three at once);
@@ -62,7 +51,7 @@ let sharedSettings: Promise<Record<string, string>> | null = null
 
 export const getSettings = async (): Promise<Record<string, string>> => {
   if (!sharedSettings) {
-    const request = getData<Record<string, string>>('/api/settings/')
+    const request = api('GET /api/settings/')
     sharedSettings = request
     const release = () => { if (sharedSettings === request) sharedSettings = null }
     setTimeout(release, 0)
@@ -72,53 +61,43 @@ export const getSettings = async (): Promise<Record<string, string>> => {
 }
 
 export const getTimezones = async (): Promise<string[]> => {
-  return getData('/api/settings/timezones')
+  return api('GET /api/settings/timezones')
 }
 
 export const revealSensitiveSetting = async (
   payload: RevealSensitiveSettingRequest,
 ): Promise<RevealSensitiveSettingResponse> => {
-  return postData('/api/settings/reveal', payload)
+  return api('POST /api/settings/reveal', { body: payload })
 }
 
-export interface AppriseNotificationFeatureConfig {
-  enabled: boolean
-  on_success: boolean
-  on_error: boolean
-  include_summary: boolean
-  include_details: boolean
-  urls: string
-  tags: string
-}
+export type AppriseNotificationFeatureConfig = AppriseNotificationFeatureConfigOutput
 
-export interface AppriseNotificationConfig {
-  enabled: boolean
-  urls: string
-  features: Record<string, AppriseNotificationFeatureConfig>
-}
+// The Apprise settings a page keeps and saves: every field a save takes
+export type AppriseNotificationConfig = Narrowed<Required<AppriseNotificationConfigRequest>, { features: Record<string, AppriseNotificationFeatureConfig> }>
 
-export const getDiscordNotificationConfig = async (): Promise<DiscordNotificationConfig> => {
-  return getData('/api/settings/notifications/discord')
+// The saved settings come back without "Ping on info"
+export const getDiscordNotificationConfig = async (): Promise<Omit<DiscordNotificationConfig, 'mention_on_info'>> => {
+  return api('GET /api/settings/notifications/discord')
 }
 
 export const saveDiscordNotificationConfig = async (config: DiscordNotificationConfig) => {
-  return postData('/api/settings/notifications/discord', config)
+  return api('POST /api/settings/notifications/discord', { body: config })
 }
 
-export const testDiscordNotification = async (config: DiscordNotificationConfig): Promise<{ success: boolean; message: string }> => {
-  return postData('/api/settings/notifications/discord/test', config)
+export const testDiscordNotification = async (config: DiscordNotificationConfig): Promise<NotificationTestSent> => {
+  return api('POST /api/settings/notifications/discord/test', { body: config })
 }
 
 export const getAppriseNotificationConfig = async (): Promise<AppriseNotificationConfig> => {
-  return getData('/api/settings/notifications/apprise')
+  return api('GET /api/settings/notifications/apprise')
 }
 
 export const saveAppriseNotificationConfig = async (config: AppriseNotificationConfig) => {
-  return postData('/api/settings/notifications/apprise', config)
+  return api('POST /api/settings/notifications/apprise', { body: config })
 }
 
-export const testAppriseNotification = async (config: AppriseNotificationConfig): Promise<{ success: boolean; message: string }> => {
-  return postData('/api/settings/notifications/apprise/test', config)
+export const testAppriseNotification = async (config: AppriseNotificationConfig): Promise<NotificationTestSent> => {
+  return api('POST /api/settings/notifications/apprise/test', { body: config })
 }
 
 export const saveBulkSettings = saveSettings
@@ -160,13 +139,8 @@ export const testRadarr = async (url: string, api_key: string): Promise<Connecti
   return api('POST /api/test/radarr', { body: { url, api_key } })
 }
 
-export interface PlexLibrary {
-  title: string
-  // A Plex key that is all digits is a number, every other key is text
-  key: string | number
-  type: string
-  enabled: boolean
-}
+// One saved library. A Plex key that is all digits is a number, every other key is text
+export type PlexLibrary = Plain<SavedLibrary>
 
 export const getPlexLibraries = async (url: string, token: string): Promise<LibrariesFound> => {
   return api('POST /api/test/plex/libraries', { body: { url, token } })
@@ -181,10 +155,7 @@ export const getTofaLibraries = async (url: string, token: string): Promise<Libr
 }
 
 // Plex Library Config
-export interface PlexLibraryConfig {
-  instance_name: string
-  libraries: PlexLibrary[]
-}
+export type PlexLibraryConfig = Narrowed<SaveLibraryConfigRequest, { libraries: PlexLibrary[] }>
 
 export interface MakerIdarrConfig {
   sync_targets: MakerIdarrSyncTarget[]
@@ -453,48 +424,39 @@ export interface MakerIdarrRunResult {
 }
 
 export const getPlexLibraryConfigs = async (): Promise<{ configs: PlexLibraryConfig[] }> => {
-  return getData('/api/settings/plex-libraries')
+  return api('GET /api/settings/plex-libraries')
 }
 
 export const savePlexLibraryConfig = async (config: PlexLibraryConfig) => {
-  return postData('/api/settings/plex-libraries', config)
+  return api('POST /api/settings/plex-libraries', { body: config })
 }
 
-export interface GdriveStorageSettings {
-  path: string
-  default_path?: string
-  is_docker?: boolean
-}
+export type GdriveStorageSettings = DriveStorageFolder
 
 export const getGdriveStoragePath = async (): Promise<GdriveStorageSettings> => {
-  return getData('/api/settings/gdrive-storage')
+  return api('GET /api/settings/gdrive-storage')
 }
 
-export const saveGdriveStoragePath = async (path: string): Promise<{ path: string }> => {
-  return postData('/api/settings/gdrive-storage', { path })
+export const saveGdriveStoragePath = async (path: string): Promise<DriveStorageFolderSaved> => {
+  return api('POST /api/settings/gdrive-storage', { body: { path } })
 }
 
-export interface BackupStorageSettings {
-  path: string
-  retention: number
-  default_path: string
-  is_docker?: boolean
-}
+export type BackupStorageSettings = BackupStorage
 
 export const getBackupStorage = async (): Promise<BackupStorageSettings> => {
-  return getData('/api/settings/backup-storage')
+  return api('GET /api/settings/backup-storage')
 }
 
-export const saveBackupStorage = async (path: string, retention: number): Promise<BackupStorageSettings> => {
-  return postData('/api/settings/backup-storage', { path, retention })
+export const saveBackupStorage = async (path: string, retention: number): Promise<BackupStorageSaved> => {
+  return api('POST /api/settings/backup-storage', { body: { path, retention } })
 }
 
 export const getArtworkGdriveStoragePath = async (): Promise<GdriveStorageSettings> => {
-  return getData('/api/settings/artwork-gdrive-storage')
+  return api('GET /api/settings/artwork-gdrive-storage')
 }
 
-export const saveArtworkGdriveStoragePath = async (path: string): Promise<{ path: string }> => {
-  return postData('/api/settings/artwork-gdrive-storage', { path })
+export const saveArtworkGdriveStoragePath = async (path: string): Promise<DriveStorageFolderSaved> => {
+  return api('POST /api/settings/artwork-gdrive-storage', { body: { path } })
 }
 
 export const getMakerIdarrConfig = async (): Promise<MakerIdarrConfig> => {
