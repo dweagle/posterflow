@@ -2,7 +2,7 @@
 Include selection (posters / logos / backgrounds / square art), both using the shared
 `asset_renamer_libraries` selection. Reuses the existing engines untouched."""
 
-from typing import Any, Dict
+from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -25,15 +25,27 @@ class AssetRenameRequest(BaseModel):
     dry_run: bool = False
 
 
+class AssetRenameJob(BaseModel):
+    job_id: int
+    type: str
+
+
+class AssetRenameStarted(BaseModel):
+    jobs: List[AssetRenameJob]  # empty when no asset type is selected to rename
+    job_id: int | None
+    status: str
+    message: str
+
+
 @router.post("/asset-rename")
-def start_asset_rename(payload: AssetRenameRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def start_asset_rename(payload: AssetRenameRequest, db: Session = Depends(get_db)) -> AssetRenameStarted:
     """Queue one background job that renames/organizes the selected asset types (posters and/or
     artwork) in a single pass over the shared media library."""
     include = get_asset_include(db)
     dry_run = payload.dry_run
 
     if not include:
-        return {"jobs": [], "status": "noop", "message": "No asset types selected to rename"}
+        return AssetRenameStarted(jobs=[], job_id=None, status="noop", message="No asset types selected to rename")
 
     # A poster run with no drives to read from is refused here, before a job is made for it
     if "posters" in include:
@@ -55,9 +67,9 @@ def start_asset_rename(payload: AssetRenameRequest, db: Session = Depends(get_db
     job_queue.submit(run_rename_background_job, job.id, job.id, config_data, db=db)
 
     log_user_action("Asset rename requested", dry_run=dry_run, include=include)
-    return {
-        "jobs": [{"job_id": job.id, "type": "assets"}],
-        "job_id": job.id,
-        "status": "queued",
-        "message": f"Asset rename queued ({', '.join(include)})",
-    }
+    return AssetRenameStarted(
+        jobs=[AssetRenameJob(job_id=job.id, type="assets")],
+        job_id=job.id,
+        status="queued",
+        message=f"Asset rename queued ({', '.join(include)})",
+    )

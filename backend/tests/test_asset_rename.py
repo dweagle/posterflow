@@ -169,3 +169,31 @@ def test_normalize_forward_map_enabled_when_only_artwork_on():
 def test_normalize_keeps_explicit_rename_assets():
     n = _normalize_flow_config({"rename_assets": {"enabled": False, "stop_on_error": True}})
     assert n["rename_assets"] == {"enabled": False, "stop_on_error": True}
+
+
+def test_a_started_run_answers_with_these_fields_and_no_others(client, test_db, monkeypatch):
+    _set_include(test_db, ["posters", "logo"])
+    _set_priority(test_db)
+    calls = _capture(monkeypatch)
+
+    # No dry_run in the body starts a real run
+    answer = client.post("/api/posterflow/asset-rename", json={}).json()
+
+    assert [call["config"]["dry_run"] for call in calls] == [False]
+    job = test_db.query(Job).one()
+    assert answer == {
+        "jobs": [{"job_id": job.id, "type": "assets"}],
+        "job_id": job.id,
+        "status": "queued",
+        "message": "Asset rename queued (posters, logo)",
+    }
+
+
+def test_a_run_with_nothing_to_rename_answers_with_these_fields_and_no_others(client, test_db, monkeypatch):
+    _set_include(test_db, [])
+    _capture(monkeypatch)
+
+    answer = client.post("/api/posterflow/asset-rename", json={"dry_run": True}).json()
+
+    assert answer == {"jobs": [], "job_id": None, "status": "noop", "message": "No asset types selected to rename"}
+    assert test_db.query(Job).count() == 0

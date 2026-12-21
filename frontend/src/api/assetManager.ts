@@ -3,6 +3,8 @@ import type { DriveStyleKey } from '../utils/posterStyles'
 import { tmdbPageUrl } from '../utils/tmdb'
 import axios from 'axios'
 import client, { API_URL, getData, postData, putData, deleteData } from './http'
+import type { AssetRenameStarted } from './generated/apiTypes'
+import { api } from './typedApi'
 import type { JobStatus } from '../utils/jobStatuses'
 
 // Poster types and functions
@@ -117,13 +119,8 @@ export const savePosterConfig = async (config: PosterConfig) => {
   return postData('/api/posterflow/config', config)
 }
 
-export const startAssetRename = async (dryRun: boolean = false): Promise<{
-  jobs: Array<{ job_id: number; type: string }>;
-  job_id?: number;
-  status: string;
-  message: string;
-}> => {
-  return postData('/api/posterflow/asset-rename', { dry_run: dryRun })
+export const startAssetRename = async (dryRun: boolean = false): Promise<AssetRenameStarted> => {
+  return api('POST /api/posterflow/asset-rename', { body: { dry_run: dryRun } })
 }
 
 export interface BorderReplacerRunOptions {

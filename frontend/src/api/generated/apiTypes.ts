@@ -1,6 +1,22 @@
 // Generated from the backend's models by backend/util/api_contract.py. Do not edit by hand.
 // After changing a typed route, run from backend/:  python -m util.api_contract
 
+export interface AssetRenameJob {
+  job_id: number
+  type: string
+}
+
+export interface AssetRenameRequest {
+  dry_run?: boolean
+}
+
+export interface AssetRenameStarted {
+  jobs: AssetRenameJob[]
+  job_id: number | null
+  status: string
+  message: string
+}
+
 export interface AuthActionResult {
   message: string
 }
@@ -487,6 +503,7 @@ export interface ApiRoutes {
   'GET /api/maker-tools/tv-details': { query?: { tmdb_id?: number; tvdb_id?: number }; response: TmdbTvDetails }
   'GET /api/maker-tools/tvdb/images': { query: { media_type: string; tvdb_id?: number; imdb_id?: string; language?: string }; response: TmdbImagesResponse }
   'GET /api/maker-tools/tvdb/season-images': { query: { tvdb_id: number; season_number: number; language?: string }; response: TmdbImagesResponse }
+  'POST /api/posterflow/asset-rename': { body: AssetRenameRequest; response: AssetRenameStarted }
   'GET /api/schedules/': { query?: { job_type?: string | null }; response: ScheduleResponse[] }
   'POST /api/schedules/': { body: ScheduleCreate; response: ScheduleResponse }
   'GET /api/schedules/{schedule_id}': { path: { schedule_id: number }; response: ScheduleResponse }
