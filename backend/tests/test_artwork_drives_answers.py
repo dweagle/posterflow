@@ -238,10 +238,14 @@ def test_deleting_an_artwork_drive_answers_with_these_fields_and_says_what_it_re
     assert test_db.query(Artwork).count() == 0
 
 
-def test_reloading_the_artwork_drive_list_answers_with_its_counts_or_with_what_went_wrong(client, test_db, monkeypatch):
+def test_reloading_the_artwork_drive_list_answers_with_its_counts_or_with_what_went_wrong(client, test_db, tmp_path, monkeypatch):
     listed = {"drives": [{"name": "Listed A", "drive_id": "answers-art-a"}, {"name": "Listed B", "drive_id": "answers-art-b"}]}
+    folder = tmp_path / "counted"
+    (folder / "logos").mkdir(parents=True)
+    (folder / "logos" / "Movie (2020) {tmdb-1}.png").write_bytes(b"x")
+    (folder / "logos" / "notes.txt").write_text("x")
     test_db.add_all([
-        ArtworkDrive(name="Old name", drive_id="answers-art-a"),
+        ArtworkDrive(name="Old name", drive_id="answers-art-a", custom_path=str(folder)),
         ArtworkDrive(name="Dropped", drive_id="answers-art-dropped"),
         ArtworkDrive(name="Back", drive_id="answers-art-b", is_deprecated=True),
     ])
@@ -255,25 +259,16 @@ def test_reloading_the_artwork_drive_list_answers_with_its_counts_or_with_what_w
         "reactivated": 1,
         "file_counts_updated": 3,
     }
+    # a reload also reads each drive's files on disk into the index again
+    assert test_db.query(ArtworkDrive).filter(ArtworkDrive.drive_id == "answers-art-a").one().sync_file_count == 1
+    assert [(row.artwork_drive_id, row.artwork_type, row.file_name) for row in test_db.query(Artwork).all()] == [
+        ("answers-art-a", "logo", "Movie (2020) {tmdb-1}.png")]
 
     def no_list():
         raise RuntimeError("no artwork drive list to read")
 
     monkeypatch.setattr("api.artwork_drives.load_artwork_drives_data", no_list)
     assert client.post("/api/artwork-drives/reload").json() == {"success": False, "error": "no artwork drive list to read"}
-
-
-def test_recounting_the_artwork_files_answers_with_these_fields_and_no_others(client, test_db, tmp_path):
-    folder = tmp_path / "counted"
-    (folder / "logos").mkdir(parents=True)
-    (folder / "logos" / "Movie (2020) {tmdb-1}.png").write_bytes(b"x")
-    (folder / "logos" / "notes.txt").write_text("x")
-    test_db.add_all([
-        ArtworkDrive(name="Counted", drive_id="answers-counted-art", custom_path=str(folder)),
-        ArtworkDrive(name="No folder", drive_id="answers-none-art", custom_path=str(tmp_path / "none")),
-    ])
-    test_db.commit()
-    assert client.post("/api/artwork-drives/refresh-counts").json() == {"success": True, "drives_checked": 2, "total_files": 1}
 
 
 def test_starting_an_artwork_sync_answers_with_its_job_and_says_what_it_refuses(client, test_db, monkeypatch):

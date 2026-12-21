@@ -88,12 +88,6 @@ export interface ArtworkDrivesReloaded {
   file_counts_updated: number
 }
 
-export interface ArtworkFilesCounted {
-  success: boolean
-  drives_checked: number
-  total_files: number
-}
-
 export interface ArtworkSearchDrive {
   drive_id: string
   drive_name: string
@@ -1009,7 +1003,6 @@ export interface ApiRoutes {
   'POST /api/artwork-drives/custom': { body: CustomArtworkDriveRequest; response: ArtworkDriveSchema }
   'GET /api/artwork-drives/priority': { response: ArtworkDrivePriority }
   'POST /api/artwork-drives/priority': { body: ArtworkDrivePriorityRequest; response: ArtworkDrivePrioritySaved }
-  'POST /api/artwork-drives/refresh-counts': { response: ArtworkFilesCounted }
   'POST /api/artwork-drives/reload': { response: ArtworkDrivesReloaded | ArtworkDrivesReloadFailed }
   'POST /api/artwork-drives/sync-all': { response: ArtworkSyncStarted }
   'PATCH /api/artwork-drives/{drive_id}': { path: { drive_id: number }; body: ArtworkDriveUpdateRequest; response: ArtworkDriveSchema }

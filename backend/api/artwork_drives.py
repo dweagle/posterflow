@@ -137,12 +137,6 @@ class ArtworkDrivesReloadFailed(BaseModel):
     error: str
 
 
-class ArtworkFilesCounted(BaseModel):
-    success: bool
-    drives_checked: int
-    total_files: int
-
-
 class ArtworkSyncStarted(BaseModel):
     job_id: int
     message: str
@@ -607,7 +601,7 @@ def reload_artwork_drives(db: Session = Depends(get_db)) -> ArtworkDrivesReloade
         if not result["success"]:
             return ArtworkDrivesReloadFailed(success=False, error=result["error"])
         count_result = refresh_artwork_counts(db)
-        return ArtworkDrivesReloaded(**result, file_counts_updated=count_result.drives_checked)
+        return ArtworkDrivesReloaded(**result, file_counts_updated=count_result["drives_checked"])
     except Exception as e:
         log_error(LogTags.DRIVES, f"Failed to reload artwork drives: {e}\n{traceback.format_exc()}")
         return ArtworkDrivesReloadFailed(success=False, error=str(e))
@@ -640,13 +634,12 @@ def refresh_artwork_drive_counters(db: Session, drives: List[ArtworkDrive], rein
     return {"drives_checked": drives_checked, "total_files": total_files}
 
 
-@router.post("/refresh-counts")
-def refresh_artwork_counts(db: Session = Depends(get_db)) -> ArtworkFilesCounted:
+def refresh_artwork_counts(db: Session) -> Dict[str, int]:
     """Re-index all artwork drives from disk (rescan subfolders, upsert the assets table)."""
     counts = refresh_artwork_drive_counters(db, db.query(ArtworkDrive).all(), reindex=True)
     db.commit()
     log_info(LogTags.DRIVES, f"Artwork drives re-indexed: {counts['drives_checked']} drives, {counts['total_files']} files")
-    return ArtworkFilesCounted(success=True, **counts)
+    return counts
 
 
 @router.post("/{drive_id}/sync")
