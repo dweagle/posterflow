@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from api import community as community_api, drives as drives_api
+from api import community as community_api, drives as drives_api, stats as stats_api
 from models.artwork_drive import ARTWORK_TYPES, ITEM_ARTWORK_TYPES
 from models.idarr import normalize_idarr_asset_type
 from services import community_reconcile
@@ -479,7 +479,8 @@ def test_frontend_server_types_are_the_backend_server_types():
 
 def test_frontend_artwork_types_are_the_backend_artwork_types():
     assert _frontend_list("api/artwork_drives.ts", "ARTWORK_TYPES") == sorted(ARTWORK_TYPES)
-    assert _frontend_union("api/assetManager.ts", "ArtworkSearchType") == sorted(ARTWORK_TYPES)
+    # the search's types reach the frontend through the search answer's own model
+    assert typing.get_args(stats_api.ArtworkSearchItem.model_fields["artwork_type"].annotation) == ARTWORK_TYPES
 
 
 def test_frontend_item_artwork_types_are_the_backend_item_artwork_types():

@@ -6,6 +6,29 @@ export interface ArrTestRequest {
   api_key: string
 }
 
+export interface ArtworkSearchDrive {
+  drive_id: string
+  drive_name: string
+  drive_type: 'artwork' | 'custom'
+  is_custom: boolean
+  artwork_id: number
+  image_url: string
+  file_path: string
+}
+
+export interface ArtworkSearchItem {
+  artwork_name: string
+  artwork_type: 'logo' | 'background' | 'squareart' | 'card'
+  drives: ArtworkSearchDrive[]
+  drive_count: number
+}
+
+export interface ArtworkSearchResponse {
+  query: string
+  count: number
+  items: ArtworkSearchItem[]
+}
+
 export interface AssetRenameJob {
   job_id: number
   type: string
@@ -140,6 +163,21 @@ export interface ConnectionTested {
   version: string | null
 }
 
+export interface DashboardDriveCounts {
+  total: number
+  subscribed: number
+  synced: number
+  by_type: DriveStyleCounts
+}
+
+export interface DashboardStats {
+  total_posters: number
+  subscribed_posters: number
+  posters_by_type: DriveStyleCounts
+  drives: DashboardDriveCounts
+  subscribed_drives_by_type: DriveStyleCounts
+}
+
 export interface DebugStatus {
   debug_enabled: boolean
 }
@@ -147,6 +185,12 @@ export interface DebugStatus {
 export interface DebugToggled {
   debug_enabled: boolean
   message: string
+}
+
+export interface DriveStyleCounts {
+  cl2k: number
+  mm2k: number
+  custom: number
 }
 
 export interface ExportRef {
@@ -487,6 +531,22 @@ export interface PlexTestRequest {
   token: string
 }
 
+export interface PosterActivityStats {
+  posters_matched_today: number
+  posters_renamed_today: number
+  posters_renamed_week: number
+  posters_borders_replaced_today: number
+  synced_new_today: number
+  synced_replaced_today: number
+  synced_deleted_today: number
+  synced_new_week: number
+  synced_replaced_week: number
+  synced_deleted_week: number
+  synced_new_month: number
+  synced_replaced_month: number
+  synced_deleted_month: number
+}
+
 export interface PosterCheckItem {
   tmdb_id?: number | null
   tvdb_id?: number | null
@@ -499,6 +559,29 @@ export interface PosterCheckRequest {
   items: PosterCheckItem[]
 }
 
+export interface PosterSearchDrive {
+  drive_id: string
+  drive_name: string
+  drive_type: string
+  style_type: string
+  is_custom: boolean
+  poster_id: number
+  image_url: string
+  file_path: string
+}
+
+export interface PosterSearchItem {
+  poster_name: string
+  drives: PosterSearchDrive[]
+  drive_count: number
+}
+
+export interface PosterSearchResponse {
+  query: string
+  count: number
+  items: PosterSearchItem[]
+}
+
 export interface PosterStyleEntry {
   style: string
   seasons: number[]
@@ -509,6 +592,21 @@ export interface QueuedPsd {
   style: 'CL2K' | 'MM2K'
   name: string
   psd_url: string
+}
+
+export interface RecentSyncedItem {
+  id: number
+  file_name: string
+  drive_id: string
+  drive_name: string
+  downloaded_at: string | null
+  file_mtime: number | null
+  image_url: string
+}
+
+export interface RecentSyncedItems {
+  items: RecentSyncedItem[]
+  count: number
 }
 
 export interface ReminderDeleted {
@@ -772,6 +870,12 @@ export interface ApiRoutes {
   'GET /api/scripts/logging': { response: ScriptLogging }
   'PUT /api/scripts/logging': { body: ScriptLogging; response: ScriptLogging }
   'GET /api/setup/status': { response: SetupStatus }
+  'GET /api/stats/': { response: DashboardStats }
+  'GET /api/stats/artwork-search': { query: { q: string; types?: string | null; limit?: number }; response: ArtworkSearchResponse }
+  'GET /api/stats/poster-daily-activity': { response: PosterActivityStats }
+  'GET /api/stats/poster-search': { query: { q: string; limit?: number }; response: PosterSearchResponse }
+  'GET /api/stats/recent-artwork': { query: { type: string; limit?: number }; response: RecentSyncedItems }
+  'GET /api/stats/recent-posters': { query?: { limit?: number }; response: RecentSyncedItems }
   'POST /api/test/jellyfin': { body: PlexTestRequest; response: ConnectionTested }
   'POST /api/test/jellyfin/libraries': { body: PlexTestRequest; response: LibrariesFound }
   'POST /api/test/plex': { body: PlexTestRequest; response: ConnectionTested }

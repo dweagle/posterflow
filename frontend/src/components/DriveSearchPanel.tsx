@@ -13,13 +13,12 @@ import type { DriveStyleKey } from '../utils/posterStyles'
 export type AssetKind = 'posters' | 'artwork'
 
 type DriveFilter = DriveStyleKey
-type DriveType = DriveFilter | 'artwork'
 
 // One search hit, whichever index it came from: a poster name, or an artwork name + type.
 type SearchHit = {
   name: string
   type: ArtworkSearchType | null
-  drives: { drive_id: string; drive_name: string; drive_type: DriveType; image_url: string; file_path: string }[]
+  drives: { drive_id: string; drive_name: string; drive_type: string; image_url: string; file_path: string }[]
 }
 
 type DriveGroupItem = {
@@ -32,7 +31,7 @@ type DriveGroupItem = {
 type DriveGroup = {
   drive_id: string
   drive_name: string
-  drive_type: DriveType
+  drive_type: string
   items: DriveGroupItem[]
 }
 
@@ -121,6 +120,8 @@ export default function DriveSearchPanel({
 
   const driveGroups = useMemo<DriveGroup[]>(() => {
     const groupMap = new Map<string, DriveGroup>()
+    // A drive of a style with no filter here stays out
+    const shownStyles: Record<string, boolean> = driveFilters
 
     results.forEach((hit) => {
       if (hit.type && !typeFilters[hit.type]) {
@@ -128,7 +129,7 @@ export default function DriveSearchPanel({
       }
       hit.drives.forEach((drive) => {
         // Poster drives filter by style; artwork drives have no style scheme.
-        if (drive.drive_type !== 'artwork' && (!driveFilters[drive.drive_type] || hiddenStyles.has(drive.drive_type.toUpperCase()))) {
+        if (drive.drive_type !== 'artwork' && (!shownStyles[drive.drive_type] || hiddenStyles.has(drive.drive_type.toUpperCase()))) {
           return
         }
 

@@ -1,9 +1,8 @@
 import type { LibraryType, MediaGroup, TitleType, TmdbType } from '../utils/mediaTypes'
-import type { DriveStyleKey } from '../utils/posterStyles'
 import { tmdbPageUrl } from '../utils/tmdb'
 import axios from 'axios'
 import client, { API_URL, getData, postData, putData, deleteData } from './http'
-import type { AssetRenameStarted } from './generated/apiTypes'
+import type { ArtworkSearchItem, ArtworkSearchResponse, AssetRenameStarted, PosterSearchResponse } from './generated/apiTypes'
 import { api } from './typedApi'
 import type { JobStatus } from '../utils/jobStatuses'
 
@@ -62,54 +61,7 @@ export interface UnmatchedStats {
   last_run: string | null
 }
 
-export interface PosterSearchDrive {
-  drive_id: string
-  drive_name: string
-  drive_type: DriveStyleKey
-  style_type: string
-  is_custom: boolean
-  poster_id: number
-  image_url: string
-  // Absolute path on disk, so a hit can be pinned as a poster override.
-  file_path: string
-}
-
-export interface PosterSearchItem {
-  poster_name: string
-  drives: PosterSearchDrive[]
-  drive_count: number
-}
-
-export interface PosterSearchResponse {
-  query: string
-  count: number
-  items: PosterSearchItem[]
-}
-
-export type ArtworkSearchType = 'logo' | 'background' | 'squareart' | 'card'
-
-export interface ArtworkSearchDrive {
-  drive_id: string
-  drive_name: string
-  drive_type: 'artwork' | 'custom'
-  is_custom: boolean
-  artwork_id: number
-  image_url: string
-  file_path: string
-}
-
-export interface ArtworkSearchItem {
-  artwork_name: string
-  artwork_type: ArtworkSearchType
-  drives: ArtworkSearchDrive[]
-  drive_count: number
-}
-
-export interface ArtworkSearchResponse {
-  query: string
-  count: number
-  items: ArtworkSearchItem[]
-}
+export type ArtworkSearchType = ArtworkSearchItem['artwork_type']
 
 export const getPosterConfig = async (): Promise<PosterConfig> => {
   return getData('/api/posterflow/config')
@@ -546,12 +498,7 @@ export const deleteManualMedia = async (id: number): Promise<{ success: boolean;
 }
 
 export const searchPosters = async (query: string, limit: number = 200): Promise<PosterSearchResponse> => {
-  return getData('/api/stats/poster-search', {
-    params: {
-      q: query,
-      limit,
-    },
-  })
+  return api('GET /api/stats/poster-search', { query: { q: query, limit } })
 }
 
 export const searchArtwork = async (
@@ -559,8 +506,8 @@ export const searchArtwork = async (
   types?: ArtworkSearchType[],
   limit: number = 200,
 ): Promise<ArtworkSearchResponse> => {
-  return getData('/api/stats/artwork-search', {
-    params: { q: query, limit, ...(types && types.length ? { types: types.join(',') } : {}) },
+  return api('GET /api/stats/artwork-search', {
+    query: { q: query, limit, ...(types && types.length ? { types: types.join(',') } : {}) },
   })
 }
 

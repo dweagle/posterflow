@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import Float, func, and_
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 import html
@@ -12,6 +12,7 @@ import threading
 import time
 from unidecode import unidecode
 from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel, create_model
 from core.app_timezone import day_bounds_utc, get_app_timezone
 from core.config import settings as app_settings
 from core.logging import LogTags, log_info
@@ -33,6 +34,101 @@ from util.id_providers import ID_PROVIDER_PATTERN
 from util.poster_styles import DRIVE_STYLES, drive_style
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
+
+# One count per drive style, under the style's lower-case name
+DriveStyleCounts = create_model("DriveStyleCounts", **{style.lower(): (int, ...) for style in DRIVE_STYLES})
+
+
+class DashboardDriveCounts(BaseModel):
+    total: int
+    subscribed: int
+    synced: int
+    by_type: DriveStyleCounts
+
+
+class DashboardStats(BaseModel):
+    total_posters: int
+    subscribed_posters: int
+    posters_by_type: DriveStyleCounts
+    drives: DashboardDriveCounts
+    subscribed_drives_by_type: DriveStyleCounts
+
+
+class PosterSearchDrive(BaseModel):
+    drive_id: str
+    drive_name: str
+    drive_type: str
+    style_type: str
+    is_custom: bool
+    poster_id: int
+    image_url: str
+    file_path: str
+
+
+class PosterSearchItem(BaseModel):
+    poster_name: str
+    drives: list[PosterSearchDrive]
+    drive_count: int
+
+
+class PosterSearchResponse(BaseModel):
+    query: str
+    count: int
+    items: list[PosterSearchItem]
+
+
+class ArtworkSearchDrive(BaseModel):
+    drive_id: str
+    drive_name: str
+    drive_type: Literal["artwork", "custom"]
+    is_custom: bool
+    artwork_id: int
+    image_url: str
+    file_path: str
+
+
+class ArtworkSearchItem(BaseModel):
+    artwork_name: str
+    artwork_type: Literal[*ARTWORK_TYPES]
+    drives: list[ArtworkSearchDrive]
+    drive_count: int
+
+
+class ArtworkSearchResponse(BaseModel):
+    query: str
+    count: int
+    items: list[ArtworkSearchItem]
+
+
+class RecentSyncedItem(BaseModel):
+    id: int
+    file_name: str
+    drive_id: str
+    drive_name: str
+    downloaded_at: str | None
+    file_mtime: float | None
+    image_url: str
+
+
+class RecentSyncedItems(BaseModel):
+    items: list[RecentSyncedItem]
+    count: int
+
+
+class PosterActivityStats(BaseModel):
+    posters_matched_today: int
+    posters_renamed_today: int
+    posters_renamed_week: int
+    posters_borders_replaced_today: int
+    synced_new_today: int
+    synced_replaced_today: int
+    synced_deleted_today: int
+    synced_new_week: int
+    synced_replaced_week: int
+    synced_deleted_week: int
+    synced_new_month: int
+    synced_replaced_month: int
+    synced_deleted_month: int
 
 
 def _is_path_within(parent: Path, child: Path) -> bool:
@@ -106,18 +202,18 @@ def search_posters(
     q: str,
     limit: int = 200,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> PosterSearchResponse:
     """
     Search synced poster records by filename and return grouped matches with drive locations.
     Results are limited strictly to files located within configured drive folders.
     """
     query = q.strip()
     if not query:
-        return {"query": "", "count": 0, "items": []}
+        return PosterSearchResponse(query="", count=0, items=[])
 
     normalized_query = _normalize_for_search(query)
     if not normalized_query:
-        return {"query": query, "count": 0, "items": []}
+        return PosterSearchResponse(query=query, count=0, items=[])
 
     safe_limit = max(1, min(limit, 500))
     raw_limit = min(safe_limit * 8, 4000)
@@ -157,37 +253,26 @@ def search_posters(
 
         drives_map = grouped[group_key]["drives"]
         if drive.drive_id not in drives_map:
-            drive_type = drive_style(drive).lower()
-            drives_map[drive.drive_id] = {
-                "drive_id": drive.drive_id,
-                "drive_name": drive.name,
-                "drive_type": drive_type,
-                "style_type": drive.style_type,
-                "is_custom": drive.is_custom,
-                "poster_id": poster.id,
-                "image_url": f"/api/stats/posters/{poster.id}/image",
-                "file_path": poster.file_path,
-            }
+            drives_map[drive.drive_id] = PosterSearchDrive(
+                drive_id=drive.drive_id,
+                drive_name=drive.name,
+                drive_type=drive_style(drive).lower(),
+                style_type=drive.style_type,
+                is_custom=bool(drive.is_custom),
+                poster_id=poster.id,
+                image_url=f"/api/stats/posters/{poster.id}/image",
+                file_path=poster.file_path,
+            )
 
     items = []
     for group in grouped.values():
-        drives = sorted(group["drives"].values(), key=lambda item: item["drive_name"].casefold())
-        items.append(
-            {
-                "poster_name": group["poster_name"],
-                "drives": drives,
-                "drive_count": len(drives),
-            }
-        )
+        drives = sorted(group["drives"].values(), key=lambda item: item.drive_name.casefold())
+        items.append(PosterSearchItem(poster_name=group["poster_name"], drives=drives, drive_count=len(drives)))
 
-    items.sort(key=lambda item: item["poster_name"].casefold())
+    items.sort(key=lambda item: item.poster_name.casefold())
     items = items[:safe_limit]
 
-    return {
-        "query": query,
-        "count": len(items),
-        "items": items,
-    }
+    return PosterSearchResponse(query=query, count=len(items), items=items)
 
 @router.get("/artwork-search")
 def search_artwork(
@@ -195,17 +280,17 @@ def search_artwork(
     types: Optional[str] = None,
     limit: int = 200,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> ArtworkSearchResponse:
     """Search synced artwork records (logos / backgrounds / square art) by filename and return
     matches grouped by name + type with every drive that offers them. Mirrors /poster-search,
     including its inside-the-drive-folder guard. `types` narrows to a comma list of artwork types."""
     query = q.strip()
     if not query:
-        return {"query": "", "count": 0, "items": []}
+        return ArtworkSearchResponse(query="", count=0, items=[])
 
     normalized_query = _normalize_for_search(query)
     if not normalized_query:
-        return {"query": query, "count": 0, "items": []}
+        return ArtworkSearchResponse(query=query, count=0, items=[])
 
     # Episode cards come only when asked for: one show can have hundreds.
     wanted = [t.strip() for t in (types or "").split(",") if t.strip() in ARTWORK_TYPES] or list(ITEM_ARTWORK_TYPES)
@@ -236,33 +321,34 @@ def search_artwork(
             (name.casefold(), artwork.artwork_type),
             {"artwork_name": name, "artwork_type": artwork.artwork_type, "drives": {}},
         )
-        group["drives"].setdefault(drive.drive_id, {
-            "drive_id": drive.drive_id,
-            "drive_name": drive.display_name or drive.name,
-            "drive_type": "custom" if drive.is_custom else "artwork",
-            "is_custom": bool(drive.is_custom),
-            "artwork_id": artwork.id,
-            "image_url": f"/api/stats/artwork/{artwork.id}/image",
-            "file_path": artwork.file_path,
-        })
+        if drive.drive_id not in group["drives"]:
+            group["drives"][drive.drive_id] = ArtworkSearchDrive(
+                drive_id=drive.drive_id,
+                drive_name=drive.display_name or drive.name,
+                drive_type="custom" if drive.is_custom else "artwork",
+                is_custom=bool(drive.is_custom),
+                artwork_id=artwork.id,
+                image_url=f"/api/stats/artwork/{artwork.id}/image",
+                file_path=artwork.file_path,
+            )
 
     items = []
     for group in grouped.values():
-        drives = sorted(group["drives"].values(), key=lambda item: item["drive_name"].casefold())
-        items.append({
-            "artwork_name": group["artwork_name"],
-            "artwork_type": group["artwork_type"],
-            "drives": drives,
-            "drive_count": len(drives),
-        })
-    items.sort(key=lambda item: (item["artwork_name"].casefold(), ARTWORK_TYPES.index(item["artwork_type"])))
+        drives = sorted(group["drives"].values(), key=lambda item: item.drive_name.casefold())
+        items.append(ArtworkSearchItem(
+            artwork_name=group["artwork_name"],
+            artwork_type=group["artwork_type"],
+            drives=drives,
+            drive_count=len(drives),
+        ))
+    items.sort(key=lambda item: (item.artwork_name.casefold(), ARTWORK_TYPES.index(item.artwork_type)))
     items = items[:safe_limit]
 
-    return {"query": query, "count": len(items), "items": items}
+    return ArtworkSearchResponse(query=query, count=len(items), items=items)
 
 
 @router.get("/")
-def get_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_stats(db: Session = Depends(get_db)) -> DashboardStats:
     """Get comprehensive statistics for the dashboard"""
     
     # Get drive statistics
@@ -270,8 +356,8 @@ def get_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
     subscribed_drives = [d for d in all_drives if d.subscribed]
     synced_drives = [d for d in all_drives if d.subscribed and d.last_synced is not None]
 
-    def drives_by_style(drives: List[Drive]) -> Dict[str, int]:
-        return {style.lower(): len([d for d in drives if drive_style(d) == style]) for style in DRIVE_STYLES}
+    def drives_by_style(drives: List[Drive]) -> DriveStyleCounts:
+        return DriveStyleCounts(**{style.lower(): len([d for d in drives if drive_style(d) == style]) for style in DRIVE_STYLES})
 
     # Get poster counts (source drives only - excludes destination/tmp/processed artifacts)
     total_posters = db.query(func.count(Poster.id)).join(
@@ -285,18 +371,18 @@ def get_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
         for style in DRIVE_STYLES
     }
 
-    return {
-        "total_posters": total_posters,
-        "subscribed_posters": sum(posters_by_style.values()),
-        "posters_by_type": posters_by_style,
-        "drives": {
-            "total": len(all_drives),
-            "subscribed": len(subscribed_drives),
-            "synced": len(synced_drives),
-            "by_type": drives_by_style(all_drives)
-        },
-        "subscribed_drives_by_type": drives_by_style(subscribed_drives)
-    }
+    return DashboardStats(
+        total_posters=total_posters,
+        subscribed_posters=sum(posters_by_style.values()),
+        posters_by_type=DriveStyleCounts(**posters_by_style),
+        drives=DashboardDriveCounts(
+            total=len(all_drives),
+            subscribed=len(subscribed_drives),
+            synced=len(synced_drives),
+            by_type=drives_by_style(all_drives),
+        ),
+        subscribed_drives_by_type=drives_by_style(subscribed_drives),
+    )
 
 
 def _local_file_within_drive(drive: Drive | ArtworkDrive, file_path: str) -> Optional[Path]:
@@ -332,30 +418,30 @@ def _content_recency(model):
     return func.coalesce(model.file_mtime, func.strftime('%s', model.downloaded_at).cast(Float), 0.0)
 
 
-def _recent_synced_items(rows, limit: int, image_route: str) -> List[Dict[str, Any]]:
+def _recent_synced_items(rows, limit: int, image_route: str) -> RecentSyncedItems:
     """Walk (record, drive) rows newest-first, keeping only files still on disk inside their drive root."""
-    items: List[Dict[str, Any]] = []
+    items: List[RecentSyncedItem] = []
     for record, drive in rows:
         if _local_file_within_drive(drive, record.file_path) is None:
             continue
         items.append(
-            {
-                "id": record.id,
-                "file_name": record.file_name,
-                "drive_id": drive.drive_id,
-                "drive_name": drive.name,
-                "downloaded_at": record.downloaded_at.isoformat() if record.downloaded_at else None,
-                "file_mtime": record.file_mtime,
-                "image_url": f"/api/stats/{image_route}/{record.id}/image",
-            }
+            RecentSyncedItem(
+                id=record.id,
+                file_name=record.file_name,
+                drive_id=drive.drive_id,
+                drive_name=drive.name,
+                downloaded_at=record.downloaded_at.isoformat() if record.downloaded_at else None,
+                file_mtime=record.file_mtime,
+                image_url=f"/api/stats/{image_route}/{record.id}/image",
+            )
         )
         if len(items) >= limit:
             break
-    return items
+    return RecentSyncedItems(items=items, count=len(items))
 
 
 @router.get("/recent-posters")
-def get_recent_synced_posters(limit: int = 10, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_recent_synced_posters(limit: int = 10, db: Session = Depends(get_db)) -> RecentSyncedItems:
     """Most recent posters for the dashboard carousel, newest content (file mtime) first."""
     safe_limit = max(1, min(limit, 100))
     rows = (
@@ -366,8 +452,7 @@ def get_recent_synced_posters(limit: int = 10, db: Session = Depends(get_db)) ->
         .limit(min(safe_limit * 8, 800))
         .all()
     )
-    items = _recent_synced_items(rows, safe_limit, "posters")
-    return {"items": items, "count": len(items)}
+    return _recent_synced_items(rows, safe_limit, "posters")
 
 
 @router.get("/recent-artwork")
@@ -375,7 +460,7 @@ def get_recent_synced_artwork(
     artwork_type: str = Query(alias="type"),
     limit: int = 10,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> RecentSyncedItems:
     """Most recent artwork of one type (logo / background / squareart) for the dashboard carousel."""
     if artwork_type not in ARTWORK_TYPES:
         raise HTTPException(status_code=400, detail=f"Unknown artwork type: {artwork_type}")
@@ -388,8 +473,7 @@ def get_recent_synced_artwork(
         .limit(min(safe_limit * 8, 800))
         .all()
     )
-    items = _recent_synced_items(rows, safe_limit, "artwork")
-    return {"items": items, "count": len(items)}
+    return _recent_synced_items(rows, safe_limit, "artwork")
 
 
 _NO_CACHE_HEADERS = {
@@ -528,7 +612,7 @@ def get_artwork_image(
 
 
 @router.get("/poster-daily-activity")
-def get_poster_daily_activity(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_poster_daily_activity(db: Session = Depends(get_db)) -> PosterActivityStats:
     """Get daily and weekly poster activity summary for dashboard card."""
     # Day boundaries follow the app timezone so "today" matches the user's calendar day
     today_start_utc, tomorrow_start_utc = day_bounds_utc(datetime.now(timezone.utc), get_app_timezone())
@@ -654,18 +738,18 @@ def get_poster_daily_activity(db: Session = Depends(get_db)) -> Dict[str, Any]:
             if deleted_match:
                 synced_deleted_month += int(deleted_match.group(1))
 
-    return {
-        "posters_matched_today": posters_matched_today,
-        "posters_renamed_today": posters_renamed_today,
-        "posters_renamed_week": posters_renamed_week,
-        "posters_borders_replaced_today": posters_borders_replaced_today,
-        "synced_new_today": synced_new_today,
-        "synced_replaced_today": synced_replaced_today,
-        "synced_deleted_today": synced_deleted_today,
-        "synced_new_week": synced_new_week,
-        "synced_replaced_week": synced_replaced_week,
-        "synced_deleted_week": synced_deleted_week,
-        "synced_new_month": synced_new_month,
-        "synced_replaced_month": synced_replaced_month,
-        "synced_deleted_month": synced_deleted_month,
-    }
+    return PosterActivityStats(
+        posters_matched_today=posters_matched_today,
+        posters_renamed_today=posters_renamed_today,
+        posters_renamed_week=posters_renamed_week,
+        posters_borders_replaced_today=posters_borders_replaced_today,
+        synced_new_today=synced_new_today,
+        synced_replaced_today=synced_replaced_today,
+        synced_deleted_today=synced_deleted_today,
+        synced_new_week=synced_new_week,
+        synced_replaced_week=synced_replaced_week,
+        synced_deleted_week=synced_deleted_week,
+        synced_new_month=synced_new_month,
+        synced_replaced_month=synced_replaced_month,
+        synced_deleted_month=synced_deleted_month,
+    )

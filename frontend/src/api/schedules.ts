@@ -1,67 +1,30 @@
-import type { ScheduleCreate, ScheduleResponse, ScheduleUpdate } from './generated/apiTypes'
-import { getData } from './http'
+import type { DashboardStats, PosterActivityStats, RecentSyncedItem, RecentSyncedItems, ScheduleCreate, ScheduleResponse, ScheduleUpdate } from './generated/apiTypes'
 import { api } from './typedApi'
 import type { ArtworkUnmatchedScope } from './artwork_unmatched'
-import type { DriveStyleKey } from '../utils/posterStyles'
 
 // Stats functions
-export interface Stats {
-  total_posters: number
-  subscribed_posters: number
-  posters_by_type: Record<DriveStyleKey, number>
-  drives: {
-    total: number
-    subscribed: number
-    synced: number
-    by_type: Record<DriveStyleKey, number>
-  }
-  subscribed_drives_by_type: Record<DriveStyleKey, number>
-}
+export type Stats = DashboardStats
 
 export const getStats = async (): Promise<Stats> => {
-  return getData('/api/stats/')
+  return api('GET /api/stats/')
 }
 
-export interface RecentSyncedPoster {
-  id: number
-  file_name: string
-  drive_id: string
-  drive_name: string
-  downloaded_at: string | null
-  image_url: string
-}
-
-export interface RecentSyncedPosterResponse {
-  items: RecentSyncedPoster[]
-  count: number
-}
+// A recently synced poster or artwork file
+export type RecentSyncedPoster = RecentSyncedItem
+export type RecentSyncedPosterResponse = RecentSyncedItems
 
 export const getRecentSyncedPosters = async (limit: number = 100): Promise<RecentSyncedPosterResponse> => {
-  return getData(`/api/stats/recent-posters?limit=${limit}`)
+  return api('GET /api/stats/recent-posters', { query: { limit } })
 }
 
 export const getRecentSyncedArtwork = async (artworkType: ArtworkUnmatchedScope, limit: number = 100): Promise<RecentSyncedPosterResponse> => {
-  return getData(`/api/stats/recent-artwork?type=${artworkType}&limit=${limit}`)
+  return api('GET /api/stats/recent-artwork', { query: { type: artworkType, limit } })
 }
 
-export interface PosterActivityStats {
-  posters_matched_today: number
-  posters_renamed_today: number
-  posters_renamed_week: number
-  posters_borders_replaced_today: number
-  synced_new_today: number
-  synced_replaced_today: number
-  synced_deleted_today: number
-  synced_new_week: number
-  synced_replaced_week: number
-  synced_deleted_week: number
-  synced_new_month: number
-  synced_replaced_month: number
-  synced_deleted_month: number
-}
+export type { PosterActivityStats }
 
 export const getPosterActivityStats = async (): Promise<PosterActivityStats> => {
-  return getData('/api/stats/poster-daily-activity')
+  return api('GET /api/stats/poster-daily-activity')
 }
 
 // A saved schedule, as the backend answers it

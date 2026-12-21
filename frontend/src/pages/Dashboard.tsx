@@ -423,7 +423,7 @@ function Dashboard() {
   }
 
   const getRecentPosterImageUrl = (poster: RecentSyncedPoster, thumbWidth?: number) => {
-    const versionToken = poster.downloaded_at || String((poster as { file_mtime?: number }).file_mtime || poster.id)
+    const versionToken = poster.downloaded_at || String(poster.file_mtime || poster.id)
     const thumbParam = thumbWidth ? `&w=${thumbWidth}` : ''
     return `${poster.image_url}?v=${encodeURIComponent(versionToken)}${thumbParam}`
   }
