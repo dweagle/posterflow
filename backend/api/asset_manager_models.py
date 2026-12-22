@@ -1,6 +1,6 @@
 """What the Asset Manager routes answer with."""
 
-from typing import Dict, List, Literal
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, with_config
 from typing_extensions import NotRequired, TypedDict
@@ -8,7 +8,7 @@ from typing_extensions import NotRequired, TypedDict
 from models.artwork_drive import ITEM_ARTWORK_TYPES
 from models.job import JOB_STATUSES
 from util.api_models import AS_BUILT
-from util.media_types import MEDIA_GROUPS, TITLE_TYPES
+from util.media_types import LIBRARY_TYPES, MEDIA_GROUPS, TITLE_TYPES
 
 # What a pick is for, and how much of a title it covers: one poster, season or artwork piece, or all of them
 OVERRIDE_DOMAINS = ("poster", "artwork")
@@ -578,3 +578,32 @@ class TmdbCandidate(TypedDict):
 @with_config(AS_BUILT)
 class TmdbSearchResults(TypedDict):
     candidates: List[TmdbCandidate]
+
+
+class ManualMedia(BaseModel):
+    """A title added by hand, for a library no Arr manages."""
+
+    id: int
+    title: str
+    year: Optional[int]
+    media_type: Literal[*LIBRARY_TYPES]
+    tmdb_id: Optional[int]
+    tvdb_id: Optional[int]
+    imdb_id: Optional[str]
+    seasons: List[int]  # the seasons a show was given, 0 for its specials
+    created_at: Optional[str]
+
+
+class ManualMediaList(BaseModel):
+    entries: List[ManualMedia]
+
+
+class ManualMediaAdded(BaseModel):
+    success: Literal[True]
+    entry: ManualMedia
+
+
+class ManualMediaDeleted(BaseModel):
+    success: Literal[True]
+    deleted_id: int
+

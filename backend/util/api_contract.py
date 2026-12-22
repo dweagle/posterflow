@@ -79,14 +79,6 @@ NOT_TYPED: tuple[str, ...] = (
 NOT_YET_TYPED: tuple[str, ...] = (
     "GET /api/posterflow/flow/config",
     "POST /api/posterflow/flow/config",
-    "POST /api/posterflow/flow/run",
-    "GET /api/posterflow/manual-media",
-    "POST /api/posterflow/manual-media",
-    "DELETE /api/posterflow/manual-media/{entry_id}",
-    "GET /api/posterflow/workflows",
-    "POST /api/posterflow/workflows",
-    "DELETE /api/posterflow/workflows/{workflow_id}",
-    "PUT /api/posterflow/workflows/{workflow_id}",
 )
 # Every route of a typed router the writer leaves out, for good or for now
 LEFT_OUT = NOT_TYPED + NOT_YET_TYPED

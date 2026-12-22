@@ -1,14 +1,15 @@
 import type { LibraryType, MediaGroup, TitleType, TmdbType } from '../utils/mediaTypes'
 import { tmdbPageUrl } from '../utils/tmdb'
 import axios from 'axios'
-import client, { API_URL, getData, postData, putData, deleteData } from './http'
+import client, { API_URL, postData } from './http'
 import type {
   ArtworkDriveUsage, ArtworkSearchItem, ArtworkSearchResponse, AssetRenameStarted, BorderOverlay, BorderOverlayDeleted, BorderOverlays,
-  BorderReplacerRunRequest, DrivePriority, DriveUsage as PosterDriveUsage, JobStarted, LibraryItem, LibrarySearchResults, MatchReportCandidate,
-  MatchReportRequest as MatchReportBody, MatchReportResult, MatchReportStatus, MatchReportVerdict, PosterOverrideInput, PosterSearchResponse,
-  RenamedArtwork, RenamedCards, RenamedPoster, RenamerConfig, RenameStats, RenameStatsItems, SavedPosterOverride, Succeeded, TmdbCandidate,
-  TmdbSearchResults, UnmatchedAttention, UnmatchedIgnoreItem as UnmatchedIgnoreBody, UnmatchedIgnoreList, UnmatchedResults,
-  UnmatchedTmdbSearchRequest,
+  BorderReplacerRunRequest, DrivePriority, DriveUsage as PosterDriveUsage, FlowConfigOutput, FlowRunRequest, IdarrFlowJobConfigOutput,
+  JobStarted, LibraryItem, LibrarySearchResults, ManualMedia, ManualMediaAdded, ManualMediaCreateRequest, ManualMediaDeleted, ManualMediaList,
+  MatchReportCandidate, MatchReportRequest as MatchReportBody, MatchReportResult, MatchReportStatus, MatchReportVerdict, PosterOverrideInput,
+  PosterSearchResponse, RenamedArtwork, RenamedCards, RenamedPoster, RenamerConfig, RenameStats, RenameStatsItems, SavedPosterOverride,
+  Succeeded, TmdbCandidate, TmdbSearchResults, UnmatchedAttention, UnmatchedIgnoreItem as UnmatchedIgnoreBody, UnmatchedIgnoreList,
+  UnmatchedResults, UnmatchedTmdbSearchRequest, WorkflowResponse, WorkflowUpdateRequest,
 } from './generated/apiTypes'
 import { api, type Narrowed } from './typedApi'
 
@@ -229,37 +230,18 @@ export const downloadMatchReport = (response: MatchReportResponse): void => {
 // Manual Media Entries
 // ---------------------------------------------------------------------------
 
-export interface ManualMediaEntry {
-  id: number
-  title: string
-  year: number | null
-  media_type: LibraryType
-  tmdb_id: number | null
-  tvdb_id: number | null
-  imdb_id: string | null
-  seasons: number[]
-  created_at: string | null
+export type ManualMediaEntry = ManualMedia
+
+export const listManualMedia = async (): Promise<ManualMediaList> => {
+  return api('GET /api/posterflow/manual-media')
 }
 
-export const listManualMedia = async (): Promise<{ entries: ManualMediaEntry[] }> => {
-  return getData('/api/posterflow/manual-media')
+export const addManualMedia = async (payload: Narrowed<ManualMediaCreateRequest, { media_type: LibraryType }>): Promise<ManualMediaAdded> => {
+  return api('POST /api/posterflow/manual-media', { body: payload })
 }
 
-export const addManualMedia = async (payload: {
-  title: string
-  year: number | null
-  media_type: LibraryType
-  seasons_count: number | null
-  include_specials: boolean
-  tmdb_id: number | null
-  tvdb_id: number | null
-  imdb_id: string | null
-}): Promise<{ success: boolean; entry: ManualMediaEntry }> => {
-  return postData('/api/posterflow/manual-media', payload)
-}
-
-export const deleteManualMedia = async (id: number): Promise<{ success: boolean; deleted_id: number }> => {
-  return deleteData(`/api/posterflow/manual-media/${id}`)
+export const deleteManualMedia = async (id: number): Promise<ManualMediaDeleted> => {
+  return api('DELETE /api/posterflow/manual-media/{entry_id}', { path: { entry_id: id } })
 }
 
 export const searchPosters = async (query: string, limit: number = 200): Promise<PosterSearchResponse> => {
@@ -276,39 +258,9 @@ export const searchArtwork = async (
   })
 }
 
-// Flow types and functions
-export interface FlowJobConfig {
-  enabled: boolean
-  stop_on_error: boolean
-}
-
-export interface IdarrFlowJobConfig {
-  enabled: boolean
-  stop_on_error: boolean
-  scope_indices: number[]
-  sync_after_run: boolean
-}
-
-export interface CleanupFlowJobConfig {
-  enabled: boolean
-  delete_unknown: boolean
-}
-
-/** Sync Drives step. Poster and artwork drives are separate drive types, each opt-in. */
-export interface SyncFlowJobConfig extends FlowJobConfig {
-  posters: boolean
-  artwork: boolean
-}
-
-export interface FlowConfig {
-  idarr: IdarrFlowJobConfig
-  sync_drives: SyncFlowJobConfig
-  rename_assets: FlowJobConfig
-  detect_unmatched: FlowJobConfig
-  border_replacer: FlowJobConfig
-  asset_upload: FlowJobConfig
-  cleanup_assets: CleanupFlowJobConfig
-}
+// A workflow's steps as the page holds them: what was read, every step filled in, with the page's edits
+export type FlowConfig = FlowConfigOutput
+export type IdarrFlowJobConfig = IdarrFlowJobConfigOutput
 
 export interface FlowResult {
   job_id: number
@@ -336,44 +288,30 @@ export interface FlowResult {
   unmatched_detection?: UnmatchedStats
 }
 
-export interface FlowRunOptions {
-  dry_run?: boolean
-  workflow_id?: number | null
-}
-
-
-export const runFlow = async (options?: FlowRunOptions): Promise<FlowResult> => {
-  const payload: Record<string, unknown> = {}
+export const runFlow = async (options?: FlowRunRequest): Promise<JobStarted> => {
+  const payload: FlowRunRequest = {}
   if (options?.dry_run) payload.dry_run = true
   if (options?.workflow_id != null) payload.workflow_id = options.workflow_id
-  return postData('/api/posterflow/flow/run', Object.keys(payload).length > 0 ? payload : undefined)
+  return api('POST /api/posterflow/flow/run', { body: Object.keys(payload).length > 0 ? payload : undefined })
 }
 
 // Saved workflows (named combinations of flow steps)
-export interface Workflow {
-  id: number
-  name: string
-  is_default: boolean
-  config: FlowConfig
-}
+export type Workflow = WorkflowResponse
 
 export const listWorkflows = async (): Promise<Workflow[]> => {
-  return getData('/api/posterflow/workflows')
+  return api('GET /api/posterflow/workflows')
 }
 
 export const createWorkflow = async (name: string, config?: FlowConfig): Promise<Workflow> => {
-  return postData('/api/posterflow/workflows', config ? { name, config } : { name })
+  return api('POST /api/posterflow/workflows', { body: config ? { name, config } : { name } })
 }
 
-export const updateWorkflow = async (
-  id: number,
-  updates: { name?: string; config?: FlowConfig; is_default?: boolean }
-): Promise<Workflow> => {
-  return putData(`/api/posterflow/workflows/${id}`, updates)
+export const updateWorkflow = async (id: number, updates: WorkflowUpdateRequest): Promise<Workflow> => {
+  return api('PUT /api/posterflow/workflows/{workflow_id}', { path: { workflow_id: id }, body: updates })
 }
 
 export const deleteWorkflow = async (id: number): Promise<void> => {
-  await deleteData<void>(`/api/posterflow/workflows/${id}`)
+  await api('DELETE /api/posterflow/workflows/{workflow_id}', { path: { workflow_id: id } })
 }
 
 // One renamed file as the usage views list it: a poster, or an artwork file under its slot

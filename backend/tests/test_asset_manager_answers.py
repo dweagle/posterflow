@@ -8,9 +8,11 @@ import pytest
 from models.artwork_drive import ArtworkDrive
 from models.drive import Drive
 from models.job import Job
+from models.manual_media import ManualMediaEntry
 from models.poster import Poster
 from models.poster_override import PosterOverride
 from models.setting import Setting
+from models.workflow import Workflow
 from services import library_search
 from services.asset_renamer import AssetRenamerService
 from test_overlays_answers import _differences
@@ -1231,3 +1233,255 @@ def test_a_search_that_cannot_be_made_says_why(client, test_db, monkeypatch):
     monkeypatch.setattr("api.asset_manager.tmdb.read", fails)
     failed = _search(client, title="Heat", type="movie")
     assert (failed.status_code, failed.json()) == (502, {"detail": "The TMDB search failed (status 503). Try again."})
+
+
+# ---------------------------------------------------------------- manual media
+
+
+def _entry(row, **said):
+    return {"id": row.id, "title": row.title, "year": row.year, "media_type": row.media_type, "tmdb_id": row.tmdb_id, "tvdb_id": row.tvdb_id,
+            "imdb_id": row.imdb_id, "seasons": [], "created_at": row.created_at.isoformat(), **said}
+
+
+def test_a_fresh_install_has_no_manual_media(client):
+    listed = client.get(f"{BASE}/manual-media")
+    assert (listed.status_code, listed.json()) == (200, {"entries": []})
+
+
+def test_manual_media_is_listed_oldest_first_with_the_seasons_each_show_was_given(client, test_db):
+    made = datetime(2026, 8, 5, 12, tzinfo=timezone.utc)
+    show = ManualMediaEntry(title="Dark", year=2017, media_type="show", tvdb_id=334824, seasons_json="[0, 1, 2]", created_at=made + timedelta(hours=1))
+    movie = ManualMediaEntry(title="Heat", year=1995, media_type="movie", tmdb_id=949, imdb_id="tt0113277", created_at=made)
+    unreadable = ManualMediaEntry(title="Lost", media_type="show", seasons_json="not json", created_at=made + timedelta(hours=2))
+    test_db.add_all([show, movie, unreadable])
+    test_db.commit()
+
+    listed = client.get(f"{BASE}/manual-media")
+    assert listed.status_code == 200 and _differences(listed.json(), {"entries": [
+        {"id": movie.id, "title": "Heat", "year": 1995, "media_type": "movie", "tmdb_id": 949, "tvdb_id": None, "imdb_id": "tt0113277",
+         "seasons": [], "created_at": "2026-08-05T12:00:00+00:00"},
+        {"id": show.id, "title": "Dark", "year": 2017, "media_type": "show", "tmdb_id": None, "tvdb_id": 334824, "imdb_id": None,
+         "seasons": [0, 1, 2], "created_at": "2026-08-05T13:00:00+00:00"},
+        {"id": unreadable.id, "title": "Lost", "year": None, "media_type": "show", "tmdb_id": None, "tvdb_id": None, "imdb_id": None,
+         "seasons": [], "created_at": "2026-08-05T14:00:00+00:00"},
+    ]}) == []
+
+
+def test_adding_manual_media_answers_the_entry_it_saved(client, test_db):
+    sent = [
+        ({"title": "  Heat ", "year": 1995, "media_type": " Movie", "seasons_count": 3, "include_specials": True, "tmdb_id": 949, "imdb_id": "tt0113277"}, []),
+        ({"title": "Dark", "year": 2017, "media_type": "show", "seasons_count": 3, "include_specials": True, "tvdb_id": 334824}, [0, 1, 2, 3]),
+        ({"title": "Lost", "media_type": "show", "seasons_count": 2}, [1, 2]),
+        ({"title": "Extras", "media_type": "show", "include_specials": True}, [0]),
+        ({"title": "Bare", "media_type": "show", "seasons_count": 0}, []),
+    ]
+    for body, seasons in sent:
+        added = client.post(f"{BASE}/manual-media", json=body)
+        test_db.expire_all()
+        row = test_db.query(ManualMediaEntry).order_by(ManualMediaEntry.id.desc()).first()
+        assert added.status_code == 200 and _differences(added.json(), {"success": True, "entry": _entry(row, seasons=seasons)}) == []
+        assert row.created_at.isoformat().endswith("+00:00")
+    assert [(row.title, row.media_type, row.seasons_json) for row in test_db.query(ManualMediaEntry).order_by(ManualMediaEntry.id)] == [
+        ("Heat", "movie", None), ("Dark", "show", "[0, 1, 2, 3]"), ("Lost", "show", "[1, 2]"), ("Extras", "show", "[0]"), ("Bare", "show", None),
+    ]
+
+
+def test_manual_media_without_a_title_or_of_no_known_kind_is_refused(client, test_db):
+    for body, refusal in (
+        ({"title": "   ", "media_type": "movie"}, "title is required"),
+        ({"title": "Heat", "media_type": "film"}, "media_type must be 'movie' or 'show'"),
+        ({"title": "Alien Collection", "media_type": "collection"}, "media_type must be 'movie' or 'show'"),
+    ):
+        refused = client.post(f"{BASE}/manual-media", json=body)
+        assert (refused.status_code, refused.json()) == (400, {"detail": refusal})
+    assert client.post(f"{BASE}/manual-media", json={"title": "Heat"}).status_code == 422
+    assert client.post(f"{BASE}/manual-media", json={"media_type": "movie"}).status_code == 422
+    assert test_db.query(ManualMediaEntry).count() == 0
+
+
+def test_removing_manual_media_answers_the_id_it_removed(client, test_db):
+    kept = ManualMediaEntry(title="Heat", year=1995, media_type="movie")
+    gone = ManualMediaEntry(title="Dark", year=2017, media_type="show", seasons_json="[1]")
+    test_db.add_all([kept, gone])
+    test_db.commit()
+    gone_id = gone.id
+
+    removed = client.delete(f"{BASE}/manual-media/{gone_id}")
+    assert removed.status_code == 200 and _differences(removed.json(), {"success": True, "deleted_id": gone_id}) == []
+    again = client.delete(f"{BASE}/manual-media/{gone_id}")
+    assert (again.status_code, again.json()) == (404, {"detail": "Entry not found"})
+    test_db.expire_all()
+    assert [row.title for row in test_db.query(ManualMediaEntry)] == ["Heat"]
+
+
+# ---------------------------------------------------------------- workflows
+
+
+# A workflow's steps when it says nothing of them
+EVERY_STEP = {
+    "idarr": {"enabled": False, "stop_on_error": False, "scope_indices": [], "sync_after_run": False},
+    "sync_drives": {"enabled": True, "stop_on_error": True, "posters": True, "artwork": False},
+    "rename_assets": {"enabled": True, "stop_on_error": True},
+    "detect_unmatched": {"enabled": True, "stop_on_error": True},
+    "border_replacer": {"enabled": False, "stop_on_error": True},
+    "asset_upload": {"enabled": False, "stop_on_error": False},
+    "cleanup_assets": {"enabled": True, "delete_unknown": False},
+}
+
+
+def _steps(**said):
+    return {**copy.deepcopy(EVERY_STEP), **said}
+
+
+def _workflow(db, name, config, default=False):
+    row = Workflow(name=name, config=config if isinstance(config, str) else json.dumps(config), is_default=default)
+    db.add(row)
+    db.commit()
+    return row
+
+
+def test_a_fresh_install_lists_no_workflows(client):
+    listed = client.get(f"{BASE}/workflows")
+    assert (listed.status_code, listed.json()) == (200, [])
+
+
+def test_workflows_are_listed_in_the_order_made_with_every_step_filled_in(client, test_db):
+    whole = _steps(
+        idarr={"enabled": True, "stop_on_error": True, "scope_indices": [0, 2], "sync_after_run": True},
+        sync_drives={"enabled": False, "stop_on_error": False, "posters": False, "artwork": True},
+        asset_upload={"enabled": True, "stop_on_error": True},
+        cleanup_assets={"enabled": False, "delete_unknown": True},
+    )
+    rows = [
+        _workflow(test_db, "Whole", whole, default=True),
+        _workflow(test_db, "Nothing said", {}),
+        _workflow(test_db, "Unreadable", "not json"),
+        _workflow(test_db, "A list", [1, 2]),
+        # As earlier versions kept them: the rename as two steps, detection with a pick per kind, steps with keys missing
+        _workflow(test_db, "Earlier", {
+            "rename_posters": {"enabled": False, "stop_on_error": False}, "rename_artwork": {"enabled": True},
+            "detect_unmatched": {"enabled": False, "stop_on_error": False, "posters": True, "artwork": True},
+            "sync_drives": {"enabled": True, "stop_on_error": True},
+            "cleanup_assets": {"delete_unknown": 1},
+            "idarr": {"enabled": 1, "scope_indices": [1, "2", None, 3]},
+            "border_replacer": "on", "overlays": {"enabled": True, "stop_on_error": True},
+        }),
+    ]
+
+    listed = client.get(f"{BASE}/workflows")
+    assert listed.status_code == 200 and _differences(listed.json(), [
+        {"id": rows[0].id, "name": "Whole", "is_default": True, "config": whole},
+        {"id": rows[1].id, "name": "Nothing said", "is_default": False, "config": EVERY_STEP},
+        {"id": rows[2].id, "name": "Unreadable", "is_default": False, "config": EVERY_STEP},
+        {"id": rows[3].id, "name": "A list", "is_default": False, "config": EVERY_STEP},
+        {"id": rows[4].id, "name": "Earlier", "is_default": False, "config": _steps(
+            rename_assets={"enabled": True, "stop_on_error": False},
+            detect_unmatched={"enabled": False, "stop_on_error": False},
+            cleanup_assets={"enabled": False, "delete_unknown": True},
+            idarr={"enabled": True, "stop_on_error": False, "scope_indices": [1, 3], "sync_after_run": False},
+        )},
+    ]) == []
+
+
+def test_a_new_workflow_answers_itself_and_the_first_one_is_the_default(client, test_db):
+    first = client.post(f"{BASE}/workflows", json={"name": "  Nightly "})
+    second = client.post(f"{BASE}/workflows", json={"name": "Sync only", "config": {
+        "rename_assets": {"enabled": False}, "detect_unmatched": {"enabled": False, "stop_on_error": False}, "cleanup_assets": {"enabled": False},
+        "sync_drives": {"artwork": True}, "idarr": {"enabled": True, "scope_indices": [1]},
+    }})
+    rows = test_db.query(Workflow).order_by(Workflow.id).all()
+    assert first.status_code == 200 and _differences(first.json(), {"id": rows[0].id, "name": "Nightly", "is_default": True, "config": EVERY_STEP}) == []
+    assert second.status_code == 200 and _differences(second.json(), {"id": rows[1].id, "name": "Sync only", "is_default": False, "config": _steps(
+        rename_assets={"enabled": False, "stop_on_error": True}, detect_unmatched={"enabled": False, "stop_on_error": False},
+        cleanup_assets={"enabled": False, "delete_unknown": False}, sync_drives={"enabled": True, "stop_on_error": True, "posters": True, "artwork": True},
+        idarr={"enabled": True, "stop_on_error": False, "scope_indices": [1], "sync_after_run": False},
+    )}) == []
+    # What is kept is every step as the request model fills it in
+    assert json.loads(rows[1].config) == second.json()["config"]
+
+    refused = client.post(f"{BASE}/workflows", json={"name": "   "})
+    assert (refused.status_code, refused.json()) == (400, {"detail": "Workflow name is required"})
+    assert client.post(f"{BASE}/workflows", json={}).status_code == 422
+    assert client.post(f"{BASE}/workflows", json={"name": "Bad", "config": {"sync_drives": {"enabled": "maybe"}}}).status_code == 422
+    assert test_db.query(Workflow).count() == 2
+
+
+def test_saving_a_workflow_answers_it_as_saved_and_only_one_is_the_default(client, test_db):
+    first = _workflow(test_db, "Nightly", EVERY_STEP, default=True)
+    second = _workflow(test_db, "Weekly", EVERY_STEP)
+
+    renamed = client.put(f"{BASE}/workflows/{second.id}", json={"name": " Weekend ", "config": {"border_replacer": {"enabled": True, "stop_on_error": False}}})
+    changed = _steps(border_replacer={"enabled": True, "stop_on_error": False})
+    assert renamed.status_code == 200 and _differences(renamed.json(), {"id": second.id, "name": "Weekend", "is_default": False, "config": changed}) == []
+
+    promoted = client.put(f"{BASE}/workflows/{second.id}", json={"is_default": True})
+    assert promoted.status_code == 200 and _differences(promoted.json(), {"id": second.id, "name": "Weekend", "is_default": True, "config": changed}) == []
+    # Saying it is not the default changes nothing: another one has to be made the default
+    unchanged = client.put(f"{BASE}/workflows/{second.id}", json={"is_default": False})
+    assert unchanged.status_code == 200 and unchanged.json()["is_default"] is True
+    test_db.expire_all()
+    assert [(row.name, row.is_default) for row in test_db.query(Workflow).order_by(Workflow.id)] == [("Nightly", False), ("Weekend", True)]
+
+    blank = client.put(f"{BASE}/workflows/{first.id}", json={"name": "  "})
+    assert (blank.status_code, blank.json()) == (400, {"detail": "Workflow name cannot be empty"})
+    missing = client.put(f"{BASE}/workflows/9999", json={"name": "Gone"})
+    assert (missing.status_code, missing.json()) == (404, {"detail": "Workflow not found"})
+
+
+def test_deleting_a_workflow_passes_the_default_on_and_the_last_one_stays(client, test_db):
+    first = _workflow(test_db, "Nightly", EVERY_STEP, default=True)
+    second = _workflow(test_db, "Weekly", EVERY_STEP)
+    first_id, second_id = first.id, second.id
+
+    deleted = client.delete(f"{BASE}/workflows/{first_id}")
+    assert deleted.status_code == 200 and _differences(deleted.json(), {"success": True}) == []
+    test_db.expire_all()
+    assert [(row.name, row.is_default) for row in test_db.query(Workflow)] == [("Weekly", True)]
+
+    last = client.delete(f"{BASE}/workflows/{second_id}")
+    assert (last.status_code, last.json()) == (400, {"detail": "Cannot delete the only workflow"})
+    missing = client.delete(f"{BASE}/workflows/{first_id}")
+    assert (missing.status_code, missing.json()) == (404, {"detail": "Workflow not found"})
+
+
+# ---------------------------------------------------------------- the workflow run
+
+
+@pytest.fixture
+def runs(monkeypatch):
+    """The workflow runs handed to the job queue, as (job id, dry run, the steps it was given)."""
+    queued = []
+    monkeypatch.setattr("api.asset_manager.job_queue.submit", lambda run, job_id, _job_id, dry_run, **more: queued.append((job_id, dry_run, more["config_override"])))
+    return queued
+
+
+def test_running_a_workflow_answers_the_job_it_queued(client, test_db, runs):
+    saved = {"sync_drives": {"enabled": False, "stop_on_error": True}}
+    _workflow(test_db, "Nightly", EVERY_STEP, default=True)
+    picked = _workflow(test_db, "Sync off", saved)
+
+    started = client.post(f"{BASE}/flow/run", json={"dry_run": True, "workflow_id": picked.id})
+    job = test_db.query(Job).one()
+    assert started.status_code == 200 and _differences(started.json(), {
+        "success": True, "job_id": job.id, "status": "pending", "message": "Workflow queued in background. Monitor progress via job status.",
+    }) == []
+    assert (job.job_type, job.message, job.status) == ("workflow", "Workflow pending (dry run)...", "pending")
+    # The run is given the steps as the workflow keeps them, not as the list fills them in
+    assert runs == [(job.id, True, saved)]
+
+    again = client.post(f"{BASE}/flow/run", json={})
+    assert (again.status_code, again.json()) == (409, {"detail": "Workflow is already running. Please wait for it to complete before starting another."})
+    assert test_db.query(Job).count() == 1
+
+
+def test_a_run_that_names_no_workflow_runs_the_default_one(client, test_db, runs, monkeypatch):
+    _workflow(test_db, "Weekly", {"rename_assets": {"enabled": False, "stop_on_error": True}})
+    _workflow(test_db, "Nightly", EVERY_STEP, default=True)
+
+    for body in (None, {}, {"workflow_id": 9999}):
+        monkeypatch.setattr("api.asset_manager._flow_job", None)
+        started = client.post(f"{BASE}/flow/run") if body is None else client.post(f"{BASE}/flow/run", json=body)
+        assert started.status_code == 200 and started.json()["status"] == "pending"
+    assert [(dry_run, steps) for _, dry_run, steps in runs] == [(False, EVERY_STEP)] * 3
+    assert [job.message for job in test_db.query(Job)] == ["Workflow pending..."] * 3
+    assert client.post(f"{BASE}/flow/run", json={"dry_run": "maybe"}).status_code == 422

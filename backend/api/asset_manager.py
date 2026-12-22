@@ -19,8 +19,8 @@ from difflib import SequenceMatcher
 from database import get_db
 from api.asset_manager_models import (
     OVERRIDE_DOMAINS, OVERRIDE_SCOPES, BorderOverlay, BorderOverlayDeleted, BorderOverlays, LibrarySearchResults,
-    MatchReportStatus, RenamerConfig, RenameStats, RenameStatsItems, SavedPosterOverride, TmdbSearchResults,
-    UnmatchedIgnoreList, UnmatchedResults,
+    ManualMedia, ManualMediaAdded, ManualMediaDeleted, ManualMediaList, MatchReportStatus, RenamerConfig, RenameStats,
+    RenameStatsItems, SavedPosterOverride, TmdbSearchResults, UnmatchedIgnoreList, UnmatchedResults,
 )
 from core.config import running_in_container
 from core.job_queue import job_queue
@@ -70,7 +70,7 @@ from services.border_replacer import (
     _rounded_box_mask,
     _hex_to_rgb,
 )
-from util.api_models import JobStarted, Succeeded, job_started
+from util.api_models import AnswerModel, JobStarted, Succeeded, job_started
 from util.media_types import LIBRARY_TYPES, MEDIA_GROUPS, TITLE_TYPES, TMDB_TITLE_TYPES
 from util.poster_styles import DRIVE_STYLES
 
@@ -87,22 +87,6 @@ SETTING_POSTER_FLOW_CONFIG = "poster_flow_config"
 _flow_lock = threading.Lock()
 _flow_job: Optional[Tuple[int, Optional[datetime]]] = None
 FLOW_LOCK_MAX_SECONDS = 900
-
-
-def job_started_response(
-    job_id: int,
-    message: str,
-    include_status: bool = True,
-    status: str = "pending",
-) -> Dict[str, Any]:
-    response: Dict[str, Any] = {
-        "success": True,
-        "job_id": job_id,
-        "message": message,
-    }
-    if include_status:
-        response["status"] = status
-    return response
 
 
 def log_job_queued(tag: str, label: str, job_id: int, suffix: str = "") -> None:
@@ -140,12 +124,12 @@ class DrivePriority(BaseModel):
     enabled_styles: List[str]
 
 
-class FlowJobConfig(BaseModel):
+class FlowJobConfig(AnswerModel):
     enabled: bool = True
     stop_on_error: bool = True
 
 
-class SyncFlowJobConfig(BaseModel):
+class SyncFlowJobConfig(AnswerModel):
     """Sync Drives step. Poster and artwork drives are separate drive types. Artwork is
     opt-in, matching the Asset Renamer's Include selector (which defaults to posters)."""
     enabled: bool = True
@@ -154,25 +138,27 @@ class SyncFlowJobConfig(BaseModel):
     artwork: bool = False
 
 
-class DetectFlowJobConfig(BaseModel):
+class DetectFlowJobConfig(AnswerModel):
     """Detect Unmatched step: one slot-aware pass over the Include selection, no per-asset toggle."""
     enabled: bool = True
     stop_on_error: bool = True
 
 
-class CleanupFlowJobConfig(BaseModel):
+class CleanupFlowJobConfig(AnswerModel):
     enabled: bool = True
     delete_unknown: bool = False
 
 
-class IdarrFlowJobConfig(BaseModel):
+class IdarrFlowJobConfig(AnswerModel):
     enabled: bool = False
     stop_on_error: bool = False
     scope_indices: List[int] = Field(default_factory=list)
     sync_after_run: bool = False
 
 
-class FlowConfig(BaseModel):
+class FlowConfig(AnswerModel):
+    """A workflow's steps: what a save may carry, and what is answered with every step filled in."""
+
     idarr: IdarrFlowJobConfig = Field(default_factory=IdarrFlowJobConfig)
     sync_drives: SyncFlowJobConfig = Field(default_factory=SyncFlowJobConfig)
     rename_assets: FlowJobConfig = FlowJobConfig(enabled=True, stop_on_error=True)
@@ -191,7 +177,7 @@ class WorkflowResponse(BaseModel):
     id: int
     name: str
     is_default: bool
-    config: Dict[str, Any]
+    config: FlowConfig
 
 
 class WorkflowCreateRequest(BaseModel):
@@ -1442,37 +1428,38 @@ class ManualMediaCreateRequest(BaseModel):
     imdb_id: Optional[str] = None
 
 
+def _manual_media(entry: ManualMediaEntry) -> ManualMedia:
+    seasons = []
+    if entry.seasons_json:
+        try:
+            seasons = json.loads(entry.seasons_json)
+        except Exception:
+            pass
+    return ManualMedia(
+        id=entry.id,
+        title=entry.title,
+        year=entry.year,
+        media_type=entry.media_type,
+        tmdb_id=entry.tmdb_id,
+        tvdb_id=entry.tvdb_id,
+        imdb_id=entry.imdb_id,
+        seasons=seasons,
+        created_at=entry.created_at.isoformat() if entry.created_at else None,
+    )
+
+
 @router.get("/manual-media")
-def list_manual_media(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def list_manual_media(db: Session = Depends(get_db)) -> ManualMediaList:
     """Return all manually added media entries."""
     entries = db.query(ManualMediaEntry).order_by(ManualMediaEntry.created_at.asc()).all()
-    result = []
-    for entry in entries:
-        seasons = []
-        if entry.seasons_json:
-            try:
-                seasons = json.loads(entry.seasons_json)
-            except Exception:
-                pass
-        result.append({
-            "id": entry.id,
-            "title": entry.title,
-            "year": entry.year,
-            "media_type": entry.media_type,
-            "tmdb_id": entry.tmdb_id,
-            "tvdb_id": entry.tvdb_id,
-            "imdb_id": entry.imdb_id,
-            "seasons": seasons,
-            "created_at": entry.created_at.isoformat() if entry.created_at else None,
-        })
-    return {"entries": result}
+    return ManualMediaList(entries=[_manual_media(entry) for entry in entries])
 
 
 @router.post("/manual-media")
 def add_manual_media(
     payload: ManualMediaCreateRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> ManualMediaAdded:
     """Add a manual media entry. For TV series, seasons are generated from seasons_count."""
     title = (payload.title or "").strip()
     if not title:
@@ -1505,31 +1492,17 @@ def add_manual_media(
     db.commit()
     db.refresh(entry)
 
-    seasons = json.loads(seasons_json) if seasons_json else []
     log_user_action(
         f"Added manual media entry: '{title}' ({media_type})",
         seasons_count=payload.seasons_count,
         media_type=media_type,
     )
 
-    return {
-        "success": True,
-        "entry": {
-            "id": entry.id,
-            "title": entry.title,
-            "year": entry.year,
-            "media_type": entry.media_type,
-            "tmdb_id": entry.tmdb_id,
-            "tvdb_id": entry.tvdb_id,
-            "imdb_id": entry.imdb_id,
-            "seasons": seasons,
-            "created_at": entry.created_at.isoformat() if entry.created_at else None,
-        },
-    }
+    return ManualMediaAdded(success=True, entry=_manual_media(entry))
 
 
 @router.delete("/manual-media/{entry_id}")
-def delete_manual_media(entry_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def delete_manual_media(entry_id: int, db: Session = Depends(get_db)) -> ManualMediaDeleted:
     """Delete a manual media entry by ID."""
     entry = db.query(ManualMediaEntry).filter(ManualMediaEntry.id == entry_id).first()
     if not entry:
@@ -1540,7 +1513,7 @@ def delete_manual_media(entry_id: int, db: Session = Depends(get_db)) -> Dict[st
     db.commit()
 
     log_user_action(f"Deleted manual media entry: '{title}' (id={entry_id})")
-    return {"success": True, "deleted_id": entry_id}
+    return ManualMediaDeleted(success=True, deleted_id=entry_id)
 
 
 def _normalize_flow_config(parsed: Any) -> Dict[str, Any]:
@@ -1675,21 +1648,21 @@ def save_flow_config(
         raise HTTPException(status_code=500, detail="Error saving flow config")
 
 
-def _workflow_to_response(wf: Workflow) -> Dict[str, Any]:
+def _workflow_to_response(wf: Workflow) -> WorkflowResponse:
     try:
         config = _normalize_flow_config(json.loads(wf.config))
     except (ValueError, TypeError):
         config = _normalize_flow_config({})
-    return {"id": wf.id, "name": wf.name, "is_default": bool(wf.is_default), "config": config}
+    return WorkflowResponse(id=wf.id, name=wf.name, is_default=bool(wf.is_default), config=FlowConfig(**config))
 
 
-@router.get("/workflows", response_model=List[WorkflowResponse])
-def get_workflows(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+@router.get("/workflows")
+def get_workflows(db: Session = Depends(get_db)) -> List[WorkflowResponse]:
     return [_workflow_to_response(wf) for wf in list_workflows(db)]
 
 
-@router.post("/workflows", response_model=WorkflowResponse)
-def create_workflow(payload: WorkflowCreateRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+@router.post("/workflows")
+def create_workflow(payload: WorkflowCreateRequest, db: Session = Depends(get_db)) -> WorkflowResponse:
     name = (payload.name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Workflow name is required")
@@ -1710,8 +1683,8 @@ def create_workflow(payload: WorkflowCreateRequest, db: Session = Depends(get_db
         raise HTTPException(status_code=500, detail="Error creating workflow")
 
 
-@router.put("/workflows/{workflow_id}", response_model=WorkflowResponse)
-def update_workflow(workflow_id: int, payload: WorkflowUpdateRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+@router.put("/workflows/{workflow_id}")
+def update_workflow(workflow_id: int, payload: WorkflowUpdateRequest, db: Session = Depends(get_db)) -> WorkflowResponse:
     wf = get_workflow(db, workflow_id)
     if not wf:
         raise HTTPException(status_code=404, detail="Workflow not found")
@@ -1739,7 +1712,7 @@ def update_workflow(workflow_id: int, payload: WorkflowUpdateRequest, db: Sessio
 
 
 @router.delete("/workflows/{workflow_id}")
-def delete_workflow(workflow_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def delete_workflow(workflow_id: int, db: Session = Depends(get_db)) -> Succeeded:
     wf = get_workflow(db, workflow_id)
     if not wf:
         raise HTTPException(status_code=404, detail="Workflow not found")
@@ -1756,7 +1729,7 @@ def delete_workflow(workflow_id: int, db: Session = Depends(get_db)) -> Dict[str
                 replacement.is_default = True
         db.commit()
         log_user_action(f"Deleted workflow '{name}'")
-        return {"success": True}
+        return Succeeded(success=True)
     except Exception as e:
         db.rollback()
         log_error(LogTags.WORKFLOW, f"Error deleting workflow {workflow_id}: {e}\n{traceback.format_exc()}")
@@ -1767,7 +1740,7 @@ def delete_workflow(workflow_id: int, db: Session = Depends(get_db)) -> Dict[str
 def run_flow(
     payload: Optional[FlowRunRequest] = None,
     db: Session = Depends(get_db)
-) -> Dict[str, Any]:
+) -> JobStarted:
     global _flow_job
 
     try:
@@ -1800,10 +1773,7 @@ def run_flow(
 
         job_queue.submit(run_flow_background_job, job_id, job_id, dry_run, config_override=flow_config_override, db=db)
 
-        return job_started_response(
-            job_id,
-            "Workflow queued in background. Monitor progress via job status.",
-        )
+        return job_started(job_id, "Workflow queued in background. Monitor progress via job status.")
 
     except HTTPException:
         raise

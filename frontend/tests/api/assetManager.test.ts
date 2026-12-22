@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  addManualMedia,
   addUnmatchedIgnoreItem,
+  createWorkflow,
   deleteBorderOverlay,
+  deleteManualMedia,
   deletePosterOverride,
+  deleteWorkflow,
   getDrivePriority,
   getPosterConfig,
   getPosterOverrides,
@@ -12,8 +16,11 @@ import {
   getUnmatchedMatchReport,
   getUnmatchedStats,
   listBorderOverlays,
+  listManualMedia,
+  listWorkflows,
   removeUnmatchedIgnoreItem,
   runBorderReplacer,
+  runFlow,
   saveDrivePriority,
   savePosterConfig,
   savePosterOverride,
@@ -21,6 +28,7 @@ import {
   searchUnmatchedTmdb,
   startUnmatchedDetection,
   startUnmatchedMatchReport,
+  updateWorkflow,
 } from '../../src/api/assetManager'
 import { getArtworkUnmatchedStats } from '../../src/api/artwork_unmatched'
 import { recordRequests } from './sentRequests'
@@ -215,6 +223,79 @@ describe('what the unmatched calls send', () => {
     expect(requests.sent).toEqual([
       { call: 'post /api/posterflow/unmatched-match-report', body: row },
       { call: 'get /api/posterflow/unmatched-match-report/12', body: undefined },
+    ])
+  })
+})
+
+describe('what the manual media calls send', () => {
+  it('lists the titles added by hand, adds one as the form holds it and removes one by its id', async () => {
+    const entry = {
+      id: 3, title: 'Dark', year: 2017, media_type: 'show' as const, tmdb_id: null, tvdb_id: 334824, imdb_id: null,
+      seasons: [0, 1, 2], created_at: '2026-08-05T12:00:00+00:00',
+    }
+    const form = { title: 'Dark', year: 2017, media_type: 'show' as const, seasons_count: 2, include_specials: true, tmdb_id: null, tvdb_id: 334824, imdb_id: null }
+    requests.answer = { entries: [entry] }
+    expect(await listManualMedia()).toEqual(requests.answer)
+    requests.answer = { success: true, entry }
+    expect(await addManualMedia(form)).toEqual(requests.answer)
+    requests.answer = { success: true, deleted_id: 3 }
+    expect(await deleteManualMedia(3)).toEqual(requests.answer)
+
+    expect(requests.sent).toEqual([
+      { call: 'get /api/posterflow/manual-media', body: undefined },
+      { call: 'post /api/posterflow/manual-media', body: form },
+      { call: 'delete /api/posterflow/manual-media/3', body: undefined },
+    ])
+  })
+})
+
+describe('what the workflow calls send', () => {
+  const STEPS = {
+    idarr: { enabled: true, stop_on_error: false, scope_indices: [0, 2], sync_after_run: true },
+    sync_drives: { enabled: true, stop_on_error: true, posters: true, artwork: false },
+    rename_assets: { enabled: true, stop_on_error: true },
+    detect_unmatched: { enabled: true, stop_on_error: true },
+    border_replacer: { enabled: false, stop_on_error: true },
+    asset_upload: { enabled: false, stop_on_error: false },
+    cleanup_assets: { enabled: true, delete_unknown: false },
+  }
+  const SAVED = { id: 2, name: 'Nightly', is_default: true, config: STEPS }
+
+  it('lists the workflows, makes one by its name alone or with its steps, saves one and deletes one by its id', async () => {
+    requests.answer = [SAVED]
+    expect(await listWorkflows()).toEqual([SAVED])
+    requests.answer = SAVED
+    expect(await createWorkflow('Nightly')).toEqual(SAVED)
+    await createWorkflow('Nightly', STEPS)
+    expect(await updateWorkflow(2, { name: 'Weekly', config: STEPS })).toEqual(SAVED)
+    await updateWorkflow(2, { is_default: true })
+    requests.answer = { success: true }
+    expect(await deleteWorkflow(2)).toBeUndefined()
+
+    expect(requests.sent).toEqual([
+      { call: 'get /api/posterflow/workflows', body: undefined },
+      { call: 'post /api/posterflow/workflows', body: { name: 'Nightly' } },
+      { call: 'post /api/posterflow/workflows', body: { name: 'Nightly', config: STEPS } },
+      { call: 'put /api/posterflow/workflows/2', body: { name: 'Weekly', config: STEPS } },
+      { call: 'put /api/posterflow/workflows/2', body: { is_default: true } },
+      { call: 'delete /api/posterflow/workflows/2', body: undefined },
+    ])
+  })
+
+  it('runs the default workflow with nothing, and a picked one by its id, as a dry run only when asked', async () => {
+    requests.answer = { success: true, job_id: 9, message: 'Workflow queued in background. Monitor progress via job status.', status: 'pending' }
+    expect(await runFlow()).toEqual(requests.answer)
+    await runFlow({})
+    await runFlow({ dry_run: false, workflow_id: null })
+    await runFlow({ dry_run: true, workflow_id: 4 })
+    await runFlow({ workflow_id: 4 })
+
+    expect(requests.sent).toEqual([
+      { call: 'post /api/posterflow/flow/run', body: undefined },
+      { call: 'post /api/posterflow/flow/run', body: undefined },
+      { call: 'post /api/posterflow/flow/run', body: undefined },
+      { call: 'post /api/posterflow/flow/run', body: { dry_run: true, workflow_id: 4 } },
+      { call: 'post /api/posterflow/flow/run', body: { workflow_id: 4 } },
     ])
   })
 })

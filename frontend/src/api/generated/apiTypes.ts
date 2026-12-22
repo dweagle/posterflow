@@ -569,6 +569,16 @@ export interface CleanupDone {
   message: string
 }
 
+export interface CleanupFlowJobConfigInput {
+  enabled?: boolean
+  delete_unknown?: boolean
+}
+
+export interface CleanupFlowJobConfigOutput {
+  enabled: boolean
+  delete_unknown: boolean
+}
+
 export interface CleanupPreview {
   total_records: number
   orphaned_count: number
@@ -670,6 +680,16 @@ export interface DebugStatus {
 export interface DebugToggled {
   debug_enabled: boolean
   message: string
+}
+
+export interface DetectFlowJobConfigInput {
+  enabled?: boolean
+  stop_on_error?: boolean
+}
+
+export interface DetectFlowJobConfigOutput {
+  enabled: boolean
+  stop_on_error: boolean
 }
 
 export interface DiscordIdentityPayload {
@@ -845,6 +865,41 @@ export interface ExportRef {
   name: string
 }
 
+export interface FlowConfigInput {
+  idarr?: IdarrFlowJobConfigInput
+  sync_drives?: SyncFlowJobConfigInput
+  rename_assets?: FlowJobConfigInput
+  detect_unmatched?: DetectFlowJobConfigInput
+  border_replacer?: FlowJobConfigInput
+  asset_upload?: FlowJobConfigInput
+  cleanup_assets?: CleanupFlowJobConfigInput
+}
+
+export interface FlowConfigOutput {
+  idarr: IdarrFlowJobConfigOutput
+  sync_drives: SyncFlowJobConfigOutput
+  rename_assets: FlowJobConfigOutput
+  detect_unmatched: DetectFlowJobConfigOutput
+  border_replacer: FlowJobConfigOutput
+  asset_upload: FlowJobConfigOutput
+  cleanup_assets: CleanupFlowJobConfigOutput
+}
+
+export interface FlowJobConfigInput {
+  enabled?: boolean
+  stop_on_error?: boolean
+}
+
+export interface FlowJobConfigOutput {
+  enabled: boolean
+  stop_on_error: boolean
+}
+
+export interface FlowRunRequest {
+  dry_run?: boolean
+  workflow_id?: number | null
+}
+
 export interface FoundLibrary {
   title: string
   key: number | string
@@ -1006,6 +1061,20 @@ export interface IdarrConfig {
   recheck_limit: number | null
   tvdb_frequency: number
   duplicates_retention_days: number
+}
+
+export interface IdarrFlowJobConfigInput {
+  enabled?: boolean
+  stop_on_error?: boolean
+  scope_indices?: number[]
+  sync_after_run?: boolean
+}
+
+export interface IdarrFlowJobConfigOutput {
+  enabled: boolean
+  stop_on_error: boolean
+  scope_indices: number[]
+  sync_after_run: boolean
 }
 
 export interface IdarrGoneTargetsCleared {
@@ -1498,6 +1567,43 @@ export interface MakerMonitorRunQueuedResponse {
 export interface MakerMonitorRunRequest {
   config?: MakerMonitorConfigInput | null
   save_config?: boolean
+}
+
+export interface ManualMedia {
+  id: number
+  title: string
+  year: number | null
+  media_type: 'movie' | 'show'
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+  seasons: number[]
+  created_at: string | null
+}
+
+export interface ManualMediaAdded {
+  success: true
+  entry: ManualMedia
+}
+
+export interface ManualMediaCreateRequest {
+  title: string
+  year?: number | null
+  media_type: string
+  seasons_count?: number | null
+  include_specials?: boolean | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+}
+
+export interface ManualMediaDeleted {
+  success: true
+  deleted_id: number
+}
+
+export interface ManualMediaList {
+  entries: ManualMedia[]
 }
 
 export interface ManualUploadSettings {
@@ -2662,6 +2768,20 @@ export interface Succeeded {
   success: true
 }
 
+export interface SyncFlowJobConfigInput {
+  enabled?: boolean
+  stop_on_error?: boolean
+  posters?: boolean
+  artwork?: boolean
+}
+
+export interface SyncFlowJobConfigOutput {
+  enabled: boolean
+  stop_on_error: boolean
+  posters: boolean
+  artwork: boolean
+}
+
 export interface TextLogoFont {
   id: string
   label: string
@@ -3144,6 +3264,24 @@ export interface WebhookUploadSettingsSaved {
   success: true
 }
 
+export interface WorkflowCreateRequest {
+  name: string
+  config?: FlowConfigInput | null
+}
+
+export interface WorkflowResponse {
+  id: number
+  name: string
+  is_default: boolean
+  config: FlowConfigOutput
+}
+
+export interface WorkflowUpdateRequest {
+  name?: string | null
+  config?: FlowConfigInput | null
+  is_default?: boolean | null
+}
+
 // Every typed route: what it takes and what it answers
 export interface ApiRoutes {
   'GET /api/artwork-drives/': { response: ArtworkDriveSchema[] }
@@ -3301,7 +3439,11 @@ export interface ApiRoutes {
   'GET /api/posterflow/config': { response: RenamerConfig }
   'POST /api/posterflow/config': { body: RenamerConfigRequest; response: Succeeded }
   'POST /api/posterflow/detect-unmatched': { response: JobStarted }
+  'POST /api/posterflow/flow/run': { body?: FlowRunRequest | null; response: JobStarted }
   'GET /api/posterflow/library-search': { query?: { q?: string; limit?: number; refresh?: boolean }; response: LibrarySearchResults }
+  'GET /api/posterflow/manual-media': { response: ManualMediaList }
+  'POST /api/posterflow/manual-media': { body: ManualMediaCreateRequest; response: ManualMediaAdded }
+  'DELETE /api/posterflow/manual-media/{entry_id}': { path: { entry_id: number }; response: ManualMediaDeleted }
   'GET /api/posterflow/overrides': { response: SavedPosterOverride[] }
   'POST /api/posterflow/overrides': { body: PosterOverrideInput; response: SavedPosterOverride }
   'DELETE /api/posterflow/overrides/{override_id}': { path: { override_id: number }; response: Succeeded }
@@ -3316,6 +3458,10 @@ export interface ApiRoutes {
   'GET /api/posterflow/unmatched-match-report/{job_id}': { path: { job_id: number }; response: MatchReportStatus }
   'GET /api/posterflow/unmatched-stats': { response: UnmatchedResults }
   'POST /api/posterflow/unmatched-tmdb-search': { body: UnmatchedTmdbSearchRequest; response: TmdbSearchResults }
+  'GET /api/posterflow/workflows': { response: WorkflowResponse[] }
+  'POST /api/posterflow/workflows': { body: WorkflowCreateRequest; response: WorkflowResponse }
+  'PUT /api/posterflow/workflows/{workflow_id}': { path: { workflow_id: number }; body: WorkflowUpdateRequest; response: WorkflowResponse }
+  'DELETE /api/posterflow/workflows/{workflow_id}': { path: { workflow_id: number }; response: Succeeded }
   'GET /api/schedules/': { query?: { job_type?: string | null }; response: ScheduleResponse[] }
   'POST /api/schedules/': { body: ScheduleCreate; response: ScheduleResponse }
   'GET /api/schedules/{schedule_id}': { path: { schedule_id: number }; response: ScheduleResponse }
