@@ -2,13 +2,13 @@
 
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, get_args
 
 import pytest
 from fastapi import APIRouter, Header, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
-from typing_extensions import NotRequired, TypedDict
+from typing_extensions import NotRequired, TypedDict, get_type_hints, is_typeddict
 
 from util.api_contract import LEFT_OUT, NOT_TYPED, NOT_YET_TYPED, OUTPUT, TYPED_ROUTERS, Unsupported, render, route_names, typed_routes
 from util.api_models import AnswerModel
@@ -232,6 +232,32 @@ def test_an_answer_model_has_a_field_with_a_default_as_always_there():
     assert "export interface KnobInput {\n  name: string\n  level?: number\n}\n" in text
     assert "  'GET /api/knobs': { response: KnobOutput | null }\n" in text
     assert "  'POST /api/knobs': { body: KnobInput; response: KnobOutput }\n" in text
+
+
+def _models_from(model: type) -> set[type]:
+    return {found for direct in model.__subclasses__() for found in (direct, *_models_from(direct))}
+
+
+def _dicts_that_leave_keys_out(held: Any, seen: set[Any]) -> list[str]:
+    """The dicts with named keys right inside a type, in a list or a union or one another, that may leave a key out."""
+    if not is_typeddict(held):
+        return [name for part in get_args(held) for name in _dicts_that_leave_keys_out(part, seen)]
+    if held in seen:
+        return []
+    seen.add(held)
+    inside = [name for part in get_type_hints(held).values() for name in _dicts_that_leave_keys_out(part, seen)]
+    return ([held.__name__] if held.__optional_keys__ else []) + inside
+
+
+def test_an_answer_model_holds_no_dict_with_a_key_it_may_leave_out():
+    # Right inside such a model, pydantic describes that key as always there, and the frontend's types would say so too
+    found = {
+        f"{model.__name__}.{name} holds {held}"
+        for model in _models_from(AnswerModel)
+        for name, field in model.model_fields.items()
+        for held in _dicts_that_leave_keys_out(field.annotation, set())
+    }
+    assert found == set()
 
 
 @pytest.mark.parametrize(

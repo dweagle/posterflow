@@ -868,6 +868,191 @@ export interface HooksSaved {
   hooks: Record<string, HookConfigOutput>
 }
 
+export interface IdarrCacheCleaned {
+  success: true
+  action: 'clear_all' | 'prune_unmatched' | 'purge_stale' | 'prune_targeted'
+  deleted: number
+  remaining: number
+  purged_items: IdarrPurgedTitle[]
+}
+
+export interface IdarrCacheMaintenanceRequest {
+  action: 'clear_all' | 'prune_unmatched' | 'purge_stale' | 'prune_targeted' | 'prune_orphaned_scopes'
+  days?: number | null
+  title?: string | null
+  asset_key?: string | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  sync_target_index?: number | null
+}
+
+export interface IdarrCacheStats {
+  total: number
+  matched: number
+  unmatched: number
+  never_checked: number
+}
+
+export interface IdarrConfig {
+  sync_targets: IdarrSyncTarget[]
+  tmdb_api_key: string
+  auto_rename_quick_add: boolean
+  auto_upload_quick_add: boolean
+  remove_non_image_files: boolean
+  show_unmatched: boolean
+  pending_matches: boolean
+  skip_collections: boolean
+  force_sync_after_run: boolean
+  show_in_workflow: boolean
+  limit: number | null
+  frequency_days: number
+  recheck_limit: number | null
+  tvdb_frequency: number
+  duplicates_retention_days: number
+}
+
+export interface IdarrConfigSaved {
+  success: true
+}
+
+export interface IdarrGoneTargetsCleared {
+  success: true
+  action: 'prune_orphaned_scopes'
+  deleted: number
+  runs_deleted: number
+  cache_deleted: number
+  pending_deleted: number
+  settings_deleted: number
+  legacy_runs_deleted: number
+  orphaned_scopes: string[]
+  purged_items: IdarrPurgedTitle[]
+}
+
+export interface IdarrIgnoredTitle {
+  asset_key: string
+  title: string
+  type: string
+  year?: number | null
+  created_at?: string | null
+  alias_keys?: string[]
+}
+
+export interface IdarrIgnoredTitleAdded {
+  success: true
+  asset_key: string
+}
+
+export interface IdarrIgnoredTitleRemoved {
+  success: true
+  asset_key: string
+  restored_pending: boolean
+}
+
+export interface IdarrIgnoredTitleRequest {
+  title: string
+  year?: number | null
+  type: string
+  asset_key?: string | null
+  sync_target_index?: number | null
+}
+
+export interface IdarrIgnoredTitles {
+  items: IdarrIgnoredTitle[]
+}
+
+export interface IdarrIgnoredTitlesBulkRequest {
+  titles?: string[]
+  sync_target_index?: number | null
+}
+
+export interface IdarrIgnoredTitlesImported {
+  success: true
+  requested_titles: number
+  resolved_entries: number
+  added: number
+  total: number
+}
+
+export interface IdarrIgnoredTitlesReplaced {
+  success: true
+  requested_titles: number
+  resolved_entries: number
+  total: number
+}
+
+export interface IdarrLastRun {
+  completed_at?: string | null
+  stats?: Record<string, unknown>
+  details?: Record<string, unknown>
+  warnings?: string[]
+  unmatched_count?: number
+}
+
+export interface IdarrPurgedTitle {
+  title: string
+  year: number | null
+  asset_key: string
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+}
+
+export interface IdarrRevertAction {
+  operation: string | null
+  status: 'reverted' | 'skipped' | 'error'
+  reason?: string
+  from?: string
+  to?: string
+  deleted?: string
+}
+
+export interface IdarrRevertRequest {
+  dry_run?: boolean
+  sync_target_index?: number | null
+}
+
+export interface IdarrRunOutcome {
+  source_filename: string
+  final_filename: string
+  relative_path: string
+  title: string
+  year: number | null
+  asset_key?: string
+  status: 'uploaded' | 'ready' | 'ignored' | 'pending' | 'conflict' | 'upload_failed' | 'missing'
+  reason: string
+  uploaded: boolean
+}
+
+export interface IdarrRunResult {
+  job_id: number
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'unknown'
+  finished: boolean
+  outcomes: IdarrRunOutcome[]
+  upload_job_id: number | null
+  error: string
+}
+
+export interface IdarrRunReverted {
+  success: boolean
+  dry_run: boolean
+  run_id: number
+  reverted: number
+  skipped: number
+  errors: number
+  used_cache_rename_history: boolean
+  actions: IdarrRevertAction[]
+}
+
+export interface IdarrSyncTarget {
+  personal_drive_id: string
+  source_dir: string
+  label?: string
+  scope_token?: string
+  is_asset_drive?: boolean
+  is_psd_drive?: boolean
+}
+
 export interface ImageKindSettings {
   kinds: ('poster' | 'background' | 'logo' | 'squareart' | 'card')[]
 }
@@ -1006,6 +1191,24 @@ export interface MakerDiscoveryTypeStatus {
   have_sources: string[]
   synced: boolean
   synced_sources: string[]
+}
+
+export interface MakerIdarrConfig {
+  sync_targets?: Record<string, unknown>[]
+  tmdb_api_key?: string
+  auto_rename_quick_add?: boolean
+  auto_upload_quick_add?: boolean
+  remove_non_image_files?: boolean
+  show_unmatched?: boolean
+  pending_matches?: boolean
+  skip_collections?: boolean
+  force_sync_after_run?: boolean
+  show_in_workflow?: boolean
+  limit?: number | null
+  frequency_days?: number
+  recheck_limit?: number | null
+  tvdb_frequency?: number
+  duplicates_retention_days?: number
 }
 
 export interface MakerMonitorConfigInput {
@@ -2003,6 +2206,18 @@ export interface ApiRoutes {
   'DELETE /api/drives/{drive_id}': { path: { drive_id: number }; query?: { delete_files?: boolean; confirm?: boolean }; response: DriveDeleted }
   'POST /api/drives/{drive_id}/subscribe': { path: { drive_id: number }; query?: { add_to_priority?: boolean }; response: DriveSubscribed }
   'POST /api/drives/{drive_id}/unsubscribe': { path: { drive_id: number }; query?: { delete_files?: boolean }; response: DriveUnsubscribed }
+  'GET /api/idarr/': { response: IdarrConfig }
+  'POST /api/idarr/': { body: MakerIdarrConfig; response: IdarrConfigSaved }
+  'POST /api/idarr/cache/maintenance': { body: IdarrCacheMaintenanceRequest; response: IdarrCacheCleaned | IdarrGoneTargetsCleared }
+  'GET /api/idarr/cache/stats': { query?: { sync_target_index?: number | null }; response: IdarrCacheStats }
+  'GET /api/idarr/ignored-titles': { query?: { sync_target_index?: number | null }; response: IdarrIgnoredTitles }
+  'POST /api/idarr/ignored-titles/add': { body: IdarrIgnoredTitleRequest; response: IdarrIgnoredTitleAdded }
+  'POST /api/idarr/ignored-titles/import': { body: IdarrIgnoredTitlesBulkRequest; response: IdarrIgnoredTitlesImported }
+  'POST /api/idarr/ignored-titles/remove': { body: IdarrIgnoredTitleRequest; response: IdarrIgnoredTitleRemoved }
+  'POST /api/idarr/ignored-titles/replace': { body: IdarrIgnoredTitlesBulkRequest; response: IdarrIgnoredTitlesReplaced }
+  'GET /api/idarr/last-run': { query?: { sync_target_index?: number | null }; response: IdarrLastRun }
+  'POST /api/idarr/revert-latest': { body: IdarrRevertRequest; response: IdarrRunReverted }
+  'GET /api/idarr/run-result/{job_id}': { path: { job_id: number }; response: IdarrRunResult }
   'GET /api/job-logs/': { response: JobLogs }
   'GET /api/job-logs/{job_type}/{filename}': { path: { job_type: string; filename: string }; response: JobLogContent }
   'GET /api/jobs/': { response: JobSchema[] }

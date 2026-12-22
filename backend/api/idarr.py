@@ -18,6 +18,11 @@ from sqlalchemy.orm import Session
 
 from core.config import settings as app_settings
 from core.logging import LogTags, log_debug, log_error, log_info, log_user_action, log_warning
+from api.idarr_models import (
+    CACHE_CLEANUPS, CLEAR_GONE_TARGETS, IdarrCacheCleaned, IdarrCacheStats, IdarrConfig, IdarrConfigSaved, IdarrGoneTargetsCleared,
+    IdarrIgnoredTitleAdded, IdarrIgnoredTitleRemoved, IdarrIgnoredTitles, IdarrIgnoredTitlesImported, IdarrIgnoredTitlesReplaced,
+    IdarrLastRun, IdarrPurgedTitle, IdarrRunResult, IdarrRunReverted, MakerIdarrConfig,
+)
 from database import get_db
 from models.idarr import IdarrAssetCache, IdarrPendingMatch, IdarrRun, upsert_idarr_asset_cache, upsert_idarr_pending_match, make_pending_entry_payload, resolve_idarr_scope_token, normalize_idarr_asset_type, build_idarr_asset_key, strip_idarr_conflict_token, is_id_keyed_idarr_key, idarr_ignore_identity, normalize_idarr_ignored_entry
 from core.job_queue import job_queue
@@ -36,24 +41,6 @@ router = APIRouter(prefix="/api/idarr", tags=["idarr"])
 SETTING_MAKER_IDARR_CONFIG = "maker_tools_idarr_config"
 SETTING_MAKER_IDARR_IGNORED_TITLES = "maker_tools_idarr_ignored_titles"
 IDARR_UPLOAD_IMAGE_EXTENSIONS = SOURCE_EXTENSIONS
-
-
-class MakerIdarrConfig(BaseModel):
-    sync_targets: list[dict[str, Any]] = Field(default_factory=list)
-    tmdb_api_key: str = ""
-    auto_rename_quick_add: bool = True
-    auto_upload_quick_add: bool = False
-    remove_non_image_files: bool = False
-    show_unmatched: bool = False
-    pending_matches: bool = False
-    skip_collections: bool = False
-    force_sync_after_run: bool = False
-    show_in_workflow: bool = False
-    limit: int | None = None
-    frequency_days: int = 30
-    recheck_limit: int | None = None     # most titles a run rechecks once past frequency_days (None = all of them)
-    tvdb_frequency: int = 7
-    duplicates_retention_days: int = 0   # auto-delete duplicates older than N days (0 = keep forever)
 
 
 class IdarrPendingResolveRequest(BaseModel):
@@ -76,7 +63,7 @@ class IdarrPendingIgnoreUploadRequest(BaseModel):
 
 
 class IdarrCacheMaintenanceRequest(BaseModel):
-    action: Literal["clear_all", "prune_unmatched", "purge_stale", "prune_targeted", "prune_orphaned_scopes"]
+    action: Literal[*CACHE_CLEANUPS, CLEAR_GONE_TARGETS]
     days: int | None = None
     title: str | None = None
     asset_key: str | None = None
@@ -383,7 +370,7 @@ def _resolve_scope_token(db: Session, sync_target_index: int | None) -> str | No
     return scope_token
 
 
-def _run_prune_orphaned_scopes(db: Session) -> Dict[str, Any]:
+def _run_prune_orphaned_scopes(db: Session) -> IdarrGoneTargetsCleared:
     """Remove cache, pending-match, and run records for scope tokens that no longer
     correspond to any sync target in the current Idarr configuration.
 
@@ -510,18 +497,18 @@ def _run_prune_orphaned_scopes(db: Session) -> Dict[str, Any]:
         settings_deleted=settings_deleted,
     )
 
-    return {
-        "success": True,
-        "action": "prune_orphaned_scopes",
-        "deleted": total_deleted,
-        "runs_deleted": runs_deleted,
-        "cache_deleted": cache_deleted,
-        "pending_deleted": pending_deleted,
-        "settings_deleted": settings_deleted,
-        "legacy_runs_deleted": legacy_runs_deleted,
-        "orphaned_scopes": orphaned_tokens,
-        "purged_items": [],
-    }
+    return IdarrGoneTargetsCleared(
+        success=True,
+        action=CLEAR_GONE_TARGETS,
+        deleted=total_deleted,
+        runs_deleted=runs_deleted,
+        cache_deleted=cache_deleted,
+        pending_deleted=pending_deleted,
+        settings_deleted=settings_deleted,
+        legacy_runs_deleted=legacy_runs_deleted,
+        orphaned_scopes=orphaned_tokens,
+        purged_items=[],
+    )
 
 
 def _apply_idarr_run_scope_filter(run_query: Any, scope_token: str | None, source_dir: str | None) -> Any:
@@ -870,13 +857,13 @@ def load_runtime_config(db: Session) -> MakerIdarrConfig:
 
 
 @router.get("/")
-def get_maker_idarr_config(db: Session = Depends(get_db)) -> MakerIdarrConfig:
+def get_maker_idarr_config(db: Session = Depends(get_db)) -> IdarrConfig:
     """Get Maker Tools IDarr configuration."""
-    return load_runtime_config(db)
+    return IdarrConfig(**load_runtime_config(db).model_dump())
 
 
 @router.post("/")
-def save_maker_idarr_config(config: MakerIdarrConfig, db: Session = Depends(get_db)) -> Dict[str, bool]:
+def save_maker_idarr_config(config: MakerIdarrConfig, db: Session = Depends(get_db)) -> IdarrConfigSaved:
     """Save Maker Tools IDarr configuration."""
     try:
         incoming_payload = config.model_dump()
@@ -917,7 +904,7 @@ def save_maker_idarr_config(config: MakerIdarrConfig, db: Session = Depends(get_
         except Exception as prune_err:
             log_warning(LogTags.MODULE, f"Could not prune orphaned idarr scopes after config save: {prune_err}")
 
-        return {"success": True}
+        return IdarrConfigSaved(success=True)
     except Exception as e:
         db.rollback()
         log_error(LogTags.API, f"Failed to save maker idarr config: {e}\n{traceback.format_exc()}")
@@ -1086,7 +1073,7 @@ async def upload_maker_idarr_files(
 
 
 @router.get("/last-run")
-def get_maker_idarr_last_run(sync_target_index: int | None = None, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_maker_idarr_last_run(sync_target_index: int | None = None, db: Session = Depends(get_db)) -> IdarrLastRun:
     """Get last IDarr run details for expandable UI display."""
     run_query = db.query(IdarrRun)
     scope_token, scoped_source_dir = _resolve_scope_context(db, sync_target_index)
@@ -1111,7 +1098,7 @@ def get_maker_idarr_last_run(sync_target_index: int | None = None, db: Session =
 
 
 @router.get("/run-result/{job_id}")
-def get_maker_idarr_run_result(job_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_maker_idarr_run_result(job_id: int, db: Session = Depends(get_db)) -> IdarrRunResult:
     """Per-file outcome of a targeted (quick add) run.
 
     The maker who drops a poster into a request never sees the IDarr page, so the dropping UI
@@ -1153,14 +1140,14 @@ def get_maker_idarr_run_result(job_id: int, db: Session = Depends(get_db)) -> Di
         if upload_job is not None and upload_status == JOB_STATUS_FAILED and not error:
             error = str(upload_job.message or "")
 
-    return {
-        "job_id": job_id,
-        "status": status,
-        "finished": finished,
-        "outcomes": outcomes,
-        "upload_job_id": upload_job_id,
-        "error": error,
-    }
+    return IdarrRunResult(
+        job_id=job_id,
+        status=status,
+        finished=finished,
+        outcomes=outcomes,
+        upload_job_id=upload_job_id,
+        error=error,
+    )
 
 
 @router.get("/pending-matches/count")
@@ -2376,15 +2363,15 @@ def review_maker_idarr_pending_candidate(payload: IdarrPendingCandidateReviewReq
 
 
 @router.get("/ignored-titles")
-def get_maker_idarr_ignored_titles(sync_target_index: int | None = None, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_maker_idarr_ignored_titles(sync_target_index: int | None = None, db: Session = Depends(get_db)) -> IdarrIgnoredTitles:
     """List ignored IDarr titles that are excluded from processing/pending lists."""
     scope_token = _resolve_scope_token(db, sync_target_index)
     items = _load_ignored_titles(db, scope_token)
-    return {"items": items}
+    return IdarrIgnoredTitles(items=items)
 
 
 @router.post("/ignored-titles/add")
-def add_maker_idarr_ignored_title(payload: IdarrIgnoredTitleRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def add_maker_idarr_ignored_title(payload: IdarrIgnoredTitleRequest, db: Session = Depends(get_db)) -> IdarrIgnoredTitleAdded:
     """Add an ignored IDarr title entry."""
     title = payload.title.strip()
     # Normalize so add/remove/runner all agree on the canonical type string.
@@ -2401,11 +2388,11 @@ def add_maker_idarr_ignored_title(payload: IdarrIgnoredTitleRequest, db: Session
     _save_ignored_titles(db, items, scope_token)
 
     log_user_action("Added IDarr ignored title", asset_key=entry["asset_key"])
-    return {"success": True, "asset_key": entry["asset_key"]}
+    return IdarrIgnoredTitleAdded(success=True, asset_key=entry["asset_key"])
 
 
 @router.post("/ignored-titles/remove")
-def remove_maker_idarr_ignored_title(payload: IdarrIgnoredTitleRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def remove_maker_idarr_ignored_title(payload: IdarrIgnoredTitleRequest, db: Session = Depends(get_db)) -> IdarrIgnoredTitleRemoved:
     """Remove an ignored IDarr title entry."""
     scope_token = _resolve_scope_token(db, payload.sync_target_index)
     normalized_type = _normalize_idarr_asset_type(payload.type)
@@ -2484,11 +2471,11 @@ def remove_maker_idarr_ignored_title(payload: IdarrIgnoredTitleRequest, db: Sess
     db.commit()
 
     log_user_action("Removed IDarr ignored title", asset_key=key, restored_pending=restored_pending)
-    return {"success": True, "asset_key": key, "restored_pending": restored_pending}
+    return IdarrIgnoredTitleRemoved(success=True, asset_key=key, restored_pending=restored_pending)
 
 
 @router.post("/ignored-titles/import")
-def import_maker_idarr_ignored_titles(payload: IdarrIgnoredTitlesBulkRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def import_maker_idarr_ignored_titles(payload: IdarrIgnoredTitlesBulkRequest, db: Session = Depends(get_db)) -> IdarrIgnoredTitlesImported:
     """Import ignored titles in bulk (exact title matches with optional year)."""
     normalized_titles = _normalize_bulk_ignored_titles(payload.titles)
     if not normalized_titles:
@@ -2511,17 +2498,17 @@ def import_maker_idarr_ignored_titles(payload: IdarrIgnoredTitlesBulkRequest, db
         total=len(merged_items),
     )
 
-    return {
-        "success": True,
-        "requested_titles": len(normalized_titles),
-        "resolved_entries": len(resolved_items),
-        "added": added_count,
-        "total": len(merged_items),
-    }
+    return IdarrIgnoredTitlesImported(
+        success=True,
+        requested_titles=len(normalized_titles),
+        resolved_entries=len(resolved_items),
+        added=added_count,
+        total=len(merged_items),
+    )
 
 
 @router.post("/ignored-titles/replace")
-def replace_maker_idarr_ignored_titles(payload: IdarrIgnoredTitlesBulkRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def replace_maker_idarr_ignored_titles(payload: IdarrIgnoredTitlesBulkRequest, db: Session = Depends(get_db)) -> IdarrIgnoredTitlesReplaced:
     """Replace ignored titles from a manually edited list."""
     normalized_titles = _normalize_bulk_ignored_titles(payload.titles)
 
@@ -2548,16 +2535,16 @@ def replace_maker_idarr_ignored_titles(payload: IdarrIgnoredTitlesBulkRequest, d
         total=len(deduped_items),
     )
 
-    return {
-        "success": True,
-        "requested_titles": len(normalized_titles),
-        "resolved_entries": len(resolved_items),
-        "total": len(deduped_items),
-    }
+    return IdarrIgnoredTitlesReplaced(
+        success=True,
+        requested_titles=len(normalized_titles),
+        resolved_entries=len(resolved_items),
+        total=len(deduped_items),
+    )
 
 
 @router.get("/cache/stats")
-def get_maker_idarr_cache_stats(sync_target_index: int | None = None, db: Session = Depends(get_db)) -> Dict[str, int]:
+def get_maker_idarr_cache_stats(sync_target_index: int | None = None, db: Session = Depends(get_db)) -> IdarrCacheStats:
     """Get cache stats for IDarr cache maintenance controls."""
     scope_token = _resolve_scope_token(db, sync_target_index)
     base_query = _filter_cache_query_by_scope(db.query(IdarrAssetCache), scope_token)
@@ -2565,24 +2552,26 @@ def get_maker_idarr_cache_stats(sync_target_index: int | None = None, db: Sessio
     matched = _filter_cache_query_by_scope(db.query(IdarrAssetCache).filter(IdarrAssetCache.matched.is_(True)), scope_token).count()
     unmatched = _filter_cache_query_by_scope(db.query(IdarrAssetCache).filter(IdarrAssetCache.matched.is_(False)), scope_token).count()
     no_check = _filter_cache_query_by_scope(db.query(IdarrAssetCache).filter(IdarrAssetCache.last_checked_at.is_(None)), scope_token).count()
-    return {
-        "total": int(total),
-        "matched": int(matched),
-        "unmatched": int(unmatched),
-        "never_checked": int(no_check),
-    }
+    return IdarrCacheStats(
+        total=int(total),
+        matched=int(matched),
+        unmatched=int(unmatched),
+        never_checked=int(no_check),
+    )
 
 
 @router.post("/cache/maintenance")
-def run_maker_idarr_cache_maintenance(payload: IdarrCacheMaintenanceRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def run_maker_idarr_cache_maintenance(
+    payload: IdarrCacheMaintenanceRequest, db: Session = Depends(get_db),
+) -> IdarrCacheCleaned | IdarrGoneTargetsCleared:
     """Run IDarr cache maintenance actions in dedicated cache table."""
     # prune_orphaned_scopes is a global (cross-scope) operation — resolve and return early.
-    if payload.action == "prune_orphaned_scopes":
+    if payload.action == CLEAR_GONE_TARGETS:
         return _run_prune_orphaned_scopes(db)
 
     scope_token = _resolve_scope_token(db, payload.sync_target_index)
     deleted = 0
-    purged_items: list[dict[str, Any]] = []
+    purged_items: list[IdarrPurgedTitle] = []
     purged_labels: list[str] = []
 
     if payload.action == "clear_all":
@@ -2649,14 +2638,14 @@ def run_maker_idarr_cache_maintenance(payload: IdarrCacheMaintenanceRequest, db:
             .all()
         )
         purged_items = [
-            {
-                "title": str(row.title or ""),
-                "year": row.year,
-                "asset_key": str(row.asset_key or ""),
-                "tmdb_id": row.tmdb_id,
-                "tvdb_id": row.tvdb_id,
-                "imdb_id": row.imdb_id,
-            }
+            IdarrPurgedTitle(
+                title=str(row.title or ""),
+                year=row.year,
+                asset_key=str(row.asset_key or ""),
+                tmdb_id=row.tmdb_id,
+                tvdb_id=row.tvdb_id,
+                imdb_id=row.imdb_id,
+            )
             for row in matching_rows
         ]
 
@@ -2724,13 +2713,13 @@ def run_maker_idarr_cache_maintenance(payload: IdarrCacheMaintenanceRequest, db:
     if _overflow > 0:
         log_info(LogTags.IDARR, f"…and {_overflow} more cache row(s) pruned")
 
-    return {
-        "success": True,
-        "action": payload.action,
-        "deleted": int(deleted or 0),
-        "remaining": int(remaining),
-        "purged_items": purged_items,
-    }
+    return IdarrCacheCleaned(
+        success=True,
+        action=payload.action,
+        deleted=int(deleted or 0),
+        remaining=int(remaining),
+        purged_items=purged_items,
+    )
 
 
 @router.post("/exports/csvs")
@@ -2948,7 +2937,7 @@ def export_csvs(*, stats_payload: dict[str, Any], details_payload: dict[str, Any
 
 
 @router.post("/revert-latest")
-def revert_maker_idarr_latest_run(payload: IdarrRevertRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def revert_maker_idarr_latest_run(payload: IdarrRevertRequest, db: Session = Depends(get_db)) -> IdarrRunReverted:
     """Revert latest IDarr run using recorded file operation history."""
     run_query = db.query(IdarrRun)
     scope_token, scoped_source_dir = _resolve_scope_context(db, payload.sync_target_index)
@@ -3034,16 +3023,16 @@ def revert_maker_idarr_latest_run(payload: IdarrRevertRequest, db: Session = Dep
         errors=errors,
     )
 
-    return {
-        "success": errors == 0,
-        "dry_run": payload.dry_run,
-        "run_id": latest_run.id,
-        "reverted": reverted,
-        "skipped": skipped,
-        "errors": errors,
-        "used_cache_rename_history": bool(fallback_history_rows),
-        "actions": actions[:100],
-    }
+    return IdarrRunReverted(
+        success=errors == 0,
+        dry_run=payload.dry_run,
+        run_id=latest_run.id,
+        reverted=reverted,
+        skipped=skipped,
+        errors=errors,
+        used_cache_rename_history=bool(fallback_history_rows),
+        actions=actions[:100],
+    )
 
 
 def perform_revert(operations: list[dict[str, Any]], *, dry_run: bool) -> tuple[int, int, int, list[dict[str, Any]]]:

@@ -1,4 +1,3 @@
-import type { JobStatus } from '../utils/jobStatuses'
 import type { TitleType } from '../utils/mediaTypes'
 import type {
   AppriseNotificationConfigRequest,
@@ -10,7 +9,27 @@ import type {
   DiscordNotificationFeatureConfigOutput,
   DriveStorageFolder,
   DriveStorageFolderSaved,
+  IdarrCacheCleaned,
+  IdarrCacheMaintenanceRequest,
+  IdarrCacheStats,
+  IdarrConfigSaved,
+  IdarrIgnoredTitle,
+  IdarrIgnoredTitleAdded,
+  IdarrIgnoredTitleRemoved,
+  IdarrIgnoredTitleRequest,
+  IdarrIgnoredTitles,
+  IdarrIgnoredTitlesBulkRequest,
+  IdarrIgnoredTitlesImported,
+  IdarrIgnoredTitlesReplaced,
+  IdarrLastRun,
+  IdarrPurgedTitle,
+  IdarrRevertRequest,
+  IdarrRunOutcome,
+  IdarrRunResult,
+  IdarrRunReverted,
+  IdarrSyncTarget,
   LibrariesFound,
+  MakerIdarrConfig as SaveIdarrConfigRequest,
   NotificationTestSent,
   RevealSensitiveSettingRequest,
   SaveLibraryConfigRequest,
@@ -156,87 +175,13 @@ export const getTofaLibraries = async (url: string, token: string): Promise<Libr
 // Plex Library Config
 export type PlexLibraryConfig = Narrowed<SaveLibraryConfigRequest, { libraries: PlexLibrary[] }>
 
-export interface MakerIdarrConfig {
-  sync_targets: MakerIdarrSyncTarget[]
-  tmdb_api_key: string
-  auto_rename_quick_add: boolean
-  auto_upload_quick_add: boolean
-  remove_non_image_files: boolean
-  show_unmatched: boolean
-  pending_matches: boolean
-  skip_collections: boolean
-  limit: number | null
-  frequency_days: number
-  recheck_limit: number | null
-  tvdb_frequency: number
-  duplicates_retention_days: number
-  force_sync_after_run: boolean
-  show_in_workflow: boolean
-}
+export type MakerIdarrSyncTarget = Plain<IdarrSyncTarget>
 
-export interface MakerIdarrSyncTarget {
-  personal_drive_id: string
-  source_dir: string
-  label?: string
-  scope_token?: string
-  is_asset_drive?: boolean
-  is_psd_drive?: boolean
-}
+// The IDarr settings a page keeps and saves: every field a save takes
+export type MakerIdarrConfig = Narrowed<Required<SaveIdarrConfigRequest>, { sync_targets: MakerIdarrSyncTarget[] }>
 
-export interface MakerIdarrLastRun {
-  completed_at?: string
-  stats?: Record<string, unknown>
-  details?: {
-    timestamp?: string
-    enrichment?: {
-      items_considered?: number
-      tmdb_assigned?: number
-      tvdb_assigned?: number
-      imdb_assigned?: number
-      cache_prefilled?: number
-      freshness_skipped?: number
-      tvdb_rehydrate_calls?: number
-      errors?: number
-      confidence_high?: number
-      confidence_medium?: number
-      confidence_low?: number
-      confidence_unknown?: number
-      match_reason_counts?: Record<string, number>
-    }
-    enriched_items?: Array<{
-      title?: string
-      type?: string
-      year?: number
-      before?: Record<string, unknown>
-      after?: Record<string, unknown>
-    }>
-    unmatched_items?: Array<{
-      title?: string
-      type?: string
-      year?: number
-    }>
-    duplicate_conflicts?: Array<{
-      timestamp?: string
-      source_path?: string
-      target_path?: string
-      resolution?: string
-      archived_path?: string
-      action_mode?: string
-      dry_run?: string
-    }>
-    duplicate_log_csv?: string
-    file_operations?: Array<{
-      operation?: string
-      from_path?: string
-      to_path?: string
-      status?: string
-      revert_supported?: boolean
-      reason?: string
-    }>
-  }
-  warnings?: string[]
-  unmatched_count?: number
-}
+// A sync target's last run as it was saved. Empty when it has not run
+export type MakerIdarrLastRun = IdarrLastRun
 
 export interface MakerIdarrPendingItem {
   asset_key: string
@@ -332,59 +277,18 @@ export interface MakerIdarrPendingCandidatesResponse {
   resolution_history?: MakerIdarrResolutionEvent[]
 }
 
-export interface MakerIdarrIgnoredItem {
-  asset_key: string
-  alias_keys?: string[]
-  title: string
-  year?: number | null
-  type: string
-  created_at?: string | null
-}
+export type MakerIdarrIgnoredItem = IdarrIgnoredTitle
 
-export interface MakerIdarrIgnoredBulkPayload {
-  titles: string[]
-  sync_target_index?: number
-}
+export type MakerIdarrIgnoredBulkPayload = Narrowed<IdarrIgnoredTitlesBulkRequest, { titles: string[] }>
 
-export interface MakerIdarrIgnoredBulkResponse {
-  success: boolean
-  requested_titles: number
-  resolved_entries: number
-  added?: number
-  total: number
-}
+export type MakerIdarrCacheStats = IdarrCacheStats
 
-export interface MakerIdarrCacheStats {
-  total: number
-  matched: number
-  unmatched: number
-  never_checked: number
-}
+// A cleanup of one sync target's cache, the kind this app asks for
+export type MakerIdarrCacheMaintenancePayload = Narrowed<IdarrCacheMaintenanceRequest, { action: IdarrCacheCleaned['action'] }>
 
-export interface MakerIdarrCacheMaintenancePayload {
-  action: 'clear_all' | 'prune_unmatched' | 'purge_stale' | 'prune_targeted'
-  days?: number
-  title?: string
-  asset_key?: string
-  tmdb_id?: number
-  tvdb_id?: number
-  imdb_id?: string
-  sync_target_index?: number
-}
+export type MakerIdarrPurgedCacheItem = IdarrPurgedTitle
 
-export interface MakerIdarrPurgedCacheItem {
-  title: string
-  year?: number | null
-  asset_key: string
-  tmdb_id?: number | null
-  tvdb_id?: number | null
-  imdb_id?: string | null
-}
-
-export interface MakerIdarrRevertPayload {
-  dry_run?: boolean
-  sync_target_index?: number
-}
+export type MakerIdarrRevertPayload = IdarrRevertRequest
 
 export interface MakerIdarrUploadResponse {
   success: boolean
@@ -396,31 +300,11 @@ export interface MakerIdarrUploadResponse {
 }
 
 // Per-file result of a targeted IDarr run (quick add / community drop).
-export type MakerIdarrRunOutcomeStatus = 'uploaded' | 'ready' | 'ignored' | 'pending' | 'conflict' | 'upload_failed' | 'missing'
+export type MakerIdarrRunOutcome = IdarrRunOutcome
 
-export interface MakerIdarrRunOutcome {
-  source_filename: string
-  final_filename: string
-  relative_path: string
-  title: string
-  year: number | null
-  // Pending rows only: the pending-match key, so the notice can act on the row.
-  asset_key?: string
-  status: MakerIdarrRunOutcomeStatus
-  reason: string
-  uploaded: boolean
-}
+export type MakerIdarrRunOutcomeStatus = MakerIdarrRunOutcome['status']
 
-export interface MakerIdarrRunResult {
-  job_id: number
-  // The job's status, or "unknown" once the job is gone
-  status: JobStatus | 'unknown'
-  finished: boolean
-  outcomes: MakerIdarrRunOutcome[]
-  // The upload runs as its own job; `finished` already waits on it.
-  upload_job_id: number | null
-  error: string
-}
+export type MakerIdarrRunResult = IdarrRunResult
 
 export const getPlexLibraryConfigs = async (): Promise<{ configs: PlexLibraryConfig[] }> => {
   return api('GET /api/settings/plex-libraries')
@@ -459,11 +343,11 @@ export const saveArtworkGdriveStoragePath = async (path: string): Promise<DriveS
 }
 
 export const getMakerIdarrConfig = async (): Promise<MakerIdarrConfig> => {
-  return getData('/api/idarr/')
+  return api('GET /api/idarr/')
 }
 
-export const saveMakerIdarrConfig = async (config: MakerIdarrConfig) => {
-  return postData('/api/idarr/', config)
+export const saveMakerIdarrConfig = async (config: MakerIdarrConfig): Promise<IdarrConfigSaved> => {
+  return api('POST /api/idarr/', { body: config })
 }
 
 export const uploadMakerIdarrFiles = async (
@@ -482,13 +366,11 @@ export const uploadMakerIdarrFiles = async (
 }
 
 export const getMakerIdarrLastRun = async (syncTargetIndex?: number): Promise<MakerIdarrLastRun> => {
-  return getData('/api/idarr/last-run', {
-    params: syncTargetIndex === undefined ? undefined : { sync_target_index: syncTargetIndex },
-  })
+  return api('GET /api/idarr/last-run', { query: { sync_target_index: syncTargetIndex } })
 }
 
 export const getMakerIdarrRunResult = async (jobId: number): Promise<MakerIdarrRunResult> => {
-  return getData(`/api/idarr/run-result/${jobId}`)
+  return api('GET /api/idarr/run-result/{job_id}', { path: { job_id: jobId } })
 }
 
 export const ignoreAndUploadMakerIdarrPending = async (payload: {
@@ -540,59 +422,36 @@ export const getMakerIdarrPendingCandidates = async (payload: {
 
 
 export const getMakerIdarrCacheStats = async (syncTargetIndex?: number): Promise<MakerIdarrCacheStats> => {
-  return getData('/api/idarr/cache/stats', {
-    params: syncTargetIndex === undefined ? undefined : { sync_target_index: syncTargetIndex },
-  })
+  return api('GET /api/idarr/cache/stats', { query: { sync_target_index: syncTargetIndex } })
 }
 
-export const runMakerIdarrCacheMaintenance = async (
-  payload: MakerIdarrCacheMaintenancePayload,
-): Promise<{ success: boolean; action: string; deleted: number; remaining: number; purged_items?: MakerIdarrPurgedCacheItem[] }> => {
-  return postData('/api/idarr/cache/maintenance', payload)
+// The route also clears out sync targets that are gone, with another answer. This app asks only for the cleanups of one target
+export const runMakerIdarrCacheMaintenance = async (payload: MakerIdarrCacheMaintenancePayload): Promise<IdarrCacheCleaned> => {
+  return api('POST /api/idarr/cache/maintenance', { body: payload }) as Promise<IdarrCacheCleaned>
 }
 
-export const revertMakerIdarrLatestRun = async (
-  payload: MakerIdarrRevertPayload = {},
-): Promise<{ success: boolean; dry_run: boolean; run_id: number; reverted: number; skipped: number; errors: number }> => {
-  return postData('/api/idarr/revert-latest', payload)
+export const revertMakerIdarrLatestRun = async (payload: MakerIdarrRevertPayload = {}): Promise<IdarrRunReverted> => {
+  return api('POST /api/idarr/revert-latest', { body: payload })
 }
 
-export const getMakerIdarrIgnoredTitles = async (syncTargetIndex?: number): Promise<{ items: MakerIdarrIgnoredItem[] }> => {
-  return getData('/api/idarr/ignored-titles', {
-    params: syncTargetIndex === undefined ? undefined : { sync_target_index: syncTargetIndex },
-  })
+export const getMakerIdarrIgnoredTitles = async (syncTargetIndex?: number): Promise<IdarrIgnoredTitles> => {
+  return api('GET /api/idarr/ignored-titles', { query: { sync_target_index: syncTargetIndex } })
 }
 
-export const addMakerIdarrIgnoredTitle = async (payload: {
-  title: string
-  year?: number | null
-  type: string
-  asset_key?: string
-  sync_target_index?: number
-}): Promise<{ success: boolean; asset_key: string }> => {
-  return postData('/api/idarr/ignored-titles/add', payload)
+export const addMakerIdarrIgnoredTitle = async (payload: IdarrIgnoredTitleRequest): Promise<IdarrIgnoredTitleAdded> => {
+  return api('POST /api/idarr/ignored-titles/add', { body: payload })
 }
 
-export const removeMakerIdarrIgnoredTitle = async (payload: {
-  title: string
-  year?: number | null
-  type: string
-  asset_key?: string
-  sync_target_index?: number
-}): Promise<{ success: boolean; asset_key: string; restored_pending?: boolean }> => {
-  return postData('/api/idarr/ignored-titles/remove', payload)
+export const removeMakerIdarrIgnoredTitle = async (payload: IdarrIgnoredTitleRequest): Promise<IdarrIgnoredTitleRemoved> => {
+  return api('POST /api/idarr/ignored-titles/remove', { body: payload })
 }
 
-export const importMakerIdarrIgnoredTitles = async (
-  payload: MakerIdarrIgnoredBulkPayload,
-): Promise<MakerIdarrIgnoredBulkResponse> => {
-  return postData('/api/idarr/ignored-titles/import', payload)
+export const importMakerIdarrIgnoredTitles = async (payload: MakerIdarrIgnoredBulkPayload): Promise<IdarrIgnoredTitlesImported> => {
+  return api('POST /api/idarr/ignored-titles/import', { body: payload })
 }
 
-export const replaceMakerIdarrIgnoredTitles = async (
-  payload: MakerIdarrIgnoredBulkPayload,
-): Promise<MakerIdarrIgnoredBulkResponse> => {
-  return postData('/api/idarr/ignored-titles/replace', payload)
+export const replaceMakerIdarrIgnoredTitles = async (payload: MakerIdarrIgnoredBulkPayload): Promise<IdarrIgnoredTitlesReplaced> => {
+  return api('POST /api/idarr/ignored-titles/replace', { body: payload })
 }
 
 export const archiveIdarrSourceFile = async (payload: {

@@ -11,7 +11,7 @@ from typing import Any, Iterable
 from fastapi import APIRouter
 from fastapi.openapi.utils import get_openapi
 
-from api import artwork_drives, artwork_finder, asset_rename, auth, backup, community, community_maker, database, drives, job_logs, jobs, logs, maker_export, maker_gemini, maker_images, maker_monitor, maker_photoshop, maker_poster_check, maker_search, overlays, poster_reminders, schedules, scripts, settings, setup, stats, test, tools
+from api import artwork_drives, artwork_finder, asset_rename, auth, backup, community, community_maker, database, drives, idarr, job_logs, jobs, logs, maker_export, maker_gemini, maker_images, maker_monitor, maker_photoshop, maker_poster_check, maker_search, overlays, poster_reminders, schedules, scripts, settings, setup, stats, test, tools
 
 # The routers whose routes the frontend calls by type. A router joins by being listed here
 TYPED_ROUTERS: tuple[APIRouter, ...] = (
@@ -19,7 +19,7 @@ TYPED_ROUTERS: tuple[APIRouter, ...] = (
     maker_monitor.router, maker_images.router, job_logs.router, logs.router, scripts.router, auth.router,
     asset_rename.router, database.router, test.router, backup.router, maker_gemini.router, maker_photoshop.router, community_maker.router,
     stats.router, drives.router, artwork_drives.router, tools.router, community.router, maker_export.router, artwork_finder.router,
-    settings.router, overlays.router,
+    settings.router, overlays.router, idarr.router,
 )
 # Routes of a typed router that answer a file, take one, or pass on another service's answer. The frontend writes their address itself
 NOT_TYPED: tuple[str, ...] = (
@@ -34,6 +34,8 @@ NOT_TYPED: tuple[str, ...] = (
     "GET /api/community/lists",
     "POST /api/community/lists",
     "GET /api/community/requests",
+    "GET /api/idarr/pending-matches/source-image",
+    "POST /api/idarr/upload",
     "GET /api/job-logs/{job_type}/{filename}/download",
     "PUT /api/maker-tools/background-exports/{filename}",
     "POST /api/maker-tools/community/{where}/{row_id}/complete",
@@ -64,7 +66,18 @@ NOT_TYPED: tuple[str, ...] = (
     "GET /api/stats/posters/{poster_id}/image",
 )
 # Routes of a typed router that wait their turn, so a big file can join a group of routes at a time. Until then the frontend writes their address itself
-NOT_YET_TYPED: tuple[str, ...] = ()
+NOT_YET_TYPED: tuple[str, ...] = (
+    "POST /api/idarr/exports/csvs",
+    "GET /api/idarr/pending-matches",
+    "POST /api/idarr/pending-matches/candidates",
+    "POST /api/idarr/pending-matches/candidates/review",
+    "POST /api/idarr/pending-matches/clear-all",
+    "GET /api/idarr/pending-matches/count",
+    "POST /api/idarr/pending-matches/ignore-and-upload",
+    "POST /api/idarr/pending-matches/resolve",
+    "GET /api/idarr/pending-matches/snapshot",
+    "POST /api/idarr/source-file/archive",
+)
 # Every route of a typed router the writer leaves out, for good or for now
 LEFT_OUT = NOT_TYPED + NOT_YET_TYPED
 
