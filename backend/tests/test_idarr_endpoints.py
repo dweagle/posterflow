@@ -841,11 +841,7 @@ def test_idarr_last_run_returns_payload_when_present(client, test_db):
     assert data["warnings"] == ["example warning"]
 
 
-def test_idarr_export_and_revert_return_404_when_no_runs(client):
-    export_response = client.post("/api/idarr/exports/csvs", json={"sync_target_index": 0})
-    assert export_response.status_code == 404
-    assert export_response.json()["detail"] == "No IDarr run data available for export"
-
+def test_idarr_revert_returns_404_when_no_runs(client):
     revert_response = client.post("/api/idarr/revert-latest", json={"dry_run": True, "sync_target_index": 0})
     assert revert_response.status_code == 404
     assert revert_response.json()["detail"] == "No IDarr run data available for revert"

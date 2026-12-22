@@ -216,7 +216,6 @@ export interface MakerIdarrPendingItem {
     last_unmatched_at?: string | null
   }
   candidates?: MakerIdarrPendingCandidate[]
-  candidate_reviews?: Record<string, { status?: 'accept' | 'reject'; reviewed_at?: string; note?: string | null }>
   resolution_history?: MakerIdarrResolutionEvent[]
 }
 
@@ -247,11 +246,6 @@ export interface MakerIdarrPendingCandidate {
     reasons?: string[]
     summary?: string
   }
-  review?: {
-    status?: 'accept' | 'reject'
-    reviewed_at?: string
-    note?: string | null
-  }
 }
 
 export interface MakerIdarrResolutionEvent {
@@ -273,7 +267,6 @@ export interface MakerIdarrPendingCandidatesResponse {
   year?: number | null
   type: string
   candidates: MakerIdarrPendingCandidate[]
-  candidate_reviews?: Record<string, { status?: 'accept' | 'reject'; reviewed_at?: string; note?: string | null }>
   resolution_history?: MakerIdarrResolutionEvent[]
 }
 

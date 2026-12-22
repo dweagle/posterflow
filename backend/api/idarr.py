@@ -1,4 +1,3 @@
-import csv
 import json
 import os
 import re
@@ -73,11 +72,6 @@ class IdarrCacheMaintenanceRequest(BaseModel):
     sync_target_index: int | None = None
 
 
-class IdarrExportRequest(BaseModel):
-    output_dir: str | None = None
-    sync_target_index: int | None = None
-
-
 class IdarrRevertRequest(BaseModel):
     dry_run: bool = False
     sync_target_index: int | None = None
@@ -101,14 +95,6 @@ class IdarrPendingCandidatesRequest(BaseModel):
     title: str
     year: int | None = None
     type: str
-    sync_target_index: int | None = None
-
-
-class IdarrPendingCandidateReviewRequest(BaseModel):
-    asset_key: str
-    tmdb_id: int
-    action: Literal["accept", "reject", "clear"]
-    note: str | None = None
     sync_target_index: int | None = None
 
 
@@ -248,18 +234,6 @@ def _files_type(cache_payload: dict[str, Any]) -> str | None:
     """The type the last run gave a pending title's files, when it kept one."""
     files_type = _normalize_idarr_asset_type(cache_payload.get("files_type"))
     return files_type if files_type in TITLE_TYPES else None
-
-
-def _extract_candidate_reviews(cache_row: IdarrAssetCache | None) -> dict[str, dict[str, Any]]:
-    payload = _extract_payload_dict(cache_row)
-    reviews = payload.get("candidate_reviews")
-    if not isinstance(reviews, dict):
-        return {}
-    cleaned: dict[str, dict[str, Any]] = {}
-    for key, value in reviews.items():
-        if isinstance(key, str) and isinstance(value, dict):
-            cleaned[key] = value
-    return cleaned
 
 
 def _extract_payload_dict(cache_row: IdarrAssetCache | None) -> dict[str, Any]:
@@ -1465,7 +1439,6 @@ def _build_idarr_pending_items_payload(
                 "pending_entry": pending_entry,
                 "pending_reason": _extract_pending_reason(cache_payload, pending_entry),
                 "candidates": _extract_cached_candidates(cache_row) if cache_row else [],
-                "candidate_reviews": _extract_candidate_reviews(cache_row) if cache_row else {},
                 "resolution_history": _extract_resolution_history(cache_row) if cache_row else [],
                 "history": run_history.get(row.asset_key, {"unmatched_run_count": 0, "last_unmatched_at": None}),
             }
@@ -1714,19 +1687,6 @@ def _build_idarr_pending_preview_url_with_fallback(
         return f"/api/idarr/pending-matches/source-image?path={quote(str(best_path.resolve()), safe='')}{_cb}"
     except Exception:
         return None
-
-
-@router.get("/pending-matches/snapshot")
-def get_maker_idarr_pending_matches_snapshot(sync_target_index: int | None = None, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Return a structured pending-workflow snapshot payload for external review/audit."""
-    scope_token = _resolve_scope_token(db, sync_target_index)
-    items, _ = _build_idarr_pending_items_payload(db, scope_token, sync_target_index)
-    return {
-        "format": "idarr_pending_workflow_v1",
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "count": len(items),
-        "items": items,
-    }
 
 
 def _pending_base_type(row: IdarrPendingMatch, cache_payload: dict[str, Any]) -> str | None:
@@ -2240,21 +2200,6 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
     cache_payload["candidate_results"] = candidates
     cache_payload["candidate_refreshed_at"] = datetime.now(timezone.utc).isoformat()
 
-    existing_reviews = cache_payload.get("candidate_reviews")
-    if not isinstance(existing_reviews, dict):
-        existing_reviews = {}
-
-    for candidate in candidates:
-        if not isinstance(candidate, dict):
-            continue
-        candidate_id = candidate.get("tmdb_id")
-        key = str(candidate_id) if isinstance(candidate_id, int) else ""
-        if not key:
-            continue
-        review_entry = existing_reviews.get(key)
-        if isinstance(review_entry, dict):
-            candidate["review"] = review_entry
-
     upsert_idarr_asset_cache(
         db,
         asset_key=asset_key,
@@ -2277,88 +2222,14 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
         candidates=len(candidates),
     )
 
-    # candidate_reviews and resolution_history are already available in cache_payload
-    # which was just written to the DB — no need for two additional re-queries.
+    # cache_payload was just written to the DB, so its resolution_history needs no second read
     return {
         "asset_key": asset_key,
         "title": title,
         "year": year,
         "type": normalized_media_type,
         "candidates": candidates,
-        "candidate_reviews": cache_payload.get("candidate_reviews") or {},
         "resolution_history": cache_payload.get("resolution_history") or [],
-    }
-
-
-@router.post("/pending-matches/candidates/review")
-def review_maker_idarr_pending_candidate(payload: IdarrPendingCandidateReviewRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Persist accept/reject review state for a pending candidate suggestion."""
-    asset_key = payload.asset_key.strip()
-    if not asset_key:
-        raise HTTPException(status_code=400, detail="asset_key is required")
-
-    scope_token = _resolve_scope_token(db, payload.sync_target_index)
-    pending_row = _filter_pending_query_by_scope(
-        db.query(IdarrPendingMatch).filter(IdarrPendingMatch.asset_key == asset_key),
-        scope_token,
-    ).first()
-    cache_row = _filter_cache_query_by_scope(
-        db.query(IdarrAssetCache).filter(IdarrAssetCache.asset_key == asset_key),
-        scope_token,
-    ).first()
-
-    if not pending_row and not cache_row:
-        raise HTTPException(status_code=404, detail="Pending match not found")
-
-    title = pending_row.title if pending_row else (cache_row.title if cache_row else "")
-    year = pending_row.year if pending_row else (cache_row.year if cache_row else None)
-    asset_type = pending_row.asset_type if pending_row else (cache_row.asset_type if cache_row else "movie")
-
-    cache_payload = _extract_payload_dict(cache_row)
-    candidate_reviews = cache_payload.get("candidate_reviews")
-    if not isinstance(candidate_reviews, dict):
-        candidate_reviews = {}
-
-    review_key = str(payload.tmdb_id)
-    if payload.action == "clear":
-        candidate_reviews.pop(review_key, None)
-    else:
-        candidate_reviews[review_key] = {
-            "status": payload.action,
-            "reviewed_at": datetime.now(timezone.utc).isoformat(),
-            "note": payload.note.strip() if payload.note and payload.note.strip() else None,
-        }
-
-    cache_payload["candidate_reviews"] = candidate_reviews
-
-    upsert_idarr_asset_cache(
-        db,
-        asset_key=asset_key,
-        title=title,
-        year=year,
-        asset_type=asset_type,
-        tmdb_id=cache_row.tmdb_id if cache_row else None,
-        tvdb_id=cache_row.tvdb_id if cache_row else None,
-        imdb_id=cache_row.imdb_id if cache_row else None,
-        matched=bool(cache_row.matched) if cache_row else False,
-        payload_json=json.dumps(cache_payload),
-        touch_checked_at=False,
-    )
-    db.commit()
-
-    log_user_action(
-        "Reviewed IDarr pending candidate",
-        asset_key=asset_key,
-        tmdb_id=payload.tmdb_id,
-        review_action=payload.action,
-    )
-
-    return {
-        "success": True,
-        "asset_key": asset_key,
-        "tmdb_id": payload.tmdb_id,
-        "action": payload.action,
-        "candidate_reviews": candidate_reviews,
     }
 
 
@@ -2720,220 +2591,6 @@ def run_maker_idarr_cache_maintenance(
         remaining=int(remaining),
         purged_items=purged_items,
     )
-
-
-@router.post("/exports/csvs")
-def export_maker_idarr_csvs(payload: IdarrExportRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Export latest IDarr run details to CSV files."""
-    run_query = db.query(IdarrRun)
-    scope_token, scoped_source_dir = _resolve_scope_context(db, payload.sync_target_index)
-    run_query = _apply_idarr_run_scope_filter(run_query, scope_token, scoped_source_dir)
-    latest_run = run_query.order_by(IdarrRun.completed_at.desc(), IdarrRun.id.desc()).first()
-    if not latest_run:
-        raise HTTPException(status_code=404, detail="No IDarr run data available for export")
-
-    try:
-        stats_payload = json.loads(latest_run.stats_json) if latest_run.stats_json else {}
-        details_payload = json.loads(latest_run.details_json) if latest_run.details_json else {}
-    except Exception:
-        raise HTTPException(status_code=500, detail="Failed to parse IDarr run payload")
-
-    if not isinstance(stats_payload, dict):
-        stats_payload = {}
-    if not isinstance(details_payload, dict):
-        details_payload = {}
-
-    completed_str = latest_run.completed_at.strftime("%Y%m%d_%H%M%S") if latest_run.completed_at else datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    export_root = Path(payload.output_dir).expanduser() if payload.output_dir and payload.output_dir.strip() else (app_settings.config_dir / "idarr_exports")
-    export_root.mkdir(parents=True, exist_ok=True)
-    export_dir = export_root / f"run_{completed_str}"
-    export_dir.mkdir(parents=True, exist_ok=True)
-
-    generated_files = export_csvs(
-        stats_payload=stats_payload,
-        details_payload=details_payload,
-        export_dir=export_dir,
-    )
-
-    log_user_action(
-        "Exported IDarr CSV reports",
-        export_dir=str(export_dir),
-        file_count=len(generated_files),
-    )
-
-    return {
-        "success": True,
-        "export_dir": str(export_dir),
-        "files": generated_files,
-    }
-
-
-def export_csvs(*, stats_payload: dict[str, Any], details_payload: dict[str, Any], export_dir: Path) -> list[str]:
-    generated_files: list[str] = []
-
-    def _normalize_files_cell(value: Any) -> str:
-        if isinstance(value, str):
-            parts = [part.strip() for part in value.split(";") if part.strip()]
-            return ";".join(Path(part).name for part in parts)
-        if isinstance(value, list):
-            parts = [str(part).strip() for part in value if str(part).strip()]
-            return ";".join(Path(part).name for part in parts)
-        return ""
-
-    def _build_fieldnames(base_fields: list[str], rows: list[dict[str, Any]]) -> list[str]:
-        extra_keys: set[str] = set()
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            extra_keys.update(str(key) for key in row.keys() if str(key) not in base_fields)
-        return base_fields + sorted(extra_keys)
-
-    summary_csv = export_dir / "summary.csv"
-    with summary_csv.open("w", newline="", encoding="utf-8") as csvfile:
-        writer = csv.writer(csvfile)
-        writer.writerow(["key", "value"])
-        for key, value in stats_payload.items():
-            writer.writerow([key, json.dumps(value) if isinstance(value, (dict, list)) else value])
-    generated_files.append(str(summary_csv))
-
-    enriched_items = details_payload.get("enriched_items") if isinstance(details_payload.get("enriched_items"), list) else []
-    enriched_csv = export_dir / "enriched_items.csv"
-    with enriched_csv.open("w", newline="", encoding="utf-8") as csvfile:
-        enriched_rows: list[dict[str, Any]] = []
-        for row in enriched_items:
-            if not isinstance(row, dict):
-                continue
-            before = row.get("before") if isinstance(row.get("before"), dict) else {}
-            after = row.get("after") if isinstance(row.get("after"), dict) else {}
-            export_row: dict[str, Any] = {
-                "title": row.get("title"),
-                "type": row.get("type"),
-                "year": row.get("year"),
-                "before_tmdb": before.get("tmdb"),
-                "before_tvdb": before.get("tvdb"),
-                "before_imdb": before.get("imdb"),
-                "after_tmdb": after.get("tmdb"),
-                "after_tvdb": after.get("tvdb"),
-                "after_imdb": after.get("imdb"),
-                "match_confidence": row.get("match_confidence"),
-                "match_reason": row.get("match_reason"),
-                "match_score": row.get("match_score"),
-            }
-            for key, value in row.items():
-                if key not in {"before", "after"}:
-                    export_row[key] = value
-            enriched_rows.append(export_row)
-
-        fieldnames = _build_fieldnames(
-            [
-                "title",
-                "type",
-                "year",
-                "before_tmdb",
-                "before_tvdb",
-                "before_imdb",
-                "after_tmdb",
-                "after_tvdb",
-                "after_imdb",
-                "match_confidence",
-                "match_reason",
-                "match_score",
-            ],
-            enriched_rows,
-        )
-        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in enriched_rows:
-            writer.writerow(row)
-    generated_files.append(str(enriched_csv))
-
-    enrichment_payload = details_payload.get("enrichment") if isinstance(details_payload.get("enrichment"), dict) else {}
-    reason_counts = enrichment_payload.get("match_reason_counts") if isinstance(enrichment_payload.get("match_reason_counts"), dict) else {}
-    reasons_csv = export_dir / "match_reason_breakdown.csv"
-    with reasons_csv.open("w", newline="", encoding="utf-8") as csvfile:
-        fieldnames = ["reason", "count"]
-        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
-        writer.writeheader()
-        for reason, count in sorted(reason_counts.items(), key=lambda item: int(item[1] or 0), reverse=True):
-            writer.writerow({"reason": str(reason), "count": int(count or 0)})
-    generated_files.append(str(reasons_csv))
-
-    unmatched_items = details_payload.get("unmatched_items") if isinstance(details_payload.get("unmatched_items"), list) else []
-    unmatched_csv = export_dir / "unmatched_items.csv"
-    with unmatched_csv.open("w", newline="", encoding="utf-8") as csvfile:
-        unmatched_rows: list[dict[str, Any]] = []
-        for row in unmatched_items:
-            if not isinstance(row, dict):
-                continue
-            export_row = dict(row)
-            if "files" in export_row:
-                export_row["files"] = _normalize_files_cell(export_row.get("files"))
-            unmatched_rows.append(export_row)
-
-        fieldnames = _build_fieldnames(
-            ["files", "title", "year", "type", "tmdb_id", "imdb_id", "tvdb_id", "match_reason"],
-            unmatched_rows,
-        )
-        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in unmatched_rows:
-            writer.writerow(row)
-    generated_files.append(str(unmatched_csv))
-
-    duplicate_items = details_payload.get("duplicate_conflicts") if isinstance(details_payload.get("duplicate_conflicts"), list) else []
-    duplicate_csv = export_dir / "duplicate_conflicts.csv"
-    with duplicate_csv.open("w", newline="", encoding="utf-8") as csvfile:
-        duplicate_rows: list[dict[str, Any]] = []
-        for row in duplicate_items:
-            if not isinstance(row, dict):
-                continue
-            export_row = dict(row)
-            if "files" in export_row:
-                export_row["files"] = _normalize_files_cell(export_row.get("files"))
-            duplicate_rows.append(export_row)
-
-        fieldnames = _build_fieldnames(
-            ["timestamp", "source_path", "target_path", "resolution", "archived_path", "action_mode", "dry_run"],
-            duplicate_rows,
-        )
-        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in duplicate_rows:
-            writer.writerow(row)
-    generated_files.append(str(duplicate_csv))
-
-    file_operations = details_payload.get("file_operations") if isinstance(details_payload.get("file_operations"), list) else []
-    operation_reason_counts: dict[tuple[str, str, str], int] = {}
-    for row in file_operations:
-        if not isinstance(row, dict):
-            continue
-        operation = str(row.get("operation") or "unknown").strip().lower() or "unknown"
-        status = str(row.get("status") or "unknown").strip().lower() or "unknown"
-        reason = str(row.get("reason") or "unknown").strip().lower() or "unknown"
-        key = (operation, status, reason)
-        operation_reason_counts[key] = int(operation_reason_counts.get(key, 0)) + 1
-
-    operation_reasons_csv = export_dir / "file_operation_reason_breakdown.csv"
-    with operation_reasons_csv.open("w", newline="", encoding="utf-8") as csvfile:
-        fieldnames = ["operation", "status", "reason", "count"]
-        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
-        writer.writeheader()
-        for (operation, status, reason), count in sorted(
-            operation_reason_counts.items(),
-            key=lambda item: int(item[1]),
-            reverse=True,
-        ):
-            writer.writerow(
-                {
-                    "operation": operation,
-                    "status": status,
-                    "reason": reason,
-                    "count": int(count),
-                }
-            )
-    generated_files.append(str(operation_reasons_csv))
-
-    return generated_files
 
 
 @router.post("/revert-latest")

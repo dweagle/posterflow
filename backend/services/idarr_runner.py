@@ -3637,7 +3637,6 @@ class IdarrRunner:
                 "last_resolved_at": existing_payload.get("last_resolved_at") or predecessor_payload.get("last_resolved_at") or None,
                 "resolution_history": existing_payload.get("resolution_history") or predecessor_payload.get("resolution_history") or None,
                 "pending_entry": existing_payload.get("pending_entry") or None,
-                "candidate_reviews": existing_payload.get("candidate_reviews") or predecessor_payload.get("candidate_reviews") or None,
                 "pending_reason": existing_payload.get("pending_reason") or None,
             }
             if resolved_asset_type == "pending":

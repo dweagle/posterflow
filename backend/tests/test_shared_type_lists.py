@@ -96,8 +96,7 @@ KNOWN_ID_PROVIDER_LISTS = {
     "util/image_sources.py": [("tmdb", "tvdb"), ("tmdb", "tvdb")],
     # the catalogs a match report looks a title up in, in the order it lists them
     "services/match_report.py": [("tmdb", "tvdb")],
-    # the columns of an exported file, and the fields read back from a saved answer
-    "api/idarr.py": [("imdb", "tmdb", "tvdb")],
+    # the fields read back from a saved answer
     "services/idarr_runner.py": [("imdb", "tvdb")],
 }
 
