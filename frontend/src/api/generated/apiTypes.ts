@@ -381,6 +381,10 @@ export interface AssetRenameStarted {
   message: string
 }
 
+export interface AssetUploadCacheClearRequest {
+  file_path?: string | null
+}
+
 export interface AssetUploadInstanceMapEntry {
   plex_instance: string
   library_key: string
@@ -1912,6 +1916,17 @@ export interface PlexTestRequest {
   token: string
 }
 
+export interface PlexWebhookDedupeClearRequest {
+  clear_all?: boolean
+  instance?: string | null
+  source?: string | null
+  event_type?: string | null
+  media_type?: string | null
+  title?: string | null
+  year?: number | null
+  season_number?: number | null
+}
+
 export interface PlexWebhookSettingsRequest {
   enabled: boolean
   remove_overlay_label?: boolean
@@ -2041,6 +2056,17 @@ export interface RecentSyncedItem {
 export interface RecentSyncedItems {
   items: RecentSyncedItem[]
   count: number
+}
+
+export interface RecentUploadCacheEntry {
+  file_path: string
+  uploaded_to_libraries: string[]
+  uploaded_to_library_keys: string[]
+  uploaded_to_rating_keys: string[]
+  uploaded_editions: string[]
+  uploaded_media_types: string[]
+  file_hash?: string
+  server_libraries?: string[]
 }
 
 export interface ReminderDeleted {
@@ -2409,6 +2435,47 @@ export interface ToolRunRequest {
   profiles?: Record<string, number> | null
 }
 
+export interface UnknownInstanceToken {
+  count: number
+  source: string
+  last_seen: string
+}
+
+export interface UploadCacheCleared {
+  success: true
+  removed: number
+  cleared_file_path: string | null
+  entries_count: number
+  total_library_refs: number
+  total_edition_refs: number
+  entries: UploadCacheEntry[]
+}
+
+export interface UploadCacheEntry {
+  file_path: string
+  uploaded_to_libraries: string[]
+  uploaded_to_library_keys: string[]
+  uploaded_editions: string[]
+  uploaded_media_types: string[]
+  server_libraries?: string[]
+}
+
+export interface UploadCachePage {
+  query: string
+  total: number
+  offset: number
+  limit: number
+  has_more: boolean
+  entries: UploadCacheEntry[]
+}
+
+export interface UploadCacheSummary {
+  entries_count: number
+  total_library_refs: number
+  total_edition_refs: number
+  entries: RecentUploadCacheEntry[]
+}
+
 export interface UploadLibraryOverride {
   enabled: boolean
   configs: SavedLibraryConfig[]
@@ -2428,6 +2495,73 @@ export interface VerifyPasswordRequest {
 
 export interface VerifyResult {
   valid: boolean
+}
+
+export interface WebhookDedupeCleared {
+  success: true
+  removed: number
+  remaining: number
+  window_seconds: number
+  cleared_all: boolean
+}
+
+export interface WebhookDedupeEntries {
+  query: string
+  media_type: 'movie' | 'show' | null
+  count: number
+  total: number
+  window_seconds: number
+  items: WebhookDedupeEntry[]
+}
+
+export interface WebhookDedupeEntry {
+  instance: string | null
+  source: string
+  event_type: string
+  media_type: string
+  media_id: string | null
+  title: string
+  year: number | null
+  season_number: number | null
+  dedupe_key: string
+  last_seen_at: string
+}
+
+export interface WebhookStats {
+  received: number
+  queued: number
+  duplicates: number
+  joined: number
+  skipped_test: number
+  skipped_ignored: number
+  skipped_cached: number
+  skipped_no_asset: number
+  rejected_disabled: number
+  parse_errors: number
+  internal_errors: number
+  last_event_at: string | null
+  last_queued_at: string | null
+  last_error: string | null
+  unknown_instance_tokens: Record<string, UnknownInstanceToken>
+}
+
+export interface WebhookStatsReset {
+  received: number
+  queued: number
+  duplicates: number
+  joined: number
+  skipped_test: number
+  skipped_ignored: number
+  skipped_cached: number
+  skipped_no_asset: number
+  rejected_disabled: number
+  parse_errors: number
+  internal_errors: number
+  last_event_at: string | null
+  last_queued_at: string | null
+  last_error: string | null
+  unknown_instance_tokens: Record<string, UnknownInstanceToken>
+  success: true
 }
 
 export interface WebhookToken {
@@ -2605,8 +2739,15 @@ export interface ApiRoutes {
   'GET /api/posterflow/asset-upload/plex-search': { query: { q: string; media_type?: string | null; limit?: number }; response: ServerSearchResults }
   'POST /api/posterflow/asset-upload/run': { body?: AssetUploadRunRequest | null; response: AssetUploadStarted }
   'POST /api/posterflow/asset-upload/run-single': { body: AssetUploadSingleManualRequest; response: AssetUploadStarted }
+  'GET /api/posterflow/asset-upload/upload-cache': { response: UploadCacheSummary }
+  'POST /api/posterflow/asset-upload/upload-cache/clear': { body?: AssetUploadCacheClearRequest | null; response: UploadCacheCleared }
+  'GET /api/posterflow/asset-upload/upload-cache/entries': { query?: { q?: string; limit?: number; offset?: number }; response: UploadCachePage }
+  'POST /api/posterflow/asset-upload/webhook-dedupe/clear': { body?: PlexWebhookDedupeClearRequest | null; response: WebhookDedupeCleared }
+  'GET /api/posterflow/asset-upload/webhook-dedupe/entries': { query?: { q?: string; media_type?: string | null; limit?: number }; response: WebhookDedupeEntries }
   'GET /api/posterflow/asset-upload/webhook-settings': { response: WebhookUploadSettings }
   'POST /api/posterflow/asset-upload/webhook-settings': { body: PlexWebhookSettingsRequest; response: WebhookUploadSettingsSaved }
+  'GET /api/posterflow/asset-upload/webhook-stats': { response: WebhookStats }
+  'POST /api/posterflow/asset-upload/webhook-stats/reset': { response: WebhookStatsReset }
   'GET /api/posterflow/asset-upload/webhook-token': { response: WebhookToken }
   'POST /api/posterflow/asset-upload/webhook-token/regenerate': { response: WebhookTokenReplaced }
   'GET /api/schedules/': { query?: { job_type?: string | null }; response: ScheduleResponse[] }

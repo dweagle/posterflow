@@ -1,10 +1,13 @@
-"""What the Asset Upload start, search, token, settings and library routes answer with, whole."""
+"""What the Asset Upload routes answer with, whole."""
 import json
+import time
+from datetime import datetime, timezone
 
 import pytest
 
 from api.asset_upload import even_shares
 from core.auth import set_password
+from models.asset_upload import AssetUploadRecord
 from models.drive import Drive
 from models.job import Job
 from models.setting import Setting
@@ -331,3 +334,281 @@ def test_a_library_saved_before_types_were_kept_is_listed_with_no_type(client, t
     _store(test_db, asset_upload_library_override={"enabled": True, "configs": [{"instance_name": "Plex", "libraries": [untyped]}]})
     listed = [{"instance_name": "Plex", "libraries": [{**untyped, "type": None}]}]
     assert _differences(client.get(f"{BASE}/library-override").json(), {"enabled": True, "configs": listed, "global_configs": listed}) == []
+
+
+# ---------------------------------------------------------------- webhook counts
+
+_NO_WEBHOOKS_YET = {
+    "received": 0, "queued": 0, "duplicates": 0, "joined": 0, "skipped_test": 0, "skipped_ignored": 0, "skipped_cached": 0,
+    "skipped_no_asset": 0, "rejected_disabled": 0, "parse_errors": 0, "internal_errors": 0,
+    "last_event_at": None, "last_queued_at": None, "last_error": None, "unknown_instance_tokens": {},
+}
+_COUNTED = {
+    "received": 9, "queued": 4, "duplicates": 2, "joined": 1, "skipped_test": 1, "parse_errors": 1,
+    "last_event_at": "2026-12-01T10:00:00+00:00", "last_queued_at": "2026-12-01T09:00:00+00:00",
+    "last_error": "Missing media title in payload.",
+    "unknown_instance_tokens": {"Old Radarr": {"count": 3, "source": "radarr", "last_seen": "2026-12-01T10:00:00+00:00"}},
+}
+
+
+def test_the_webhook_counts_start_at_nothing(client):
+    counts = client.get(f"{BASE}/webhook-stats")
+    assert counts.status_code == 200 and _differences(counts.json(), _NO_WEBHOOKS_YET) == []
+
+
+@pytest.mark.parametrize("kept", ["not json", "[1, 2]"])
+def test_webhook_counts_that_cannot_be_read_are_answered_as_nothing_yet(client, test_db, kept):
+    _store(test_db, plex_webhook_stats=kept)
+    assert _differences(client.get(f"{BASE}/webhook-stats").json(), _NO_WEBHOOKS_YET) == []
+
+
+def test_the_webhook_counts_are_answered_as_kept_with_the_missing_ones_at_nothing(client, test_db):
+    _store(test_db, plex_webhook_stats={**_COUNTED, "a_count_no_longer_kept": 5})
+    assert _differences(client.get(f"{BASE}/webhook-stats").json(), {**_NO_WEBHOOKS_YET, **_COUNTED}) == []
+
+
+def test_resetting_the_webhook_counts_answers_them_back_at_nothing(client, test_db):
+    _store(test_db, plex_webhook_stats=_COUNTED)
+    reset = client.post(f"{BASE}/webhook-stats/reset")
+    assert reset.status_code == 200 and _differences(reset.json(), {"success": True, **_NO_WEBHOOKS_YET}) == []
+    assert _differences(client.get(f"{BASE}/webhook-stats").json(), _NO_WEBHOOKS_YET) == []
+
+
+# ---------------------------------------------------------------- webhook duplicate locks
+
+_MATRIX_KEY = "Radarr 4K|radarr|download|movie|id|tmdb-603||the matrix.mkv"
+_MATRIX = {
+    "instance": "Radarr 4K", "source": "radarr", "event": "download", "media": "movie", "id": "tmdb-603", "title": "thematrix",
+    "year": 1999, "season": None, "file": "the matrix.mkv",
+}
+_OFFICE = {
+    "instance": None, "source": "sonarr", "event": "download", "media": "show", "id": None, "title": "theoffice", "year": 2005,
+    "file": None,
+}
+
+
+def _locks(db):
+    """Duplicate locks as the app keeps them: a movie, two seasons of a show (one with no year), one from an older version and one run out."""
+    now = int(time.time())
+    _store(db, plex_webhook_dedupe_cache={
+        "_|sonarr|download|show|tt|theoffice|2005|3": {**_OFFICE, "season": 3, "ts": now - 60},
+        _MATRIX_KEY: {**_MATRIX, "ts": now - 5},
+        "_|sonarr|download|show|tt|theoffice||4": {**_OFFICE, "year": None, "season": 4, "ts": now - 90},
+        "radarr:download:movie:heat:1995": now - 30,
+        "_|radarr|download|movie|tt|heat|1995|": {**_MATRIX, "title": "heat", "ts": now - 700},
+    })
+    return now
+
+
+def _seen(at):
+    return datetime.fromtimestamp(at, timezone.utc).isoformat()
+
+
+def _season_lock(season, at, year=2005):
+    return {
+        "instance": None, "source": "sonarr", "event_type": "download", "media_type": "show", "media_id": None, "title": "theoffice",
+        "year": year, "season_number": season, "dedupe_key": f"_|sonarr|download|show|tt|theoffice|{year or ''}|{season}", "last_seen_at": _seen(at),
+    }
+
+
+def _movie_lock(at):
+    return {
+        "instance": "Radarr 4K", "source": "radarr", "event_type": "download", "media_type": "movie", "media_id": "tmdb-603",
+        "title": "thematrix", "year": 1999, "season_number": None, "dedupe_key": _MATRIX_KEY, "last_seen_at": _seen(at),
+    }
+
+
+def test_the_duplicate_locks_still_held_are_listed_newest_first(client, test_db):
+    now = _locks(test_db)
+    held = client.get(f"{BASE}/webhook-dedupe/entries")
+    assert held.status_code == 200 and _differences(held.json(), {
+        "query": "", "media_type": None, "count": 3, "total": 3, "window_seconds": 600,
+        "items": [_movie_lock(now - 5), _season_lock(3, now - 60), _season_lock(4, now - 90, year=None)],
+    }) == []
+
+
+def test_a_search_of_the_duplicate_locks_narrows_by_words_kind_and_count(client, test_db):
+    now = _locks(test_db)
+
+    def held(**query):
+        return client.get(f"{BASE}/webhook-dedupe/entries", params=query).json()
+
+    assert _differences(held(q="The Matrix"), {
+        "query": "The Matrix", "media_type": None, "count": 1, "total": 1, "window_seconds": 600, "items": [_movie_lock(now - 5)],
+    }) == []
+    assert _differences(held(media_type=" Show ", limit=1), {
+        "query": "", "media_type": "show", "count": 1, "total": 2, "window_seconds": 600, "items": [_season_lock(3, now - 60)],
+    }) == []
+    assert held(media_type="")["media_type"] is None
+    assert (held(limit=0)["count"], held(limit=2)["count"], held(q="nothing like it")["items"]) == (1, 2, [])
+
+    wrong_kind = client.get(f"{BASE}/webhook-dedupe/entries", params={"media_type": "episode"})
+    assert (wrong_kind.status_code, wrong_kind.json()) == (400, {"detail": "media_type must be 'movie' or 'show'."})
+
+
+def test_clearing_duplicate_locks_answers_how_many_went_and_how_many_are_left(client, test_db):
+    _locks(test_db)
+
+    def cleared(**body):
+        answer = client.post(f"{BASE}/webhook-dedupe/clear", json=body)
+        assert answer.status_code == 200
+        return answer.json()
+
+    def answered(removed, remaining, cleared_all=False):
+        return {"success": True, "removed": removed, "remaining": remaining, "window_seconds": 600, "cleared_all": cleared_all}
+
+    def left():
+        test_db.expire_all()
+        return sorted(json.loads(test_db.query(Setting).filter(Setting.key == "plex_webhook_dedupe_cache").one().value))
+
+    # A lock goes only when every word the call gives fits it
+    fits_no_lock = (
+        {"instance": "Sonarr 4K"}, {"media_type": "show", "title": "The Matrix"}, {"title": "The Matrix", "year": 2003},
+        {"source": "sonarr", "event_type": "grab"}, {"title": "The Office", "season_number": 5}, {"source": "radarr", "title": "The Office"},
+    )
+    for words in fits_no_lock:
+        assert _differences(cleared(**words), answered(0, 4)) == []
+    assert _differences(cleared(media_type=" Movie ", title=" The Matrix ", year=1999), answered(1, 3)) == []
+    # The lock from an older version names no title, so it stays, and the one run out is dropped unseen
+    assert left() == ["_|sonarr|download|show|tt|theoffice|2005|3", "_|sonarr|download|show|tt|theoffice||4", "radarr:download:movie:heat:1995"]
+
+    assert _differences(cleared(title="The Office", season_number=3), answered(1, 2)) == []
+    assert _differences(cleared(source=" SONARR ", event_type="Download"), answered(1, 1)) == []
+    assert _differences(cleared(clear_all=True), answered(1, 0, cleared_all=True)) == []
+    assert left() == []
+
+
+def test_clearing_duplicate_locks_refuses_a_call_that_names_nothing_to_clear(client, test_db):
+    _locks(test_db)
+    nothing_named = {"detail": "Provide clear_all=true or at least one filter (instance/title/media_type/year/season/source/event_type)."}
+    for answer in (client.post(f"{BASE}/webhook-dedupe/clear"), client.post(f"{BASE}/webhook-dedupe/clear", json={})):
+        assert (answer.status_code, answer.json()) == (400, nothing_named)
+    wrong_kind = client.post(f"{BASE}/webhook-dedupe/clear", json={"media_type": "episode", "title": "Pilot"})
+    assert (wrong_kind.status_code, wrong_kind.json()) == (400, {"detail": "media_type must be 'movie' or 'show'."})
+    assert client.get(f"{BASE}/webhook-dedupe/entries").json()["total"] == 3
+
+
+# ---------------------------------------------------------------- the upload cache
+
+_NOTHING_UPLOADED = {"entries_count": 0, "total_library_refs": 0, "total_edition_refs": 0, "entries": []}
+
+
+def _uploaded(path, libraries=("Movies",), keys=(), rating_keys=(), editions=(), kinds=("movies",), file_hash=None):
+    return AssetUploadRecord(
+        file_path=path, file_hash=file_hash, uploaded_to_libraries=json.dumps(list(libraries)),
+        uploaded_to_library_keys=json.dumps(list(keys)), uploaded_to_rating_keys=json.dumps(list(rating_keys)),
+        uploaded_editions=json.dumps(list(editions)), uploaded_media_types=json.dumps(list(kinds)),
+    )
+
+
+def _three_uploads(db):
+    db.add_all([
+        _uploaded("/posters/Heat (1995).jpg", keys=["abc:/library/sections/1"], rating_keys=["101"], editions=["Director's Cut"], file_hash="f00d"),
+        _uploaded("/posters/Dark (2017)/Season01.jpg", libraries=["TV Shows", "4K Shows"], keys=["jf1:lib9", "gone:5", "abc:/library/sections/7"], kinds=["seasons"]),
+        _uploaded("/posters/Alien Collection.jpg", libraries=[], kinds=["collections"]),
+    ])
+    db.commit()
+
+
+_HEAT = {
+    "file_path": "/posters/Heat (1995).jpg", "uploaded_to_libraries": ["Movies"], "uploaded_to_library_keys": ["abc:/library/sections/1"],
+    "uploaded_editions": ["Director's Cut"], "uploaded_media_types": ["movies"],
+}
+_DARK = {
+    "file_path": "/posters/Dark (2017)/Season01.jpg", "uploaded_to_libraries": ["TV Shows", "4K Shows"],
+    "uploaded_to_library_keys": ["jf1:lib9", "gone:5", "abc:/library/sections/7"], "uploaded_editions": [], "uploaded_media_types": ["seasons"],
+}
+_ALIEN = {
+    "file_path": "/posters/Alien Collection.jpg", "uploaded_to_libraries": [], "uploaded_to_library_keys": [], "uploaded_editions": [],
+    "uploaded_media_types": ["collections"],
+}
+_SERVERS_BY_ID = {
+    "abc": {"type": "plex", "name": "main", "libraries": {"1": "Movies"}},
+    "jf1": {"type": "jellyfin", "name": "Jellyfin", "libraries": {"lib9": "Films"}},
+}
+
+
+def test_an_upload_cache_with_nothing_in_it(client):
+    cache = client.get(f"{BASE}/upload-cache")
+    assert cache.status_code == 200 and _differences(cache.json(), _NOTHING_UPLOADED) == []
+    assert _differences(client.get(f"{BASE}/upload-cache/entries").json(), {
+        "query": "", "total": 0, "offset": 0, "limit": 25, "has_more": False, "entries": [],
+    }) == []
+    assert _differences(client.post(f"{BASE}/upload-cache/clear").json(), {
+        **_NOTHING_UPLOADED, "success": True, "removed": 0, "cleared_file_path": None,
+    }) == []
+
+
+def test_the_upload_cache_answers_its_size_and_its_newest_files_with_the_titles_each_went_to(client, test_db):
+    _three_uploads(test_db)
+    test_db.add(AssetUploadRecord(file_path="/posters/Kept before lists.jpg"))
+    test_db.commit()
+    assert _differences(client.get(f"{BASE}/upload-cache").json(), {
+        "entries_count": 4, "total_library_refs": 3, "total_edition_refs": 1,
+        "entries": [
+            {**_HEAT, "uploaded_to_rating_keys": ["101"], "file_hash": "f00d"},
+            {**_DARK, "uploaded_to_rating_keys": []},
+            {**_ALIEN, "uploaded_to_rating_keys": []},
+            {
+                "file_path": "/posters/Kept before lists.jpg", "uploaded_to_libraries": [], "uploaded_to_library_keys": [],
+                "uploaded_to_rating_keys": [], "uploaded_editions": [], "uploaded_media_types": [],
+            },
+        ],
+    }) == []
+
+
+def test_the_upload_cache_answers_only_its_ten_newest_files_oldest_first(client, test_db):
+    test_db.add_all([_uploaded(f"/posters/Movie {number}.jpg") for number in range(12)])
+    test_db.commit()
+    cache = client.get(f"{BASE}/upload-cache").json()
+    assert (cache["entries_count"], cache["total_library_refs"], cache["total_edition_refs"]) == (12, 12, 0)
+    assert [entry["file_path"] for entry in cache["entries"]] == [f"/posters/Movie {number}.jpg" for number in range(2, 12)]
+
+
+def test_the_upload_cache_names_each_files_libraries_by_server_once_the_servers_are_known(client, test_db):
+    _three_uploads(test_db)
+    _store(test_db, media_server_id_map=_SERVERS_BY_ID)
+    by_server = [["Movies (Plex 'main')"], ["Films (Jellyfin)", "Plex 'main'"], []]
+    cache = client.get(f"{BASE}/upload-cache").json()
+    assert _differences(cache["entries"], [
+        {**_HEAT, "uploaded_to_rating_keys": ["101"], "file_hash": "f00d", "server_libraries": by_server[0]},
+        {**_DARK, "uploaded_to_rating_keys": [], "server_libraries": by_server[1]},
+        {**_ALIEN, "uploaded_to_rating_keys": [], "server_libraries": by_server[2]},
+    ]) == []
+    listed = client.get(f"{BASE}/upload-cache/entries").json()
+    assert _differences(listed["entries"], [{**entry, "server_libraries": names} for entry, names in zip([_HEAT, _DARK, _ALIEN], by_server)]) == []
+    # What a clear answers with names no server
+    assert _differences(client.post(f"{BASE}/upload-cache/clear", json={"file_path": "/posters/Nothing.jpg"}).json()["entries"], [_HEAT, _DARK, _ALIEN]) == []
+
+
+def test_the_upload_cache_is_listed_a_page_at_a_time_and_searched_by_any_of_its_words(client, test_db):
+    _three_uploads(test_db)
+
+    def listed(**query):
+        return client.get(f"{BASE}/upload-cache/entries", params=query).json()
+
+    assert _differences(listed(limit=2), {"query": "", "total": 3, "offset": 0, "limit": 2, "has_more": True, "entries": [_HEAT, _DARK]}) == []
+    assert _differences(listed(limit=2, offset=2), {"query": "", "total": 3, "offset": 2, "limit": 2, "has_more": False, "entries": [_ALIEN]}) == []
+    assert _differences(listed(q=" SEASONS "), {"query": " SEASONS ", "total": 1, "offset": 0, "limit": 25, "has_more": False, "entries": [_DARK]}) == []
+    assert [entry["file_path"] for entry in listed(q="4k shows")["entries"]] == ["/posters/Dark (2017)/Season01.jpg"]
+    assert [entry["file_path"] for entry in listed(q="director's")["entries"]] == ["/posters/Heat (1995).jpg"]
+    assert [entry["file_path"] for entry in listed(q="COLLECTIONS")["entries"]] == ["/posters/Alien Collection.jpg"]
+    assert (listed(limit=0)["limit"], listed(limit=999)["limit"], listed(offset=-5)["offset"], listed(offset=7)["entries"]) == (1, 200, 0, [])
+
+
+def test_clearing_the_upload_cache_answers_how_many_files_went_and_all_that_is_left(client, test_db):
+    _three_uploads(test_db)
+
+    def cleared(**body):
+        return client.post(f"{BASE}/upload-cache/clear", json=body or None).json()
+
+    assert _differences(cleared(file_path=" /posters/Heat (1995).jpg "), {
+        "entries_count": 2, "total_library_refs": 2, "total_edition_refs": 0, "entries": [_DARK, _ALIEN],
+        "success": True, "removed": 1, "cleared_file_path": "/posters/Heat (1995).jpg",
+    }) == []
+    assert _differences(cleared(file_path="/posters/Nothing.jpg"), {
+        "entries_count": 2, "total_library_refs": 2, "total_edition_refs": 0, "entries": [_DARK, _ALIEN],
+        "success": True, "removed": 0, "cleared_file_path": "/posters/Nothing.jpg",
+    }) == []
+    assert _differences(cleared(), {**_NOTHING_UPLOADED, "success": True, "removed": 2, "cleared_file_path": None}) == []
+    assert test_db.query(AssetUploadRecord).count() == 0

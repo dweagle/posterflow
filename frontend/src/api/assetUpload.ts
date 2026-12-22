@@ -1,4 +1,5 @@
 import type {
+  AssetUploadCacheClearRequest,
   AssetUploadInstanceMapEntry,
   AssetUploadInstanceRouting,
   AssetUploadInstanceRoutingSaved,
@@ -9,18 +10,27 @@ import type {
   ManualUploadSettingsSaved,
   PlexLibraryOverrideSettingsRequest,
   PlexManualSettingsRequest,
+  PlexWebhookDedupeClearRequest,
   PlexWebhookSettingsRequest,
   ServerSearchItem,
   ServerSearchResults,
+  UploadCacheCleared,
+  UploadCachePage,
+  UploadCacheSummary,
   UploadLibraryOverride,
   UploadLibraryOverrideSaved,
+  WebhookDedupeCleared,
+  WebhookDedupeEntries,
+  WebhookDedupeEntry,
+  WebhookStats,
+  WebhookStatsReset,
   WebhookToken,
   WebhookTokenReplaced,
   WebhookUploadSettings,
   WebhookUploadSettingsSaved,
 } from './generated/apiTypes'
-import { downloadFile, getData, postData } from './http'
-import { api, type Narrowed } from './typedApi'
+import { downloadFile } from './http'
+import { api, type Narrowed, type QueryOf } from './typedApi'
 import type { LibraryType, TitleType } from '../utils/mediaTypes'
 
 export type AssetUploadRunOptions = AssetUploadRunRequest
@@ -43,73 +53,12 @@ export type PlexManualSettings = ManualUploadSettings
 // The page always sends every manual setting
 export type PlexManualSettingsPayload = Required<PlexManualSettingsRequest>
 
-export interface PlexWebhookUnknownInstanceToken {
-  count: number
-  source: string
-  last_seen: string | null
-}
+export type PlexWebhookStats = WebhookStats
 
-export interface PlexWebhookStats {
-  received: number
-  queued: number
-  duplicates: number
-  // Later episodes of a season handed to the webhook job already on it
-  joined?: number
-  skipped_test: number
-  // Non-actionable media-server events (play/pause/scrobble/…) — separate from arr test pings
-  skipped_ignored?: number
-  skipped_cached: number
-  skipped_no_asset: number
-  rejected_disabled: number
-  parse_errors: number
-  internal_errors: number
-  last_event_at: string | null
-  last_queued_at: string | null
-  last_error: string | null
-  // Webhook ?instance= names that match no configured arr instance (stale URL after a rename)
-  unknown_instance_tokens?: Record<string, PlexWebhookUnknownInstanceToken>
-}
+// The page clears a lock by a kind of library
+export type PlexWebhookDedupeClearPayload = Narrowed<PlexWebhookDedupeClearRequest, { media_type?: LibraryType }>
 
-export interface PlexWebhookDedupeClearPayload {
-  clear_all?: boolean
-  instance?: string
-  source?: string
-  event_type?: string
-  media_type?: LibraryType
-  title?: string
-  year?: number
-  season_number?: number
-}
-
-export interface PlexWebhookDedupeClearResponse {
-  success: boolean
-  removed: number
-  remaining: number
-  window_seconds: number
-  cleared_all: boolean
-}
-
-export interface PlexWebhookDedupeEntry {
-  instance?: string | null
-  source: string
-  event_type: string
-  media_type: LibraryType | string
-  media_id?: string | null
-  title: string
-  year: number | null
-  season_number?: number | null
-  dedupe_key: string
-  last_seen_at: string
-}
-
-export interface PlexWebhookDedupeEntriesResponse {
-  query: string
-  media_type: LibraryType | null
-  count: number
-  total: number
-  window_seconds: number
-  items: PlexWebhookDedupeEntry[]
-}
+export type PlexWebhookDedupeEntry = WebhookDedupeEntry
 
 // A library as the page keeps it once read: its key and its type as text
 export type AssetUploadLibrary = { title: string; key: string; type: string; enabled: boolean }
@@ -134,42 +83,10 @@ export const saveAssetUploadInstanceMap = async (map: AssetUploadInstanceMap): P
   return api('POST /api/settings/asset-upload-instance-map', { body: { map } })
 }
 
-export interface AssetUploadCacheEntry {
-  file_path: string
-  uploaded_to_libraries: string[]
-  uploaded_to_library_keys: string[]
-  uploaded_editions: string[]
-  uploaded_media_types: string[]
-  // Per-server library labels the keys resolve to (e.g. "Movies (Plex 'main')");
-  // absent for entries older than the server-id map
-  server_libraries?: string[]
-}
+// What the page keeps of the upload cache. The cache as read and as answered by a clear both fit
+export type AssetUploadCacheSummary = Pick<UploadCacheCleared, 'entries_count' | 'total_library_refs' | 'total_edition_refs' | 'entries'>
 
-export interface AssetUploadCacheSummary {
-  entries_count: number
-  total_library_refs: number
-  total_edition_refs: number
-  entries: AssetUploadCacheEntry[]
-}
-
-export interface AssetUploadCacheClearPayload {
-  file_path?: string
-}
-
-export interface AssetUploadCacheEntriesQuery {
-  q?: string
-  limit?: number
-  offset?: number
-}
-
-export interface AssetUploadCacheEntriesResponse {
-  query: string
-  total: number
-  offset: number
-  limit: number
-  has_more: boolean
-  entries: AssetUploadCacheEntry[]
-}
+export type AssetUploadCacheEntriesQuery = QueryOf<'GET /api/posterflow/asset-upload/upload-cache/entries'>
 
 export const runAssetUpload = async (options?: AssetUploadRunOptions): Promise<AssetUploadRunResponse> => {
   const payload = options
@@ -224,32 +141,23 @@ export const savePlexWebhookSettings = async (payload: PlexWebhookSettingsPayloa
 }
 
 export const getPlexWebhookStats = async (): Promise<PlexWebhookStats> => {
-  return getData('/api/posterflow/asset-upload/webhook-stats')
+  return api('GET /api/posterflow/asset-upload/webhook-stats')
 }
 
-export const resetPlexWebhookStats = async (): Promise<PlexWebhookStats & { success: boolean }> => {
-  return postData('/api/posterflow/asset-upload/webhook-stats/reset', {})
+export const resetPlexWebhookStats = async (): Promise<WebhookStatsReset> => {
+  return api('POST /api/posterflow/asset-upload/webhook-stats/reset')
 }
 
-export const clearPlexWebhookDedupe = async (
-  payload: PlexWebhookDedupeClearPayload,
-): Promise<PlexWebhookDedupeClearResponse> => {
-  return postData('/api/posterflow/asset-upload/webhook-dedupe/clear', payload)
+export const clearPlexWebhookDedupe = async (payload: PlexWebhookDedupeClearPayload): Promise<WebhookDedupeCleared> => {
+  return api('POST /api/posterflow/asset-upload/webhook-dedupe/clear', { body: payload })
 }
 
 export const getPlexWebhookDedupeEntries = async (
   query: string,
   mediaType?: LibraryType,
   limit: number = 25,
-): Promise<PlexWebhookDedupeEntriesResponse> => {
-  const params = new URLSearchParams({
-    q: query,
-    limit: String(limit),
-  })
-  if (mediaType) {
-    params.set('media_type', mediaType)
-  }
-  return getData(`/api/posterflow/asset-upload/webhook-dedupe/entries?${params.toString()}`)
+): Promise<WebhookDedupeEntries> => {
+  return api('GET /api/posterflow/asset-upload/webhook-dedupe/entries', { query: { q: query, limit, media_type: mediaType || undefined } })
 }
 
 export const getAssetUploadLibraryOverrideSettings = async (): Promise<AssetUploadLibraryOverrideSettings> => {
@@ -262,35 +170,17 @@ export const saveAssetUploadLibraryOverrideSettings = async (
   return api('POST /api/posterflow/asset-upload/library-override', { body: payload })
 }
 
-export const getAssetUploadCache = async (): Promise<AssetUploadCacheSummary> => {
-  return getData('/api/posterflow/asset-upload/upload-cache')
+export const getAssetUploadCache = async (): Promise<UploadCacheSummary> => {
+  return api('GET /api/posterflow/asset-upload/upload-cache')
 }
 
-export const getAssetUploadCacheEntries = async (
-  params?: AssetUploadCacheEntriesQuery,
-): Promise<AssetUploadCacheEntriesResponse> => {
-  const query = new URLSearchParams()
-  if (params?.q) {
-    query.set('q', params.q)
-  }
-  if (typeof params?.limit === 'number') {
-    query.set('limit', String(params.limit))
-  }
-  if (typeof params?.offset === 'number') {
-    query.set('offset', String(params.offset))
-  }
-
-  const qs = query.toString()
-  const path = qs
-    ? `/api/posterflow/asset-upload/upload-cache/entries?${qs}`
-    : '/api/posterflow/asset-upload/upload-cache/entries'
-  return getData(path)
+export const getAssetUploadCacheEntries = async (params?: AssetUploadCacheEntriesQuery): Promise<UploadCachePage> => {
+  // An empty search is left out of the address
+  return api('GET /api/posterflow/asset-upload/upload-cache/entries', { query: { ...params, q: params?.q || undefined } })
 }
 
-export const clearAssetUploadCache = async (
-  payload?: AssetUploadCacheClearPayload,
-): Promise<AssetUploadCacheSummary & { success: boolean; removed: number; cleared_file_path: string | null }> => {
-  return postData('/api/posterflow/asset-upload/upload-cache/clear', payload)
+export const clearAssetUploadCache = async (payload?: AssetUploadCacheClearRequest): Promise<UploadCacheCleared> => {
+  return api('POST /api/posterflow/asset-upload/upload-cache/clear', { body: payload })
 }
 
 export const downloadAssetUploadCacheExport = (): Promise<void> => {

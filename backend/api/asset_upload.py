@@ -13,8 +13,9 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from api.asset_upload_models import (
-    AssetUploadStarted, ManualUploadSettings, ManualUploadSettingsSaved, ServerSearchResults, UploadLibraryOverride,
-    UploadLibraryOverrideSaved, WebhookToken, WebhookTokenReplaced, WebhookUploadSettings, WebhookUploadSettingsSaved,
+    AssetUploadStarted, ManualUploadSettings, ManualUploadSettingsSaved, ServerSearchResults, UploadCacheCleared, UploadCachePage,
+    UploadCacheSummary, UploadLibraryOverride, UploadLibraryOverrideSaved, WebhookDedupeCleared, WebhookDedupeEntries, WebhookStats,
+    WebhookStatsReset, WebhookToken, WebhookTokenReplaced, WebhookUploadSettings, WebhookUploadSettingsSaved,
 )
 from api.settings import SaveLibraryConfigRequest
 from core.auth import (
@@ -1381,23 +1382,19 @@ def save_plex_webhook_settings(
 
 
 @router.get("/asset-upload/webhook-stats")
-def get_plex_webhook_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_plex_webhook_stats(db: Session = Depends(get_db)) -> WebhookStats:
     """Get webhook processing stats for Plex auto-upload endpoint."""
     try:
-        return load_webhook_stats(db)
+        return WebhookStats(**load_webhook_stats(db))
     except Exception as e:
         raise_internal_error("Failed to get plex webhook stats", e)
 
 
 @router.post("/asset-upload/webhook-stats/reset")
-def reset_plex_webhook_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def reset_plex_webhook_stats(db: Session = Depends(get_db)) -> WebhookStatsReset:
     """Reset webhook processing stats back to default values."""
     try:
-        stats = reset_webhook_stats(db)
-        return {
-            "success": True,
-            **stats,
-        }
+        return WebhookStatsReset(success=True, **reset_webhook_stats(db))
     except Exception as e:
         db.rollback()
         raise_internal_error("Failed to reset plex webhook stats", e)
@@ -1407,7 +1404,7 @@ def reset_plex_webhook_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
 def clear_plex_webhook_dedupe(
     payload: Optional[PlexWebhookDedupeClearRequest] = None,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> WebhookDedupeCleared:
     """Clear webhook duplicate suppression cache globally or for one target item."""
     try:
         clear_all = bool(payload.clear_all) if payload else False
@@ -1428,7 +1425,7 @@ def clear_plex_webhook_dedupe(
                 detail="Provide clear_all=true or at least one filter (instance/title/media_type/year/season/source/event_type).",
             )
 
-        return clear_webhook_dedupe_cache(
+        return WebhookDedupeCleared(**clear_webhook_dedupe_cache(
             db,
             clear_all=clear_all,
             instance=instance,
@@ -1438,7 +1435,7 @@ def clear_plex_webhook_dedupe(
             title=title,
             year=year,
             season_number=season_number,
-        )
+        ))
     except HTTPException:
         raise
     except Exception as e:
@@ -1452,19 +1449,19 @@ def get_plex_webhook_dedupe_entries(
     media_type: Optional[str] = None,
     limit: int = 25,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> WebhookDedupeEntries:
     """Search active webhook duplicate suppression lock entries from database cache."""
     try:
         normalized_media_type = media_type.strip().lower() if isinstance(media_type, str) and media_type.strip() else None
         if normalized_media_type and normalized_media_type not in LIBRARY_TYPES:
             raise HTTPException(status_code=400, detail="media_type must be 'movie' or 'show'.")
 
-        return search_webhook_dedupe_entries(
+        return WebhookDedupeEntries(**search_webhook_dedupe_entries(
             db,
             query=q,
             media_type=normalized_media_type,
             limit=limit,
-        )
+        ))
     except HTTPException:
         raise
     except Exception as e:
@@ -1502,10 +1499,10 @@ def save_asset_upload_library_override_settings(
 
 
 @router.get("/asset-upload/upload-cache")
-def get_asset_upload_cache(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_asset_upload_cache(db: Session = Depends(get_db)) -> UploadCacheSummary:
     """Get persisted per-file asset upload cache used for skip logic."""
     try:
-        return fast_cache_summary(db)
+        return UploadCacheSummary(**fast_cache_summary(db))
     except Exception as e:
         raise_internal_error("Failed to get asset upload file cache", e)
 
@@ -1516,7 +1513,7 @@ def get_asset_upload_cache_entries(
     limit: int = 25,
     offset: int = 0,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> UploadCachePage:
     """Get a paginated, optionally filtered view of persisted asset upload cache entries."""
     try:
         safe_limit = max(1, min(limit, 200))
@@ -1543,14 +1540,14 @@ def get_asset_upload_cache_entries(
         total = len(filtered_entries)
         page_entries = attach_server_labels(db, filtered_entries[safe_offset:safe_offset + safe_limit])
 
-        return {
-            "query": q,
-            "total": total,
-            "offset": safe_offset,
-            "limit": safe_limit,
-            "has_more": safe_offset + len(page_entries) < total,
-            "entries": page_entries,
-        }
+        return UploadCachePage(
+            query=q,
+            total=total,
+            offset=safe_offset,
+            limit=safe_limit,
+            has_more=safe_offset + len(page_entries) < total,
+            entries=page_entries,
+        )
     except Exception as e:
         raise_internal_error("Failed to get paginated asset upload file cache entries", e)
 
@@ -1559,7 +1556,7 @@ def get_asset_upload_cache_entries(
 def clear_asset_upload_cache(
     payload: Optional[AssetUploadCacheClearRequest] = None,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> UploadCacheCleared:
     """Clear persisted per-file asset upload cache entirely or for one file path."""
     try:
         from models.asset_upload import AssetUploadRecord
@@ -1574,11 +1571,11 @@ def clear_asset_upload_cache(
         db.commit()
 
         cache = load_asset_upload_file_cache(db)
-        return build_cache_clear_response(
+        return UploadCacheCleared(**build_cache_clear_response(
             cache,
             removed=removed,
             cleared_file_path=target_file,
-        )
+        ))
     except Exception as e:
         db.rollback()
         raise_internal_error("Failed to clear asset upload file cache", e)

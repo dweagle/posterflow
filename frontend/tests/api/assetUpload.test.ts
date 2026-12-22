@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
+  clearAssetUploadCache,
+  clearPlexWebhookDedupe,
+  getAssetUploadCache,
+  getAssetUploadCacheEntries,
   getAssetUploadLibraryOverrideSettings,
   getPlexManualSettings,
+  getPlexWebhookDedupeEntries,
   getPlexWebhookSettings,
+  getPlexWebhookStats,
   getPlexWebhookToken,
   regeneratePlexWebhookToken,
+  resetPlexWebhookStats,
   runAssetUpload,
   runPlexSingleUpload,
   saveAssetUploadLibraryOverrideSettings,
@@ -106,6 +113,82 @@ describe('what the Asset Upload token, settings and library calls send', () => {
     expect(requests.sent).toEqual([
       { call: 'get /api/posterflow/asset-upload/library-override', body: undefined },
       { call: 'post /api/posterflow/asset-upload/library-override', body: own },
+    ])
+  })
+})
+
+describe('what the Asset Upload webhook count, duplicate lock and cache calls send', () => {
+  const BASE = '/api/posterflow/asset-upload'
+
+  it('reads the webhook counts and resets them', async () => {
+    const counts = {
+      received: 9, queued: 4, duplicates: 2, joined: 1, skipped_test: 1, skipped_ignored: 0, skipped_cached: 0, skipped_no_asset: 0,
+      rejected_disabled: 0, parse_errors: 1, internal_errors: 0, last_event_at: '2026-12-01T10:00:00+00:00', last_queued_at: null,
+      last_error: null, unknown_instance_tokens: { 'Old Radarr': { count: 3, source: 'radarr', last_seen: '2026-12-01T10:00:00+00:00' } },
+    }
+    requests.answer = counts
+    expect(await getPlexWebhookStats()).toEqual(counts)
+    requests.answer = { ...counts, success: true }
+    expect(await resetPlexWebhookStats()).toEqual(requests.answer)
+
+    expect(requests.sent).toEqual([
+      { call: `get ${BASE}/webhook-stats`, body: undefined },
+      { call: `post ${BASE}/webhook-stats/reset`, body: undefined },
+    ])
+  })
+
+  it('clears duplicate locks by what was handed over, leaving out what was not', async () => {
+    requests.answer = { success: true, removed: 1, remaining: 0, window_seconds: 600, cleared_all: false }
+    expect(await clearPlexWebhookDedupe({ media_type: 'show', title: 'Dark', year: 2017, season_number: 2 })).toEqual(requests.answer)
+    await clearPlexWebhookDedupe({ media_type: 'movie', title: 'Heat', year: undefined, season_number: undefined })
+    await clearPlexWebhookDedupe({ clear_all: true, instance: 'Radarr 4K', source: 'radarr', event_type: 'download' })
+
+    expect(requests.sent).toEqual([
+      { call: `post ${BASE}/webhook-dedupe/clear`, body: { media_type: 'show', title: 'Dark', year: 2017, season_number: 2 } },
+      { call: `post ${BASE}/webhook-dedupe/clear`, body: { media_type: 'movie', title: 'Heat' } },
+      { call: `post ${BASE}/webhook-dedupe/clear`, body: { clear_all: true, instance: 'Radarr 4K', source: 'radarr', event_type: 'download' } },
+    ])
+  })
+
+  it('searches the duplicate locks, naming a kind only when one was given', async () => {
+    requests.answer = { query: 'dark', media_type: null, count: 0, total: 0, window_seconds: 600, items: [] }
+    expect(await getPlexWebhookDedupeEntries('dark')).toEqual(requests.answer)
+    await getPlexWebhookDedupeEntries('the matrix & more', 'movie', 10)
+    await getPlexWebhookDedupeEntries('', undefined, 0)
+
+    expect(requests.sent.map((request) => request.call)).toEqual([
+      `get ${BASE}/webhook-dedupe/entries?q=dark&limit=25`,
+      `get ${BASE}/webhook-dedupe/entries?q=the+matrix+%26+more&limit=10&media_type=movie`,
+      `get ${BASE}/webhook-dedupe/entries?q=&limit=0`,
+    ])
+  })
+
+  it('reads the upload cache and lists it a page at a time, with words to look for only when there are some', async () => {
+    requests.answer = { entries_count: 0, total_library_refs: 0, total_edition_refs: 0, entries: [] }
+    expect(await getAssetUploadCache()).toEqual(requests.answer)
+    requests.answer = { query: '', total: 0, offset: 0, limit: 25, has_more: false, entries: [] }
+    expect(await getAssetUploadCacheEntries()).toEqual(requests.answer)
+    await getAssetUploadCacheEntries({ q: 'heat & more', limit: 50, offset: 0 })
+    await getAssetUploadCacheEntries({ q: '', limit: 50, offset: 100 })
+    await getAssetUploadCacheEntries({ offset: 5 })
+
+    expect(requests.sent.map((request) => request.call)).toEqual([
+      `get ${BASE}/upload-cache`,
+      `get ${BASE}/upload-cache/entries`,
+      `get ${BASE}/upload-cache/entries?q=heat+%26+more&limit=50&offset=0`,
+      `get ${BASE}/upload-cache/entries?limit=50&offset=100`,
+      `get ${BASE}/upload-cache/entries?offset=5`,
+    ])
+  })
+
+  it('clears the whole upload cache, or one file of it', async () => {
+    requests.answer = { success: true, removed: 2, cleared_file_path: null, entries_count: 0, total_library_refs: 0, total_edition_refs: 0, entries: [] }
+    expect(await clearAssetUploadCache()).toEqual(requests.answer)
+    await clearAssetUploadCache({ file_path: '/posters/Heat (1995).jpg' })
+
+    expect(requests.sent).toEqual([
+      { call: `post ${BASE}/upload-cache/clear`, body: undefined },
+      { call: `post ${BASE}/upload-cache/clear`, body: { file_path: '/posters/Heat (1995).jpg' } },
     ])
   })
 })

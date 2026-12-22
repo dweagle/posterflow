@@ -1,12 +1,13 @@
 """What the Asset Upload routes answer with."""
 
-from typing import List, Literal
+from typing import Dict, List, Literal
 
 from pydantic import BaseModel, ConfigDict, with_config
 from typing_extensions import NotRequired, TypedDict
 
 from api.settings import SavedLibraryConfig
 from models.job import JobStatus
+from util.media_types import LIBRARY_TYPES
 
 # Rows the routes build as plain dicts. A key one leaves out stays left out, and a key no model names is refused
 _AS_BUILT = ConfigDict(extra="forbid")
@@ -98,3 +99,124 @@ class UploadLibraryOverride(BaseModel):
 
 class UploadLibraryOverrideSaved(UploadLibraryOverride):
     success: Literal[True]
+
+
+class UnknownInstanceToken(BaseModel):
+    """A webhook address naming a Radarr or Sonarr instance that is not set up here."""
+
+    count: int
+    source: str
+    last_seen: str
+
+
+class WebhookStats(BaseModel):
+    """What became of the webhooks received since the last reset."""
+
+    received: int
+    queued: int
+    duplicates: int
+    joined: int  # later episodes of a season, handed to the job already on it
+    skipped_test: int
+    skipped_ignored: int  # events that never mean new media, such as a play or a rename
+    skipped_cached: int
+    skipped_no_asset: int
+    rejected_disabled: int
+    parse_errors: int
+    internal_errors: int
+    last_event_at: str | None
+    last_queued_at: str | None
+    last_error: str | None
+    unknown_instance_tokens: Dict[str, UnknownInstanceToken]  # by the name the address gave
+
+
+class WebhookStatsReset(WebhookStats):
+    success: Literal[True]
+
+
+class WebhookDedupeCleared(BaseModel):
+    success: Literal[True]
+    removed: int
+    remaining: int
+    window_seconds: int
+    cleared_all: bool
+
+
+class WebhookDedupeEntry(BaseModel):
+    """A title whose webhooks count as duplicates for now."""
+
+    instance: str | None
+    source: str
+    event_type: str
+    media_type: str  # the kind as the webhook named it
+    media_id: str | None
+    title: str  # as titles are compared, not as they are written
+    year: int | None
+    season_number: int | None
+    dedupe_key: str
+    last_seen_at: str
+
+
+class WebhookDedupeEntries(BaseModel):
+    query: str
+    media_type: Literal[*LIBRARY_TYPES] | None
+    count: int
+    total: int  # how many matched before the limit
+    window_seconds: int
+    items: List[WebhookDedupeEntry]
+
+
+@with_config(_AS_BUILT)
+class UploadCacheEntry(TypedDict):
+    """A file the upload cache holds, with where it was uploaded."""
+
+    file_path: str
+    uploaded_to_libraries: List[str]
+    uploaded_to_library_keys: List[str]
+    uploaded_editions: List[str]
+    uploaded_media_types: List[str]
+    server_libraries: NotRequired[List[str]]  # its libraries named by server, once the servers' ids are known
+
+
+@with_config(_AS_BUILT)
+class RecentUploadCacheEntry(TypedDict):
+    """One of the cache's newest files, as the cache keeps it."""
+
+    file_path: str
+    uploaded_to_libraries: List[str]
+    uploaded_to_library_keys: List[str]
+    uploaded_to_rating_keys: List[str]
+    uploaded_editions: List[str]
+    uploaded_media_types: List[str]
+    file_hash: NotRequired[str]
+    server_libraries: NotRequired[List[str]]
+
+
+class UploadCacheSummary(BaseModel):
+    """The upload cache's size and its ten newest files, oldest first."""
+
+    entries_count: int
+    total_library_refs: int
+    total_edition_refs: int
+    entries: List[RecentUploadCacheEntry]
+
+
+class UploadCachePage(BaseModel):
+    query: str
+    total: int
+    offset: int
+    limit: int
+    has_more: bool
+    entries: List[UploadCacheEntry]
+
+
+class UploadCacheCleared(BaseModel):
+    """What is left of the upload cache after a clear, every file of it."""
+
+    success: Literal[True]
+    removed: int
+    cleared_file_path: str | None
+    entries_count: int
+    total_library_refs: int
+    total_edition_refs: int
+    entries: List[UploadCacheEntry]
+

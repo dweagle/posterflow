@@ -75,13 +75,6 @@ NOT_TYPED: tuple[str, ...] = (
 # Routes of a typed router that wait their turn, so a big file can join a group of routes at a time. Until then the frontend writes their address itself
 NOT_YET_TYPED: tuple[str, ...] = (
     "GET /api/posterflow/asset-upload/source-search",
-    "GET /api/posterflow/asset-upload/upload-cache",
-    "POST /api/posterflow/asset-upload/upload-cache/clear",
-    "GET /api/posterflow/asset-upload/upload-cache/entries",
-    "POST /api/posterflow/asset-upload/webhook-dedupe/clear",
-    "GET /api/posterflow/asset-upload/webhook-dedupe/entries",
-    "GET /api/posterflow/asset-upload/webhook-stats",
-    "POST /api/posterflow/asset-upload/webhook-stats/reset",
 )
 # Every route of a typed router the writer leaves out, for good or for now
 LEFT_OUT = NOT_TYPED + NOT_YET_TYPED
