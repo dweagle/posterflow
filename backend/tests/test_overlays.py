@@ -11,19 +11,35 @@ from PIL import Image
 
 from models.overlay import OverlayItem
 from models.setting import Setting
-from services.overlays import server as server_mod
+from services.overlays import finales as finales_mod, rules as rules_mod, server as server_mod
 from services.overlays.base import DEFAULT_PLACEMENT, ItemContext, OverlayBadge, normalize_placement
 from services.overlays.config import normalize_config, overlay_signature
 from services.overlays.metadata import MetadataProvider
 from services.overlays.registry import all_types, get_type
 from services.overlays.render import measure_badge, parse_color, render_badge
 from services.overlays.server import ServerOverlayEngine, build_server_engine
+from services.overlays.types import status as status_mod
 from services.overlays.types.status import format_date
 from services.plex_bundles import normalize_plex_metadata_paths, plex_bundle_dir, plex_uploads_dir, save_plex_metadata_paths
 from util.media_server.plex import NO_IMAGE_SELECTED, bundle_identity
 from util.media_server.types import MediaServerItem
 
 TODAY = date.today()
+
+
+class _FileDay(date):
+    """Stands in for `date` in the overlay code, so its today is this file's TODAY."""
+
+    @classmethod
+    def today(cls):
+        return TODAY
+
+
+@pytest.fixture(autouse=True)
+def one_today(monkeypatch):
+    """The overlay code and these tests count from the same day, even in a run that passes midnight."""
+    for module in (finales_mod, rules_mod, server_mod, status_mod):
+        monkeypatch.setattr(module, "date", _FileDay)
 
 
 def _iso(days: int) -> str:
