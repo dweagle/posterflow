@@ -433,3 +433,14 @@ def test_a_search_result_and_a_collection_movie_are_answered_with_these_fields_a
     ]
     assert movies == [{**alien, "overview": "", "auto_matched": False}]
 
+
+def test_tmdb_search_still_lists_a_result_when_filling_in_its_other_ids_goes_wrong(client, test_db):
+    _seed_tmdb_key(test_db)
+    fake_get, _ = _tmdb_at({"/search/tv": {"results": [{"id": 1, "name": "One"}]}})
+
+    with patch("services.tmdb.requests.get", side_effect=fake_get), \
+         patch("services.maker_tmdb.fetch_other_ids", side_effect=RuntimeError("not planned for")):
+        response = client.get("/api/maker-tools/tmdb/search", params={"q": "One", "type": "tv"})
+
+    assert response.status_code == 200
+    assert [(r["tmdb_id"], r["imdb_id"], r["tvdb_id"]) for r in response.json()] == [(1, None, None)]

@@ -133,7 +133,7 @@ def run_post_job_hook(
         try:
             hooks_config = json.loads(raw)
         except (json.JSONDecodeError, TypeError):
-            log_warning(LogTags.MODULE, "post_job_hooks setting contains invalid JSON — skipping hooks")
+            log_warning(_TAG, "post_job_hooks setting contains invalid JSON — skipping hooks")
             return
 
         hook = hooks_config.get(hook_key)

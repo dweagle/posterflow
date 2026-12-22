@@ -151,7 +151,7 @@ def _enrich_external_ids(results: list[TmdbSearchResult], api_key: str) -> None:
                 ext_imdb, ext_tvdb = future.result()
                 results[idx] = results[idx].model_copy(update={"imdb_id": ext_imdb, "tvdb_id": ext_tvdb})
             except Exception as e:
-                log_debug(LogTags.MODULE, f"Failed to enrich external IDs for result idx={idx}: {e}")
+                log_debug(LogTags.API, f"Failed to enrich external IDs for result idx={idx}: {e}")
 
 
 @router.get("/tmdb/search", response_model=list[TmdbSearchResult])

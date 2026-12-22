@@ -876,7 +876,7 @@ def save_maker_idarr_config(config: MakerIdarrConfig, db: Session = Depends(get_
         try:
             _run_prune_orphaned_scopes(db)
         except Exception as prune_err:
-            log_warning(LogTags.MODULE, f"Could not prune orphaned idarr scopes after config save: {prune_err}")
+            log_warning(LogTags.IDARR, f"Could not prune orphaned idarr scopes after config save: {prune_err}")
 
         return IdarrConfigSaved(success=True)
     except Exception as e:
@@ -2101,7 +2101,7 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
 
     tmdb_api_key = tmdb.saved_key(db)
     if not tmdb_api_key:
-        log_warning(LogTags.MODULE, "idarr TMDB search blocked: TMDB API key is not configured")
+        log_warning(LogTags.IDARR, "idarr TMDB search blocked: TMDB API key is not configured")
         raise HTTPException(status_code=400, detail="TMDB API key is not configured. Add it in Settings → General → API Keys.")
 
     # A pending title is searched as movie and TV, or as TV alone when its files are a show's

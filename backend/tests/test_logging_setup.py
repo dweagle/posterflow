@@ -65,3 +65,20 @@ def test_holding_lines_is_per_thread():
 
     assert held == []
     assert any("from another thread" in line for line in lines)
+
+
+def test_every_log_tag_the_code_names_is_one_there_is():
+    """A tag that is not there fails only when its line runs, and a warning's line seldom does."""
+    import re
+    from pathlib import Path
+
+    from core.logging import LogTags
+
+    backend = Path(__file__).resolve().parents[1]
+    missing = sorted(
+        f"{path.relative_to(backend)} names LogTags.{name}"
+        for path in backend.rglob("*.py")
+        for name in set(re.findall(r"\bLogTags\.([A-Za-z_]\w*)", path.read_text()))
+        if not hasattr(LogTags, name)
+    )
+    assert missing == []

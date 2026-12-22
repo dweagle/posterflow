@@ -504,3 +504,14 @@ def test_hook_skips_when_triggered_by_workflow(tmp_path, monkeypatch):
          patch("subprocess.run") as mock_run:
         run_post_job_hook(HOOK_KEY_SYNC_ONE, success=True, triggered_by="workflow", db=db)
         mock_run.assert_not_called()
+
+
+def test_hook_settings_that_cannot_be_read_run_nothing_and_say_so_as_a_warning():
+    with patch("models.setting.get_setting_value", return_value="{not json"), \
+         patch("subprocess.run") as mock_run, \
+         patch("core.hooks.log_warning") as warned, \
+         patch("core.hooks.log_error") as failed:
+        run_post_job_hook(HOOK_KEY_SYNC_ONE, success=True, triggered_by="manual", db=MagicMock())
+
+    assert not mock_run.called
+    assert warned.called and not failed.called

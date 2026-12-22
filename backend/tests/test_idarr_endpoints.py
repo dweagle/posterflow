@@ -1095,3 +1095,23 @@ def test_idarr_candidates_note_a_key_tmdb_refuses(client, test_db, monkeypatch):
     response = client.post("/api/idarr/pending-matches/candidates", json={"title": "Inception", "year": 2010, "type": "movie", "sync_target_index": 0})
 
     assert response.status_code == 502 and rejected == [("tmdb", "tmdb-key")]
+
+
+def test_idarr_candidates_without_a_tmdb_key_say_where_to_add_one(client):
+    response = client.post("/api/idarr/pending-matches/candidates", json={"title": "Heat", "year": 1995, "type": "movie", "sync_target_index": 0})
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "TMDB API key is not configured. Add it in Settings → General → API Keys."
+
+
+def test_idarr_settings_are_saved_when_the_cleanup_after_the_save_fails(client, monkeypatch):
+    import api.idarr as idarr_api
+
+    def fails(db):
+        raise RuntimeError("the cleanup failed")
+
+    monkeypatch.setattr(idarr_api, "_run_prune_orphaned_scopes", fails)
+    response = client.post("/api/idarr/", json={"sync_targets": [{"personal_drive_id": "drive-1", "source_dir": "/srv/posters"}]})
+
+    assert response.status_code == 200 and response.json() == {"success": True}
+    assert [target["personal_drive_id"] for target in client.get("/api/idarr/").json()["sync_targets"]] == ["drive-1"]
