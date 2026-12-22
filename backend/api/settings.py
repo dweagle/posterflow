@@ -25,7 +25,7 @@ from services.apprise_notifications import (
     parse_apprise_urls,
     send_apprise_test_notification,
 )
-from services.discord_notifications import DISCORD_NOTIFICATION_FEATURES
+from util.apprise_settings import AppriseNotificationFeatureConfig, AppriseNotificationSettings, apprise_features, saved_apprise_settings
 from util.discord_settings import DiscordNotificationFeatureConfig, DiscordNotificationSettings, discord_features, is_discord_webhook, saved_discord_settings
 from util.media_types import LIBRARY_TYPES
 
@@ -833,68 +833,15 @@ def test_discord_notification(
 # ---------------------------------------------------------------------------
 
 
-class AppriseNotificationFeatureConfig(AnswerModel):
-    enabled: bool = False
-    on_success: bool = True
-    on_error: bool = True
-    include_summary: bool = True
-    include_details: bool = True
-    urls: str = ""
-    tags: str = ""
-
-
 class AppriseNotificationConfigRequest(BaseModel):
     enabled: bool = False
     urls: str = ""
     features: Dict[str, AppriseNotificationFeatureConfig]
 
 
-class AppriseNotificationSettings(BaseModel):
-    enabled: bool
-    urls: str  # the mask when any are saved
-    features: Dict[str, AppriseNotificationFeatureConfig]
-
-
-def _normalize_apprise_features(features: Dict[str, Any] | None) -> Dict[str, Dict[str, Any]]:
-    normalized = {key: AppriseNotificationFeatureConfig().model_dump() for key in DISCORD_NOTIFICATION_FEATURES}
-    if not isinstance(features, dict):
-        return normalized
-
-    for key in DISCORD_NOTIFICATION_FEATURES:
-        candidate = features.get(key)
-        if isinstance(candidate, BaseModel):
-            candidate = candidate.model_dump()
-        if not isinstance(candidate, dict):
-            continue
-        try:
-            normalized[key] = AppriseNotificationFeatureConfig(**candidate).model_dump()
-        except Exception:
-            continue
-
-    return normalized
-
-
-def _load_json_dict_setting(db: Session, key: str) -> Dict[str, Any]:
-    raw = get_setting(db, key)
-    if not raw or not raw.value:
-        return {}
-    try:
-        parsed = json.loads(raw.value)
-    except json.JSONDecodeError:
-        log_warning(LogTags.API, f"Invalid JSON for {key}; using defaults")
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
-
-
-def _resolve_apprise_urls(db: Session, incoming: str, *, feature_key: str | None = None) -> str:
-    # the client echoes the mask for untouched secrets; restore the stored text
-    if incoming.strip() != MASKED_VALUE:
-        return incoming.strip()
-    if feature_key is None:
-        existing = get_setting(db, "apprise_notifications_urls")
-        return existing.value.strip() if existing and existing.value else ""
-    stored = _load_json_dict_setting(db, "apprise_notifications_features").get(feature_key)
-    return str(stored.get("urls") or "").strip() if isinstance(stored, dict) else ""
+def _kept_or_new(sent: str, saved: str) -> str:
+    """The page sends the mask back for URLs it did not change: the saved ones stay."""
+    return saved.strip() if sent.strip() == MASKED_VALUE else sent.strip()
 
 
 def _reject_bad_apprise_urls(raw: str, *, label: str) -> None:
@@ -903,12 +850,12 @@ def _reject_bad_apprise_urls(raw: str, *, label: str) -> None:
         raise HTTPException(status_code=400, detail=f"{label}: line {bad_lines[0]} is not a valid Apprise URL")
 
 
-def _reject_unmatched_apprise_tags(feature_key: str, feature: Dict[str, Any], *, global_urls: str) -> None:
+def _reject_unmatched_apprise_tags(feature_key: str, feature: AppriseNotificationFeatureConfig, *, global_urls: str) -> None:
     # an enabled feature whose tags no URL carries would never deliver; "always" URLs get everything
-    wanted = set(TAG_SPLIT_RE.split(str(feature.get("tags") or "").strip())) - {""}
-    if not wanted or not feature.get("enabled"):
+    wanted = set(TAG_SPLIT_RE.split(feature.tags.strip())) - {""}
+    if not wanted or not feature.enabled:
         return
-    entries = parse_apprise_entries(feature.get("urls")) or parse_apprise_entries(global_urls)
+    entries = parse_apprise_entries(feature.urls) or parse_apprise_entries(global_urls)
     carried = {tag for _, tags in entries for tag in tags}
     if entries and not (wanted & carried) and "always" not in carried:
         raise HTTPException(
@@ -919,24 +866,15 @@ def _reject_unmatched_apprise_tags(feature_key: str, feature: Dict[str, Any], *,
 
 @router.get("/notifications/apprise")
 def get_apprise_notification_config(db: Session = Depends(get_db)) -> AppriseNotificationSettings:
-    """Get Apprise notification configuration with every URL list masked."""
-    enabled_raw = get_setting(db, "apprise_notifications_enabled")
-    urls_raw = get_setting(db, "apprise_notifications_urls")
-    enabled = (
-        enabled_raw.value.strip().lower() == "true"
-        if enabled_raw and enabled_raw.value is not None
-        else False
-    )
-    urls = urls_raw.value if urls_raw and urls_raw.value else ""
-    features = _normalize_apprise_features(_load_json_dict_setting(db, "apprise_notifications_features"))
-    return AppriseNotificationSettings(
-        enabled=enabled,
-        urls=MASKED_VALUE if urls else "",
-        features={
-            fkey: AppriseNotificationFeatureConfig(**{**fval, "urls": MASKED_VALUE if fval.get("urls") else ""})
-            for fkey, fval in features.items()
+    """The Apprise settings as the page shows them: every URL list that is saved comes back as the mask."""
+    saved = saved_apprise_settings(db)
+    return saved.model_copy(update={
+        "urls": MASKED_VALUE if saved.urls else "",
+        "features": {
+            key: feature.model_copy(update={"urls": MASKED_VALUE if feature.urls else ""})
+            for key, feature in saved.features.items()
         },
-    )
+    })
 
 
 @router.post("/notifications/apprise")
@@ -945,21 +883,22 @@ def save_apprise_notification_config(
     db: Session = Depends(get_db),
 ) -> NotificationSettingsSaved:
     """Save Apprise notification configuration and per-feature preferences."""
-    urls = _resolve_apprise_urls(db, payload.urls)
+    saved = saved_apprise_settings(db)
+    urls = _kept_or_new(payload.urls, saved.urls)
     if payload.enabled and not parse_apprise_urls(urls):
         raise HTTPException(status_code=400, detail="Add at least one Apprise URL when notifications are enabled")
     _reject_bad_apprise_urls(urls, label="Apprise URLs")
 
-    features = _normalize_apprise_features(payload.features)
-    for fkey, fval in features.items():
-        fval["urls"] = _resolve_apprise_urls(db, str(fval.get("urls") or ""), feature_key=fkey)
-        fval["tags"] = str(fval.get("tags") or "").strip()
-        _reject_bad_apprise_urls(fval["urls"], label=f"Apprise URLs for '{fkey}'")
-        _reject_unmatched_apprise_tags(fkey, fval, global_urls=urls)
+    features = apprise_features(payload.features)
+    for fkey, feature in features.items():
+        feature.urls = _kept_or_new(feature.urls, saved.features[fkey].urls)
+        feature.tags = feature.tags.strip()
+        _reject_bad_apprise_urls(feature.urls, label=f"Apprise URLs for '{fkey}'")
+        _reject_unmatched_apprise_tags(fkey, feature, global_urls=urls)
 
     upsert_setting(db, "apprise_notifications_enabled", "true" if payload.enabled else "false")
     upsert_setting(db, "apprise_notifications_urls", urls)
-    upsert_setting(db, "apprise_notifications_features", json.dumps(features))
+    upsert_setting(db, "apprise_notifications_features", json.dumps({key: feature.model_dump() for key, feature in features.items()}))
 
     try:
         db.commit()
@@ -982,13 +921,13 @@ def test_apprise_notification(
     db: Session = Depends(get_db),
 ) -> NotificationTestSent:
     """Send a test through every global Apprise URL and report each service's outcome."""
-    urls_text = _resolve_apprise_urls(db, payload.urls)
+    urls_text = _kept_or_new(payload.urls, saved_apprise_settings(db).urls)
     urls = parse_apprise_urls(urls_text)
     if not urls:
         raise HTTPException(status_code=400, detail="Add at least one Apprise URL to test")
     _reject_bad_apprise_urls(urls_text, label="Apprise URLs")
 
-    enabled_features = [name for name, cfg in _normalize_apprise_features(payload.features).items() if cfg.get("enabled")]
+    enabled_features = [name for name, feature in apprise_features(payload.features).items() if feature.enabled]
     body = "\n".join([
         "Your Apprise URLs are configured correctly.",
         f"Notifications enabled: {'Yes' if payload.enabled else 'No'}",

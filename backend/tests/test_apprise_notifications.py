@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 from apprise.result import AppriseResultStatus
 
 from api.settings import MASKED_VALUE
+from core.job_table import NOTIFICATION_FEATURES
 from models.setting import Setting, get_setting
 from services import apprise_notifications as apn
 from services.apprise_notifications import (
@@ -14,7 +15,6 @@ from services.apprise_notifications import (
     send_apprise_notification,
     send_apprise_workflow_summary,
 )
-from services.discord_notifications import DISCORD_NOTIFICATION_FEATURES
 from services.notifications import send_major_error_notification, send_notification
 
 
@@ -103,14 +103,14 @@ def _settings(enabled="true", urls="json://global/x", features=None):
 
 
 def test_send_apprise_notification_returns_false_when_disabled():
-    with patch("services.apprise_notifications.get_setting", side_effect=_settings(enabled="false", features={"sync": {"enabled": True}})), \
+    with patch("util.notification_settings.get_setting", side_effect=_settings(enabled="false", features={"sync": {"enabled": True}})), \
          patch("services.apprise_notifications._notify") as notify:
         assert send_apprise_notification(MagicMock(), feature_key="sync", event_type="success", title="Sync done") is False
     notify.assert_not_called()
 
 
 def test_send_apprise_notification_returns_false_when_feature_disabled():
-    with patch("services.apprise_notifications.get_setting", side_effect=_settings(features={"sync": {"enabled": False}})), \
+    with patch("util.notification_settings.get_setting", side_effect=_settings(features={"sync": {"enabled": False}})), \
          patch("services.apprise_notifications._notify") as notify:
         assert send_apprise_notification(MagicMock(), feature_key="sync", event_type="success", title="Sync done") is False
     notify.assert_not_called()
@@ -118,7 +118,7 @@ def test_send_apprise_notification_returns_false_when_feature_disabled():
 
 def test_send_apprise_notification_respects_event_toggles():
     features = {"sync": {"enabled": True, "on_success": False}}
-    with patch("services.apprise_notifications.get_setting", side_effect=_settings(features=features)), \
+    with patch("util.notification_settings.get_setting", side_effect=_settings(features=features)), \
          patch("services.apprise_notifications._notify", return_value=True) as notify:
         assert send_apprise_notification(MagicMock(), feature_key="sync", event_type="success", title="Sync done") is False
         assert send_apprise_notification(MagicMock(), feature_key="sync", event_type="error", title="Sync failed") is True
@@ -128,7 +128,7 @@ def test_send_apprise_notification_respects_event_toggles():
 
 def test_send_apprise_notification_prefers_feature_urls_over_global():
     features = {"sync": {"enabled": True, "urls": "json://feature/x"}}
-    with patch("services.apprise_notifications.get_setting", side_effect=_settings(features=features)), \
+    with patch("util.notification_settings.get_setting", side_effect=_settings(features=features)), \
          patch("services.apprise_notifications._notify", return_value=True) as notify:
         sent = send_apprise_notification(
             MagicMock(),
@@ -149,7 +149,7 @@ def test_send_apprise_notification_prefers_feature_urls_over_global():
 
 def test_send_apprise_notification_passes_feature_tags():
     features = {"sync": {"enabled": True, "tags": "urgent, home"}}
-    with patch("services.apprise_notifications.get_setting", side_effect=_settings(urls="home = json://a/x", features=features)), \
+    with patch("util.notification_settings.get_setting", side_effect=_settings(urls="home = json://a/x", features=features)), \
          patch("services.apprise_notifications._notify", return_value=True) as notify:
         assert send_apprise_notification(MagicMock(), feature_key="sync", event_type="error", title="Sync failed") is True
     assert notify.call_args.args[0] == [("json://a/x", ["home"])]
@@ -157,14 +157,14 @@ def test_send_apprise_notification_passes_feature_tags():
 
 
 def test_send_apprise_notification_falls_back_to_global_urls():
-    with patch("services.apprise_notifications.get_setting", side_effect=_settings(features={"sync": {"enabled": True}})), \
+    with patch("util.notification_settings.get_setting", side_effect=_settings(features={"sync": {"enabled": True}})), \
          patch("services.apprise_notifications._notify", return_value=True) as notify:
         assert send_apprise_notification(MagicMock(), feature_key="sync", event_type="success", title="Sync done") is True
     assert notify.call_args.args[0] == [("json://global/x", [])]
 
 
 def test_send_apprise_notification_returns_false_without_urls():
-    with patch("services.apprise_notifications.get_setting", side_effect=_settings(urls="", features={"sync": {"enabled": True}})), \
+    with patch("util.notification_settings.get_setting", side_effect=_settings(urls="", features={"sync": {"enabled": True}})), \
          patch("services.apprise_notifications._notify") as notify:
         assert send_apprise_notification(MagicMock(), feature_key="sync", event_type="success", title="Sync done") is False
     notify.assert_not_called()
@@ -280,7 +280,7 @@ def test_workflow_summary_builds_sections_and_flags_errors():
         {"event_type": "success", "title": "Poster Sync Completed", "description": "MyDrive", "fields": [{"name": "New", "value": "3", "inline": True}]},
         {"event_type": "error", "title": "Renamer Failed", "description": "boom"},
     ]
-    with patch("services.apprise_notifications.get_setting", side_effect=_settings(features=features)), \
+    with patch("util.notification_settings.get_setting", side_effect=_settings(features=features)), \
          patch("services.apprise_notifications._notify", return_value=True) as notify:
         assert send_apprise_workflow_summary(MagicMock(), embeds=embeds) is True
     kwargs = notify.call_args.kwargs
@@ -292,7 +292,7 @@ def test_workflow_summary_builds_sections_and_flags_errors():
 
 def test_workflow_summary_skips_success_specs_when_disabled():
     features = {"workflow": {"enabled": True, "on_success": False}}
-    with patch("services.apprise_notifications.get_setting", side_effect=_settings(features=features)), \
+    with patch("util.notification_settings.get_setting", side_effect=_settings(features=features)), \
          patch("services.apprise_notifications._notify") as notify:
         assert send_apprise_workflow_summary(MagicMock(), embeds=[{"event_type": "success", "title": "A"}]) is False
     notify.assert_not_called()
@@ -343,7 +343,7 @@ def _features_payload(**overrides):
             "tags": "",
             **overrides.get(key, {}),
         }
-        for key in DISCORD_NOTIFICATION_FEATURES
+        for key in NOTIFICATION_FEATURES
     }
 
 
@@ -378,14 +378,14 @@ def test_save_apprise_config_persists_and_keeps_comments(client, test_db):
 
 def test_every_feature_toggle_survives_a_save_on_both_channels(client):
     """The settings API must keep every feature the senders know (Tools was once dropped on save)."""
-    on = {key: {"enabled": True} for key in DISCORD_NOTIFICATION_FEATURES}
+    on = {key: {"enabled": True} for key in NOTIFICATION_FEATURES}
     response = client.post(
         "/api/settings/notifications/apprise",
         json={"enabled": True, "urls": "json://a/x", "features": _features_payload(**on)},
     )
     assert response.status_code == 200, response.text
     apprise_features = client.get("/api/settings/notifications/apprise").json()["features"]
-    assert {key for key, f in apprise_features.items() if f["enabled"]} == set(DISCORD_NOTIFICATION_FEATURES)
+    assert {key for key, f in apprise_features.items() if f["enabled"]} == set(NOTIFICATION_FEATURES)
 
     response = client.post(
         "/api/settings/notifications/discord",
@@ -393,7 +393,7 @@ def test_every_feature_toggle_survives_a_save_on_both_channels(client):
     )
     assert response.status_code == 200, response.text
     discord_features = client.get("/api/settings/notifications/discord").json()["features"]
-    assert {key for key, f in discord_features.items() if f["enabled"]} == set(DISCORD_NOTIFICATION_FEATURES)
+    assert {key for key, f in discord_features.items() if f["enabled"]} == set(NOTIFICATION_FEATURES)
 
 
 def test_save_apprise_config_rejects_bad_url_with_line_number(client):

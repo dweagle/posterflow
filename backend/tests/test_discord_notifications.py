@@ -1,8 +1,8 @@
 import json
 from unittest.mock import MagicMock, patch
 
+from core.job_table import NOTIFICATION_FEATURES
 from services.discord_notifications import (
-    DISCORD_NOTIFICATION_FEATURES,
     _format_title,
     _truncate,
     send_discord_notification,
@@ -93,7 +93,7 @@ def test_format_title_does_not_double_prefix():
 
 def test_normalize_features_returns_all_keys_when_none():
     result = discord_features(None)
-    for key in DISCORD_NOTIFICATION_FEATURES:
+    for key in NOTIFICATION_FEATURES:
         assert key in result
         assert result[key].enabled is False
 
@@ -155,7 +155,7 @@ def _make_db_with_config(
         return setting
 
     db = MagicMock()
-    with patch("util.discord_settings.get_setting", side_effect=mock_get_setting):
+    with patch("util.notification_settings.get_setting", side_effect=mock_get_setting):
         return db, mock_get_setting
 
 
@@ -167,7 +167,7 @@ def test_send_discord_notification_returns_false_when_disabled():
         s.value = "false" if key == "discord_notifications_enabled" else ""
         return s
 
-    with patch("util.discord_settings.get_setting", side_effect=mock_get_setting):
+    with patch("util.notification_settings.get_setting", side_effect=mock_get_setting):
         result = send_discord_notification(
             db,
             feature_key="sync",
@@ -191,7 +191,7 @@ def test_send_discord_notification_returns_false_for_invalid_webhook():
             s.value = ""
         return s
 
-    with patch("util.discord_settings.get_setting", side_effect=mock_get_setting):
+    with patch("util.notification_settings.get_setting", side_effect=mock_get_setting):
         result = send_discord_notification(
             db,
             feature_key="sync",
@@ -245,7 +245,7 @@ def test_send_discord_notification_posts_to_webhook_and_returns_true():
     mock_response = MagicMock()
     mock_response.status_code = 204
 
-    with patch("util.discord_settings.get_setting", side_effect=mock_get_setting):
+    with patch("util.notification_settings.get_setting", side_effect=mock_get_setting):
         with patch("requests.post", return_value=mock_response) as mock_post:
             result = send_discord_notification(
                 db,
@@ -280,7 +280,7 @@ def test_send_discord_notification_returns_false_when_feature_disabled():
             return None
         return s
 
-    with patch("util.discord_settings.get_setting", side_effect=mock_get_setting):
+    with patch("util.notification_settings.get_setting", side_effect=mock_get_setting):
         with patch("requests.post") as mock_post:
             result = send_discord_notification(
                 db,
@@ -843,7 +843,7 @@ def test_sender_keeps_every_field_of_a_full_upload_embed():
         }.get(key, "")
         return s
 
-    with patch("util.discord_settings.get_setting", side_effect=mock_get_setting), \
+    with patch("util.notification_settings.get_setting", side_effect=mock_get_setting), \
          patch("services.discord_notifications.requests.post") as post:
         post.return_value = MagicMock(status_code=204)
         send_discord_notification(

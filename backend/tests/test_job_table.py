@@ -14,7 +14,6 @@ from core.job_table import HOOK_LABELS, JOBS, LOG_TYPES, NOTIFICATION_FEATURES, 
 from core.logging import JOB_LOG_LINE_TAGS, JOB_LOG_TAGS
 from models import job as job_model
 from models.job import JOB_STATUSES, JOB_STATUSES_ACTIVE, JOB_STATUSES_RECENT_TERMINAL
-from services.discord_notifications import DISCORD_NOTIFICATION_FEATURES
 
 BACKEND = Path(__file__).resolve().parent.parent
 FRONTEND = BACKEND.parent / "frontend" / "src"
@@ -183,7 +182,6 @@ def test_a_job_goes_by_one_name():
 def test_the_backend_lists_are_the_tables():
     assert VALID_JOB_TYPES == set(SCHEDULE_TYPES)
     assert PRIMARY_JOB_TYPES == list(LOG_TYPES)
-    assert set(DISCORD_NOTIFICATION_FEATURES) == set(NOTIFICATION_FEATURES)
     assert hooks.HOOK_KEYS == list(HOOK_LABELS)
     assert hooks.HOOK_KEY_LABELS == HOOK_LABELS
 

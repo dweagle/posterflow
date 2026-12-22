@@ -1,4 +1,3 @@
-import json
 import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -8,8 +7,8 @@ from apprise.result import AppriseResultStatus
 from sqlalchemy.orm import Session
 
 from core.logging import LogTags, log_debug, log_error, log_warning
-from models.setting import get_setting
-from services.discord_notifications import DISCORD_NOTIFICATION_FEATURES, _format_title
+from services.discord_notifications import _format_title
+from util.apprise_settings import saved_apprise_settings
 
 
 NOTIFY_TIMEOUT_SECONDS = 30
@@ -30,61 +29,6 @@ EVENT_NOTIFY_TYPES = {
 
 # Apprise's own log lines are relayed from each notify result instead
 logging.getLogger("apprise").propagate = False
-
-
-def _default_feature_config() -> Dict[str, Any]:
-    return {
-        "enabled": False,
-        "on_success": True,
-        "on_error": True,
-        "include_summary": True,
-        "include_details": True,
-        "urls": "",
-        "tags": "",
-    }
-
-
-def _normalize_features(features: Dict[str, Any] | None) -> Dict[str, Dict[str, Any]]:
-    normalized = {key: _default_feature_config() for key in DISCORD_NOTIFICATION_FEATURES}
-    if not isinstance(features, dict):
-        return normalized
-
-    for key in DISCORD_NOTIFICATION_FEATURES:
-        value = features.get(key)
-        if not isinstance(value, dict):
-            continue
-        merged = _default_feature_config()
-        for flag in ("enabled", "on_success", "on_error", "include_summary", "include_details"):
-            merged[flag] = bool(value.get(flag, merged[flag]))
-        merged["urls"] = str(value.get("urls") or "").strip()
-        merged["tags"] = str(value.get("tags") or "").strip()
-        normalized[key] = merged
-
-    return normalized
-
-
-def _read_apprise_config(db: Session) -> Dict[str, Any]:
-    enabled_raw = get_setting(db, "apprise_notifications_enabled")
-    urls_raw = get_setting(db, "apprise_notifications_urls")
-    features_raw = get_setting(db, "apprise_notifications_features")
-
-    enabled = (
-        str(enabled_raw.value).strip().lower() == "true"
-        if enabled_raw and enabled_raw.value is not None
-        else False
-    )
-    urls = str(urls_raw.value) if urls_raw and urls_raw.value else ""
-
-    parsed_features: Dict[str, Any] | None = None
-    if features_raw and features_raw.value:
-        try:
-            loaded = json.loads(features_raw.value)
-            if isinstance(loaded, dict):
-                parsed_features = loaded
-        except (json.JSONDecodeError, TypeError):
-            log_warning(LogTags.API, "Invalid apprise_notifications_features JSON while sending notification")
-
-    return {"enabled": enabled, "urls": urls, "features": _normalize_features(parsed_features)}
 
 
 def _parse_tags(raw: Any) -> List[str]:
@@ -211,27 +155,27 @@ def send_apprise_notification(
 ) -> bool:
     """Send through Apprise if global and feature toggles allow it."""
     try:
-        config = _read_apprise_config(db)
-        if not config["enabled"]:
+        config = saved_apprise_settings(db)
+        if not config.enabled:
             return False
 
-        feature = config["features"].get(feature_key)
-        if not isinstance(feature, dict) or not feature.get("enabled"):
+        feature = config.features.get(feature_key)
+        if feature is None or not feature.enabled:
             return False
-        if event_type == "success" and not feature.get("on_success", True):
+        if event_type == "success" and not feature.on_success:
             return False
-        if event_type == "error" and not feature.get("on_error", True):
+        if event_type == "error" and not feature.on_error:
             return False
 
-        entries = parse_apprise_entries(feature.get("urls")) or parse_apprise_entries(config["urls"])
+        entries = parse_apprise_entries(feature.urls) or parse_apprise_entries(config.urls)
         if not entries:
             return False
 
         body = _build_body(
             description,
             fields,
-            include_summary=bool(feature.get("include_summary", True)),
-            include_details=bool(feature.get("include_details", True)),
+            include_summary=feature.include_summary,
+            include_details=feature.include_details,
         )
         return _notify(
             entries,
@@ -239,7 +183,7 @@ def send_apprise_notification(
             body=body,
             event_type=event_type,
             context=f"{feature_key}:{event_type}",
-            tags=_parse_tags(feature.get("tags")),
+            tags=_parse_tags(feature.tags),
         )
     except Exception as exc:
         log_error(LogTags.API, f"Failed to send Apprise notification: {exc}")
@@ -249,29 +193,29 @@ def send_apprise_notification(
 def send_apprise_workflow_summary(db: Session, *, embeds: List[Dict[str, Any]]) -> bool:
     """One Apprise message with a section per workflow step, gated on the workflow feature."""
     try:
-        config = _read_apprise_config(db)
-        if not config["enabled"]:
+        config = saved_apprise_settings(db)
+        if not config.enabled:
             return False
 
-        feature = config["features"].get("workflow")
-        if not isinstance(feature, dict) or not feature.get("enabled"):
+        feature = config.features.get("workflow")
+        if feature is None or not feature.enabled:
             return False
 
-        entries = parse_apprise_entries(feature.get("urls")) or parse_apprise_entries(config["urls"])
+        entries = parse_apprise_entries(feature.urls) or parse_apprise_entries(config.urls)
         if not entries:
             return False
 
-        include_summary = bool(feature.get("include_summary", True))
-        include_details = bool(feature.get("include_details", True))
+        include_summary = feature.include_summary
+        include_details = feature.include_details
         sections: List[str] = []
         any_error = False
         for spec in embeds[:25]:
             if not isinstance(spec, dict):
                 continue
             event_type = str(spec.get("event_type") or "info")
-            if event_type == "success" and not feature.get("on_success", True):
+            if event_type == "success" and not feature.on_success:
                 continue
-            if event_type == "error" and not feature.get("on_error", True):
+            if event_type == "error" and not feature.on_error:
                 continue
             any_error = any_error or event_type == "error"
             heading = _format_title(event_type, str(spec.get("title") or "PosterFlow"))
@@ -292,7 +236,7 @@ def send_apprise_workflow_summary(db: Session, *, embeds: List[Dict[str, Any]]) 
             body="\n\n".join(sections),
             event_type="error" if any_error else "success",
             context="workflow:summary",
-            tags=_parse_tags(feature.get("tags")),
+            tags=_parse_tags(feature.tags),
         )
     except Exception as exc:
         log_error(LogTags.API, f"Failed to send Apprise workflow summary: {exc}")

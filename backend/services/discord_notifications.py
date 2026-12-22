@@ -5,12 +5,9 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 from sqlalchemy.orm import Session
 
-from core.job_table import NOTIFICATION_FEATURES
 from core.logging import LogTags, log_debug, log_error, log_warning
 from util.discord_settings import is_discord_webhook, saved_discord_settings
 
-
-DISCORD_NOTIFICATION_FEATURES = list(NOTIFICATION_FEATURES)
 
 SPACER_IMAGE_URL = "https://cdn.jsdelivr.net/gh/dweagle/extras@main/spacer.png"
 
