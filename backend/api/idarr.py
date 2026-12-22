@@ -52,14 +52,14 @@ class IdarrPendingResolveRequest(BaseModel):
     imdb_id: str | None = None
     tmdb_input: str | None = None
     tmdb_type: str | None = None
-    sync_target_index: int | None = None
+    sync_target_index: int
     mark_as_renamed: bool = False
 
 
 class IdarrPendingIgnoreUploadRequest(BaseModel):
     asset_key: str
     relative_path: str = ""
-    sync_target_index: int | None = None
+    sync_target_index: int
     upload: bool = True
 
 
@@ -71,12 +71,12 @@ class IdarrCacheMaintenanceRequest(BaseModel):
     tmdb_id: int | None = None
     tvdb_id: int | None = None
     imdb_id: str | None = None
-    sync_target_index: int | None = None
+    sync_target_index: int
 
 
 class IdarrRevertRequest(BaseModel):
     dry_run: bool = False
-    sync_target_index: int | None = None
+    sync_target_index: int
 
 
 class IdarrIgnoredTitleRequest(BaseModel):
@@ -84,12 +84,12 @@ class IdarrIgnoredTitleRequest(BaseModel):
     year: int | None = None
     type: str
     asset_key: str | None = None
-    sync_target_index: int | None = None
+    sync_target_index: int
 
 
 class IdarrIgnoredTitlesBulkRequest(BaseModel):
     titles: list[str] = Field(default_factory=list)
-    sync_target_index: int | None = None
+    sync_target_index: int
 
 
 class IdarrPendingCandidatesRequest(BaseModel):
@@ -97,7 +97,7 @@ class IdarrPendingCandidatesRequest(BaseModel):
     title: str
     year: int | None = None
     type: str
-    sync_target_index: int | None = None
+    sync_target_index: int
 
 
 def env_bool(value: Any, default: bool = False) -> bool:
@@ -310,23 +310,20 @@ def _asset_key_in_scope(asset_key: str | None, scope_token: str | None) -> bool:
 
 def _resolve_scope_context(
     db: Session,
-    sync_target_index: int | None,
+    sync_target_index: int,
 ) -> tuple[str | None, str | None]:
     """Return ``(scope_token, source_dir)`` for a sync target in a single config load.
 
-    Raises ``HTTPException(400)`` when ``sync_target_index`` is None or out of range.
+    Raises ``HTTPException(400)`` when ``sync_target_index`` is out of range.
     Returns ``(None, None)`` when no sync targets are configured.
     """
-    if sync_target_index is None:
-        raise HTTPException(status_code=400, detail="sync_target_index is required")
-
     config = load_runtime_config(db)
     raw_targets = config.sync_targets if isinstance(config.sync_targets, list) else []
     sync_targets = [item for item in raw_targets if isinstance(item, dict)]
     if not sync_targets:
         return None, None
 
-    index = int(sync_target_index)
+    index = sync_target_index
     if index < 0 or index >= len(sync_targets):
         raise HTTPException(
             status_code=400,
@@ -339,7 +336,7 @@ def _resolve_scope_context(
     return scope_token, source_dir
 
 
-def _resolve_scope_token(db: Session, sync_target_index: int | None) -> str | None:
+def _resolve_scope_token(db: Session, sync_target_index: int) -> str | None:
     """Return only the scope token for a sync target. Prefer ``_resolve_scope_context``
     when both scope token and source dir are needed."""
     scope_token, _ = _resolve_scope_context(db, sync_target_index)
@@ -1057,7 +1054,7 @@ async def upload_maker_idarr_files(
 
 
 @router.get("/last-run")
-def get_maker_idarr_last_run(sync_target_index: int | None = None, db: Session = Depends(get_db)) -> IdarrLastRun:
+def get_maker_idarr_last_run(sync_target_index: int, db: Session = Depends(get_db)) -> IdarrLastRun:
     """Get last IDarr run details for expandable UI display."""
     run_query = db.query(IdarrRun)
     scope_token, scoped_source_dir = _resolve_scope_context(db, sync_target_index)
@@ -1143,7 +1140,7 @@ def get_maker_idarr_pending_count(db: Session = Depends(get_db)) -> IdarrPending
 
 @router.get("/pending-matches")
 def get_maker_idarr_pending_matches(
-    sync_target_index: int | None = None,
+    sync_target_index: int,
     limit: int | None = None,
     offset: int = 0,
     db: Session = Depends(get_db),
@@ -1278,7 +1275,7 @@ def _collect_idarr_cache_labels(query: Any, limit: int = _IDARR_PURGE_LOG_CAP) -
 
 
 @router.post("/pending-matches/clear-all")
-def clear_maker_idarr_pending_matches(sync_target_index: int | None = None, db: Session = Depends(get_db)) -> IdarrPendingCleared:
+def clear_maker_idarr_pending_matches(sync_target_index: int, db: Session = Depends(get_db)) -> IdarrPendingCleared:
     """Clear all pending IDarr unmatched rows from the pending match queue."""
     scope_token = _resolve_scope_token(db, sync_target_index)
     rows = _filter_pending_query_by_scope(db.query(IdarrPendingMatch), scope_token).all()
@@ -2047,7 +2044,7 @@ def ignore_and_upload_maker_idarr_pending_match(
     if payload.upload:
         config = load_runtime_config(db)
         targets = [item for item in config.sync_targets if isinstance(item, dict)]
-        target = targets[int(payload.sync_target_index)] if targets else {}
+        target = targets[payload.sync_target_index] if targets else {}
         personal_drive_id = str(target.get("personal_drive_id") or "").strip()
         source_dir_raw = str(target.get("source_dir") or "").strip()
         if not personal_drive_id or not source_dir_raw:
@@ -2241,7 +2238,7 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
 
 
 @router.get("/ignored-titles")
-def get_maker_idarr_ignored_titles(sync_target_index: int | None = None, db: Session = Depends(get_db)) -> IdarrIgnoredTitles:
+def get_maker_idarr_ignored_titles(sync_target_index: int, db: Session = Depends(get_db)) -> IdarrIgnoredTitles:
     """List ignored IDarr titles that are excluded from processing/pending lists."""
     scope_token = _resolve_scope_token(db, sync_target_index)
     items = _load_ignored_titles(db, scope_token)
@@ -2422,7 +2419,7 @@ def replace_maker_idarr_ignored_titles(payload: IdarrIgnoredTitlesBulkRequest, d
 
 
 @router.get("/cache/stats")
-def get_maker_idarr_cache_stats(sync_target_index: int | None = None, db: Session = Depends(get_db)) -> IdarrCacheStats:
+def get_maker_idarr_cache_stats(sync_target_index: int, db: Session = Depends(get_db)) -> IdarrCacheStats:
     """Get cache stats for IDarr cache maintenance controls."""
     scope_token = _resolve_scope_token(db, sync_target_index)
     base_query = _filter_cache_query_by_scope(db.query(IdarrAssetCache), scope_token)

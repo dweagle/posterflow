@@ -288,7 +288,7 @@ export const uploadMakerIdarrFiles = async (
   })
 }
 
-export const getMakerIdarrLastRun = async (syncTargetIndex?: number): Promise<MakerIdarrLastRun> => {
+export const getMakerIdarrLastRun = async (syncTargetIndex: number): Promise<MakerIdarrLastRun> => {
   return api('GET /api/idarr/last-run', { query: { sync_target_index: syncTargetIndex } })
 }
 
@@ -297,13 +297,13 @@ export const getMakerIdarrRunResult = async (jobId: number): Promise<MakerIdarrR
 }
 
 export const ignoreAndUploadMakerIdarrPending = async (
-  payload: Narrowed<Required<IdarrPendingIgnoreUploadRequest>, { sync_target_index: number }>,
+  payload: Required<IdarrPendingIgnoreUploadRequest>,
 ): Promise<IdarrPendingIgnored> => {
   return api('POST /api/idarr/pending-matches/ignore-and-upload', { body: payload })
 }
 
 export const getMakerIdarrPendingMatches = async (
-  syncTargetIndex?: number,
+  syncTargetIndex: number,
   limit?: number,
   offset?: number,
 ): Promise<IdarrPendingMatches> => {
@@ -314,7 +314,7 @@ export const getMakerIdarrPendingCount = async (): Promise<IdarrPendingCount> =>
   return api('GET /api/idarr/pending-matches/count')
 }
 
-export const clearMakerIdarrPendingMatches = async (syncTargetIndex?: number): Promise<IdarrPendingCleared> => {
+export const clearMakerIdarrPendingMatches = async (syncTargetIndex: number): Promise<IdarrPendingCleared> => {
   return api('POST /api/idarr/pending-matches/clear-all', { query: { sync_target_index: syncTargetIndex } })
 }
 
@@ -327,7 +327,7 @@ export const getMakerIdarrPendingCandidates = async (payload: IdarrPendingCandid
 }
 
 
-export const getMakerIdarrCacheStats = async (syncTargetIndex?: number): Promise<MakerIdarrCacheStats> => {
+export const getMakerIdarrCacheStats = async (syncTargetIndex: number): Promise<MakerIdarrCacheStats> => {
   return api('GET /api/idarr/cache/stats', { query: { sync_target_index: syncTargetIndex } })
 }
 
@@ -335,11 +335,11 @@ export const runMakerIdarrCacheMaintenance = async (payload: MakerIdarrCacheMain
   return api('POST /api/idarr/cache/maintenance', { body: payload })
 }
 
-export const revertMakerIdarrLatestRun = async (payload: MakerIdarrRevertPayload = {}): Promise<IdarrRunReverted> => {
+export const revertMakerIdarrLatestRun = async (payload: MakerIdarrRevertPayload): Promise<IdarrRunReverted> => {
   return api('POST /api/idarr/revert-latest', { body: payload })
 }
 
-export const getMakerIdarrIgnoredTitles = async (syncTargetIndex?: number): Promise<IdarrIgnoredTitles> => {
+export const getMakerIdarrIgnoredTitles = async (syncTargetIndex: number): Promise<IdarrIgnoredTitles> => {
   return api('GET /api/idarr/ignored-titles', { query: { sync_target_index: syncTargetIndex } })
 }
 

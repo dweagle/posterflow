@@ -65,7 +65,7 @@ def _names(folder) -> set:
 
 
 def _settle(test_db, key=PENDING, **by):
-    resolve_pending_matches(IdarrPendingResolveRequest(asset_key=key, **by), test_db)
+    resolve_pending_matches(IdarrPendingResolveRequest(asset_key=key, sync_target_index=0, **by), test_db)
     test_db.expire_all()
 
 

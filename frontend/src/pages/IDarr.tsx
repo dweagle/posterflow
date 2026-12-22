@@ -1388,8 +1388,8 @@ const {
       tmdb_id?: number
       tvdb_id?: number
       imdb_id?: string
-      sync_target_index?: number
-    } = { action: 'prune_targeted' }
+      sync_target_index: number
+    } = { action: 'prune_targeted', sync_target_index: selectedSyncTargetIndex }
 
     if (title) {
       payload.title = title
@@ -1420,7 +1420,6 @@ const {
     if (imdb) {
       payload.imdb_id = imdb
     }
-    payload.sync_target_index = selectedSyncTargetIndex
 
     try {
       setCacheMaintaining(true)

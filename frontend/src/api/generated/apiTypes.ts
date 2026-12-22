@@ -1021,7 +1021,7 @@ export interface IdarrCacheMaintenanceRequest {
   tmdb_id?: number | null
   tvdb_id?: number | null
   imdb_id?: string | null
-  sync_target_index?: number | null
+  sync_target_index: number
 }
 
 export interface IdarrCacheStats {
@@ -1102,7 +1102,7 @@ export interface IdarrIgnoredTitleRequest {
   year?: number | null
   type: string
   asset_key?: string | null
-  sync_target_index?: number | null
+  sync_target_index: number
 }
 
 export interface IdarrIgnoredTitles {
@@ -1111,7 +1111,7 @@ export interface IdarrIgnoredTitles {
 
 export interface IdarrIgnoredTitlesBulkRequest {
   titles?: string[]
-  sync_target_index?: number | null
+  sync_target_index: number
 }
 
 export interface IdarrIgnoredTitlesImported {
@@ -1157,7 +1157,7 @@ export interface IdarrPendingCandidatesRequest {
   title: string
   year?: number | null
   type: string
-  sync_target_index?: number | null
+  sync_target_index: number
 }
 
 export interface IdarrPendingCleared {
@@ -1178,7 +1178,7 @@ export interface IdarrPendingEntry {
 export interface IdarrPendingIgnoreUploadRequest {
   asset_key: string
   relative_path?: string
-  sync_target_index?: number | null
+  sync_target_index: number
   upload?: boolean
 }
 
@@ -1228,7 +1228,7 @@ export interface IdarrPendingResolveRequest {
   imdb_id?: string | null
   tmdb_input?: string | null
   tmdb_type?: string | null
-  sync_target_index?: number | null
+  sync_target_index: number
   mark_as_renamed?: boolean
 }
 
@@ -1269,7 +1269,7 @@ export interface IdarrRevertAction {
 
 export interface IdarrRevertRequest {
   dry_run?: boolean
-  sync_target_index?: number | null
+  sync_target_index: number
 }
 
 export interface IdarrRunOutcome {
@@ -3322,16 +3322,16 @@ export interface ApiRoutes {
   'GET /api/idarr/': { response: IdarrConfig }
   'POST /api/idarr/': { body: MakerIdarrConfig; response: Succeeded }
   'POST /api/idarr/cache/maintenance': { body: IdarrCacheMaintenanceRequest; response: IdarrCacheCleaned }
-  'GET /api/idarr/cache/stats': { query?: { sync_target_index?: number | null }; response: IdarrCacheStats }
-  'GET /api/idarr/ignored-titles': { query?: { sync_target_index?: number | null }; response: IdarrIgnoredTitles }
+  'GET /api/idarr/cache/stats': { query: { sync_target_index: number }; response: IdarrCacheStats }
+  'GET /api/idarr/ignored-titles': { query: { sync_target_index: number }; response: IdarrIgnoredTitles }
   'POST /api/idarr/ignored-titles/add': { body: IdarrIgnoredTitleRequest; response: IdarrIgnoredTitleAdded }
   'POST /api/idarr/ignored-titles/import': { body: IdarrIgnoredTitlesBulkRequest; response: IdarrIgnoredTitlesImported }
   'POST /api/idarr/ignored-titles/remove': { body: IdarrIgnoredTitleRequest; response: IdarrIgnoredTitleRemoved }
   'POST /api/idarr/ignored-titles/replace': { body: IdarrIgnoredTitlesBulkRequest; response: IdarrIgnoredTitlesReplaced }
-  'GET /api/idarr/last-run': { query?: { sync_target_index?: number | null }; response: IdarrLastRun }
-  'GET /api/idarr/pending-matches': { query?: { sync_target_index?: number | null; limit?: number | null; offset?: number }; response: IdarrPendingMatches }
+  'GET /api/idarr/last-run': { query: { sync_target_index: number }; response: IdarrLastRun }
+  'GET /api/idarr/pending-matches': { query: { sync_target_index: number; limit?: number | null; offset?: number }; response: IdarrPendingMatches }
   'POST /api/idarr/pending-matches/candidates': { body: IdarrPendingCandidatesRequest; response: IdarrPendingCandidates }
-  'POST /api/idarr/pending-matches/clear-all': { query?: { sync_target_index?: number | null }; response: IdarrPendingCleared }
+  'POST /api/idarr/pending-matches/clear-all': { query: { sync_target_index: number }; response: IdarrPendingCleared }
   'GET /api/idarr/pending-matches/count': { response: IdarrPendingCount }
   'POST /api/idarr/pending-matches/ignore-and-upload': { body: IdarrPendingIgnoreUploadRequest; response: IdarrPendingIgnored }
   'POST /api/idarr/pending-matches/resolve': { body: IdarrPendingResolveRequest; response: IdarrPendingResolved }

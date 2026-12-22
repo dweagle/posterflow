@@ -46,21 +46,15 @@ describe('what the IDarr settings, run, ignore list and cache calls send', () =>
     ])
   })
 
-  it('names the sync target only when one is given, the first one included', async () => {
+  it('names the sync target it reads, the first one included', async () => {
     requests.answer = {}
-    await getMakerIdarrLastRun()
     await getMakerIdarrLastRun(0)
-    await getMakerIdarrCacheStats()
     await getMakerIdarrCacheStats(2)
-    await getMakerIdarrIgnoredTitles()
     await getMakerIdarrIgnoredTitles(0)
 
     expect(requests.sent.map((request) => request.call)).toEqual([
-      'get /api/idarr/last-run',
       'get /api/idarr/last-run?sync_target_index=0',
-      'get /api/idarr/cache/stats',
       'get /api/idarr/cache/stats?sync_target_index=2',
-      'get /api/idarr/ignored-titles',
       'get /api/idarr/ignored-titles?sync_target_index=0',
     ])
   })
@@ -84,13 +78,13 @@ describe('what the IDarr settings, run, ignore list and cache calls send', () =>
     await runMakerIdarrCacheMaintenance({ action: 'purge_stale', days: 30, sync_target_index: 1 })
     requests.answer = { success: true, dry_run: true, run_id: 5, reverted: 2, skipped: 0, errors: 0, used_cache_rename_history: false, actions: [] }
     expect(await revertMakerIdarrLatestRun({ dry_run: true, sync_target_index: 1 })).toEqual(requests.answer)
-    await revertMakerIdarrLatestRun()
+    await revertMakerIdarrLatestRun({ sync_target_index: 0 })
 
     expect(requests.sent).toEqual([
       { call: 'post /api/idarr/cache/maintenance', body: { action: 'prune_targeted', title: 'Heat', tmdb_id: 949, sync_target_index: 0 } },
       { call: 'post /api/idarr/cache/maintenance', body: { action: 'purge_stale', days: 30, sync_target_index: 1 } },
       { call: 'post /api/idarr/revert-latest', body: { dry_run: true, sync_target_index: 1 } },
-      { call: 'post /api/idarr/revert-latest', body: {} },
+      { call: 'post /api/idarr/revert-latest', body: { sync_target_index: 0 } },
     ])
   })
 
@@ -99,17 +93,17 @@ describe('what the IDarr settings, run, ignore list and cache calls send', () =>
     requests.answer = { success: true, asset_key: 'movie::heat::1995' }
     expect(await addMakerIdarrIgnoredTitle(title)).toEqual(requests.answer)
     requests.answer = { success: true, asset_key: 'movie::heat::1995', restored_pending: true }
-    expect(await removeMakerIdarrIgnoredTitle({ title: 'Heat', year: null, type: 'movie' })).toEqual(requests.answer)
+    expect(await removeMakerIdarrIgnoredTitle({ title: 'Heat', year: null, type: 'movie', sync_target_index: 2 })).toEqual(requests.answer)
     requests.answer = { success: true, requested_titles: 2, resolved_entries: 2, added: 1, total: 5 }
     expect(await importMakerIdarrIgnoredTitles({ titles: ['Heat (1995)', 'Alien Collection'], sync_target_index: 1 })).toEqual(requests.answer)
     requests.answer = { success: true, requested_titles: 1, resolved_entries: 1, total: 1 }
-    expect(await replaceMakerIdarrIgnoredTitles({ titles: ['Alien (1979)'] })).toEqual(requests.answer)
+    expect(await replaceMakerIdarrIgnoredTitles({ titles: ['Alien (1979)'], sync_target_index: 0 })).toEqual(requests.answer)
 
     expect(requests.sent).toEqual([
       { call: 'post /api/idarr/ignored-titles/add', body: title },
-      { call: 'post /api/idarr/ignored-titles/remove', body: { title: 'Heat', year: null, type: 'movie' } },
+      { call: 'post /api/idarr/ignored-titles/remove', body: { title: 'Heat', year: null, type: 'movie', sync_target_index: 2 } },
       { call: 'post /api/idarr/ignored-titles/import', body: { titles: ['Heat (1995)', 'Alien Collection'], sync_target_index: 1 } },
-      { call: 'post /api/idarr/ignored-titles/replace', body: { titles: ['Alien (1979)'] } },
+      { call: 'post /api/idarr/ignored-titles/replace', body: { titles: ['Alien (1979)'], sync_target_index: 0 } },
     ])
   })
 })
@@ -117,18 +111,16 @@ describe('what the IDarr settings, run, ignore list and cache calls send', () =>
 describe('what the IDarr pending calls send', () => {
   it('asks for a page of the pending list, naming only what was given', async () => {
     requests.answer = { items: [], total: 0, limit: null, offset: 0 }
-    expect(await getMakerIdarrPendingMatches()).toEqual(requests.answer)
-    await getMakerIdarrPendingMatches(0)
+    expect(await getMakerIdarrPendingMatches(0)).toEqual(requests.answer)
     await getMakerIdarrPendingMatches(1, 25, 0)
-    await getMakerIdarrPendingMatches(undefined, 1, 50)
+    await getMakerIdarrPendingMatches(2, 1, 50)
     requests.answer = { count: 3 }
     expect(await getMakerIdarrPendingCount()).toEqual(requests.answer)
 
     expect(requests.sent.map((request) => request.call)).toEqual([
-      'get /api/idarr/pending-matches',
       'get /api/idarr/pending-matches?sync_target_index=0',
       'get /api/idarr/pending-matches?sync_target_index=1&limit=25&offset=0',
-      'get /api/idarr/pending-matches?limit=1&offset=50',
+      'get /api/idarr/pending-matches?sync_target_index=2&limit=1&offset=50',
       'get /api/idarr/pending-matches/count',
     ])
   })
@@ -136,11 +128,11 @@ describe('what the IDarr pending calls send', () => {
   it('clears the pending list of the sync target it was given, the first one included', async () => {
     requests.answer = { success: true, deleted: 2 }
     expect(await clearMakerIdarrPendingMatches(0)).toEqual(requests.answer)
-    await clearMakerIdarrPendingMatches()
+    await clearMakerIdarrPendingMatches(1)
 
     expect(requests.sent).toEqual([
       { call: 'post /api/idarr/pending-matches/clear-all?sync_target_index=0', body: undefined },
-      { call: 'post /api/idarr/pending-matches/clear-all', body: undefined },
+      { call: 'post /api/idarr/pending-matches/clear-all?sync_target_index=1', body: undefined },
     ])
   })
 
@@ -148,7 +140,7 @@ describe('what the IDarr pending calls send', () => {
     const picked = { asset_key: 'pending::heat::1995', action: 'resolve' as const, tmdb_id: 949, tvdb_id: null, imdb_id: 'tt0113277', tmdb_type: 'movie' as const, sync_target_index: 0, mark_as_renamed: true }
     requests.answer = { success: true, action: 'resolve', asset_key: 'pending::heat::1995' }
     expect(await resolveMakerIdarrPendingMatch(picked)).toEqual(requests.answer)
-    await resolveMakerIdarrPendingMatch({ asset_key: 'movie::ronin::1998', action: 'dismiss' })
+    await resolveMakerIdarrPendingMatch({ asset_key: 'movie::ronin::1998', action: 'dismiss', sync_target_index: 1 })
     requests.answer = { success: true, asset_key: 'pending::whoknows::2021', upload_job_id: 12 }
     expect(await ignoreAndUploadMakerIdarrPending({ asset_key: 'pending::whoknows::2021', relative_path: 'who knows.jpg', sync_target_index: 0, upload: true })).toEqual(requests.answer)
     requests.answer = { success: true, filename: 'Heat (1995).jpg', archived_path: '/config/idarr/duplicates/Heat (1995).jpg' }
@@ -156,7 +148,7 @@ describe('what the IDarr pending calls send', () => {
 
     expect(requests.sent).toEqual([
       { call: 'post /api/idarr/pending-matches/resolve', body: picked },
-      { call: 'post /api/idarr/pending-matches/resolve', body: { asset_key: 'movie::ronin::1998', action: 'dismiss' } },
+      { call: 'post /api/idarr/pending-matches/resolve', body: { asset_key: 'movie::ronin::1998', action: 'dismiss', sync_target_index: 1 } },
       { call: 'post /api/idarr/pending-matches/ignore-and-upload', body: { asset_key: 'pending::whoknows::2021', relative_path: 'who knows.jpg', sync_target_index: 0, upload: true } },
       { call: 'post /api/idarr/source-file/archive', body: { filename: 'Heat (1995).jpg', sync_target_index: 1 } },
     ])
@@ -165,11 +157,11 @@ describe('what the IDarr pending calls send', () => {
   it('asks for a pending title’s candidates by what it was handed', async () => {
     requests.answer = { asset_key: 'pending::heat::1995', title: 'Heat', year: 1995, type: 'pending', candidates: [], resolution_history: [] }
     expect(await getMakerIdarrPendingCandidates({ asset_key: 'pending::heat::1995', title: 'Heat', year: 1995, type: 'pending', sync_target_index: 0 })).toEqual(requests.answer)
-    await getMakerIdarrPendingCandidates({ title: 'Alien Collection', year: null, type: 'collection' })
+    await getMakerIdarrPendingCandidates({ title: 'Alien Collection', year: null, type: 'collection', sync_target_index: 1 })
 
     expect(requests.sent).toEqual([
       { call: 'post /api/idarr/pending-matches/candidates', body: { asset_key: 'pending::heat::1995', title: 'Heat', year: 1995, type: 'pending', sync_target_index: 0 } },
-      { call: 'post /api/idarr/pending-matches/candidates', body: { title: 'Alien Collection', year: null, type: 'collection' } },
+      { call: 'post /api/idarr/pending-matches/candidates', body: { title: 'Alien Collection', year: null, type: 'collection', sync_target_index: 1 } },
     ])
   })
 })

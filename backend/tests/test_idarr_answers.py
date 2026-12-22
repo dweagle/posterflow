@@ -121,7 +121,7 @@ def test_no_run_yet_answers_an_empty_object(client, test_db):
 
 def test_the_last_run_needs_a_sync_target_that_is_there(client, test_db):
     missing = client.get("/api/idarr/last-run")
-    assert missing.status_code == 400 and missing.json() == {"detail": "sync_target_index is required"}
+    assert missing.status_code == 422
     _two_targets(test_db)
     beyond = client.get("/api/idarr/last-run", params={"sync_target_index": 2})
     assert beyond.status_code == 400 and beyond.json() == {"detail": "sync_target_index must be between 0 and 1"}
@@ -437,7 +437,7 @@ def test_cache_cleanups_refuse_what_they_cannot_do(client):
     assert nothing.status_code == 400 and nothing.json() == {"detail": "Provide at least one criterion (title, asset_key, tmdb_id, tvdb_id, imdb_id)"}
     assert _maintain(client, action="something_else").status_code == 422
     missing = client.post("/api/idarr/cache/maintenance", json={"action": "clear_all"})
-    assert missing.status_code == 400 and missing.json() == {"detail": "sync_target_index is required"}
+    assert missing.status_code == 422
 
 
 def test_clearing_out_sync_targets_that_are_gone_counts_each_thing_removed(client, test_db):
@@ -638,7 +638,7 @@ def test_an_empty_pending_list_answers_the_page_it_was_asked_for(client, test_db
     assert _differences(_pending_list(client, limit=5, offset=2), {"items": [], "total": 0, "limit": 5, "offset": 2}) == []
     assert _differences(_pending_list(client, limit=0, offset=-3), {"items": [], "total": 0, "limit": None, "offset": 0}) == []
     # The list is one sync target's, and it has to be there
-    assert client.get("/api/idarr/pending-matches").json() == {"detail": "sync_target_index is required"}
+    assert client.get("/api/idarr/pending-matches").status_code == 422
     assert client.get("/api/idarr/pending-matches", params={"sync_target_index": 2}).status_code == 400
 
 
@@ -779,7 +779,7 @@ def test_clearing_the_pending_list_answers_how_many_went_and_keeps_to_its_sync_t
     assert cleared.status_code == 200 and _differences(cleared.json(), {"success": True, "deleted": 2}) == []
     assert _differences(client.post("/api/idarr/pending-matches/clear-all", params={"sync_target_index": 0}).json(), {"success": True, "deleted": 0}) == []
     assert client.get("/api/idarr/pending-matches/count").json() == {"count": 1}
-    assert client.post("/api/idarr/pending-matches/clear-all").json() == {"detail": "sync_target_index is required"}
+    assert client.post("/api/idarr/pending-matches/clear-all").status_code == 422
 
 
 # ---------------------------------------------------------------- settling a pending title
@@ -808,7 +808,7 @@ def test_settling_a_pending_title_needs_one_that_is_pending_and_an_id(client, te
     without_an_id = _resolve(client, asset_key="movie::heat::1995", action="resolve")
     assert (without_an_id.status_code, without_an_id.json()) == (400, {"detail": "Provide at least one ID to resolve"})
     assert _resolve(client, asset_key="movie::heat::1995", action="forget").status_code == 422
-    assert client.post("/api/idarr/pending-matches/resolve", json={"asset_key": "movie::heat::1995"}).json() == {"detail": "sync_target_index is required"}
+    assert client.post("/api/idarr/pending-matches/resolve", json={"asset_key": "movie::heat::1995"}).status_code == 422
 
 
 def test_each_way_of_settling_a_pending_title_answers_what_was_done(client, test_db, monkeypatch):
@@ -962,7 +962,7 @@ def test_candidates_refuse_what_they_cannot_look_up(client, test_db, monkeypatch
     _fake_tmdb(monkeypatch, {})
     status, detail = refused(title="Heat", type="movie")
     assert status == 502 and detail.startswith("TMDB candidate lookup failed: ")
-    assert client.post("/api/idarr/pending-matches/candidates", json={"title": "Heat", "type": "movie"}).json() == {"detail": "sync_target_index is required"}
+    assert client.post("/api/idarr/pending-matches/candidates", json={"title": "Heat", "type": "movie"}).status_code == 422
 
 
 # ---------------------------------------------------------------- setting a source file aside
