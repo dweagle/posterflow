@@ -22,7 +22,7 @@ import {
   type OverlayCanvas,
   type OverlayFont,
   type OverlayImportContents,
-  type OverlayImportResult,
+  type OverlaysImported,
   type OverlayPlacement,
   type OverlayDefinition,
   type OverlayBadgeRow,
@@ -354,7 +354,7 @@ function Overlays() {
     }
   }
   // Imported overlays join the page switched off and are saved with the page, like added ones.
-  const addImported = (result: OverlayImportResult) => {
+  const addImported = (result: OverlaysImported) => {
     setImporting(null)
     const added = result.overlays.filter((o) => config?.types[o.type])
     const first = added[0]

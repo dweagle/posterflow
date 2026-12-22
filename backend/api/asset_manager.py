@@ -18,7 +18,7 @@ from difflib import SequenceMatcher
 
 from database import get_db
 from api.asset_manager_models import (
-    OVERRIDE_DOMAINS, OVERRIDE_SCOPES, BorderOverlay, BorderOverlayDeleted, BorderOverlays, LibrarySearchResults,
+    OVERRIDE_DOMAINS, OVERRIDE_SCOPES, BorderOverlay, BorderOverlayDeleted, BorderOverlays, BorderOverlayUploaded, LibrarySearchResults,
     ManualMedia, ManualMediaAdded, ManualMediaDeleted, ManualMediaList, MatchReportStatus, RenamerConfig, RenameStats,
     RenameStatsItems, SavedPosterOverride, TmdbSearchResults, UnmatchedIgnoreList, UnmatchedResults,
 )
@@ -304,7 +304,7 @@ def _validate_and_store_overlay(raw: bytes, filename: str) -> None:
 
 
 @router.post("/border-replacer/overlays/upload")
-async def upload_border_overlay(file: UploadFile = File(...)) -> Dict[str, Any]:
+async def upload_border_overlay(file: UploadFile = File(...)) -> BorderOverlayUploaded:
     """Save a user border-frame overlay. Requires a 1000x1500 PNG with transparency."""
     filename = os.path.basename(file.filename or "")
     if not filename.lower().endswith(".png"):
@@ -314,7 +314,7 @@ async def upload_border_overlay(file: UploadFile = File(...)) -> Dict[str, Any]:
     # Image decode + disk write are blocking; keep them off the single-worker loop.
     await run_in_threadpool(_validate_and_store_overlay, raw, filename)
     log_user_action(f"Uploaded border overlay: {filename}")
-    return {"success": True, "name": filename, "source": "user"}
+    return BorderOverlayUploaded(success=True, name=filename, source="user")
 
 
 @router.delete("/border-replacer/overlays/{name}")

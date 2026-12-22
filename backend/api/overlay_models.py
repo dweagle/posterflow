@@ -301,6 +301,69 @@ class OverlayImageRemoved(BaseModel):
     custom: Literal[False]
 
 
+class OverlayImageStored(BaseModel):
+    success: Literal[True]
+    type: str
+    key: str
+    set: str
+    custom: Literal[True]
+    width: int  # the size of the image sent, before it is fitted onto the type's frame
+    height: int
+
+
+class CustomBadgeStored(BaseModel):
+    """A custom overlay's picture, kept under a new id."""
+
+    success: Literal[True]
+    id: str
+    width: int  # as kept: trimmed to what is drawn
+    height: int
+
+
+@with_config(AS_BUILT)
+class OverlayImportItem(TypedDict):
+    """One overlay a shared file holds."""
+
+    index: int  # its place in the file
+    type: str
+    type_label: str
+    name: str
+    badges: int | None  # a custom overlay's badges; none for the other types
+    images: int
+    missing_images: int
+    notes: List[str]
+
+
+@with_config(AS_BUILT)
+class OverlayImportImages(TypedDict):
+    """A built-in type's replaced images that a shared file carries."""
+
+    type: str
+    label: str
+    noun: str
+    count: int
+    replaces: int  # how many of them the user also replaced here
+
+
+class OverlayImportContents(BaseModel):
+    file: str
+    overlays: List[OverlayImportItem]
+    images: List[OverlayImportImages]
+    unknown: int  # overlays this version cannot read: of a type it does not have
+
+
+@with_config(AS_BUILT)
+class ImportedOverlay(TypedDict):
+    type: str
+    overlay: OverlayDefinition  # switched off, for the page to add and save
+
+
+class OverlaysImported(BaseModel):
+    success: Literal[True]
+    overlays: List[ImportedOverlay]
+    images: Dict[str, int]  # per type, how many of its images were stored
+
+
 class OverlaysRunQueued(BaseModel):
     success: Literal[True]
     job_id: int

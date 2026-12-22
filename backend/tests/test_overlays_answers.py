@@ -5,11 +5,12 @@ import json
 from PIL import Image
 
 from models.setting import Setting
-from services.overlays import images, lookups
+from services.overlays import images, lookups, sharing
 from services.overlays.config import normalize_config
 from services.overlays.registry import describe_types, get_type
 from test_overlay_border_links import _holiday
 from test_overlays import _seed_items
+from test_overlays_sharing import _png, _row
 
 _TYPE_KEYS = ["status", "rating", "content_rating", "streaming", "resolution", "audio", "languages", "edition", "mediastinger", "episode_info", "custom"]
 _FRESH_CONFIG = {
@@ -312,3 +313,73 @@ def test_starting_a_run_answers_with_the_job_and_a_message(client, test_db, monk
     # No body, and a mode the route does not know: an incremental run.
     assert client.post("/api/overlays/run").status_code == 200 and submitted[1][3:] == (False, "incremental")
     assert client.post("/api/overlays/run", json={"mode": "sideways"}).status_code == 200 and submitted[2][3:] == (False, "incremental")
+
+
+def test_uploading_a_custom_overlays_picture_answers_with_its_id_and_kept_size(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(images, "config_overlays_dir", lambda: tmp_path / "overlays")
+
+    answer = client.post("/api/overlays/badges", files={"file": ("ribbon.png", _png(), "image/png")}).json()
+
+    assert _differences(answer, {"success": True, "id": answer["id"], "width": 80, "height": 40}) == []  # kept trimmed to what is drawn
+    assert type(answer["id"]) is str and client.get(f"/api/overlays/badges/{answer['id']}").status_code == 200
+
+
+def test_replacing_a_badges_image_answers_with_the_badge_and_the_size_sent(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(images, "config_overlays_dir", lambda: tmp_path / "overlays")
+    upload = {"file": ("mine.jpg", _image_bytes(), "image/jpeg")}
+    stored = {"success": True, "type": "streaming", "key": "netflix", "set": "color", "custom": True, "width": 120, "height": 40}
+
+    assert _differences(client.post("/api/overlays/images/streaming/netflix", params={"set": "color"}, files=upload).json(), stored) == []
+    assert _differences(client.post("/api/overlays/images/streaming/netflix", files=upload).json(), {**stored, "set": "white"}) == []
+
+
+def _shared_file(client):
+    """An export of a custom overlay with its picture, a streaming overlay and a replaced streaming image."""
+    image_id = client.post("/api/overlays/badges", files={"file": ("ribbon.png", _png(), "image/png")}).json()["id"]
+    client.post("/api/overlays/images/streaming/netflix", params={"set": "color"}, files={"file": ("mine.jpg", _image_bytes(), "image/jpeg")})
+    client.post("/api/overlays/config", json={"enabled": True, "types": {
+        "custom": {"enabled": True, "overlays": [{"name": "Awards", "options": {"badge": "image", "badges": [_row(1, "Ribbon", image=image_id)]}}]},
+        "streaming": {"enabled": True, "overlays": [{"name": "Where to watch"}]},
+    }})
+    return client.get("/api/overlays/export", params={"overlays": "custom:0,streaming:0", "images": "streaming"}).content
+
+
+def test_reading_a_shared_file_answers_with_its_overlays_and_images(client, test_db, monkeypatch, tmp_path):
+    monkeypatch.setattr(images, "config_overlays_dir", lambda: tmp_path / "overlays")
+    shared = _shared_file(client)
+
+    answer = client.post("/api/overlays/import/read", files={"file": ("shared.zip", shared, "application/zip")}).json()
+
+    assert _differences(answer, {
+        "file": "shared.zip",
+        "overlays": [
+            {"index": 0, "type": "custom", "type_label": "Custom", "name": "Awards", "badges": 1, "images": 1, "missing_images": 0, "notes": []},
+            {"index": 1, "type": "streaming", "type_label": answer["overlays"][1]["type_label"], "name": "Where to watch", "badges": None,
+             "images": 0, "missing_images": 0, "notes": []},
+        ],
+        "images": [{"type": "streaming", "label": answer["overlays"][1]["type_label"], "noun": "logo", "count": 1, "replaces": 1}],
+        "unknown": 0,
+    }) == []
+    with sharing.open_import(io.BytesIO(shared)) as found:
+        assert _differences(answer, json.loads(json.dumps({"file": "shared.zip", **found.describe()}))) == []
+
+
+def test_importing_from_a_shared_file_answers_with_the_overlays_switched_off_and_the_images_stored(client, test_db, monkeypatch, tmp_path):
+    monkeypatch.setattr(images, "config_overlays_dir", lambda: tmp_path / "overlays")
+    shared = _shared_file(client)
+
+    answer = client.post("/api/overlays/import", files={"file": ("shared.zip", shared, "application/zip")}, data={"overlays": "0,1", "images": "streaming"}).json()
+
+    assert list(answer) == ["success", "overlays", "images"] and answer["success"] is True and answer["images"] == {"streaming": 1}
+    assert [(entry["type"], entry["overlay"]["name"], entry["overlay"]["enabled"]) for entry in answer["overlays"]] == [("custom", "Awards", False), ("streaming", "Where to watch", False)]
+    for entry in answer["overlays"]:
+        assert set(entry) == {"type", "overlay"}
+        assert set(entry["overlay"]) == {"name", "enabled", "all_libraries", "libraries", "borders", "canvas", "placement", "options"}
+        assert set(entry["overlay"]["placement"]) == _PLACEMENT_KEYS
+    # Key for key what the file's reader hands over. Each read keeps the custom overlay's picture under a new id
+    with sharing.open_import(io.BytesIO(shared)) as found:
+        direct = json.loads(json.dumps({"success": True, **found.take([0, 1], ["streaming"])}))
+    picture = answer["overlays"][0]["overlay"]["options"]["badges"][0]["image"]
+    assert client.get(f"/api/overlays/badges/{picture}").status_code == 200
+    direct["overlays"][0]["overlay"]["options"]["badges"][0]["image"] = picture
+    assert _differences(answer, direct) == []

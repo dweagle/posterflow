@@ -5,13 +5,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, get_args
 
 import pytest
-from fastapi import APIRouter, Header, UploadFile
+from fastapi import APIRouter, File, Form, Header, Request, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 from typing_extensions import NotRequired, TypedDict, get_type_hints, is_typeddict
 
 from util.api_contract import NOT_TYPED, OUTPUT, TYPED_ROUTERS, Unsupported, render, route_names, typed_routes
-from util.api_models import AnswerModel
+from util.api_models import FILE_BODY, AnswerModel
 
 FRONTEND = Path(__file__).resolve().parent.parent.parent / "frontend" / "src"
 # An address written in frontend code, with or without the method that makes it a typed route's name
@@ -109,9 +109,27 @@ def _header(router: APIRouter) -> None:
     def route(x_token: str = Header()) -> Part: ...
 
 
-def _file_upload(router: APIRouter) -> None:
+def _form_without_a_file(router: APIRouter) -> None:
     @router.post("")
-    def route(file: UploadFile) -> Part: ...
+    def route(name: str = Form()) -> Part: ...
+
+
+def _file_that_may_be_left_out(router: APIRouter) -> None:
+    @router.post("")
+    def route(file: UploadFile | None = File(None)) -> Part: ...
+
+
+def _uploads() -> APIRouter:
+    router = APIRouter(prefix="/api/uploads")
+
+    @router.post("/{thing_id}")
+    def form(thing_id: int, force: bool = False, files: list[UploadFile] = File(...), cover: UploadFile = File(...), level: int = Form(...),
+             note: str = Form(""), tag: str | None = Form(None)) -> Part: ...
+
+    @router.put("/{name}", openapi_extra=FILE_BODY)
+    async def whole_body(name: str, request: Request) -> Part: ...
+
+    return router
 
 
 def _hand_written(lines: list[str], typed: list[str], left_out: tuple[str, ...]) -> list[int]:
@@ -185,6 +203,20 @@ def test_a_route_lists_its_path_query_body_and_answer():
     assert "  'PATCH /api/things/{thing_id}': { path: { thing_id: string }; query: { force: boolean }; body: Part; response: Thing }\n" in text
     assert "  'DELETE /api/things/{thing_id}': { path: { thing_id: number }; response: void }\n" in text
     assert typed_routes([_things()]) == ["PATCH /api/things/{thing_id}", "DELETE /api/things/{thing_id}", "GET /api/things/{thing_id}/parts"]
+
+
+def test_a_route_that_takes_a_form_lists_its_fields_with_the_files_as_files():
+    text = render([_uploads()])
+    assert (
+        "  'POST /api/uploads/{thing_id}': { path: { thing_id: number }; query?: { force?: boolean }; "
+        "form: { files: File[]; cover: File; level: number; note?: string; tag?: string | null }; response: Part }\n"
+    ) in text
+    # The fields are on the route's own line: the model FastAPI makes for them is not written
+    assert re.findall(r"^export (?:interface|type) (\w+)", text, re.MULTILINE) == ["Part", "ApiRoutes"]
+
+
+def test_a_route_that_reads_a_file_as_its_whole_body_takes_a_file():
+    assert "  'PUT /api/uploads/{name}': { path: { name: string }; file: Blob; response: Part }\n" in render([_uploads()])
 
 
 def test_a_route_left_out_has_no_type_and_its_address_may_be_written_by_hand():
@@ -267,7 +299,8 @@ def test_a_dict_a_typed_route_answers_says_what_it_does_with_a_key_it_does_not_n
         (_list_of_dicts_of_anything, "does not say what it answers"),
         (_text_answer, "only JSON answers are typed"),
         (_header, "only path and query parameters are typed"),
-        (_file_upload, "only JSON bodies are typed"),
+        (_form_without_a_file, "no type for a body sent as"),
+        (_file_that_may_be_left_out, "no TypeScript for"),
     ],
 )
 def test_a_route_that_cannot_be_typed_is_refused(build, reason):

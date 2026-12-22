@@ -398,3 +398,18 @@ def test_the_save_answers_with_these_fields_and_no_others(client, test_db, tmp_p
 
     (saved,) = dest_dir.glob("posterflow_backup_*.zip")
     assert answer == {"message": f"Backup saved to {saved}", "path": str(saved)}
+
+
+def test_a_restore_answers_with_a_message_and_each_part_it_restored(client, tmp_path, monkeypatch):
+    _make_config_dir(tmp_path, monkeypatch)
+    monkeypatch.setattr("api.backup.ARTWORK_DRIVES_CACHE", tmp_path / "config" / "artwork_drives_cache.json")
+    zip_bytes = _make_zip({
+        "posterflow.db": _write_db(tmp_path / "from-backup.db", "restored").read_bytes(),
+        "drives_cache.json": b"{}",
+        "overlays/streaming/color/netflix.png": b"png",
+    })
+
+    assert _post_restore(client, zip_bytes).json() == {
+        "message": "Backup restored successfully. Please restart the application for changes to take effect.",
+        "restored_files": {"database": True, "rclone_config": False, "drives_cache": True, "artwork_drives_cache": False, "overlays": True},
+    }

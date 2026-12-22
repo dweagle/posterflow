@@ -1,9 +1,9 @@
 import type { LibraryType, MediaGroup, TitleType, TmdbType } from '../utils/mediaTypes'
 import { tmdbPageUrl } from '../utils/tmdb'
 import axios from 'axios'
-import client, { API_URL, postData } from './http'
+import client, { API_URL } from './http'
 import type {
-  ArtworkDriveUsage, ArtworkSearchItem, ArtworkSearchResponse, AssetRenameStarted, BorderOverlay, BorderOverlayDeleted, BorderOverlays,
+  ArtworkDriveUsage, ArtworkSearchItem, ArtworkSearchResponse, AssetRenameStarted, BorderOverlay, BorderOverlayDeleted, BorderOverlays, BorderOverlayUploaded,
   BorderReplacerRunRequest, DrivePriority, DriveUsage as PosterDriveUsage, FlowConfigOutput, FlowRunRequest, IdarrFlowJobConfigOutput,
   JobStarted, LibraryItem, LibrarySearchResults, ManualMedia, ManualMediaAdded, ManualMediaCreateRequest, ManualMediaDeleted, ManualMediaList,
   MatchReportCandidate, MatchReportRequest as MatchReportBody, MatchReportResult, MatchReportStatus, MatchReportVerdict, PosterOverrideInput,
@@ -59,14 +59,8 @@ export const listBorderOverlays = async (): Promise<BorderOverlays> => {
   return api('GET /api/posterflow/border-replacer/overlays')
 }
 
-export const uploadBorderOverlay = async (
-  file: File,
-): Promise<{ success: boolean; name: string; source: string }> => {
-  const formData = new FormData()
-  formData.append('file', file)
-  return postData('/api/posterflow/border-replacer/overlays/upload', formData, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  })
+export const uploadBorderOverlay = async (file: File): Promise<BorderOverlayUploaded> => {
+  return api('POST /api/posterflow/border-replacer/overlays/upload', { form: { file } })
 }
 
 export const deleteBorderOverlay = async (name: string): Promise<BorderOverlayDeleted> => {

@@ -2,6 +2,7 @@
 import os
 from io import BytesIO
 
+import pytest
 from PIL import Image
 
 from models.setting import Setting
@@ -81,3 +82,23 @@ def test_asking_whether_an_artwork_export_is_there_answers_with_these_fields_and
     assert client.get(f"/api/maker-tools/artwork-exports/background/{name}").json() == {"exists": False}
     (tmp_path / name).write_bytes(b"jpg")
     assert client.get(f"/api/maker-tools/artwork-exports/background/{name}").json() == {"exists": True}
+
+
+@pytest.mark.parametrize("route, key, query", [
+    ("psd-exports/Dune (2021).psd", "psd_export_folder", {}),
+    ("psd-exports/Dune (2021).psd", "psd_export_folder_mm2k", {"style": "MM2K"}),
+    ("image-exports/Dune (2021).jpg", "psd_image_export_folder", {}),
+    ("image-exports/Dune (2021).jpg", "psd_image_export_folder_mm2k", {"style": "MM2K"}),
+    ("logo-exports/Dune (2021).png", "logo_export_folder", {}),
+    ("squareart-exports/Dune (2021) - squareart.jpg", "squareart_export_folder", {}),
+    ("background-exports/Dune (2021) - background.jpg", "background_export_folder", {}),
+    ("poster-exports/Dune (2021) - Season 2.jpg", "poster_export_folder", {}),
+])
+def test_a_save_answers_with_the_file_and_the_folder_it_went_to(client, test_db, tmp_path, route, key, query):
+    _folder(test_db, key, tmp_path / "saved")
+
+    answer = client.put(f"/api/maker-tools/{route}", params=query, content=b"bytes").json()
+
+    name = route.split("/", 1)[1]
+    assert answer == {"filename": name, "saved": True, "folder": str(tmp_path / "saved")}
+    assert (tmp_path / "saved" / name).read_bytes() == b"bytes"

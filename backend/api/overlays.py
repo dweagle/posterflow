@@ -14,8 +14,8 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from api.overlay_models import (
-    OverlayBorderChoice, OverlayExportOptions, OverlayFont, OverlayFonts, OverlayImage, OverlayImageList, OverlayImageRemoved,
-    OverlayRuleValues, OverlaysConfigSaved, OverlaysRunQueued, OverlaysSettings, OverlayTypes,
+    CustomBadgeStored, OverlayBorderChoice, OverlayExportOptions, OverlayFont, OverlayFonts, OverlayImage, OverlayImageList, OverlayImageRemoved,
+    OverlayImageStored, OverlayImportContents, OverlayRuleValues, OverlaysConfigSaved, OverlaysImported, OverlaysRunQueued, OverlaysSettings, OverlayTypes,
 )
 from api.settings import SavedLibraryConfig
 from database import get_db
@@ -175,13 +175,13 @@ def _read_upload(file: UploadFile):
 
 
 @router.post("/badges")
-def upload_custom_badge(file: UploadFile = File(...)) -> Dict[str, Any]:
+def upload_custom_badge(file: UploadFile = File(...)) -> CustomBadgeStored:
     """Keep an image for a custom overlay and answer with its id, which the overlay's `image`
     option then holds. A plain def: the decode runs in the threadpool."""
     img, width, height = _read_upload(file)
     image_id, kept_width, kept_height = store_badge(img)
     log_user_action(f"Uploaded a custom overlay image ({width}x{height}, {file.filename or 'file'})")
-    return {"success": True, "id": image_id, "width": kept_width, "height": kept_height}
+    return CustomBadgeStored(success=True, id=image_id, width=kept_width, height=kept_height)
 
 
 @router.get("/badges/{image_id}")
@@ -229,15 +229,15 @@ def _open_import(file: UploadFile) -> sharing.OverlayImport:
 
 
 @router.post("/import/read")
-def read_overlay_import(file: UploadFile = File(...)) -> Dict[str, Any]:
+def read_overlay_import(file: UploadFile = File(...)) -> OverlayImportContents:
     """What an export holds, for the page to offer. Nothing is stored. A plain def: the file is
     read in the threadpool."""
     with _open_import(file) as found:
-        return {"file": file.filename or "", **found.describe()}
+        return OverlayImportContents(file=file.filename or "", **found.describe())
 
 
 @router.post("/import")
-def import_overlays(file: UploadFile = File(...), overlays: str = Form(""), images: str = Form("")) -> Dict[str, Any]:
+def import_overlays(file: UploadFile = File(...), overlays: str = Form(""), images: str = Form("")) -> OverlaysImported:
     """Bring in the overlays picked from an export (their index in the file, comma separated) and
     the images of the types named. The overlays come back switched off for the page to add: they
     are saved with the page. The images are stored now."""
@@ -247,7 +247,7 @@ def import_overlays(file: UploadFile = File(...), overlays: str = Form(""), imag
     count, stored = len(result["overlays"]), sum(result["images"].values())
     log_user_action(f"Imported {count} overlay{'s' if count != 1 else ''} from {file.filename or 'a file'}"
                     + (f", with {stored} image{'s' if stored != 1 else ''} for {', '.join(result['images'])}" if stored else ""))
-    return {"success": True, **result}
+    return OverlaysImported(success=True, **result)
 
 
 def _image_type(type_key: str):
@@ -313,7 +313,7 @@ def get_overlay_image(type_key: str, key: str, set: Optional[str] = None) -> Res
 
 
 @router.post("/images/{type_key}/{key}")
-def upload_overlay_image(type_key: str, key: str, set: Optional[str] = None, file: UploadFile = File(...)) -> Dict[str, Any]:
+def upload_overlay_image(type_key: str, key: str, set: Optional[str] = None, file: UploadFile = File(...)) -> OverlayImageStored:
     """Replace a badge's file in a set with an uploaded image: fitted onto the type's frame and
     stored as a PNG with transparency. A plain def: the decode runs in the threadpool, not on
     the event loop."""
@@ -326,7 +326,7 @@ def upload_overlay_image(type_key: str, key: str, set: Optional[str] = None, fil
     target.parent.mkdir(parents=True, exist_ok=True)
     fitted.save(target, format="PNG")
     log_user_action(f"Uploaded a custom {label} {overlay_type.label.lower()} {library.noun}, {library.set_label(image_set).lower()} set ({width}x{height}, {file.filename or 'file'})")
-    return {"success": True, "type": overlay_type.key, "key": key, "set": image_set, "custom": True, "width": width, "height": height}
+    return OverlayImageStored(success=True, type=overlay_type.key, key=key, set=image_set, custom=True, width=width, height=height)
 
 
 @router.delete("/images/{type_key}/{key}")

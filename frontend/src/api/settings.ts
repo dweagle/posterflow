@@ -40,6 +40,7 @@ import type {
   IdarrRunReverted,
   IdarrSourceFileArchived,
   IdarrSyncTarget,
+  IdarrUploadsStored,
   LibrariesFound,
   MakerIdarrConfig as SaveIdarrConfigRequest,
   NotificationTestSent,
@@ -47,9 +48,9 @@ import type {
   SaveLibraryConfigRequest,
   SavedLibrary,
   SensitiveSettingRevealed,
+  ServiceAccountUploaded,
   Succeeded,
 } from './generated/apiTypes'
-import { postData } from './http'
 import { api, type Narrowed, type Plain } from './typedApi'
 
 
@@ -133,20 +134,8 @@ export const testAppriseNotification = async (config: AppriseNotificationConfig)
 
 export const saveBulkSettings = saveSettings
 
-export interface ServiceAccountUploadResponse {
-  message: string
-  path: string
-}
-
-export const uploadServiceAccountJson = async (file: File): Promise<ServiceAccountUploadResponse> => {
-  const formData = new FormData()
-  formData.append('file', file)
-
-  return postData('/api/settings/service-account/upload', formData, {
-    headers: {
-      'Content-Type': 'multipart/form-data',
-    },
-  })
+export const uploadServiceAccountJson = async (file: File): Promise<ServiceAccountUploaded> => {
+  return api('POST /api/settings/service-account/upload', { form: { file } })
 }
 
 // Test connections
@@ -215,15 +204,6 @@ export type MakerIdarrCacheMaintenancePayload = IdarrCacheMaintenanceRequest
 
 export type MakerIdarrRevertPayload = IdarrRevertRequest
 
-export interface MakerIdarrUploadResponse {
-  success: boolean
-  source_dir: string
-  uploaded_count: number
-  skipped_count: number
-  uploaded: string[]
-  skipped: string[]
-}
-
 // Per-file result of a targeted IDarr run (quick add / community drop).
 export type MakerIdarrRunOutcome = IdarrRunOutcome
 
@@ -273,19 +253,8 @@ export const saveMakerIdarrConfig = async (config: MakerIdarrConfig): Promise<Su
   return api('POST /api/idarr/', { body: config })
 }
 
-export const uploadMakerIdarrFiles = async (
-  syncTargetIndex: number,
-  files: File[],
-): Promise<MakerIdarrUploadResponse> => {
-  const formData = new FormData()
-  formData.append('sync_target_index', String(syncTargetIndex))
-  files.forEach((file) => formData.append('files', file))
-
-  return postData('/api/idarr/upload', formData, {
-    headers: {
-      'Content-Type': 'multipart/form-data',
-    },
-  })
+export const uploadMakerIdarrFiles = async (syncTargetIndex: number, files: File[]): Promise<IdarrUploadsStored> => {
+  return api('POST /api/idarr/upload', { form: { sync_target_index: syncTargetIndex, files } })
 }
 
 export const getMakerIdarrLastRun = async (syncTargetIndex: number): Promise<MakerIdarrLastRun> => {

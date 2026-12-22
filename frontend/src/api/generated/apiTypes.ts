@@ -447,6 +447,11 @@ export interface AvailableScripts {
   scripts_dir: string
 }
 
+export interface BackupRestored {
+  message: string
+  restored_files: Record<string, boolean>
+}
+
 export interface BackupSaved {
   message: string
   path: string
@@ -478,6 +483,12 @@ export interface BorderOverlay {
 export interface BorderOverlayDeleted {
   success: true
   deleted: string
+}
+
+export interface BorderOverlayUploaded {
+  success: true
+  name: string
+  source: 'user'
 }
 
 export interface BorderOverlays {
@@ -646,6 +657,13 @@ export interface CustomArtworkDriveRequest {
   subscribed?: boolean
   sync_enabled?: boolean
   synced_types?: string[] | null
+}
+
+export interface CustomBadgeStored {
+  success: true
+  id: string
+  width: number
+  height: number
 }
 
 export interface CustomDriveRequest {
@@ -863,6 +881,12 @@ export interface EpisodeStills {
 export interface ExportRef {
   source: string
   name: string
+}
+
+export interface ExportSaved {
+  filename: string
+  saved: true
+  folder: string
 }
 
 export interface FlowConfigInput {
@@ -1332,6 +1356,15 @@ export interface IdarrUnmatchedHistory {
   source_path?: string | null
 }
 
+export interface IdarrUploadsStored {
+  success: true
+  source_dir: string
+  uploaded_count: number
+  skipped_count: number
+  uploaded: string[]
+  skipped: string[]
+}
+
 export interface ImageKindSettings {
   kinds: ('poster' | 'background' | 'logo' | 'squareart' | 'card')[]
 }
@@ -1339,6 +1372,11 @@ export interface ImageKindSettings {
 export interface ImageResetSettings {
   kinds: ('poster' | 'background' | 'logo' | 'squareart' | 'card')[]
   posterflow_only: boolean
+}
+
+export interface ImportedOverlay {
+  type: string
+  overlay: OverlayDefinition
 }
 
 export interface JobLogContent {
@@ -2053,6 +2091,42 @@ export interface OverlayImageRemoved {
   custom: false
 }
 
+export interface OverlayImageStored {
+  success: true
+  type: string
+  key: string
+  set: string
+  custom: true
+  width: number
+  height: number
+}
+
+export interface OverlayImportContents {
+  file: string
+  overlays: OverlayImportItem[]
+  images: OverlayImportImages[]
+  unknown: number
+}
+
+export interface OverlayImportImages {
+  type: string
+  label: string
+  noun: string
+  count: number
+  replaces: number
+}
+
+export interface OverlayImportItem {
+  index: number
+  type: string
+  type_label: string
+  name: string
+  badges: number | null
+  images: number
+  missing_images: number
+  notes: string[]
+}
+
 export interface OverlayPlacement {
   horizontal_align: 'left' | 'center' | 'right'
   horizontal_offset: number
@@ -2189,6 +2263,12 @@ export interface OverlaysConfigSaved {
   success: true
   config: OverlaysConfig
   badged_count: number
+}
+
+export interface OverlaysImported {
+  success: true
+  overlays: ImportedOverlay[]
+  images: Record<string, number>
 }
 
 export interface OverlaysRunQueued {
@@ -2418,6 +2498,10 @@ export interface PosterSearchResponse {
 export interface PosterStyleEntry {
   style: string
   seasons: number[]
+}
+
+export interface PostersStaged {
+  staged: number
 }
 
 export interface QueuedPsd {
@@ -2702,6 +2786,11 @@ export interface ServerSearchResults {
   count: number
   items: ServerSearchItem[]
   error?: string
+}
+
+export interface ServiceAccountUploaded {
+  message: string
+  path: string
 }
 
 export interface SetLocalArtworkFolderRequest {
@@ -3299,6 +3388,7 @@ export interface ApiRoutes {
   'POST /api/auth/set': { body: SetPasswordRequest; response: AuthActionResult }
   'GET /api/auth/status': { response: AuthStatus }
   'POST /api/auth/verify': { body: VerifyPasswordRequest; response: VerifyResult }
+  'POST /api/backup/': { query?: { confirm?: boolean }; form: { file: File }; response: BackupRestored }
   'POST /api/backup/save': { response: BackupSaved }
   'POST /api/community/cache/clear': { response: CommunityCacheCleared }
   'POST /api/community/identity': { body: DiscordIdentityPayload; response: DiscordIdentityStored }
@@ -3338,6 +3428,7 @@ export interface ApiRoutes {
   'POST /api/idarr/revert-latest': { body: IdarrRevertRequest; response: IdarrRunReverted }
   'GET /api/idarr/run-result/{job_id}': { path: { job_id: number }; response: IdarrRunResult }
   'POST /api/idarr/source-file/archive': { body: ArchiveIdarrSourceFileRequest; response: IdarrSourceFileArchived }
+  'POST /api/idarr/upload': { form: { sync_target_index: number; files: File[] }; response: IdarrUploadsStored }
   'GET /api/job-logs/': { response: JobLogs }
   'GET /api/job-logs/{job_type}/{filename}': { path: { job_type: string; filename: string }; response: JobLogContent }
   'GET /api/jobs/': { response: JobSchema[] }
@@ -3357,10 +3448,13 @@ export interface ApiRoutes {
   'GET /api/maker-tools/apple/season-images': { query: { title: string; season_number: number; year?: number; tmdb_id?: number; language?: string }; response: TmdbImagesResponse }
   'POST /api/maker-tools/artwork-exports': { body: SaveGalleryArtworkRequest; response: GalleryArtworkSaved }
   'GET /api/maker-tools/artwork-exports/{subtype}/{filename}': { path: { subtype: string; filename: string }; response: ArtworkExportExists }
+  'PUT /api/maker-tools/background-exports/{filename}': { path: { filename: string }; file: Blob; response: ExportSaved }
   'GET /api/maker-tools/community/claim': { query: { name: string; kind?: string | null }; response: ClaimMatch | ClaimSeveral | ClaimDone | ClaimNone }
   'GET /api/maker-tools/community/upload': { query: { name: string }; response: ClaimMatchPicked | ClaimMatch | ClaimSeveral | ClaimDone | ClaimNone }
   'POST /api/maker-tools/community/{where}/{row_id}/posters': { path: { where: string; row_id: string }; response: StagedClaimUploadResult }
+  'PUT /api/maker-tools/community/{where}/{row_id}/posters/{filename}': { path: { where: string; row_id: string; filename: string }; file: Blob; response: PostersStaged }
   'POST /api/maker-tools/community/{where}/{row_id}/upload': { path: { where: string; row_id: string }; body?: ClaimUploadRequest | null; response: ClaimUploadResult }
+  'POST /api/maker-tools/community/{where}/{row_id}/upload-files': { path: { where: string; row_id: string }; form: { files: File[]; action?: string | null; drive?: string | null; token?: string | null; batch?: string | null; part?: number | null; of?: number | null }; response: ClaimUploadResult }
   'GET /api/maker-tools/fanart/images': { query: { media_type: string; tmdb_id?: number; tvdb_id?: number; imdb_id?: string; language?: string }; response: TmdbImagesResponse }
   'GET /api/maker-tools/fanart/season-images': { query: { tvdb_id: number; season_number: number; language?: string }; response: TmdbImagesResponse }
   'POST /api/maker-tools/gemini-image': { body: GeminiImageRequest; response: GeminiImageResponse }
@@ -3368,6 +3462,8 @@ export interface ApiRoutes {
   'GET /api/maker-tools/gemini-image/kept': { query?: { title?: string; tmdb_id?: number | null; tvdb_id?: number | null }; response: KeptGeminiImage[] }
   'DELETE /api/maker-tools/gemini-image/kept': { query: { ref: string }; response: GeminiImageDeleted }
   'GET /api/maker-tools/gemini-image/prompts': { response: GeminiPrompts }
+  'PUT /api/maker-tools/image-exports/{filename}': { path: { filename: string }; query?: { style?: string }; file: Blob; response: ExportSaved }
+  'PUT /api/maker-tools/logo-exports/{filename}': { path: { filename: string }; file: Blob; response: ExportSaved }
   'POST /api/maker-tools/monitor/alert': { body: MonitorAlertRequest; response: MonitorAlert }
   'GET /api/maker-tools/monitor/config': { response: MakerMonitorConfigOutput }
   'POST /api/maker-tools/monitor/config': { body: MakerMonitorConfigInput; response: MakerMonitorConfigOutput }
@@ -3377,10 +3473,13 @@ export interface ApiRoutes {
   'GET /api/maker-tools/photoshop-queue': { query?: { client?: string }; response: PhotoshopQueue }
   'POST /api/maker-tools/photoshop-queue': { body: PhotoshopQueueRequest; response: PhotoshopQueued }
   'GET /api/maker-tools/poster-exports': { query?: { tmdb_id?: number | null; tvdb_id?: number | null; title?: string; year?: number | null; media_type?: string; season_number?: number | null; notes?: string }; response: PosterExportList }
+  'PUT /api/maker-tools/poster-exports/{filename}': { path: { filename: string }; file: Blob; response: ExportSaved }
+  'PUT /api/maker-tools/psd-exports/{filename}': { path: { filename: string }; query?: { style?: string }; file: Blob; response: ExportSaved }
   'GET /api/maker-tools/reminders': { response: ReminderOut[] }
   'POST /api/maker-tools/reminders': { body: ReminderInput; response: ReminderOut }
   'PUT /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; body: ReminderNoteInput; response: ReminderOut }
   'DELETE /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; response: Succeeded }
+  'PUT /api/maker-tools/squareart-exports/{filename}': { path: { filename: string }; file: Blob; response: ExportSaved }
   'GET /api/maker-tools/tmdb/apple-storefront': { query: { tmdb_id: number; media_type: string }; response: TmdbAppleStorefront }
   'GET /api/maker-tools/tmdb/collection-movies': { query: { tmdb_id: number }; response: TmdbSearchResult[] }
   'GET /api/maker-tools/tmdb/images': { query: { tmdb_id: number; media_type: string; language?: string }; response: TmdbImagesResponse }
@@ -3391,12 +3490,16 @@ export interface ApiRoutes {
   'GET /api/maker-tools/tv-details': { query?: { tmdb_id?: number; tvdb_id?: number }; response: TmdbTvDetails }
   'GET /api/maker-tools/tvdb/images': { query: { media_type: string; tvdb_id?: number; imdb_id?: string; language?: string }; response: TmdbImagesResponse }
   'GET /api/maker-tools/tvdb/season-images': { query: { tvdb_id: number; season_number: number; language?: string }; response: TmdbImagesResponse }
+  'POST /api/overlays/badges': { form: { file: File }; response: CustomBadgeStored }
   'GET /api/overlays/config': { response: OverlaysSettings }
   'POST /api/overlays/config': { body: Record<string, unknown>; response: OverlaysConfigSaved }
   'GET /api/overlays/export/options': { response: OverlayExportOptions }
   'GET /api/overlays/fonts': { response: OverlayFonts }
   'GET /api/overlays/images/{type_key}': { path: { type_key: string }; query?: { set?: string | null }; response: OverlayImageList }
+  'POST /api/overlays/images/{type_key}/{key}': { path: { type_key: string; key: string }; query?: { set?: string | null }; form: { file: File }; response: OverlayImageStored }
   'DELETE /api/overlays/images/{type_key}/{key}': { path: { type_key: string; key: string }; query?: { set?: string | null }; response: OverlayImageRemoved }
+  'POST /api/overlays/import': { form: { file: File; overlays?: string; images?: string }; response: OverlaysImported }
+  'POST /api/overlays/import/read': { form: { file: File }; response: OverlayImportContents }
   'GET /api/overlays/rule-values/{field}': { path: { field: string }; query?: { libraries?: string | null; q?: string | null }; response: OverlayRuleValues }
   'POST /api/overlays/run': { body?: OverlayRunRequest | null; response: OverlaysRunQueued }
   'GET /api/overlays/types': { response: OverlayTypes }
@@ -3421,6 +3524,7 @@ export interface ApiRoutes {
   'GET /api/posterflow/asset-upload/webhook-token': { response: WebhookToken }
   'POST /api/posterflow/asset-upload/webhook-token/regenerate': { response: WebhookTokenReplaced }
   'GET /api/posterflow/border-replacer/overlays': { response: BorderOverlays }
+  'POST /api/posterflow/border-replacer/overlays/upload': { form: { file: File }; response: BorderOverlayUploaded }
   'DELETE /api/posterflow/border-replacer/overlays/{name}': { path: { name: string }; response: BorderOverlayDeleted }
   'POST /api/posterflow/border-replacer/run': { body?: BorderReplacerRunRequest | null; response: JobStarted }
   'GET /api/posterflow/config': { response: RenamerConfig }
@@ -3478,6 +3582,7 @@ export interface ApiRoutes {
   'GET /api/settings/plex-libraries': { response: SavedLibraryConfigs }
   'POST /api/settings/plex-libraries': { body: SaveLibraryConfigRequest; response: LibraryConfigSaved }
   'POST /api/settings/reveal': { body: RevealSensitiveSettingRequest; response: SensitiveSettingRevealed }
+  'POST /api/settings/service-account/upload': { form: { file: File }; response: ServiceAccountUploaded }
   'GET /api/settings/timezones': { response: string[] }
   'GET /api/setup/status': { response: SetupStatus }
   'GET /api/stats/': { response: DashboardStats }

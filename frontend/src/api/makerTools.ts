@@ -881,9 +881,7 @@ export const checkTmdbPosterAvailability = async (
  * The file is saved under the given `filename` (must match `{title} ({year}).psd`).
  */
 export const uploadPsdToExportFolder = async (file: File, filename: string): Promise<void> => {
-  await client.put(`/api/maker-tools/psd-exports/${encodeURIComponent(filename)}`, file, {
-    headers: { 'Content-Type': 'application/octet-stream' },
-  })
+  await api('PUT /api/maker-tools/psd-exports/{filename}', { path: { filename }, file })
 }
 // ---------------------------------------------------------------------------
 // Poster reminders — items flagged on a maker / artwork card to come back to later
@@ -987,11 +985,8 @@ export const listPosterExports = (q: PosterExportQuery): Promise<PosterExportLis
   return api('GET /api/maker-tools/poster-exports', { query: params })
 }
 
-const posterExportPath = (file: Pick<PosterExportFile, 'name'>) =>
-  `/api/maker-tools/poster-exports/${encodeURIComponent(file.name)}`
-
 /** URL of one export for <img> tags; `thumb` gets a small JPEG preview. API_URL-prefixed like the
  * other source-image previews. */
 export const getPosterExportUrl = (file: Pick<PosterExportFile, 'name' | 'source'>, thumb = false): string =>
-  `${API_URL}${posterExportPath(file)}?source=${file.source}${thumb ? '&thumb=1' : ''}`
+  `${API_URL}/api/maker-tools/poster-exports/${encodeURIComponent(file.name)}?source=${file.source}${thumb ? '&thumb=1' : ''}`
 

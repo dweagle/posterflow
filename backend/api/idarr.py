@@ -6,7 +6,7 @@ import time
 import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -21,7 +21,7 @@ from api.idarr_models import (
     CACHE_CLEANUPS, PENDING_ACTIONS, IdarrCacheCleaned, IdarrCacheStats, IdarrConfig,
     IdarrIgnoredTitleAdded, IdarrIgnoredTitleRemoved, IdarrIgnoredTitles, IdarrIgnoredTitlesImported, IdarrIgnoredTitlesReplaced,
     IdarrLastRun, IdarrPendingCandidates, IdarrPendingCleared, IdarrPendingCount, IdarrPendingIgnored, IdarrPendingMatches, IdarrPendingResolved,
-    IdarrPurgedTitle, IdarrRunResult, IdarrRunReverted, IdarrSourceFileArchived, MakerIdarrConfig,
+    IdarrPurgedTitle, IdarrRunResult, IdarrRunReverted, IdarrSourceFileArchived, IdarrUploadsStored, MakerIdarrConfig,
 )
 from database import get_db
 from models.idarr import IdarrAssetCache, IdarrPendingMatch, IdarrRun, upsert_idarr_asset_cache, upsert_idarr_pending_match, make_pending_entry_payload, resolve_idarr_scope_token, normalize_idarr_asset_type, build_idarr_asset_key, strip_idarr_conflict_token, is_id_keyed_idarr_key, idarr_ignore_identity, normalize_idarr_ignored_entry
@@ -994,7 +994,7 @@ def store_idarr_upload(source_dir: Path, is_asset_drive: bool, filename: str, pa
     return True
 
 
-def _idarr_uploads_stored(sync_target_index: int, source_dir: Path, uploaded: list[str], skipped: list[str]) -> Dict[str, Any]:
+def _idarr_uploads_stored(sync_target_index: int, source_dir: Path, uploaded: list[str], skipped: list[str]) -> IdarrUploadsStored:
     """What the quick add's file step answers: the names stored and skipped. 400 when nothing was stored."""
     if not uploaded:
         raise HTTPException(status_code=400, detail="No valid image files were uploaded")
@@ -1007,17 +1007,12 @@ def _idarr_uploads_stored(sync_target_index: int, source_dir: Path, uploaded: li
         skipped_count=len(skipped),
     )
 
-    return {
-        "success": True,
-        "source_dir": str(source_dir),
-        "uploaded_count": len(uploaded),
-        "skipped_count": len(skipped),
-        "uploaded": uploaded,
-        "skipped": skipped,
-    }
+    return IdarrUploadsStored(
+        success=True, source_dir=str(source_dir), uploaded_count=len(uploaded), skipped_count=len(skipped), uploaded=uploaded, skipped=skipped,
+    )
 
 
-def store_idarr_uploads(db: Session, sync_target_index: int, files: list[tuple[str, bytes | None]]) -> Dict[str, Any]:
+def store_idarr_uploads(db: Session, sync_target_index: int, files: list[tuple[str, bytes | None]]) -> IdarrUploadsStored:
     """The quick add's file step for (name, bytes) pairs: into the sync target's source folder. A pair
     with no bytes is a file that was not read. 400 as idarr_upload_target, or when nothing was stored."""
     source_dir, is_asset_drive = idarr_upload_target(db, sync_target_index)
@@ -1033,7 +1028,7 @@ async def upload_maker_idarr_files(
     sync_target_index: int = Form(...),
     files: list[UploadFile] = File(...),
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> IdarrUploadsStored:
     """Upload poster-maker files into the selected IDarr sync target source folder."""
     if not files:
         raise HTTPException(status_code=400, detail="No files provided")

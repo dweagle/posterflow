@@ -234,3 +234,13 @@ def test_the_backup_folder_answers_with_these_fields_and_no_others(client, monke
     }
     assert client.get("/api/settings/backup-storage").json() == {"path": str(kept), "retention": 3, "default_path": backups, "is_docker": True}
     assert client.post("/api/settings/backup-storage", json={"path": "", "retention": 5}).json() == {"path": "", "retention": 5, "default_path": backups}
+
+
+def test_uploading_a_service_account_answers_with_a_message_and_where_it_was_kept(client, test_db, tmp_path, monkeypatch):
+    monkeypatch.setattr(app_settings, "config_dir", tmp_path)
+
+    answer = client.post("/api/settings/service-account/upload", files={"file": ("my account.json", b'{"type":"service_account"}', "application/json")}).json()
+
+    kept = list((tmp_path / "service_accounts").glob("my_account_*.json"))
+    assert len(kept) == 1
+    assert answer == {"message": "Service account JSON uploaded successfully", "path": str(kept[0])}

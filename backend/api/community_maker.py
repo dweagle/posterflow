@@ -40,7 +40,7 @@ from models.setting import get_setting_value
 from services.community_reconcile import _load_json_setting, _token_exp
 from services.maker_export_picker import (_EXPORT_COLLECTION, _export_looks_like_person, _export_requested_slots, _export_slot,
                                           _export_slot_requested, list_request_exports)
-from util.api_models import AnswerModel
+from util.api_models import FILE_BODY, AnswerModel
 from util.constants import year_regex
 from util.data.extract import extract_ids
 from util.image_types import IMAGE_CONTENT_TYPES
@@ -469,19 +469,19 @@ def _add_to_idarr(db: Session, index: int, files: list[tuple[str, bytes]],
             _purge(_parts, PART_TTL, now)
             entry = _parts.setdefault(batch, {"at": now, "names": []})
             entry["at"] = now
-            entry["names"] += [name for name in stored["uploaded"] if name not in entry["names"]]
+            entry["names"] += [name for name in stored.uploaded if name not in entry["names"]]
             if n < of:
-                return stored["uploaded_count"], None, ""
-            stored = dict(stored, uploaded=list(_parts.pop(batch)["names"]))
+                return stored.uploaded_count, None, ""
+            stored = stored.model_copy(update={"uploaded": list(_parts.pop(batch)["names"])})
     config = load_runtime_config(db)
     if not config.auto_rename_quick_add:
-        return stored["uploaded_count"], None, ""
+        return stored.uploaded_count, None, ""
     sync_after = bool(config.auto_upload_quick_add)
     try:
-        job = start_idarr_job(StartIdarrRequest(sync_target_index=index, source_filenames=stored["uploaded"], sync_after_run=sync_after), db)
+        job = start_idarr_job(StartIdarrRequest(sync_target_index=index, source_filenames=stored.uploaded, sync_after_run=sync_after), db)
     except HTTPException as exc:
-        return stored["uploaded_count"], None, str(exc.detail)
-    return stored["uploaded_count"], {"id": job.id, "index": index, "sync_after": sync_after}, ""
+        return stored.uploaded_count, None, str(exc.detail)
+    return stored.uploaded_count, {"id": job.id, "index": index, "sync_after": sync_after}, ""
 
 
 def _did(result: dict, label: str) -> str:
@@ -695,11 +695,7 @@ def upload_files(where: str, row_id: str, files: list[UploadFile] = File(...), a
 
 # ---- A finish's own JPGs: sent one by one, then uploaded together ----
 
-# The poster's bytes are the body
-_IMAGE_BODY = {"requestBody": {"required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}}
-
-
-@router.put("/{where}/{row_id}/posters/{filename}", openapi_extra=_IMAGE_BODY)
+@router.put("/{where}/{row_id}/posters/{filename}", openapi_extra=FILE_BODY)
 async def stage_poster(where: str, row_id: str, filename: str, request: Request) -> PostersStaged:
     """Hold one exported poster for the row's next upload. A name sent twice keeps the later bytes."""
     key = _check(where, row_id)

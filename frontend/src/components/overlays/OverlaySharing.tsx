@@ -7,7 +7,7 @@ import {
   getOverlayExportOptions,
   importOverlays,
   type OverlayImportContents,
-  type OverlayImportResult,
+  type OverlaysImported,
   type OverlayTypeInfo,
   type OverlaysConfig,
 } from '../../api/overlays'
@@ -115,7 +115,7 @@ type ImportProps = {
   file: File
   contents: OverlayImportContents
   onClose: () => void
-  onImported: (result: OverlayImportResult) => void
+  onImported: (result: OverlaysImported) => void
 }
 
 // What a file holds, to pick from. The overlays picked are added to the page switched off.

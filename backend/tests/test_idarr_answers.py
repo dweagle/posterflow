@@ -1001,3 +1001,15 @@ def test_setting_a_source_file_aside_refuses_what_it_cannot_do(client, test_db, 
     no_name = _archive(client, filename=" ")
     assert (no_name.status_code, no_name.json()) == (400, {"detail": "filename is required"})
     assert _archive(client).status_code == 422
+
+
+def test_an_upload_answers_with_the_folder_and_the_names_stored_and_skipped(client, test_db, tmp_path):
+    source = tmp_path / "source"
+    _store(test_db, maker_tools_idarr_config={"sync_targets": [{"personal_drive_id": "drive-1", "source_dir": str(source)}]})
+    files = [("files", ("a.jpg", b"one", "image/jpeg")), ("files", ("notes.txt", b"x", "text/plain")), ("files", ("b.png", b"two", "image/png"))]
+
+    answer = client.post("/api/idarr/upload", data={"sync_target_index": "0"}, files=files).json()
+
+    assert _differences(answer, {
+        "success": True, "source_dir": str(source), "uploaded_count": 2, "skipped_count": 1, "uploaded": ["a.jpg", "b.png"], "skipped": ["notes.txt"],
+    }) == []

@@ -674,6 +674,11 @@ class SettingsSaved(BaseModel):
     count: int
 
 
+class ServiceAccountUploaded(BaseModel):
+    message: str
+    path: str  # where the file was kept, which is also the saved setting
+
+
 class NotificationSettingsSaved(BaseModel):
     message: str
 
@@ -1126,7 +1131,7 @@ def save_bulk_settings(settings: Dict[str, str], db: Session = Depends(get_db)) 
 async def upload_service_account_json(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-) -> Dict[str, str]:
+) -> ServiceAccountUploaded:
     """Upload and persist a Google service account JSON file path."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="Missing file name")
@@ -1165,10 +1170,7 @@ async def upload_service_account_json(
         log_success_message = "Service account JSON uploaded"
         log_info(LogTags.API, log_success_message, saved_path=str(saved_path))
 
-        return {
-            "message": "Service account JSON uploaded successfully",
-            "path": str(saved_path),
-        }
+        return ServiceAccountUploaded(message="Service account JSON uploaded successfully", path=str(saved_path))
     except HTTPException:
         raise
     except Exception as e:

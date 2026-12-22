@@ -28,6 +28,7 @@ from services import tvdb
 from services import gemini_kept
 from services.maker_export_picker import (SETTING_POSTER_EXPORT_FOLDER, SETTING_PSD_IMAGE_EXPORT_FOLDER, SETTING_PSD_IMAGE_EXPORT_FOLDER_MM2K,
                                           _EXPORT_PICKER_EXTS, _EXPORT_PICKER_SOURCES, _export_picker_roots, list_request_exports)
+from util.api_models import FILE_BODY
 from util.data.extract import TMDB_TAG_RE
 from util.image_types import IMAGE_EXTENSIONS
 from util.id_providers import ID_PROVIDER_PATTERN
@@ -527,8 +528,16 @@ def serve_psd_export(filename: str, token: str = "", exp: str = "", style: str =
     )
 
 
-@router.put("/psd-exports/{filename}")
-async def upload_psd_to_export_folder(filename: str, request: Request, style: str = "", db: Session = Depends(get_db)) -> Response:
+class ExportSaved(BaseModel):
+    """A file an editor panel sent, written to its export folder."""
+
+    filename: str
+    saved: Literal[True]
+    folder: str  # shown in the panel's "Saved" note
+
+
+@router.put("/psd-exports/{filename}", openapi_extra=FILE_BODY)
+async def upload_psd_to_export_folder(filename: str, request: Request, style: str = "", db: Session = Depends(get_db)) -> ExportSaved:
     """Accept a PSD file upload and save it to the style's configured export folder.
 
     Used when 'Use Existing PSD' detects no file at the expected path — the user
@@ -553,11 +562,11 @@ async def upload_psd_to_export_folder(filename: str, request: Request, style: st
         log_error(LogTags.API, f"PSD upload failed: {exc}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=f"Failed to save uploaded PSD: {exc}")
 
-    return JSONResponse({"filename": filename, "saved": True, "folder": str(save_dir)})
+    return ExportSaved(filename=filename, saved=True, folder=str(save_dir))
 
 
-@router.put("/image-exports/{filename}")
-async def save_image_export(filename: str, request: Request, style: str = "", db: Session = Depends(get_db)) -> Response:
+@router.put("/image-exports/{filename}", openapi_extra=FILE_BODY)
+async def save_image_export(filename: str, request: Request, style: str = "", db: Session = Depends(get_db)) -> ExportSaved:
     """Write an exported image (JPG/PNG/…) to the style's configured image export folder.
 
     Used by the Photopea wrapper's Export-As / JPG button when an image export
@@ -584,12 +593,11 @@ async def save_image_export(filename: str, request: Request, style: str = "", db
         log_error(LogTags.API, f"Image export save failed: {exc}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=f"Failed to save image: {exc}")
 
-    # folder is shown in the panel's "Saved → <path>" note.
-    return JSONResponse({"filename": filename, "saved": True, "folder": str(save_dir)})
+    return ExportSaved(filename=filename, saved=True, folder=str(save_dir))
 
 
-@router.put("/logo-exports/{filename}")
-async def save_logo_export(filename: str, request: Request, db: Session = Depends(get_db)) -> Response:
+@router.put("/logo-exports/{filename}", openapi_extra=FILE_BODY)
+async def save_logo_export(filename: str, request: Request, db: Session = Depends(get_db)) -> ExportSaved:
     """Write a logo PNG (the panel's Logo button — the PSD's LOGO group, trimmed) to the
     configured logo export folder.
 
@@ -616,11 +624,11 @@ async def save_logo_export(filename: str, request: Request, db: Session = Depend
         log_error(LogTags.API, f"Logo export save failed: {exc}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=f"Failed to save logo: {exc}")
 
-    return JSONResponse({"filename": filename, "saved": True, "folder": str(save_dir)})
+    return ExportSaved(filename=filename, saved=True, folder=str(save_dir))
 
 
-@router.put("/squareart-exports/{filename}")
-async def save_squareart_export(filename: str, request: Request, db: Session = Depends(get_db)) -> Response:
+@router.put("/squareart-exports/{filename}", openapi_extra=FILE_BODY)
+async def save_squareart_export(filename: str, request: Request, db: Session = Depends(get_db)) -> ExportSaved:
     """Write a panel-cropped square-art JPG to the square art export folder (shared with the
     gallery crop tool). Bytes arrive already cropped client-side.
     400s when unconfigured so the panel falls back to a browser download.
@@ -645,11 +653,11 @@ async def save_squareart_export(filename: str, request: Request, db: Session = D
         log_error(LogTags.API, f"Square art export save failed: {exc}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=f"Failed to save square art: {exc}")
 
-    return JSONResponse({"filename": filename, "saved": True, "folder": str(save_dir)})
+    return ExportSaved(filename=filename, saved=True, folder=str(save_dir))
 
 
-@router.put("/background-exports/{filename}")
-async def save_background_export(filename: str, request: Request, db: Session = Depends(get_db)) -> Response:
+@router.put("/background-exports/{filename}", openapi_extra=FILE_BODY)
+async def save_background_export(filename: str, request: Request, db: Session = Depends(get_db)) -> ExportSaved:
     """Write a background JPG the Photoshop panel saved from an edit tab (Save BG) to the background
     export folder, the one the gallery's background saves use.
     400s when unconfigured so the panel falls back to its own folder.
@@ -674,11 +682,11 @@ async def save_background_export(filename: str, request: Request, db: Session = 
         log_error(LogTags.API, f"Background export save failed: {exc}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=f"Failed to save background: {exc}")
 
-    return JSONResponse({"filename": filename, "saved": True, "folder": str(save_dir)})
+    return ExportSaved(filename=filename, saved=True, folder=str(save_dir))
 
 
-@router.put("/poster-exports/{filename}")
-async def save_poster_export(filename: str, request: Request, db: Session = Depends(get_db)) -> Response:
+@router.put("/poster-exports/{filename}", openapi_extra=FILE_BODY)
+async def save_poster_export(filename: str, request: Request, db: Session = Depends(get_db)) -> ExportSaved:
     """Write a poster JPG (the panel's Poster button — the selected poster layer, exported alone
     and named by its tag: plain / - Season N / - Specials) to the poster export folder.
     400s when unconfigured so the panel falls back to a browser download.
@@ -703,7 +711,7 @@ async def save_poster_export(filename: str, request: Request, db: Session = Depe
         log_error(LogTags.API, f"Poster export save failed: {exc}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=f"Failed to save poster: {exc}")
 
-    return JSONResponse({"filename": filename, "saved": True, "folder": str(save_dir)})
+    return ExportSaved(filename=filename, saved=True, folder=str(save_dir))
 
 
 # ---------------------------------------------------------------------------

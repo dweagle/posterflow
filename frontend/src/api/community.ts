@@ -148,19 +148,11 @@ export const uploadClaimExports = (where: ClaimWhere, id: string, files: ExportR
   })
 
 /** Upload files from this computer (a drop on the card, the file dialog). */
-export const uploadClaimFiles = (where: ClaimWhere, id: string, files: File[], settings: ClaimUploadSettings, token: string | null, part: ClaimUploadPart | null = null): Promise<ClaimUploadResult> => {
-  const form = new FormData()
-  form.append('action', settings.action)
-  if (settings.drive) form.append('drive', settings.drive)
-  if (token) form.append('token', token)
-  if (part) {
-    form.append('batch', part.batch)
-    form.append('part', String(part.part))
-    form.append('of', String(part.of))
-  }
-  files.forEach((file) => form.append('files', file))
-  return postData(`/api/maker-tools/community/${where}/${encodeURIComponent(id)}/upload-files`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
-}
+export const uploadClaimFiles = (where: ClaimWhere, id: string, files: File[], settings: ClaimUploadSettings, token: string | null, part: ClaimUploadPart | null = null): Promise<ClaimUploadResult> =>
+  api('POST /api/maker-tools/community/{where}/{row_id}/upload-files', {
+    path: { where, row_id: id },
+    form: { action: settings.action, drive: settings.drive || undefined, token: token || undefined, ...(part ?? {}), files },
+  })
 
 /** Mark a claimed request or list item complete. Answers with the row's new status and names. */
 export const completeClaim = <T>(where: ClaimWhere, id: string, token: string): Promise<T> => postData(`/api/maker-tools/community/${where}/${encodeURIComponent(id)}/complete`, { token })

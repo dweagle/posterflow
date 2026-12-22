@@ -34,7 +34,7 @@ describe('what the upload and complete calls for a claimed request send', () => 
     }])
   })
 
-  it('sends files from this computer as a form, by a hand-written address', async () => {
+  it('sends files from this computer as a form', async () => {
     requests.answer = result
     const file = new File(['x'], 'mine.jpg', { type: 'image/jpeg' })
     expect(await uploadClaimFiles('requests', ID, [file], { action: 'idarr', drive: 'scope:tok-one' }, 'my-token', { batch: 'abcdef0123456789', part: 1, of: 2 })).toEqual(result)

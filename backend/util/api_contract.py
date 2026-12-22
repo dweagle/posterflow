@@ -6,7 +6,7 @@ After changing a typed route or one of its models, run from backend/:  python -m
 import json
 import re
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from fastapi import APIRouter
 from fastapi.openapi.utils import get_openapi
@@ -21,7 +21,7 @@ TYPED_ROUTERS: tuple[APIRouter, ...] = (
     stats.router, drives.router, artwork_drives.router, tools.router, community.router, maker_export.router, artwork_finder.router,
     settings.router, overlays.router, idarr.router, asset_upload.router, asset_manager.router, artwork_unmatched.router,
 )
-# Routes of a typed router that answer a file, take one, pass on another service's answer, or are another service's to call. The frontend writes their address itself
+# Routes of a typed router that answer a file, pass on another service's answer, or are another service's to call. The frontend writes their address itself
 NOT_TYPED: tuple[str, ...] = (
     "GET /api/artwork-finder/apple-image-proxy",
     "GET /api/artwork-finder/fanart-image-proxy",
@@ -29,37 +29,23 @@ NOT_TYPED: tuple[str, ...] = (
     "GET /api/artwork-finder/local-image",
     "GET /api/artwork-finder/tmdb-download",
     "GET /api/backup/",
-    "POST /api/backup/",
     "GET /api/community/claim-index",
     "GET /api/community/lists",
     "POST /api/community/lists",
     "GET /api/community/requests",
     "GET /api/idarr/pending-matches/source-image",
-    "POST /api/idarr/upload",
     "GET /api/job-logs/{job_type}/{filename}/download",
-    "PUT /api/maker-tools/background-exports/{filename}",
     "POST /api/maker-tools/community/{where}/{row_id}/complete",
-    "PUT /api/maker-tools/community/{where}/{row_id}/posters/{filename}",
-    "POST /api/maker-tools/community/{where}/{row_id}/upload-files",
     "GET /api/maker-tools/gemini-image/file",
-    "PUT /api/maker-tools/image-exports/{filename}",
-    "PUT /api/maker-tools/logo-exports/{filename}",
     "GET /api/maker-tools/photoshop-plugin.ccx",
     "GET /api/maker-tools/poster-exports/{filename}",
-    "PUT /api/maker-tools/poster-exports/{filename}",
     "GET /api/maker-tools/psd-exports/{filename}",
-    "PUT /api/maker-tools/psd-exports/{filename}",
-    "PUT /api/maker-tools/squareart-exports/{filename}",
     "GET /api/maker-tools/tmdb/image-proxy",
     "POST /api/maker-tools/tmdb/psd-export",
     "GET /api/maker-tools/tvdb/image-proxy",
-    "POST /api/overlays/badges",
     "GET /api/overlays/badges/{image_id}",
     "GET /api/overlays/export",
     "GET /api/overlays/images/{type_key}/{key}",
-    "POST /api/overlays/images/{type_key}/{key}",
-    "POST /api/overlays/import",
-    "POST /api/overlays/import/read",
     "POST /api/overlays/preview",
     "GET /api/posterflow/asset-upload/plex-thumb",
     "GET /api/posterflow/asset-upload/upload-cache/export",
@@ -67,11 +53,9 @@ NOT_TYPED: tuple[str, ...] = (
     "POST /api/posterflow/asset-upload/webhook/jellyfin",
     "POST /api/posterflow/asset-upload/webhook/plex",
     "POST /api/posterflow/asset-upload/webhook/tofa",
-    "POST /api/posterflow/border-replacer/overlays/upload",
     "GET /api/posterflow/border-replacer/overlays/{name}/image",
     "GET /api/posterflow/border-replacer/preview",
     "GET /api/posterflow/drive-image",
-    "POST /api/settings/service-account/upload",
     "GET /api/stats/artwork/{artwork_id}/image",
     "GET /api/stats/posters/{poster_id}/image",
 )
@@ -87,6 +71,8 @@ METHODS = ("get", "post", "put", "patch", "delete")
 SIMPLE_TYPES = {"string": "string", "integer": "number", "number": "number", "boolean": "boolean", "null": "null"}
 # Words in a schema that say nothing about its type
 NOTES = {"title", "description", "default", "examples"}
+# The two ways a route is sent a file: in a form beside its other fields, or as the whole body
+FORM, FILE = "multipart/form-data", "application/octet-stream"
 
 
 class Unsupported(ValueError):
@@ -141,10 +127,10 @@ def _ts(schema: dict[str, Any], where: str) -> str:
     raise Unsupported(f"{where}: no TypeScript for {json.dumps(schema)[:200]}")
 
 
-def _fields(schema: dict[str, Any], where: str) -> list[str]:
+def _fields(schema: dict[str, Any], where: str, field: Callable[[dict[str, Any], str], str] = _ts) -> list[str]:
     required = set(schema.get("required", ()))
     return [
-        f"{_field_name(name)}{'' if name in required else '?'}: {_ts(body, f'{where}.{name}')}"
+        f"{_field_name(name)}{'' if name in required else '?'}: {field(body, f'{where}.{name}')}"
         for name, body in schema["properties"].items()
     ]
 
@@ -180,12 +166,44 @@ def _answer(operation: dict[str, Any], where: str) -> str:
     return _ts(schema, f"{where} answer")
 
 
+def _is_file(schema: dict[str, Any]) -> bool:
+    return schema.get("type") == "string" and schema.get("format") == "binary"
+
+
+def _form_field(schema: dict[str, Any], where: str) -> str:
+    """A form's field: a file, a list of files, or a plain value."""
+    if _is_file(schema):
+        return "File"
+    if schema.get("type") == "array" and _is_file(schema.get("items", {})):
+        return "File[]"
+    return _ts(schema, where)
+
+
+def _form_model(body: dict[str, Any]) -> str | None:
+    """The name of the model FastAPI makes for a form's fields."""
+    schema = body.get("content", {}).get(FORM, {}).get("schema", {})
+    return schema["$ref"].rsplit("/", 1)[-1] if "$ref" in schema else None
+
+
+def _sent(body: dict[str, Any], models: dict[str, Any], where: str) -> str:
+    """What a route is sent: JSON as `body`, a form's fields as `form`, or a file that is the whole body as `file`."""
+    kinds, optional = set(body["content"]), "" if body.get("required") else "?"
+    if kinds == {"application/json"}:
+        return f"body{optional}: {_ts(body['content']['application/json']['schema'], f'{where} body')}"
+    if kinds == {FORM}:
+        fields = models[_form_model(body)] if _form_model(body) else body["content"][FORM]["schema"]
+        return f"form{optional}: {{ {'; '.join(_fields(fields, f'{where} form', _form_field))} }}"
+    if kinds == {FILE}:
+        return f"file{optional}: Blob"
+    raise Unsupported(f"{where}: no type for a body sent as {sorted(kinds)}")
+
+
 def _parameter(parameter: dict[str, Any], where: str) -> str:
     name = parameter["name"]
     return f"{_field_name(name)}{'' if parameter.get('required') else '?'}: {_ts(parameter['schema'], f'{where} {name}')}"
 
 
-def _route(method: str, path: str, operation: dict[str, Any]) -> str:
+def _route(method: str, path: str, operation: dict[str, Any], models: dict[str, Any]) -> str:
     where = f"{method.upper()} {path}"
     parameters = operation.get("parameters", ())
     elsewhere = sorted({parameter["in"] for parameter in parameters} - {"path", "query"})
@@ -198,11 +216,8 @@ def _route(method: str, path: str, operation: dict[str, Any]) -> str:
             fields = "; ".join(_parameter(parameter, where) for parameter in found)
             optional = "" if any(parameter.get("required") for parameter in found) else "?"
             parts.append(f"{place}{optional}: {{ {fields} }}")
-    body = operation.get("requestBody")
-    if body:
-        if set(body["content"]) != {"application/json"}:
-            raise Unsupported(f"{where}: only JSON bodies are typed, this route takes {sorted(body['content'])}")
-        parts.append(f"body{'' if body.get('required') else '?'}: {_ts(body['content']['application/json']['schema'], f'{where} body')}")
+    if operation.get("requestBody"):
+        parts.append(_sent(operation["requestBody"], models, where))
     parts.append(f"response: {_answer(operation, where)}")
     return f"  '{where}': {{ {'; '.join(parts)} }}\n"
 
@@ -234,11 +249,14 @@ def render(routers: Iterable[APIRouter] = TYPED_ROUTERS, left_out: Iterable[str]
     routers, left_out = tuple(routers), tuple(left_out)
     description = _description(routers, left_out)
     # Routes first: what a route cannot have typed is said of the route, not of a model it uses
+    described = description.get("components", {}).get("schemas", {})
     routes = "".join(
-        _route(method, path, description["paths"][path][method.lower()])
+        _route(method, path, description["paths"][path][method.lower()], described)
         for method, path in (route.split(" ", 1) for route in typed_routes(routers, left_out))
     )
-    models = {_model_name(name): body for name, body in description.get("components", {}).get("schemas", {}).items() if name not in ERROR_MODELS}
+    # A form's fields are listed on its route, so the model FastAPI makes for them is not written
+    forms = {_form_model(operation.get("requestBody", {})) for operations in description["paths"].values() for operation in operations.values()}
+    models = {_model_name(name): body for name, body in described.items() if name not in ERROR_MODELS and name not in forms}
     blocks = [HEADER] + [_model(name, models[name]) for name in sorted(models)]
     blocks.append(f"// Every typed route: what it takes and what it answers\nexport interface ApiRoutes {{\n{routes}}}\n")
     return "\n".join(blocks)

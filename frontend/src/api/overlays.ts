@@ -1,7 +1,7 @@
-import client, { downloadFile, getData, postData } from './http'
+import client, { downloadFile, getData } from './http'
 import type {
-  OverlayBorderChoice, OverlayDefinition, OverlayField, OverlayFont, OverlayImage, OverlayImageList, OverlayPlacement, OverlayRuleField, OverlayRuleValue,
-  OverlayRunRequest, OverlaysConfig as SavedOverlaysConfig, OverlayTypeConfig, OverlayTypeInfo,
+  OverlayBorderChoice, OverlayDefinition, OverlayField, OverlayFont, OverlayImage, OverlayImageList, OverlayImportContents, OverlayPlacement, OverlayRuleField,
+  OverlayRuleValue, OverlayRunRequest, OverlaysConfig as SavedOverlaysConfig, OverlaysImported, OverlayTypeConfig, OverlayTypeInfo,
 } from './generated/apiTypes'
 import { api } from './typedApi'
 import type { Narrowed, Plain } from './typedApi'
@@ -134,22 +134,15 @@ export const getOverlayImages = async (type: string, set?: OverlayImageSet) =>
 export const fetchOverlayImage = async (type: string, key: string, set?: OverlayImageSet): Promise<Blob> =>
   getData<Blob>(`/api/overlays/images/${encodeURIComponent(type)}/${encodeURIComponent(key)}`, { params: setParams(set), responseType: 'blob' })
 
-export const uploadOverlayImage = async (type: string, key: string, file: File, set?: OverlayImageSet): Promise<{ success: boolean; type: string; key: string; set: OverlayImageSet; custom: boolean; width: number; height: number }> => {
-  const formData = new FormData()
-  formData.append('file', file)
-  return postData(`/api/overlays/images/${encodeURIComponent(type)}/${encodeURIComponent(key)}`, formData, { params: setParams(set), headers: { 'Content-Type': 'multipart/form-data' } })
-}
+export const uploadOverlayImage = async (type: string, key: string, file: File, set?: OverlayImageSet) =>
+  api('POST /api/overlays/images/{type_key}/{key}', { path: { type_key: type, key }, query: { set: set || undefined }, form: { file } })
 
 export const deleteOverlayImage = async (type: string, key: string, set?: OverlayImageSet) =>
   api('DELETE /api/overlays/images/{type_key}/{key}', { path: { type_key: type, key }, query: { set: set || undefined } })
 
 // ── a custom overlay's own picture: every upload gets a new id, which the overlay's option holds ──
 
-export const uploadCustomBadge = async (file: File): Promise<{ success: boolean; id: string; width: number; height: number }> => {
-  const formData = new FormData()
-  formData.append('file', file)
-  return postData('/api/overlays/badges', formData, { headers: { 'Content-Type': 'multipart/form-data' } })
-}
+export const uploadCustomBadge = async (file: File) => api('POST /api/overlays/badges', { form: { file } })
 
 export const fetchCustomBadge = async (id: string): Promise<Blob> => {
   const resp = await client.get(`/api/overlays/badges/${encodeURIComponent(id)}`, { responseType: 'blob' })
@@ -174,50 +167,12 @@ export const exportOverlays = async (picks: { type: string; index: number }[], i
   await downloadFile(`/api/overlays/export?${params.toString()}`, { fallbackName: 'posterflow-overlays.zip' })
 }
 
-export interface OverlayImportItem {
-  index: number  // its place in the file
-  type: string
-  type_label: string
-  name: string
-  badges: number | null  // a custom overlay's badges; null for the other types
-  images: number
-  missing_images: number
-  notes: string[]
-}
-
-// A built-in type's replaced images that the file carries; `replaces` = how many the user also replaced here.
-export interface OverlayImportImages {
-  type: string
-  label: string
-  noun: string
-  count: number
-  replaces: number
-}
-
-export interface OverlayImportContents {
-  file: string
-  overlays: OverlayImportItem[]
-  images: OverlayImportImages[]
-  unknown: number  // overlays this version cannot read (a type it does not have)
-}
-
-export interface OverlayImportResult {
-  success: boolean
-  overlays: { type: string; overlay: OverlayDefinition }[]
-  images: Record<string, number>
-}
-
-const fileForm = (file: File, fields: Record<string, string> = {}) => {
-  const formData = new FormData()
-  formData.append('file', file)
-  Object.entries(fields).forEach(([key, value]) => formData.append(key, value))
-  return formData
-}
+// What a shared file holds, and what importing from it gave: the backend's own models
+export type { OverlayImportContents, OverlaysImported }
 
 // What a file holds. Nothing is stored.
-export const readOverlayImport = async (file: File): Promise<OverlayImportContents> =>
-  postData('/api/overlays/import/read', fileForm(file), { headers: { 'Content-Type': 'multipart/form-data' } })
+export const readOverlayImport = async (file: File) => api('POST /api/overlays/import/read', { form: { file } })
 
 // The overlays picked come back switched off, for the page to add and save. The images of `imageTypes` are stored at once.
-export const importOverlays = async (file: File, picks: number[], imageTypes: string[] = []): Promise<OverlayImportResult> =>
-  postData('/api/overlays/import', fileForm(file, { overlays: picks.join(','), images: imageTypes.join(',') }), { headers: { 'Content-Type': 'multipart/form-data' } })
+export const importOverlays = async (file: File, picks: number[], imageTypes: string[] = []) =>
+  api('POST /api/overlays/import', { form: { file, overlays: picks.join(','), images: imageTypes.join(',') } })

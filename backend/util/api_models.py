@@ -8,6 +8,8 @@ from models.job import JOB_STATUS_PENDING, JobStatus
 
 # For a row a route builds as a plain dict: a key it leaves out stays left out, and a key no model names is refused
 AS_BUILT = ConfigDict(extra="forbid")
+# For a route that reads the request's bytes as one file: its `openapi_extra`, so the typed call sends a file
+FILE_BODY = {"requestBody": {"required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}}
 
 
 class AnswerModel(BaseModel):

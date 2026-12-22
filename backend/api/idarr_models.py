@@ -295,6 +295,17 @@ class IdarrPurgedTitle(BaseModel):
     imdb_id: str | None
 
 
+class IdarrUploadsStored(BaseModel):
+    """Files put in a sync target's source folder, by name."""
+
+    success: Literal[True]
+    source_dir: str
+    uploaded_count: int
+    skipped_count: int
+    uploaded: List[str]
+    skipped: List[str]  # not an image, or one that could not be read
+
+
 class IdarrCacheCleaned(BaseModel):
     success: Literal[True]
     action: Literal[*CACHE_CLEANUPS]

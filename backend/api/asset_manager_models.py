@@ -26,6 +26,12 @@ class BorderOverlays(BaseModel):
     overlays: List[BorderOverlay]
 
 
+class BorderOverlayUploaded(BaseModel):
+    success: Literal[True]
+    name: str
+    source: Literal["user"]
+
+
 class BorderOverlayDeleted(BaseModel):
     success: Literal[True]
     deleted: str

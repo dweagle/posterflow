@@ -1493,3 +1493,14 @@ def test_a_run_that_names_no_workflow_runs_the_default_one(client, test_db, runs
     assert [(dry_run, steps) for _, dry_run, steps in runs] == [(False, EVERY_STEP)] * 3
     assert [job.message for job in test_db.query(Job)] == ["Workflow pending..."] * 3
     assert client.post(f"{BASE}/flow/run", json={"dry_run": "maybe"}).status_code == 422
+
+
+def test_uploading_a_border_overlay_answers_with_its_name_as_the_users_own(client, tmp_path, monkeypatch):
+    from test_asset_manager_api import _overlay_png_bytes
+
+    monkeypatch.setattr("api.asset_manager.USER_OVERLAY_DIR", tmp_path / "frames")
+
+    uploaded = client.post(f"{BASE}/border-replacer/overlays/upload", files={"file": ("my frame.png", _overlay_png_bytes("RGBA"), "image/png")})
+
+    assert uploaded.json() == {"success": True, "name": "my frame.png", "source": "user"}
+    assert (tmp_path / "frames" / "my frame.png").is_file()

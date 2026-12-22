@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 from pathlib import Path
-from typing import Any, Dict
+from typing import Dict
 import zipfile
 import json
 import shutil
@@ -38,6 +38,11 @@ ARTWORK_DRIVES_CACHE = CONFIG_DIR / "artwork_drives_cache.json"
 class BackupSaved(BaseModel):
     message: str
     path: str  # where the zip was written
+
+
+class BackupRestored(BaseModel):
+    message: str
+    restored_files: Dict[str, bool]  # each part of a backup, and whether the file held it
 
 
 @router.get("/")
@@ -80,7 +85,7 @@ def save_backup_to_location(db: Session = Depends(get_db)) -> BackupSaved:
 
 
 @router.post("/")
-async def restore_backup(confirm: bool = False, file: UploadFile = File(...)) -> Dict[str, Any]:
+async def restore_backup(confirm: bool = False, file: UploadFile = File(...)) -> BackupRestored:
     """
     Restore database and configuration from a backup zip file
     """
@@ -188,10 +193,10 @@ async def restore_backup(confirm: bool = False, file: UploadFile = File(...)) ->
                 artwork_cache_restored=restored_files["artwork_drives_cache"],
             )
 
-            return {
-                "message": "Backup restored successfully. Please restart the application for changes to take effect.",
-                "restored_files": restored_files
-            }
+            return BackupRestored(
+                message="Backup restored successfully. Please restart the application for changes to take effect.",
+                restored_files=restored_files,
+            )
             
     except zipfile.BadZipFile:
         log_error(LogTags.BACKUP, f"Invalid zip file\n{traceback.format_exc()}")
