@@ -5,13 +5,17 @@ from typing import Any, Dict, List, Literal
 from pydantic import BaseModel, ConfigDict, Field, create_model, with_config
 from typing_extensions import NotRequired, TypedDict
 
+from models.artwork_drive import ARTWORK_TYPES
 from models.job import JOB_STATUSES
+from util.media_types import TITLE_TYPES
 
 # Rows the routes build or pass on as plain dicts. A key one leaves out stays left out, and a key no model names is refused
 _AS_BUILT = ConfigDict(extra="forbid")
 # The cache cleanups that work on one sync target, and the one that clears out sync targets that are gone
 CACHE_CLEANUPS = ("clear_all", "prune_unmatched", "purge_stale", "prune_targeted")
 CLEAR_GONE_TARGETS = "prune_orphaned_scopes"
+# What can be done with a pending title
+PENDING_ACTIONS = ("resolve", "dismiss", "ignore")
 
 
 class MakerIdarrConfig(BaseModel):
@@ -90,6 +94,153 @@ class IdarrRunResult(BaseModel):
     outcomes: List[IdarrRunOutcome]
     upload_job_id: int | None  # the upload runs as its own job; `finished` waits on it too
     error: str
+
+
+class IdarrPendingCount(BaseModel):
+    count: int  # across every sync target
+
+
+@with_config(_AS_BUILT)
+class IdarrMatchReason(TypedDict):
+    """Why a candidate fits a title: 70 for the same name or 40 for a close one, and 30 for the same year."""
+
+    score: int
+    reasons: List[str]
+    summary: str
+
+
+@with_config(ConfigDict(extra="ignore"))
+class IdarrCandidate(TypedDict):
+    """A TMDB title a pending one might be, as the lookup saved it. One saved by an early version may carry a review, which is left out."""
+
+    tmdb_id: int
+    tvdb_id: int | None
+    imdb_id: str | None
+    title: str
+    year: int | None
+    poster_url: str | None
+    overview: str
+    popularity: float
+    vote_average: float
+    media_type: Literal[*TITLE_TYPES]
+    match_reason: IdarrMatchReason
+
+
+@with_config(_AS_BUILT)
+class IdarrResolutionEvent(TypedDict):
+    """One thing done with a pending title, as it was saved."""
+
+    resolved_at: str
+    source: Literal["manual", "candidate", "tmdb_input"]  # ids typed in, a candidate picked, or a TMDB address typed in
+    action: Literal[*PENDING_ACTIONS]
+    tmdb_id: int | None
+    tvdb_id: int | None
+    imdb_id: str | None
+    candidate_reason: IdarrMatchReason | None  # why the picked candidate fit
+    tmdb_input: NotRequired[str | None]  # the TMDB address as typed; a resolve keeps it
+
+
+@with_config(_AS_BUILT)
+class IdarrSuggestedIds(TypedDict):
+    tmdb_id: int | None
+    tvdb_id: int | None
+    imdb_id: str | None
+
+
+@with_config(_AS_BUILT)
+class IdarrCacheContext(TypedDict):
+    matched: bool
+    last_checked_at: str | None
+    candidate_refreshed_at: str | None
+
+
+@with_config(_AS_BUILT)
+class IdarrPendingEntry(TypedDict):
+    add_tmdb_url_here: str  # a TMDB address, "ignore", or these same words while nothing is filled in
+    google_search: str
+    files: str  # the title's first file, or empty
+
+
+@with_config(_AS_BUILT)
+class IdarrUnmatchedHistory(TypedDict):
+    """How often the last 50 runs left the title unmatched."""
+
+    unmatched_run_count: int
+    last_unmatched_at: str | None
+    source_path: NotRequired[str | None]  # the file the newest of those runs saw; there once a run has named the title
+
+
+@with_config(_AS_BUILT)
+class IdarrPendingItem(TypedDict):
+    """A title waiting in the pending list, with what is saved about it."""
+
+    asset_key: str
+    title: str
+    year: int | None
+    type: str
+    created_at: str | None
+    updated_at: str | None
+    suggested_ids: IdarrSuggestedIds
+    cache_context: IdarrCacheContext
+    preview_url: str | None
+    source_filenames: List[str] | None
+    files_type: Literal[*TITLE_TYPES] | None  # the type the last run gave the title's files
+    asset_subtype: Literal[*ARTWORK_TYPES] | None  # the artwork folder its file sits in
+    pending_status: Literal["resolved", "resolved_renamed"] | None
+    conflict_files: List[str] | None
+    conflict_file_tracked: List[bool] | None
+    conflict_target_name: str | None
+    conflict_file_previews: List[str | None] | None
+    pending_entry: IdarrPendingEntry
+    pending_reason: str | None
+    candidates: List[IdarrCandidate]  # the first 10 saved
+    resolution_history: List[IdarrResolutionEvent]  # the first 20 saved
+    history: IdarrUnmatchedHistory
+
+
+class IdarrPendingMatches(BaseModel):
+    """One page of a sync target's pending titles, newest first."""
+
+    items: List[IdarrPendingItem]
+    total: int  # all of the sync target's pending titles
+    limit: int | None
+    offset: int
+
+
+class IdarrPendingCleared(BaseModel):
+    success: Literal[True]
+    deleted: int
+
+
+class IdarrPendingResolved(BaseModel):
+    success: Literal[True]
+    action: Literal[*PENDING_ACTIONS]  # what was done; "ignore" too when that word was typed as the TMDB address
+    asset_key: str
+
+
+class IdarrPendingIgnored(BaseModel):
+    success: Literal[True]
+    asset_key: str
+    upload_job_id: int | None  # the job that uploads the file as it is, when that was asked for
+
+
+class IdarrPendingCandidates(BaseModel):
+    asset_key: str
+    title: str
+    year: int | None
+    type: Literal[*TITLE_TYPES, "pending"]
+    candidates: List[IdarrCandidate]
+    resolution_history: List[IdarrResolutionEvent]
+
+
+@with_config(_AS_BUILT)
+class IdarrSourceFileArchived(TypedDict):
+    """A source file set aside with the duplicates, or passed over when it is no longer there."""
+
+    success: Literal[True]
+    filename: str
+    archived_path: str | None
+    skipped: NotRequired[Literal[True]]
 
 
 @with_config(_AS_BUILT)

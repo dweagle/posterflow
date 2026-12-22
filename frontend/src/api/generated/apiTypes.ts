@@ -96,6 +96,11 @@ export interface AppriseNotificationSettings {
   features: Record<string, AppriseNotificationFeatureConfigOutput>
 }
 
+export interface ArchiveIdarrSourceFileRequest {
+  filename: string
+  sync_target_index?: number | null
+}
+
 export interface ArrFilterOptions {
   instance: string
   tags: ArrOptionCount[]
@@ -876,6 +881,12 @@ export interface IdarrCacheCleaned {
   purged_items: IdarrPurgedTitle[]
 }
 
+export interface IdarrCacheContext {
+  matched: boolean
+  last_checked_at: string | null
+  candidate_refreshed_at: string | null
+}
+
 export interface IdarrCacheMaintenanceRequest {
   action: 'clear_all' | 'prune_unmatched' | 'purge_stale' | 'prune_targeted' | 'prune_orphaned_scopes'
   days?: number | null
@@ -892,6 +903,20 @@ export interface IdarrCacheStats {
   matched: number
   unmatched: number
   never_checked: number
+}
+
+export interface IdarrCandidate {
+  tmdb_id: number
+  tvdb_id: number | null
+  imdb_id: string | null
+  title: string
+  year: number | null
+  poster_url: string | null
+  overview: string
+  popularity: number
+  vote_average: number
+  media_type: 'movie' | 'show' | 'collection'
+  match_reason: IdarrMatchReason
 }
 
 export interface IdarrConfig {
@@ -989,6 +1014,107 @@ export interface IdarrLastRun {
   unmatched_count?: number
 }
 
+export interface IdarrMatchReason {
+  score: number
+  reasons: string[]
+  summary: string
+}
+
+export interface IdarrPendingCandidates {
+  asset_key: string
+  title: string
+  year: number | null
+  type: 'movie' | 'show' | 'collection' | 'pending'
+  candidates: IdarrCandidate[]
+  resolution_history: IdarrResolutionEvent[]
+}
+
+export interface IdarrPendingCandidatesRequest {
+  asset_key?: string | null
+  title: string
+  year?: number | null
+  type: string
+  sync_target_index?: number | null
+}
+
+export interface IdarrPendingCleared {
+  success: true
+  deleted: number
+}
+
+export interface IdarrPendingCount {
+  count: number
+}
+
+export interface IdarrPendingEntry {
+  add_tmdb_url_here: string
+  google_search: string
+  files: string
+}
+
+export interface IdarrPendingIgnoreUploadRequest {
+  asset_key: string
+  relative_path?: string
+  sync_target_index?: number | null
+  upload?: boolean
+}
+
+export interface IdarrPendingIgnored {
+  success: true
+  asset_key: string
+  upload_job_id: number | null
+}
+
+export interface IdarrPendingItem {
+  asset_key: string
+  title: string
+  year: number | null
+  type: string
+  created_at: string | null
+  updated_at: string | null
+  suggested_ids: IdarrSuggestedIds
+  cache_context: IdarrCacheContext
+  preview_url: string | null
+  source_filenames: string[] | null
+  files_type: 'movie' | 'show' | 'collection' | null
+  asset_subtype: 'logo' | 'background' | 'squareart' | 'card' | null
+  pending_status: 'resolved' | 'resolved_renamed' | null
+  conflict_files: string[] | null
+  conflict_file_tracked: boolean[] | null
+  conflict_target_name: string | null
+  conflict_file_previews: (string | null)[] | null
+  pending_entry: IdarrPendingEntry
+  pending_reason: string | null
+  candidates: IdarrCandidate[]
+  resolution_history: IdarrResolutionEvent[]
+  history: IdarrUnmatchedHistory
+}
+
+export interface IdarrPendingMatches {
+  items: IdarrPendingItem[]
+  total: number
+  limit: number | null
+  offset: number
+}
+
+export interface IdarrPendingResolveRequest {
+  asset_key: string
+  action?: 'resolve' | 'dismiss' | 'ignore'
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  tmdb_input?: string | null
+  tmdb_type?: string | null
+  sync_target_index?: number | null
+  mark_as_renamed?: boolean
+}
+
+export interface IdarrPendingResolved {
+  success: true
+  action: 'resolve' | 'dismiss' | 'ignore'
+  asset_key: string
+}
+
 export interface IdarrPurgedTitle {
   title: string
   year: number | null
@@ -996,6 +1122,17 @@ export interface IdarrPurgedTitle {
   tmdb_id: number | null
   tvdb_id: number | null
   imdb_id: string | null
+}
+
+export interface IdarrResolutionEvent {
+  resolved_at: string
+  source: 'manual' | 'candidate' | 'tmdb_input'
+  action: 'resolve' | 'dismiss' | 'ignore'
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+  candidate_reason: IdarrMatchReason | null
+  tmdb_input?: string | null
 }
 
 export interface IdarrRevertAction {
@@ -1044,6 +1181,19 @@ export interface IdarrRunReverted {
   actions: IdarrRevertAction[]
 }
 
+export interface IdarrSourceFileArchived {
+  success: true
+  filename: string
+  archived_path: string | null
+  skipped?: true
+}
+
+export interface IdarrSuggestedIds {
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+}
+
 export interface IdarrSyncTarget {
   personal_drive_id: string
   source_dir: string
@@ -1051,6 +1201,12 @@ export interface IdarrSyncTarget {
   scope_token?: string
   is_asset_drive?: boolean
   is_psd_drive?: boolean
+}
+
+export interface IdarrUnmatchedHistory {
+  unmatched_run_count: number
+  last_unmatched_at: string | null
+  source_path?: string | null
 }
 
 export interface ImageKindSettings {
@@ -2216,8 +2372,15 @@ export interface ApiRoutes {
   'POST /api/idarr/ignored-titles/remove': { body: IdarrIgnoredTitleRequest; response: IdarrIgnoredTitleRemoved }
   'POST /api/idarr/ignored-titles/replace': { body: IdarrIgnoredTitlesBulkRequest; response: IdarrIgnoredTitlesReplaced }
   'GET /api/idarr/last-run': { query?: { sync_target_index?: number | null }; response: IdarrLastRun }
+  'GET /api/idarr/pending-matches': { query?: { sync_target_index?: number | null; limit?: number | null; offset?: number }; response: IdarrPendingMatches }
+  'POST /api/idarr/pending-matches/candidates': { body: IdarrPendingCandidatesRequest; response: IdarrPendingCandidates }
+  'POST /api/idarr/pending-matches/clear-all': { query?: { sync_target_index?: number | null }; response: IdarrPendingCleared }
+  'GET /api/idarr/pending-matches/count': { response: IdarrPendingCount }
+  'POST /api/idarr/pending-matches/ignore-and-upload': { body: IdarrPendingIgnoreUploadRequest; response: IdarrPendingIgnored }
+  'POST /api/idarr/pending-matches/resolve': { body: IdarrPendingResolveRequest; response: IdarrPendingResolved }
   'POST /api/idarr/revert-latest': { body: IdarrRevertRequest; response: IdarrRunReverted }
   'GET /api/idarr/run-result/{job_id}': { path: { job_id: number }; response: IdarrRunResult }
+  'POST /api/idarr/source-file/archive': { body: ArchiveIdarrSourceFileRequest; response: IdarrSourceFileArchived }
   'GET /api/job-logs/': { response: JobLogs }
   'GET /api/job-logs/{job_type}/{filename}': { path: { job_type: string; filename: string }; response: JobLogContent }
   'GET /api/jobs/': { response: JobSchema[] }

@@ -3,6 +3,7 @@ import {
   addMakerIdarrIgnoredTitle,
   clearMakerIdarrPendingMatches,
   getApiErrorMessage,
+  MakerIdarrIgnoredItem,
   MakerIdarrPendingItem,
   removeMakerIdarrIgnoredTitle,
   resolveMakerIdarrPendingMatch,
@@ -123,7 +124,7 @@ export const useIDarrPendingActions = ({
     }
   }
 
-  const handleRemoveIgnored = async (item: MakerIdarrPendingItem) => {
+  const handleRemoveIgnored = async (item: MakerIdarrIgnoredItem) => {
     try {
       setResolving(true)
       const response = await removeMakerIdarrIgnoredTitle({

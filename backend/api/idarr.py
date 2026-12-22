@@ -18,9 +18,10 @@ from sqlalchemy.orm import Session
 from core.config import settings as app_settings
 from core.logging import LogTags, log_debug, log_error, log_info, log_user_action, log_warning
 from api.idarr_models import (
-    CACHE_CLEANUPS, CLEAR_GONE_TARGETS, IdarrCacheCleaned, IdarrCacheStats, IdarrConfig, IdarrConfigSaved, IdarrGoneTargetsCleared,
+    CACHE_CLEANUPS, CLEAR_GONE_TARGETS, PENDING_ACTIONS, IdarrCacheCleaned, IdarrCacheStats, IdarrConfig, IdarrConfigSaved, IdarrGoneTargetsCleared,
     IdarrIgnoredTitleAdded, IdarrIgnoredTitleRemoved, IdarrIgnoredTitles, IdarrIgnoredTitlesImported, IdarrIgnoredTitlesReplaced,
-    IdarrLastRun, IdarrPurgedTitle, IdarrRunResult, IdarrRunReverted, MakerIdarrConfig,
+    IdarrLastRun, IdarrPendingCandidates, IdarrPendingCleared, IdarrPendingCount, IdarrPendingIgnored, IdarrPendingMatches, IdarrPendingResolved,
+    IdarrPurgedTitle, IdarrRunResult, IdarrRunReverted, IdarrSourceFileArchived, MakerIdarrConfig,
 )
 from database import get_db
 from models.idarr import IdarrAssetCache, IdarrPendingMatch, IdarrRun, upsert_idarr_asset_cache, upsert_idarr_pending_match, make_pending_entry_payload, resolve_idarr_scope_token, normalize_idarr_asset_type, build_idarr_asset_key, strip_idarr_conflict_token, is_id_keyed_idarr_key, idarr_ignore_identity, normalize_idarr_ignored_entry
@@ -44,7 +45,7 @@ IDARR_UPLOAD_IMAGE_EXTENSIONS = SOURCE_EXTENSIONS
 
 class IdarrPendingResolveRequest(BaseModel):
     asset_key: str
-    action: Literal["resolve", "dismiss", "ignore"] = "resolve"
+    action: Literal[*PENDING_ACTIONS] = "resolve"
     tmdb_id: int | None = None
     tvdb_id: int | None = None
     imdb_id: str | None = None
@@ -1125,10 +1126,10 @@ def get_maker_idarr_run_result(job_id: int, db: Session = Depends(get_db)) -> Id
 
 
 @router.get("/pending-matches/count")
-def get_maker_idarr_pending_count(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_maker_idarr_pending_count(db: Session = Depends(get_db)) -> IdarrPendingCount:
     """Return total count of pending matches across all sync targets (for sidebar badge)."""
     count = db.query(IdarrPendingMatch).count()
-    return {"count": count}
+    return IdarrPendingCount(count=count)
 
 
 @router.get("/pending-matches")
@@ -1137,7 +1138,7 @@ def get_maker_idarr_pending_matches(
     limit: int | None = None,
     offset: int = 0,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> IdarrPendingMatches:
     """List current IDarr pending matches from dedicated table.
 
     Supports server-side pagination via ``limit``/``offset`` so a large pending list doesn't
@@ -1149,7 +1150,7 @@ def get_maker_idarr_pending_matches(
     items, total = _build_idarr_pending_items_payload(
         db, scope_token, sync_target_index, limit=safe_limit, offset=offset,
     )
-    return {"items": items, "total": total, "limit": safe_limit, "offset": max(0, int(offset or 0))}
+    return IdarrPendingMatches(items=items, total=total, limit=safe_limit, offset=max(0, int(offset or 0)))
 
 
 @router.get("/pending-matches/source-image")
@@ -1183,7 +1184,7 @@ class ArchiveIdarrSourceFileRequest(BaseModel):
 def archive_idarr_source_file(
     request: ArchiveIdarrSourceFileRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> IdarrSourceFileArchived:
     'Archive a specific source file to the duplicates directory so it stops causing rename conflicts.'
     filename = Path(request.filename.strip()).name
     if not filename:
@@ -1268,7 +1269,7 @@ def _collect_idarr_cache_labels(query: Any, limit: int = _IDARR_PURGE_LOG_CAP) -
 
 
 @router.post("/pending-matches/clear-all")
-def clear_maker_idarr_pending_matches(sync_target_index: int | None = None, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def clear_maker_idarr_pending_matches(sync_target_index: int | None = None, db: Session = Depends(get_db)) -> IdarrPendingCleared:
     """Clear all pending IDarr unmatched rows from the pending match queue."""
     scope_token = _resolve_scope_token(db, sync_target_index)
     rows = _filter_pending_query_by_scope(db.query(IdarrPendingMatch), scope_token).all()
@@ -1285,10 +1286,7 @@ def clear_maker_idarr_pending_matches(sync_target_index: int | None = None, db: 
         for label in cleared_labels:
             log_info(LogTags.IDARR, f"• Pending match cleared: {label}")
 
-    return {
-        "success": True,
-        "deleted": int(deleted or 0),
-    }
+    return IdarrPendingCleared(success=True, deleted=int(deleted or 0))
 
 
 def _build_idarr_pending_items_payload(
@@ -1697,13 +1695,13 @@ def _pending_base_type(row: IdarrPendingMatch, cache_payload: dict[str, Any]) ->
 
 
 @router.post("/pending-matches/resolve")
-def resolve_maker_idarr_pending_match(payload: IdarrPendingResolveRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def resolve_maker_idarr_pending_match(payload: IdarrPendingResolveRequest, db: Session = Depends(get_db)) -> IdarrPendingResolved:
     """Resolve or dismiss a pending IDarr match entry."""
     scope_token = _resolve_scope_token(db, payload.sync_target_index)
     return resolve_pending_matches(payload, db, scope_token)
 
 
-def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, scope_token: str | None = None) -> Dict[str, Any]:
+def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, scope_token: str | None = None) -> IdarrPendingResolved:
     """Resolve or dismiss a pending IDarr match entry."""
     asset_key = payload.asset_key.strip()
     if not asset_key:
@@ -2012,13 +2010,13 @@ def resolve_pending_matches(payload: IdarrPendingResolveRequest, db: Session, sc
         requested_action=requested_action,
     )
 
-    return {"success": True, "action": requested_action, "asset_key": asset_key}
+    return IdarrPendingResolved(success=True, action=requested_action, asset_key=asset_key)
 
 
 @router.post("/pending-matches/ignore-and-upload")
 def ignore_and_upload_maker_idarr_pending_match(
     payload: IdarrPendingIgnoreUploadRequest, db: Session = Depends(get_db)
-) -> Dict[str, Any]:
+) -> IdarrPendingIgnored:
     """Ignore a pending quick-add drop and, when asked, push its file to the drive unchanged."""
     asset_key = payload.asset_key.strip()
     relative_path = payload.relative_path.strip()
@@ -2080,11 +2078,11 @@ def ignore_and_upload_maker_idarr_pending_match(
         title=title,
         upload_job_id=upload_job_id,
     )
-    return {"success": True, "asset_key": asset_key, "upload_job_id": upload_job_id}
+    return IdarrPendingIgnored(success=True, asset_key=asset_key, upload_job_id=upload_job_id)
 
 
 @router.post("/pending-matches/candidates")
-def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, db: Session = Depends(get_db)) -> IdarrPendingCandidates:
     """Lookup candidate TMDB matches for a pending IDarr item."""
     title = payload.title.strip()
     requested_media_type = payload.type.strip().lower()
@@ -2223,14 +2221,14 @@ def get_maker_idarr_pending_candidates(payload: IdarrPendingCandidatesRequest, d
     )
 
     # cache_payload was just written to the DB, so its resolution_history needs no second read
-    return {
-        "asset_key": asset_key,
-        "title": title,
-        "year": year,
-        "type": normalized_media_type,
-        "candidates": candidates,
-        "resolution_history": cache_payload.get("resolution_history") or [],
-    }
+    return IdarrPendingCandidates(
+        asset_key=asset_key,
+        title=title,
+        year=year,
+        type=normalized_media_type,
+        candidates=candidates,
+        resolution_history=cache_payload.get("resolution_history") or [],
+    )
 
 
 @router.get("/ignored-titles")
