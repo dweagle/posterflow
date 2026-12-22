@@ -285,7 +285,7 @@ def test_workflows_and_the_sidebar_keep_their_upload_entry(tmp_path, monkeypatch
     engine.dispose()
     assert workflows == [moved, moved]
     assert list(workflows[0]) == ["sync", "asset_upload", "rename"]
-    assert json.loads(after["poster_flow_config"]) == moved
+    assert "poster_flow_config" not in after  # the single flow setting is dropped by a later migration
     assert json.loads(after["sidebar_config"]) == [sidebar[0], {"id": "asset-upload", "visible": False, "order": 1}, sidebar[2],
                                                    {"id": "asset-search", "visible": True, "order": 3}, {"id": "asset-manager", "visible": False, "order": 4}]
 
@@ -491,6 +491,21 @@ def test_saved_tmdb_answers_for_collections_are_dropped_so_they_are_asked_for_ag
     })
 
     assert _settings_after_upgrade(engine) == {"tmdb_api_key": "kept"}
+
+
+def test_the_single_flow_setting_from_before_workflows_is_dropped_and_saved_workflows_stay(tmp_path, monkeypatch):
+    engine = _database_at("0033_job_result", tmp_path, monkeypatch)
+    steps = {"sync_drives": {"enabled": True, "stop_on_error": True}}
+    with engine.begin() as conn:
+        conn.execute(sa.text("delete from workflows"))
+        conn.execute(sa.text("insert into workflows (name, config, is_default) values ('Nightly', :config, 1)"), {"config": json.dumps(steps)})
+    _save_settings(engine, {"poster_flow_config": steps, "tmdb_api_key": "kept"})
+
+    assert _settings_after_upgrade(engine) == {"tmdb_api_key": "kept"}
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'posterflow.db'}")
+    with engine.connect() as conn:
+        assert [(name, json.loads(config)) for name, config in conn.execute(sa.text("select name, config from workflows"))] == [("Nightly", steps)]
+    engine.dispose()
 
 
 def test_badge_records_keep_their_place_and_gain_the_day_of_the_last_frame_ask(tmp_path, monkeypatch):
