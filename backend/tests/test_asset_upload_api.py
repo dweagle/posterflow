@@ -8,9 +8,7 @@ import pytest
 
 from models.setting import Setting
 from models.drive import Drive
-from models.poster import Poster
 from models.asset_upload import AssetUploadRecord
-from core.config import settings
 
 # Each webhook receiver answers at its address and at the one saved before the page was renamed
 WEBHOOK_ADDRESSES = ["/api/posterflow/asset-upload/webhook", "/api/posterflow/plex-upload/webhook"]
@@ -46,45 +44,6 @@ def test_run_asset_upload_queues_background_job(client, test_db, monkeypatch):
     assert submit_args[3] is True
     assert submit_args[4] is True
     assert submit_args[5] is True
-
-
-def test_source_search_returns_prioritized_source_candidates(client, test_db, monkeypatch):
-    poster_path = (
-        settings.gdrive_dir
-        / "MM2K"
-        / "MM2K_Movies"
-        / "The Matrix (1999) {tmdb-603} {imdb-tt0133093}"
-        / "poster.jpg"
-    )
-
-    test_db.add(Setting(key="poster_drive_priority", value=json.dumps({"drive_ids": [1]})))
-    test_db.add(
-        Drive(
-            id=1,
-            name="MM2K Movies",
-            drive_id="drive-1",
-            style_type="MM2K",
-            subscribed=True,
-        )
-    )
-    test_db.add(
-        Poster(
-            drive_id="drive-1",
-            file_name="poster.jpg",
-            file_path=str(poster_path),
-        )
-    )
-    test_db.commit()
-
-    response = client.get("/api/posterflow/asset-upload/source-search", params={"q": "matrix"})
-    assert response.status_code == 200
-
-    payload = response.json()
-    assert payload["count"] == 1
-    item = payload["items"][0]
-    assert item["media_type"] == "movie"
-    assert item["title"] == "The Matrix"
-    assert item["tmdb_id"] == 603
 
 
 def test_run_single_upload_queues_background_job(client, test_db, monkeypatch):

@@ -52,7 +52,6 @@ _EXEMPT_PREFIXES: tuple[str, ...] = (
     "/api/artwork-finder/local-image",
     "/api/artwork-finder/gracenote-image-proxy",
     "/api/maker-tools/gemini-image/file",
-    "/api/posterflow/asset-upload/source-image",
     "/api/posterflow/asset-upload/plex-thumb",
     "/api/posterflow/drive-image",
 )

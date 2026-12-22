@@ -712,23 +712,6 @@ def _run_webhook_preupload_rename_pass(
     return summary
 
 
-def _extract_season_number_from_file_name(file_name: str) -> Optional[int]:
-    base_name = Path(file_name).stem.strip().lower()
-    if not base_name:
-        return None
-
-    match = re.search(r"\bseason[\s._-]*(\d{1,3})\b", base_name, re.IGNORECASE)
-    if not match:
-        match = re.search(r"\bs(\d{1,3})\b", base_name, re.IGNORECASE)
-
-    if not match:
-        return None
-
-    try:
-        return int(match.group(1))
-    except (ValueError, IndexError):
-        return None
-
 def _is_webhook_enabled(db: Session) -> bool:
     return _read_bool_setting(db, SETTING_PLEX_WEBHOOK_ENABLED, default=True)
 

@@ -1,15 +1,12 @@
 import json
-from pathlib import Path
-import re
 import traceback
 from typing import Any, Callable, Dict, Optional
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
-from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from api.asset_upload_models import (
@@ -42,8 +39,6 @@ from models.job import (
     format_start_message,
 )
 from modules.flow import run_flow_background_job
-from models.drive import Drive
-from models.poster import Poster
 from models.setting import get_setting, upsert_setting
 from util.library_configs import media_libraries_only
 from util.media_server.instances import is_jellyfin_instance, is_tofa_instance, thumb_proxy_url
@@ -52,7 +47,6 @@ from modules.upload import (
     PLEX_WEBHOOK_RETRY_ATTEMPTS_MAX,
     PLEX_WEBHOOK_RETRY_DELAY_SECONDS,
     PLEX_WEBHOOK_RETRY_DELAY_SECONDS_MAX,
-    POSTER_ID_PATTERN,
     SETTING_PLEX_LIBRARY_CONFIG,
     SETTING_ASSET_UPLOAD_LIBRARY_OVERRIDE,
     SETTING_ASSET_UPLOAD_MANUAL_DRY_RUN,
@@ -95,7 +89,6 @@ from modules.upload import (
     _load_library_configs_setting as load_library_configs_setting,
     _load_asset_upload_file_cache as load_asset_upload_file_cache,
     _load_asset_upload_library_override as load_asset_upload_library_override,
-    _load_priority_source_dir_context as load_priority_source_dir_context,
     _load_priority_source_dirs as load_priority_source_dirs,
     _load_webhook_stats as load_webhook_stats,
     _parse_arr_webhook_payload as parse_arr_webhook_payload,
@@ -119,7 +112,6 @@ from modules.upload import (
     _get_webhook_upload_delay_ms as get_webhook_upload_delay_ms,
     _get_webhook_retry_attempts as get_webhook_retry_attempts,
     _get_webhook_retry_delay_seconds as get_webhook_retry_delay_seconds,
-    _extract_season_number_from_file_name as extract_season_number_from_file_name,
     run_asset_upload_background_job as run_asset_upload_background_job_module,
     run_plex_webhook_background_job as run_plex_webhook_background_job_module,
     run_plex_single_manual_background_job as run_plex_single_manual_background_job_module,
@@ -215,87 +207,6 @@ def normalize_single_manual_payload(
         item_label += f" (Season {payload.season_number})"
 
     return media_type, title, run_payload, item_label
-
-
-def resolve_authorized_source_image_path(source_path_raw: str, source_dirs: list[str]) -> Path:
-    try:
-        requested_path = Path(source_path_raw).resolve()
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid source image path.")
-
-    if not requested_path.exists() or not requested_path.is_file():
-        raise HTTPException(status_code=404, detail="Source image not found.")
-
-    for source_dir in source_dirs:
-        source_root: Path | None = None
-        try:
-            source_root = Path(source_dir).resolve()
-            requested_path.relative_to(source_root)
-            return requested_path
-        except Exception:
-            source_root = None
-
-    raise HTTPException(status_code=403, detail="Source image is outside allowed source folders.")
-
-
-def _extract_source_metadata(source_file: Path) -> Dict[str, Any]:
-    generic_file_stems = {
-        "poster",
-        "folder",
-        "background",
-        "fanart",
-        "cover",
-        "season",
-    }
-
-    file_stem_raw = source_file.stem.strip()
-    file_stem_clean = re.sub(r"\{[^}]+\}", "", file_stem_raw).strip()
-    file_stem_normalized = file_stem_clean.lower().replace("_", " ").replace(".", " ").strip()
-    file_stem_is_generic = any(
-        file_stem_normalized == generic
-        or file_stem_normalized.startswith(f"{generic} ")
-        for generic in generic_file_stems
-    )
-
-    parent_name = source_file.parent.name
-    parent_clean = re.sub(r"\{[^}]+\}", "", parent_name).strip()
-
-    grandparent_name = source_file.parent.parent.name if source_file.parent.parent else ""
-    grandparent_clean = re.sub(r"\{[^}]+\}", "", grandparent_name).strip()
-
-    candidate_title = file_stem_clean if file_stem_clean and not file_stem_is_generic else parent_clean
-    if not candidate_title or candidate_title.lower() in {"assets", "posters", "custom"}:
-        candidate_title = grandparent_clean or parent_clean or file_stem_clean or parent_name
-
-    year_match = re.search(r"\((\d{4})\)", candidate_title)
-    year_value = int(year_match.group(1)) if year_match else None
-    title_value = re.sub(r"\(\d{4}\)", "", candidate_title).strip() or candidate_title
-    title_value = re.sub(r"[_\.]+", " ", title_value).strip()
-
-    ids: Dict[str, Optional[str]] = {"tmdb": None, "tvdb": None, "imdb": None}
-    for source, value in POSTER_ID_PATTERN.findall(str(source_file)):
-        key = source.strip().lower()
-        parsed_value = value.strip()
-        ids[key] = parsed_value.lower() if key == "imdb" else parsed_value
-
-    season_number = extract_season_number_from_file_name(source_file.name)
-
-    if season_number is not None or ids.get("tvdb"):
-        media_type = "show"
-    elif not year_value:
-        media_type = "collection"
-    else:
-        media_type = "movie"
-
-    return {
-        "title": title_value,
-        "year": year_value,
-        "season_number": season_number,
-        "media_type": media_type,
-        "tmdb_id": int(ids["tmdb"]) if isinstance(ids.get("tmdb"), str) and str(ids["tmdb"]).isdigit() else None,
-        "tvdb_id": int(ids["tvdb"]) if isinstance(ids.get("tvdb"), str) and str(ids["tvdb"]).isdigit() else None,
-        "imdb_id": ids["imdb"],
-    }
 
 
 class AssetUploadRunRequest(BaseModel):
@@ -448,170 +359,6 @@ def run_asset_upload(
         raise
     except Exception as e:
         raise_internal_error("Failed to start asset upload", e)
-
-
-@router.get("/asset-upload/source-search")
-def search_asset_upload_source_assets(
-    q: str,
-    limit: int = 100,
-    db: Session = Depends(get_db),
-) -> Dict[str, Any]:
-    """Search prioritized source poster records from database for single-poster asset upload candidates."""
-    try:
-        query = q.strip()
-        if not query:
-            return {
-                "query": "",
-                "count": 0,
-                "items": [],
-            }
-
-        safe_limit = max(1, min(limit, 300))
-        raw_limit = min(safe_limit * 8, 4000)
-        source_dir_context, source_dirs_error = load_priority_source_dir_context(db)
-        if source_dirs_error:
-            raise HTTPException(status_code=400, detail=source_dirs_error)
-
-        allowed_drive_ids = [int(entry["drive_id"]) for entry in source_dir_context if isinstance(entry.get("drive_id"), int)]
-        if not allowed_drive_ids:
-            return {
-                "query": query,
-                "count": 0,
-                "items": [],
-            }
-
-        source_roots: list[tuple[Path, str, str]] = []
-        for entry in source_dir_context:
-            raw_path = entry.get("path")
-            if not isinstance(raw_path, str) or not raw_path.strip():
-                continue
-            source_root: Path | None = None
-            try:
-                source_root = Path(raw_path).resolve()
-            except Exception:
-                source_root = None
-            if source_root is None:
-                continue
-            source_roots.append(
-                (
-                    source_root,
-                    str(entry.get("drive_name") or "Unknown"),
-                    str(entry.get("drive_type") or "custom"),
-                )
-            )
-
-        rows = (
-            db.query(Poster, Drive)
-            .join(Drive, Poster.drive_id == Drive.drive_id)
-            .filter(
-                Drive.id.in_(allowed_drive_ids),
-                or_(
-                    Poster.file_name.ilike(f"%{query}%"),
-                    Poster.file_path.ilike(f"%{query}%"),
-                ),
-            )
-            .order_by(Poster.file_path.asc())
-            .limit(raw_limit)
-            .all()
-        )
-
-        items: list[Dict[str, Any]] = []
-        for poster, _drive in rows:
-            source_file: Path | None = None
-            try:
-                source_file = Path(poster.file_path).resolve()
-            except Exception:
-                source_file = None
-            if source_file is None:
-                continue
-
-            drive_name = "Unknown"
-            drive_type = "custom"
-            in_allowed_root = False
-            for source_root, source_drive_name, source_drive_type in source_roots:
-                is_within_source_root = False
-                try:
-                    source_file.relative_to(source_root)
-                    is_within_source_root = True
-                except Exception:
-                    is_within_source_root = False
-                if is_within_source_root:
-                    in_allowed_root = True
-                    drive_name = source_drive_name
-                    drive_type = source_drive_type
-                    break
-
-            if not in_allowed_root:
-                continue
-
-            metadata = _extract_source_metadata(source_file)
-            title_lower = str(metadata.get("title") or "").lower()
-            file_name_lower = source_file.name.lower()
-            if query.lower() not in title_lower and query.lower() not in file_name_lower:
-                continue
-
-            items.append(
-                {
-                    "media_type": metadata["media_type"],
-                    "title": metadata["title"],
-                    "year": metadata["year"],
-                    "season_number": metadata["season_number"],
-                    "tmdb_id": metadata["tmdb_id"],
-                    "tvdb_id": metadata["tvdb_id"],
-                    "imdb_id": metadata["imdb_id"],
-                    "source_file": str(source_file),
-                    "source_file_name": source_file.name,
-                    "preview_url": f"/api/posterflow/asset-upload/source-image?path={quote(str(source_file), safe='')}",
-                    "drive_name": drive_name,
-                    "drive_type": drive_type,
-                }
-            )
-
-        deduped: list[Dict[str, Any]] = []
-        seen: set[tuple[Any, ...]] = set()
-        for item in items:
-            key = (
-                item.get("media_type"),
-                item.get("title"),
-                item.get("year"),
-                item.get("season_number"),
-                item.get("tmdb_id"),
-                item.get("tvdb_id"),
-                item.get("imdb_id"),
-                item.get("source_file"),
-            )
-            if key in seen:
-                continue
-            seen.add(key)
-            deduped.append(item)
-            if len(deduped) >= safe_limit:
-                break
-
-        return {
-            "query": query,
-            "count": len(deduped),
-            "items": deduped,
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise_internal_error("Failed searching plex source assets", e)
-
-
-@router.get("/asset-upload/source-image")
-def get_asset_upload_source_image(
-    path: str,
-    db: Session = Depends(get_db),
-) -> FileResponse:
-    """Stream a source poster image when it exists inside configured priority source folders."""
-    source_path_raw = path.strip()
-    if not source_path_raw:
-        raise HTTPException(status_code=400, detail="path is required")
-
-    source_dirs = get_required_source_dirs(db, "No source folders available for preview.")
-    requested_path = resolve_authorized_source_image_path(source_path_raw, source_dirs)
-
-    return FileResponse(str(requested_path))
 
 
 def even_shares(found: list[int], limit: int) -> list[int]:
