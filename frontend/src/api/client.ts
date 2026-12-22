@@ -204,6 +204,7 @@ export {
 export {
   type AssetUploadCacheSummary,
   type AssetUploadLibraryConfig,
+  type AssetUploadLibraryOverrideSettings,
   type AssetUploadInstanceMap,
   type PlexSearchItem,
   type PlexWebhookDedupeEntry,

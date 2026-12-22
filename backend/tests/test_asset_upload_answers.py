@@ -1,0 +1,299 @@
+"""What the Asset Upload start, search, token, settings and library routes answer with, whole."""
+import json
+
+import pytest
+
+from core.auth import set_password
+from models.drive import Drive
+from models.job import Job
+from models.setting import Setting
+from test_overlays_answers import _differences
+from util.media_server.types import MediaServerItem
+
+BASE = "/api/posterflow/asset-upload"
+_FRESH_WEBHOOK = {
+    "enabled": True, "remove_overlay_label": True, "artwork": False, "cards": False, "rename_then_upload": True,
+    "adopt_existing_processed": True, "retry_attempts": 10, "retry_delay_seconds": 30, "upload_delay_ms": 50,
+}
+_FRESH_MANUAL = {
+    "dry_run": True, "reapply": False, "remove_overlay_label": False, "sync_before_upload": False, "rename_before_upload": True,
+    "border_before_upload": False, "upload_delay_ms": 50, "upload_artwork": False, "upload_cards": False,
+}
+
+
+def _store(db, **settings):
+    db.add_all([Setting(key=key, value=value if isinstance(value, str) else json.dumps(value)) for key, value in settings.items()])
+    db.commit()
+
+
+@pytest.fixture
+def submitted(monkeypatch):
+    """What the routes hand to the job queue, as (function name, arguments after the two job ids)."""
+    calls = []
+    monkeypatch.setattr("api.asset_upload.job_queue.submit", lambda run, *args, **_: calls.append((run.__name__, args[2:])))
+    return calls
+
+
+def _source_drive(db):
+    db.add(Drive(id=1, name="MM2K Movies", drive_id="drive-1", style_type="MM2K", subscribed=True))
+    _store(db, poster_drive_priority={"drive_ids": [1]})
+
+
+# ---------------------------------------------------------------- starting an upload
+
+
+def test_starting_an_upload_answers_the_job_it_queued(client, test_db, submitted):
+    started = client.post(f"{BASE}/run")
+    job = test_db.query(Job).one()
+    assert started.status_code == 200 and _differences(started.json(), {
+        "success": True, "job_id": job.id, "status": "pending",
+        "message": "Asset upload queued in background. Monitor progress via job status.",
+    }) == []
+    assert (job.job_type, job.message) == ("asset_upload", "Starting asset upload...")
+    assert submitted == [("run_asset_upload_background_job", (False, False, False))]
+
+
+def test_an_upload_with_steps_before_it_queues_those_first_and_answers_the_uploads_own_job(client, test_db, submitted):
+    started = client.post(f"{BASE}/run", json={"dry_run": True, "reapply": True, "remove_overlay_label": True, "rename_before_upload": True})
+    before, upload = test_db.query(Job).order_by(Job.id).all()
+    assert _differences(started.json(), {
+        "success": True, "job_id": upload.id, "status": "pending",
+        "message": "Asset upload queued in background. Monitor progress via job status.",
+    }) == []
+    assert (before.job_type, upload.job_type, upload.message) == ("workflow", "asset_upload", "Starting asset upload (reapply) (dry run)...")
+    assert [name for name, _ in submitted] == ["run_flow_background_job", "run_asset_upload_background_job"]
+    assert submitted[1][1] == (True, True, True)
+
+
+def test_starting_a_single_upload_answers_the_job_it_queued(client, test_db, submitted):
+    _source_drive(test_db)
+    movie = client.post(f"{BASE}/run-single", json={"media_type": " Movie ", "title": " The Matrix ", "year": 1999, "imdb_id": " TT0133093 "})
+    job = test_db.query(Job).one()
+    assert movie.status_code == 200 and _differences(movie.json(), {
+        "success": True, "job_id": job.id, "status": "pending", "message": "Manual single upload queued for movie: The Matrix.",
+    }) == []
+    assert (job.job_type, job.message) == ("asset_upload_single", "Queued manual single upload for movie: The Matrix")
+    assert submitted[0][1] == ({
+        "media_type": "movie", "title": "The Matrix", "year": 1999, "season_number": None, "tmdb_id": None, "tvdb_id": None,
+        "imdb_id": "tt0133093", "plex_rating_key": None, "dry_run": False, "reapply": False, "remove_overlay_label": False,
+        "rename_before_upload": True,
+    },)
+
+    season = client.post(f"{BASE}/run-single", json={"media_type": "show", "title": "Dark", "season_number": 2})
+    assert season.json()["message"] == "Manual single upload queued for show: Dark (Season 2)."
+
+
+def test_a_single_upload_refuses_what_it_cannot_start(client, test_db, submitted):
+    def refused(**body):
+        answer = client.post(f"{BASE}/run-single", json=body)
+        return answer.status_code, answer.json()
+
+    assert refused(media_type="episode", title="Pilot") == (400, {"detail": "media_type must be 'movie', 'show', or 'collection'."})
+    assert refused(media_type="movie", title="  ") == (400, {"detail": "title is required."})
+    assert refused(media_type="movie", title="Heat") == (400, {"detail": "No drive priority configured. Configure in Asset Manager → Drive Priority tab."})
+    assert client.post(f"{BASE}/run-single", json={"title": "Heat"}).status_code == 422
+    assert client.post(f"{BASE}/run-single", json={"media_type": "movie"}).status_code == 422
+    assert submitted == [] and test_db.query(Job).count() == 0
+
+
+# ---------------------------------------------------------------- searching the media servers
+
+
+class _Server:
+    """A media server that finds what it was given."""
+
+    def __init__(self, found=(), error=None):
+        self.found, self.error, self.asked = list(found), error, []
+
+    def search(self, query, media_types=None, limit=30):
+        self.asked.append((query, media_types, limit))
+        if self.error:
+            raise self.error
+        return list(self.found)
+
+
+def _servers(monkeypatch, db, **by_name):
+    """Media servers by name; None is one that cannot be reached."""
+    _store(db, plex_instances=[{"name": name, "url": "http://server", "api_key": "key"} for name in by_name])
+    monkeypatch.setattr("util.media_server.client.create_media_server_client", lambda instance: by_name[instance["name"]])
+
+
+def _search(client, **query):
+    return client.get(f"{BASE}/plex-search", params=query).json()
+
+
+def test_a_search_with_nothing_to_look_for_or_nowhere_to_look(client, test_db):
+    assert _differences(_search(client, q="  "), {"query": "", "count": 0, "items": []}) == []
+    assert _differences(_search(client, q=" heat "), {"query": "heat", "count": 0, "items": [], "error": "No media server instances configured."}) == []
+    _store(test_db, plex_instances="not json")
+    assert _differences(_search(client, q="heat"), {"query": "heat", "count": 0, "items": [], "error": "Invalid media server instances configuration."}) == []
+    assert client.get(f"{BASE}/plex-search").status_code == 422
+
+
+def test_a_search_lists_what_each_server_found_with_its_ids_and_picture(client, test_db, monkeypatch):
+    plex = _Server([
+        MediaServerItem(
+            item_id="101", item_type="Movie", title="Heat", year=1995, provider_ids={"tmdb": "949", "tvdb": "none", "imdb": "tt0113277"},
+            library_name="Movies", thumb_path="/library/metadata/101/thumb/1",
+        ),
+        MediaServerItem(item_id="101", item_type="movie", title="Heat again"),
+        MediaServerItem(item_id="", item_type="collection", title=None),
+        MediaServerItem(item_id="", item_type="collection", title="A second one with no id"),
+    ])
+    jellyfin = _Server([MediaServerItem(item_id="abc", item_type="show", title="Dark", year=2017, provider_ids={"tvdb": "334824"}, library_name="Shows")])
+    _servers(monkeypatch, test_db, Plex=plex, **{"Jelly fin": jellyfin})
+
+    assert _differences(_search(client, q=" heat ", limit=500), {"query": "heat", "count": 3, "items": [
+        {
+            "media_type": "movie", "title": "Heat", "year": 1995, "tmdb_id": 949, "tvdb_id": None, "imdb_id": "tt0113277",
+            "plex_rating_key": "101", "plex_instance": "Plex", "library_name": "Movies",
+            "thumb_url": "/api/posterflow/asset-upload/plex-thumb?instance=Plex&key=%2Flibrary%2Fmetadata%2F101%2Fthumb%2F1",
+        },
+        {
+            "media_type": "collection", "title": "", "year": None, "tmdb_id": None, "tvdb_id": None, "imdb_id": None,
+            "plex_rating_key": None, "plex_instance": "Plex", "library_name": "", "thumb_url": None,
+        },
+        {
+            "media_type": "show", "title": "Dark", "year": 2017, "tmdb_id": None, "tvdb_id": 334824, "imdb_id": None,
+            "plex_rating_key": "abc", "plex_instance": "Jelly fin", "library_name": "Shows", "thumb_url": None,
+        },
+    ]}) == []
+    # Every kind of title is looked for, and no more than a hundred of them
+    assert plex.asked == jellyfin.asked == [("heat", ["movie", "show", "collection"], 100)]
+
+
+def test_a_search_keeps_to_one_kind_and_skips_a_server_it_cannot_ask(client, test_db, monkeypatch):
+    found = _Server([MediaServerItem(item_id=str(number), item_type="show", title=f"Dark {number}") for number in range(3)])
+    _servers(monkeypatch, test_db, Gone=None, Broken=_Server(error=RuntimeError("down")), First=found, Second=found)
+    test_db.query(Setting).filter(Setting.key == "plex_instances").one().value = json.dumps([
+        "not a server", {"name": "No address", "api_key": "key"},
+        *({"name": name, "url": "http://server", "api_key": "key"} for name in ("Gone", "Broken", "First", "Second")),
+    ])
+    test_db.commit()
+
+    answer = _search(client, q="dark", media_type=" Show ", limit=2)
+    # The limit is each server's own: the second server still adds one
+    assert [(item["plex_instance"], item["title"]) for item in answer["items"]] == [("First", "Dark 0"), ("First", "Dark 1"), ("Second", "Dark 0")]
+    assert answer["count"] == 3 and found.asked == [("dark", ["show"], 2), ("dark", ["show"], 2)]
+    assert _search(client, q="dark", limit=0)["count"] == 2
+
+
+# ---------------------------------------------------------------- the webhook token
+
+
+def test_the_webhook_token_is_made_on_first_read_and_replaced_on_request(client, test_db):
+    first = client.get(f"{BASE}/webhook-token").json()
+    token = first["token"]
+    assert len(token) >= 32 and _differences(first, {"token": token, "password_set": False}) == []
+    assert _differences(client.get(f"{BASE}/webhook-token").json(), {"token": token, "password_set": False}) == []
+
+    replaced = client.post(f"{BASE}/webhook-token/regenerate")
+    new = replaced.json()["token"]
+    assert replaced.status_code == 200 and len(new) >= 32 and new != token
+    assert _differences(replaced.json(), {"success": True, "token": new, "password_set": False}) == []
+    assert client.get(f"{BASE}/webhook-token").json()["token"] == new
+
+
+def test_the_webhook_token_says_when_a_password_is_set(client, test_db):
+    set_password(test_db, "secret123")
+    test_db.commit()
+    signed_in = {"Authorization": "Bearer secret123"}
+    read = client.get(f"{BASE}/webhook-token", headers=signed_in).json()
+    assert _differences(read, {"token": read["token"], "password_set": True}) == []
+    replaced = client.post(f"{BASE}/webhook-token/regenerate", headers=signed_in).json()
+    assert _differences(replaced, {"success": True, "token": replaced["token"], "password_set": True}) == []
+
+
+# ---------------------------------------------------------------- webhook and manual settings
+
+
+def test_a_fresh_install_answers_the_default_webhook_and_manual_settings(client):
+    assert _differences(client.get(f"{BASE}/webhook-settings").json(), _FRESH_WEBHOOK) == []
+    assert _differences(client.get(f"{BASE}/manual-settings").json(), _FRESH_MANUAL) == []
+
+
+def test_saved_webhook_settings_are_answered_back_within_their_limits(client):
+    sent = {
+        "enabled": False, "remove_overlay_label": False, "artwork": True, "cards": True, "rename_then_upload": False,
+        "adopt_existing_processed": False, "retry_attempts": 7, "retry_delay_seconds": 45, "upload_delay_ms": 250,
+    }
+    saved = client.post(f"{BASE}/webhook-settings", json=sent)
+    assert saved.status_code == 200 and _differences(saved.json(), {"success": True, **sent}) == []
+    assert _differences(client.get(f"{BASE}/webhook-settings").json(), sent) == []
+    # Each switch is its own: the cards one goes off and the artwork one stays on
+    assert _differences(client.post(f"{BASE}/webhook-settings", json={**sent, "cards": False}).json(), {"success": True, **sent, "cards": False}) == []
+
+    # Only "enabled" has to be sent; the rest fall back, and a number outside its limits is brought inside
+    assert _differences(client.post(f"{BASE}/webhook-settings", json={"enabled": True}).json(), {"success": True, **_FRESH_WEBHOOK}) == []
+    high = client.post(f"{BASE}/webhook-settings", json={"enabled": True, "retry_attempts": 99, "retry_delay_seconds": 999, "upload_delay_ms": -5}).json()
+    assert (high["retry_attempts"], high["retry_delay_seconds"], high["upload_delay_ms"]) == (20, 120, 0)
+    low = client.post(f"{BASE}/webhook-settings", json={"enabled": True, "retry_attempts": 0, "retry_delay_seconds": -3}).json()
+    assert (low["retry_attempts"], low["retry_delay_seconds"]) == (1, 1)
+    assert client.post(f"{BASE}/webhook-settings", json={}).status_code == 422
+
+
+def test_saved_manual_settings_are_answered_back(client):
+    sent = {
+        "dry_run": False, "reapply": True, "remove_overlay_label": True, "sync_before_upload": True, "rename_before_upload": False,
+        "border_before_upload": True, "upload_delay_ms": 125, "upload_artwork": True, "upload_cards": True,
+    }
+    saved = client.post(f"{BASE}/manual-settings", json=sent)
+    assert saved.status_code == 200 and _differences(saved.json(), {"success": True, **sent}) == []
+    assert _differences(client.get(f"{BASE}/manual-settings").json(), sent) == []
+    assert _differences(client.post(f"{BASE}/manual-settings", json={**sent, "upload_cards": False}).json(), {"success": True, **sent, "upload_cards": False}) == []
+    # Nothing has to be sent: each option falls back to its own default
+    assert _differences(client.post(f"{BASE}/manual-settings", json={"upload_delay_ms": -5}).json(), {"success": True, **_FRESH_MANUAL, "upload_delay_ms": 0}) == []
+
+
+def test_stored_settings_with_odd_values_are_read_by_the_same_rules(client, test_db):
+    _store(
+        test_db, plex_webhook_enabled=" TRUE ", plex_webhook_artwork="yes", plex_webhook_retry_attempts="many", plex_webhook_retry_delay_seconds="500",
+        plex_webhook_upload_delay_ms="soon", asset_upload_manual_dry_run="False", asset_upload_manual_upload_delay_ms="-20",
+    )
+    assert _differences(client.get(f"{BASE}/webhook-settings").json(), {**_FRESH_WEBHOOK, "retry_delay_seconds": 120}) == []
+    assert _differences(client.get(f"{BASE}/manual-settings").json(), {**_FRESH_MANUAL, "dry_run": False, "upload_delay_ms": 0}) == []
+
+
+# ---------------------------------------------------------------- the page's own libraries
+
+
+def _library(title, key, kind="movie", enabled=True):
+    return {"title": title, "key": key, "type": kind, "enabled": enabled}
+
+
+def test_a_fresh_install_has_no_libraries_of_the_pages_own(client, test_db):
+    assert _differences(client.get(f"{BASE}/library-override").json(), {"enabled": False, "configs": [], "global_configs": []}) == []
+    for junk in ("not json", ["a list"], {"enabled": 1, "configs": "not a list"}):
+        test_db.query(Setting).filter(Setting.key == "asset_upload_library_override").delete()
+        _store(test_db, asset_upload_library_override=junk)
+        expected = {"enabled": isinstance(junk, dict), "configs": [], "global_configs": []}
+        assert _differences(client.get(f"{BASE}/library-override").json(), expected) == []
+
+
+def test_the_pages_own_libraries_are_answered_beside_the_shared_ones_movies_and_shows_only(client, test_db):
+    _store(test_db, plex_library_config=[
+        {"instance_name": "Plex", "libraries": [_library("Movies", 1), _library("Music", 9, "artist"), _library("Shows", "2", "show", False)]},
+        {"instance_name": "Jellyfin", "libraries": []},
+    ])
+    sent = {"enabled": True, "configs": [
+        {"instance_name": "Plex", "libraries": [_library("Movies", "1"), _library("Photos", "7", "photo"), _library("4K", "abc-def", "movie", False)]},
+    ]}
+    shared = [
+        {"instance_name": "Plex", "libraries": [_library("Movies", 1), _library("Shows", "2", "show", False)]},
+        {"instance_name": "Jellyfin", "libraries": []},
+    ]
+    own = [{"instance_name": "Plex", "libraries": [_library("Movies", "1"), _library("4K", "abc-def", "movie", False)]}]
+
+    saved = client.post(f"{BASE}/library-override", json=sent)
+    assert saved.status_code == 200 and _differences(saved.json(), {"success": True, "enabled": True, "configs": own, "global_configs": shared}) == []
+    assert _differences(client.get(f"{BASE}/library-override").json(), {"enabled": True, "configs": own, "global_configs": shared}) == []
+    assert _differences(client.post(f"{BASE}/library-override", json={"enabled": False}).json(), {"success": True, "enabled": False, "configs": [], "global_configs": shared}) == []
+    assert client.post(f"{BASE}/library-override", json={"configs": []}).status_code == 422
+
+
+def test_a_library_saved_before_types_were_kept_is_listed_with_no_type(client, test_db):
+    untyped = {"title": "Movies", "key": "1", "enabled": True}
+    _store(test_db, plex_library_config=[{"instance_name": "Plex", "libraries": [untyped]}])
+    _store(test_db, asset_upload_library_override={"enabled": True, "configs": [{"instance_name": "Plex", "libraries": [untyped]}]})
+    listed = [{"instance_name": "Plex", "libraries": [{**untyped, "type": None}]}]
+    assert _differences(client.get(f"{BASE}/library-override").json(), {"enabled": True, "configs": listed, "global_configs": listed}) == []

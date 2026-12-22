@@ -11,7 +11,7 @@ from typing import Any, Iterable
 from fastapi import APIRouter
 from fastapi.openapi.utils import get_openapi
 
-from api import artwork_drives, artwork_finder, asset_rename, auth, backup, community, community_maker, database, drives, idarr, job_logs, jobs, logs, maker_export, maker_gemini, maker_images, maker_monitor, maker_photoshop, maker_poster_check, maker_search, overlays, poster_reminders, schedules, scripts, settings, setup, stats, test, tools
+from api import artwork_drives, artwork_finder, asset_rename, asset_upload, auth, backup, community, community_maker, database, drives, idarr, job_logs, jobs, logs, maker_export, maker_gemini, maker_images, maker_monitor, maker_photoshop, maker_poster_check, maker_search, overlays, poster_reminders, schedules, scripts, settings, setup, stats, test, tools
 
 # The routers whose routes the frontend calls by type. A router joins by being listed here
 TYPED_ROUTERS: tuple[APIRouter, ...] = (
@@ -19,9 +19,9 @@ TYPED_ROUTERS: tuple[APIRouter, ...] = (
     maker_monitor.router, maker_images.router, job_logs.router, logs.router, scripts.router, auth.router,
     asset_rename.router, database.router, test.router, backup.router, maker_gemini.router, maker_photoshop.router, community_maker.router,
     stats.router, drives.router, artwork_drives.router, tools.router, community.router, maker_export.router, artwork_finder.router,
-    settings.router, overlays.router, idarr.router,
+    settings.router, overlays.router, idarr.router, asset_upload.router,
 )
-# Routes of a typed router that answer a file, take one, or pass on another service's answer. The frontend writes their address itself
+# Routes of a typed router that answer a file, take one, pass on another service's answer, or are another service's to call. The frontend writes their address itself
 NOT_TYPED: tuple[str, ...] = (
     "GET /api/artwork-finder/apple-image-proxy",
     "GET /api/artwork-finder/fanart-image-proxy",
@@ -61,12 +61,28 @@ NOT_TYPED: tuple[str, ...] = (
     "POST /api/overlays/import",
     "POST /api/overlays/import/read",
     "POST /api/overlays/preview",
+    "GET /api/posterflow/asset-upload/plex-thumb",
+    "GET /api/posterflow/asset-upload/source-image",
+    "GET /api/posterflow/asset-upload/upload-cache/export",
+    "POST /api/posterflow/asset-upload/webhook",
+    "POST /api/posterflow/asset-upload/webhook/jellyfin",
+    "POST /api/posterflow/asset-upload/webhook/plex",
+    "POST /api/posterflow/asset-upload/webhook/tofa",
     "POST /api/settings/service-account/upload",
     "GET /api/stats/artwork/{artwork_id}/image",
     "GET /api/stats/posters/{poster_id}/image",
 )
 # Routes of a typed router that wait their turn, so a big file can join a group of routes at a time. Until then the frontend writes their address itself
-NOT_YET_TYPED: tuple[str, ...] = ()
+NOT_YET_TYPED: tuple[str, ...] = (
+    "GET /api/posterflow/asset-upload/source-search",
+    "GET /api/posterflow/asset-upload/upload-cache",
+    "POST /api/posterflow/asset-upload/upload-cache/clear",
+    "GET /api/posterflow/asset-upload/upload-cache/entries",
+    "POST /api/posterflow/asset-upload/webhook-dedupe/clear",
+    "GET /api/posterflow/asset-upload/webhook-dedupe/entries",
+    "GET /api/posterflow/asset-upload/webhook-stats",
+    "POST /api/posterflow/asset-upload/webhook-stats/reset",
+)
 # Every route of a typed router the writer leaves out, for good or for now
 LEFT_OUT = NOT_TYPED + NOT_YET_TYPED
 

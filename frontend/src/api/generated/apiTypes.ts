@@ -395,6 +395,37 @@ export interface AssetUploadInstanceRoutingSaved {
   map: Record<string, AssetUploadInstanceMapEntry[]>
 }
 
+export interface AssetUploadRunRequest {
+  dry_run?: boolean
+  reapply?: boolean
+  remove_overlay_label?: boolean
+  sync_before_upload?: boolean
+  rename_before_upload?: boolean
+  border_before_upload?: boolean
+}
+
+export interface AssetUploadSingleManualRequest {
+  media_type: string
+  title: string
+  year?: number | null
+  season_number?: number | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  plex_rating_key?: string | null
+  dry_run?: boolean
+  reapply?: boolean
+  remove_overlay_label?: boolean
+  rename_before_upload?: boolean
+}
+
+export interface AssetUploadStarted {
+  success: true
+  job_id: number
+  message: string
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled'
+}
+
 export interface AuthActionResult {
   message: string
 }
@@ -1406,6 +1437,31 @@ export interface MakerMonitorRunRequest {
   save_config?: boolean
 }
 
+export interface ManualUploadSettings {
+  dry_run: boolean
+  reapply: boolean
+  remove_overlay_label: boolean
+  sync_before_upload: boolean
+  rename_before_upload: boolean
+  border_before_upload: boolean
+  upload_delay_ms: number
+  upload_artwork: boolean
+  upload_cards: boolean
+}
+
+export interface ManualUploadSettingsSaved {
+  dry_run: boolean
+  reapply: boolean
+  remove_overlay_label: boolean
+  sync_before_upload: boolean
+  rename_before_upload: boolean
+  border_before_upload: boolean
+  upload_delay_ms: number
+  upload_artwork: boolean
+  upload_cards: boolean
+  success: true
+}
+
 export interface MonitorAlert {
   state: 'on' | 'dismissed' | 'later'
   remind_on: string
@@ -1804,6 +1860,23 @@ export interface PlexImageResetSettings {
   check_all: boolean
 }
 
+export interface PlexLibraryOverrideSettingsRequest {
+  enabled: boolean
+  configs?: SaveLibraryConfigRequest[]
+}
+
+export interface PlexManualSettingsRequest {
+  dry_run?: boolean
+  reapply?: boolean
+  remove_overlay_label?: boolean
+  sync_before_upload?: boolean
+  rename_before_upload?: boolean
+  border_before_upload?: boolean
+  upload_delay_ms?: number
+  upload_artwork?: boolean
+  upload_cards?: boolean
+}
+
 export interface PlexMetadataPathFound {
   ok: true
   reason: string
@@ -1837,6 +1910,18 @@ export interface PlexPathsRequest {
 export interface PlexTestRequest {
   url: string
   token: string
+}
+
+export interface PlexWebhookSettingsRequest {
+  enabled: boolean
+  remove_overlay_label?: boolean
+  artwork?: boolean
+  cards?: boolean
+  rename_then_upload?: boolean
+  adopt_existing_processed?: boolean
+  retry_attempts?: number
+  retry_delay_seconds?: number
+  upload_delay_ms?: number
 }
 
 export interface PosterActivityStats {
@@ -2096,6 +2181,26 @@ export interface SensitiveSettingRevealed {
   value: string
 }
 
+export interface ServerSearchItem {
+  media_type: string
+  title: string
+  year: number | null
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+  plex_rating_key: string | null
+  plex_instance: string
+  library_name: string
+  thumb_url: string | null
+}
+
+export interface ServerSearchResults {
+  query: string
+  count: number
+  items: ServerSearchItem[]
+  error?: string
+}
+
 export interface SetLocalArtworkFolderRequest {
   folder: string
 }
@@ -2304,12 +2409,61 @@ export interface ToolRunRequest {
   profiles?: Record<string, number> | null
 }
 
+export interface UploadLibraryOverride {
+  enabled: boolean
+  configs: SavedLibraryConfig[]
+  global_configs: SavedLibraryConfig[]
+}
+
+export interface UploadLibraryOverrideSaved {
+  enabled: boolean
+  configs: SavedLibraryConfig[]
+  global_configs: SavedLibraryConfig[]
+  success: true
+}
+
 export interface VerifyPasswordRequest {
   password: string
 }
 
 export interface VerifyResult {
   valid: boolean
+}
+
+export interface WebhookToken {
+  token: string
+  password_set: boolean
+}
+
+export interface WebhookTokenReplaced {
+  token: string
+  password_set: boolean
+  success: true
+}
+
+export interface WebhookUploadSettings {
+  enabled: boolean
+  remove_overlay_label: boolean
+  artwork: boolean
+  cards: boolean
+  rename_then_upload: boolean
+  adopt_existing_processed: boolean
+  retry_attempts: number
+  retry_delay_seconds: number
+  upload_delay_ms: number
+}
+
+export interface WebhookUploadSettingsSaved {
+  enabled: boolean
+  remove_overlay_label: boolean
+  artwork: boolean
+  cards: boolean
+  rename_then_upload: boolean
+  adopt_existing_processed: boolean
+  retry_attempts: number
+  retry_delay_seconds: number
+  upload_delay_ms: number
+  success: true
 }
 
 // Every typed route: what it takes and what it answers
@@ -2444,6 +2598,17 @@ export interface ApiRoutes {
   'POST /api/overlays/run': { body?: OverlayRunRequest | null; response: OverlaysRunQueued }
   'GET /api/overlays/types': { response: OverlayTypes }
   'POST /api/posterflow/asset-rename': { body: AssetRenameRequest; response: AssetRenameStarted }
+  'GET /api/posterflow/asset-upload/library-override': { response: UploadLibraryOverride }
+  'POST /api/posterflow/asset-upload/library-override': { body: PlexLibraryOverrideSettingsRequest; response: UploadLibraryOverrideSaved }
+  'GET /api/posterflow/asset-upload/manual-settings': { response: ManualUploadSettings }
+  'POST /api/posterflow/asset-upload/manual-settings': { body: PlexManualSettingsRequest; response: ManualUploadSettingsSaved }
+  'GET /api/posterflow/asset-upload/plex-search': { query: { q: string; media_type?: string | null; limit?: number }; response: ServerSearchResults }
+  'POST /api/posterflow/asset-upload/run': { body?: AssetUploadRunRequest | null; response: AssetUploadStarted }
+  'POST /api/posterflow/asset-upload/run-single': { body: AssetUploadSingleManualRequest; response: AssetUploadStarted }
+  'GET /api/posterflow/asset-upload/webhook-settings': { response: WebhookUploadSettings }
+  'POST /api/posterflow/asset-upload/webhook-settings': { body: PlexWebhookSettingsRequest; response: WebhookUploadSettingsSaved }
+  'GET /api/posterflow/asset-upload/webhook-token': { response: WebhookToken }
+  'POST /api/posterflow/asset-upload/webhook-token/regenerate': { response: WebhookTokenReplaced }
   'GET /api/schedules/': { query?: { job_type?: string | null }; response: ScheduleResponse[] }
   'POST /api/schedules/': { body: ScheduleCreate; response: ScheduleResponse }
   'GET /api/schedules/{schedule_id}': { path: { schedule_id: number }; response: ScheduleResponse }

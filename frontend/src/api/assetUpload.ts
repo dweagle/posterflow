@@ -1,107 +1,47 @@
-import type { AssetUploadInstanceMapEntry, AssetUploadInstanceRouting, AssetUploadInstanceRoutingSaved } from './generated/apiTypes'
+import type {
+  AssetUploadInstanceMapEntry,
+  AssetUploadInstanceRouting,
+  AssetUploadInstanceRoutingSaved,
+  AssetUploadRunRequest,
+  AssetUploadSingleManualRequest,
+  AssetUploadStarted,
+  ManualUploadSettings,
+  ManualUploadSettingsSaved,
+  PlexLibraryOverrideSettingsRequest,
+  PlexManualSettingsRequest,
+  PlexWebhookSettingsRequest,
+  ServerSearchItem,
+  ServerSearchResults,
+  UploadLibraryOverride,
+  UploadLibraryOverrideSaved,
+  WebhookToken,
+  WebhookTokenReplaced,
+  WebhookUploadSettings,
+  WebhookUploadSettingsSaved,
+} from './generated/apiTypes'
 import { downloadFile, getData, postData } from './http'
-import { api } from './typedApi'
+import { api, type Narrowed } from './typedApi'
 import type { LibraryType, TitleType } from '../utils/mediaTypes'
 
-export interface AssetUploadRunOptions {
-  dry_run?: boolean
-  reapply?: boolean
-  remove_overlay_label?: boolean
-  sync_before_upload?: boolean
-  rename_before_upload?: boolean
-  border_before_upload?: boolean
-}
+export type AssetUploadRunOptions = AssetUploadRunRequest
 
-export interface AssetUploadRunResponse {
-  success: boolean
-  job_id: number
-  status: string
-  message: string
-}
+export type AssetUploadRunResponse = AssetUploadStarted
 
-export interface PlexSingleUploadPayload {
-  media_type: TitleType
-  title: string
-  year?: number | null
-  season_number?: number | null
-  tmdb_id?: number | null
-  tvdb_id?: number | null
-  imdb_id?: string | null
-  plex_rating_key?: string | number | null
-  dry_run?: boolean
-  reapply?: boolean
-  remove_overlay_label?: boolean
-  rename_before_upload?: boolean
-}
+export type PlexSingleUploadPayload = AssetUploadSingleManualRequest
 
-export interface PlexSearchItem {
-  media_type: TitleType
-  title: string
-  year: number | null
-  tmdb_id: number | null
-  tvdb_id: number | null
-  imdb_id: string | null
-  plex_rating_key: string | number | null
-  plex_instance: string
-  library_name: string
-  thumb_url: string | null
-}
+export type PlexSearchItem = ServerSearchItem
 
-export interface PlexSearchResponse {
-  query: string
-  count: number
-  items: PlexSearchItem[]
-  error?: string
-}
+export type PlexSearchResponse = ServerSearchResults
 
-export interface PlexWebhookSettings {
-  enabled: boolean
-  remove_overlay_label: boolean
-  artwork: boolean
-  cards: boolean
-  rename_then_upload: boolean
-  adopt_existing_processed: boolean
-  retry_attempts: number
-  retry_delay_seconds: number
-  upload_delay_ms: number
-}
+export type PlexWebhookSettings = WebhookUploadSettings
 
-export interface PlexWebhookSettingsPayload {
-  enabled: boolean
-  remove_overlay_label: boolean
-  artwork: boolean
-  cards: boolean
-  rename_then_upload: boolean
-  adopt_existing_processed: boolean
-  retry_attempts: number
-  retry_delay_seconds: number
-  upload_delay_ms: number
-}
+// The page always sends every webhook setting
+export type PlexWebhookSettingsPayload = Required<PlexWebhookSettingsRequest>
 
-export interface PlexManualSettings {
-  dry_run: boolean
-  reapply: boolean
-  remove_overlay_label: boolean
-  sync_before_upload: boolean
-  rename_before_upload: boolean
-  border_before_upload: boolean
-  upload_delay_ms: number
-  /** Also governs the workflow's upload step; the webhook has its own artwork toggle. */
-  upload_artwork: boolean
-  upload_cards: boolean
-}
+export type PlexManualSettings = ManualUploadSettings
 
-export interface PlexManualSettingsPayload {
-  dry_run: boolean
-  reapply: boolean
-  remove_overlay_label: boolean
-  sync_before_upload: boolean
-  rename_before_upload: boolean
-  border_before_upload: boolean
-  upload_delay_ms: number
-  upload_artwork: boolean
-  upload_cards: boolean
-}
+// The page always sends every manual setting
+export type PlexManualSettingsPayload = Required<PlexManualSettingsRequest>
 
 export interface PlexWebhookUnknownInstanceToken {
   count: number
@@ -171,28 +111,15 @@ export interface PlexWebhookDedupeEntriesResponse {
   items: PlexWebhookDedupeEntry[]
 }
 
-export interface AssetUploadLibrary {
-  title: string
-  key: string
-  type: string
-  enabled: boolean
-}
+// A library as the page keeps it once read: its key and its type as text
+export type AssetUploadLibrary = { title: string; key: string; type: string; enabled: boolean }
 
-export interface AssetUploadLibraryConfig {
-  instance_name: string
-  libraries: AssetUploadLibrary[]
-}
+export type AssetUploadLibraryConfig = { instance_name: string; libraries: AssetUploadLibrary[] }
 
-export interface AssetUploadLibraryOverrideSettings {
-  enabled: boolean
-  configs: AssetUploadLibraryConfig[]
-  global_configs: AssetUploadLibraryConfig[]
-}
+export type AssetUploadLibraryOverrideSettings = UploadLibraryOverride
 
-export interface AssetUploadLibraryOverridePayload {
-  enabled: boolean
-  configs: AssetUploadLibraryConfig[]
-}
+// The page always sends its libraries, as it keeps them
+export type AssetUploadLibraryOverridePayload = Narrowed<PlexLibraryOverrideSettingsRequest, { configs: AssetUploadLibraryConfig[] }>
 
 export type { AssetUploadInstanceMapEntry }
 
@@ -255,11 +182,11 @@ export const runAssetUpload = async (options?: AssetUploadRunOptions): Promise<A
         border_before_upload: options.border_before_upload ?? false,
       }
     : undefined
-  return postData('/api/posterflow/asset-upload/run', payload)
+  return api('POST /api/posterflow/asset-upload/run', { body: payload })
 }
 
 export const runPlexSingleUpload = async (payload: PlexSingleUploadPayload): Promise<AssetUploadRunResponse> => {
-  return postData('/api/posterflow/asset-upload/run-single', payload)
+  return api('POST /api/posterflow/asset-upload/run-single', { body: payload })
 }
 
 export const searchPlexItems = async (
@@ -267,38 +194,33 @@ export const searchPlexItems = async (
   mediaType?: TitleType,
   limit: number = 25,
 ): Promise<PlexSearchResponse> => {
-  const params = new URLSearchParams({ q: query, limit: String(limit) })
-  if (mediaType) params.set('media_type', mediaType)
-  return getData(`/api/posterflow/asset-upload/plex-search?${params.toString()}`)
+  return api('GET /api/posterflow/asset-upload/plex-search', { query: { q: query, limit, media_type: mediaType || undefined } })
 }
 
-export interface PlexWebhookTokenResponse {
-  token: string
-  password_set: boolean
-}
+export type PlexWebhookTokenResponse = WebhookToken
 
 export const getPlexWebhookToken = async (): Promise<PlexWebhookTokenResponse> => {
-  return getData('/api/posterflow/asset-upload/webhook-token')
+  return api('GET /api/posterflow/asset-upload/webhook-token')
 }
 
-export const regeneratePlexWebhookToken = async (): Promise<PlexWebhookTokenResponse & { success: boolean }> => {
-  return postData('/api/posterflow/asset-upload/webhook-token/regenerate', {})
+export const regeneratePlexWebhookToken = async (): Promise<WebhookTokenReplaced> => {
+  return api('POST /api/posterflow/asset-upload/webhook-token/regenerate')
 }
 
 export const getPlexWebhookSettings = async (): Promise<PlexWebhookSettings> => {
-  return getData('/api/posterflow/asset-upload/webhook-settings')
+  return api('GET /api/posterflow/asset-upload/webhook-settings')
 }
 
 export const getPlexManualSettings = async (): Promise<PlexManualSettings> => {
-  return getData('/api/posterflow/asset-upload/manual-settings')
+  return api('GET /api/posterflow/asset-upload/manual-settings')
 }
 
-export const savePlexManualSettings = async (payload: PlexManualSettingsPayload): Promise<PlexManualSettings & { success: boolean }> => {
-  return postData('/api/posterflow/asset-upload/manual-settings', payload)
+export const savePlexManualSettings = async (payload: PlexManualSettingsPayload): Promise<ManualUploadSettingsSaved> => {
+  return api('POST /api/posterflow/asset-upload/manual-settings', { body: payload })
 }
 
-export const savePlexWebhookSettings = async (payload: PlexWebhookSettingsPayload): Promise<PlexWebhookSettings & { success: boolean }> => {
-  return postData('/api/posterflow/asset-upload/webhook-settings', payload)
+export const savePlexWebhookSettings = async (payload: PlexWebhookSettingsPayload): Promise<WebhookUploadSettingsSaved> => {
+  return api('POST /api/posterflow/asset-upload/webhook-settings', { body: payload })
 }
 
 export const getPlexWebhookStats = async (): Promise<PlexWebhookStats> => {
@@ -331,13 +253,13 @@ export const getPlexWebhookDedupeEntries = async (
 }
 
 export const getAssetUploadLibraryOverrideSettings = async (): Promise<AssetUploadLibraryOverrideSettings> => {
-  return getData('/api/posterflow/asset-upload/library-override')
+  return api('GET /api/posterflow/asset-upload/library-override')
 }
 
 export const saveAssetUploadLibraryOverrideSettings = async (
   payload: AssetUploadLibraryOverridePayload,
-): Promise<AssetUploadLibraryOverrideSettings & { success: boolean }> => {
-  return postData('/api/posterflow/asset-upload/library-override', payload)
+): Promise<UploadLibraryOverrideSaved> => {
+  return api('POST /api/posterflow/asset-upload/library-override', { body: payload })
 }
 
 export const getAssetUploadCache = async (): Promise<AssetUploadCacheSummary> => {

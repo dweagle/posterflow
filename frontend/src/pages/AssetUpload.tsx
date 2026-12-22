@@ -18,6 +18,7 @@ import {
   PlexWebhookStats,
   PlexWebhookDedupeEntry,
   AssetUploadLibraryConfig,
+  AssetUploadLibraryOverrideSettings,
   AssetUploadCacheSummary,
   getAssetUploadCache,
   getAssetUploadCacheEntries,
@@ -78,7 +79,7 @@ type AutomationSettingsSnapshot = {
   override_configs: AssetUploadLibraryConfig[]
 }
 
-const normalizeOverrideConfigs = (configs: AssetUploadLibraryConfig[]): AssetUploadLibraryConfig[] => {
+const normalizeOverrideConfigs = (configs: (AssetUploadLibraryOverrideSettings['configs'][number] | AssetUploadLibraryConfig)[]): AssetUploadLibraryConfig[] => {
   return (configs || [])
     .map((config) => ({
       instance_name: String((config as { instance_name?: unknown }).instance_name ?? ''),

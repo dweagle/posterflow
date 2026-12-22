@@ -12,6 +12,11 @@ from pydantic import BaseModel
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from api.asset_upload_models import (
+    AssetUploadStarted, ManualUploadSettings, ManualUploadSettingsSaved, ServerSearchResults, UploadLibraryOverride,
+    UploadLibraryOverrideSaved, WebhookToken, WebhookTokenReplaced, WebhookUploadSettings, WebhookUploadSettingsSaved,
+)
+from api.settings import SaveLibraryConfigRequest
 from core.auth import (
     get_or_create_webhook_token,
     is_password_set,
@@ -27,6 +32,7 @@ from core.logging import (
 )
 from database import get_db
 from models.job import (
+    JOB_STATUS_PENDING,
     JOB_TYPE_ASSET_UPLOAD,
     JOB_TYPE_ASSET_UPLOAD_SINGLE,
     JOB_TYPE_ASSET_UPLOAD_WEBHOOK,
@@ -122,20 +128,8 @@ from util.media_types import LIBRARY_TYPES, TITLE_TYPES
 router = APIRouter(prefix="/api/posterflow", tags=["asset-upload"])
 
 
-def job_started_response(
-    job_id: int,
-    message: str,
-    include_status: bool = True,
-    status: str = "pending",
-) -> Dict[str, Any]:
-    response: Dict[str, Any] = {
-        "success": True,
-        "job_id": job_id,
-        "message": message,
-    }
-    if include_status:
-        response["status"] = status
-    return response
+def job_started_response(job_id: int, message: str) -> AssetUploadStarted:
+    return AssetUploadStarted(success=True, job_id=job_id, message=message, status=JOB_STATUS_PENDING)
 
 
 def log_job_queued(tag: str, label: str, job_id: int, suffix: str = "") -> None:
@@ -146,41 +140,41 @@ def bool_to_setting(value: bool) -> str:
     return "true" if value else "false"
 
 
-def build_manual_settings_response(db: Session) -> Dict[str, Any]:
-    return {
-        "dry_run": get_manual_dry_run_enabled(db),
-        "reapply": get_manual_reapply_enabled(db),
-        "remove_overlay_label": get_manual_remove_overlay_label_enabled(db),
-        "sync_before_upload": get_manual_sync_before_upload_enabled(db),
-        "rename_before_upload": get_manual_rename_before_upload_enabled(db),
-        "border_before_upload": get_manual_border_before_upload_enabled(db),
-        "upload_delay_ms": get_manual_upload_delay_ms(db),
-        "upload_artwork": get_upload_artwork_enabled(db),
-        "upload_cards": get_upload_cards_enabled(db),
-    }
+def build_manual_settings_response(db: Session) -> ManualUploadSettings:
+    return ManualUploadSettings(
+        dry_run=get_manual_dry_run_enabled(db),
+        reapply=get_manual_reapply_enabled(db),
+        remove_overlay_label=get_manual_remove_overlay_label_enabled(db),
+        sync_before_upload=get_manual_sync_before_upload_enabled(db),
+        rename_before_upload=get_manual_rename_before_upload_enabled(db),
+        border_before_upload=get_manual_border_before_upload_enabled(db),
+        upload_delay_ms=get_manual_upload_delay_ms(db),
+        upload_artwork=get_upload_artwork_enabled(db),
+        upload_cards=get_upload_cards_enabled(db),
+    )
 
 
-def build_webhook_settings_response(db: Session) -> Dict[str, Any]:
-    return {
-        "enabled": is_webhook_enabled(db),
-        "remove_overlay_label": is_webhook_remove_overlay_label_enabled(db),
-        "artwork": is_webhook_artwork_enabled(db),
-        "cards": is_webhook_cards_enabled(db),
-        "rename_then_upload": is_webhook_rename_then_upload_enabled(db),
-        "adopt_existing_processed": is_webhook_adopt_existing_processed_enabled(db),
-        "retry_attempts": get_webhook_retry_attempts(db),
-        "retry_delay_seconds": get_webhook_retry_delay_seconds(db),
-        "upload_delay_ms": get_webhook_upload_delay_ms(db),
-    }
+def build_webhook_settings_response(db: Session) -> WebhookUploadSettings:
+    return WebhookUploadSettings(
+        enabled=is_webhook_enabled(db),
+        remove_overlay_label=is_webhook_remove_overlay_label_enabled(db),
+        artwork=is_webhook_artwork_enabled(db),
+        cards=is_webhook_cards_enabled(db),
+        rename_then_upload=is_webhook_rename_then_upload_enabled(db),
+        adopt_existing_processed=is_webhook_adopt_existing_processed_enabled(db),
+        retry_attempts=get_webhook_retry_attempts(db),
+        retry_delay_seconds=get_webhook_retry_delay_seconds(db),
+        upload_delay_ms=get_webhook_upload_delay_ms(db),
+    )
 
 
-def build_library_override_response(db: Session, override: Dict[str, Any]) -> Dict[str, Any]:
+def build_library_override_response(db: Session, override: Dict[str, Any]) -> UploadLibraryOverride:
     global_configs = media_libraries_only(load_library_configs_setting(db, SETTING_PLEX_LIBRARY_CONFIG))
-    return {
-        "enabled": bool(override.get("enabled", False)),
-        "configs": media_libraries_only(override.get("configs", [])),
-        "global_configs": global_configs,
-    }
+    return UploadLibraryOverride(
+        enabled=bool(override.get("enabled", False)),
+        configs=media_libraries_only(override.get("configs", [])),
+        global_configs=global_configs,
+    )
 
 
 def raise_internal_error(context: str, error: Exception) -> None:
@@ -340,16 +334,10 @@ class PlexManualSettingsRequest(BaseModel):
     upload_cards: bool = False
 
 
-class PlexLibraryConfigItem(BaseModel):
-    """Per-instance Plex library selection payload."""
-    instance_name: str
-    libraries: list[Dict[str, Any]]
-
-
 class PlexLibraryOverrideSettingsRequest(BaseModel):
     """Payload for Asset Upload page-specific library override settings."""
     enabled: bool
-    configs: list[PlexLibraryConfigItem] = []
+    configs: list[SaveLibraryConfigRequest] = []
 
 
 class AssetUploadCacheClearRequest(BaseModel):
@@ -389,7 +377,7 @@ class AssetUploadSingleManualRequest(BaseModel):
 def run_asset_upload(
     payload: Optional[AssetUploadRunRequest] = None,
     db: Session = Depends(get_db)
-) -> Dict[str, Any]:
+) -> AssetUploadStarted:
     """
     Start manual asset upload job in background.
     Returns immediately with job_id while upload executes asynchronously.
@@ -631,7 +619,7 @@ def search_plex_items(
     media_type: Optional[str] = None,
     limit: int = 25,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> ServerSearchResults:
     """Search configured media servers directly for movies, shows, and collections matching the query."""
     try:
         from util.media_server.client import create_media_server_client
@@ -799,7 +787,7 @@ def get_plex_thumb(
 def run_plex_single_manual_upload(
     payload: AssetUploadSingleManualRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> AssetUploadStarted:
     """Queue a manual single-poster asset upload, including webhook-style rename/border prep."""
     try:
         _media_type, _title, run_payload, item_label = normalize_single_manual_payload(payload)
@@ -1226,7 +1214,7 @@ def _handle_server_webhook(
 
 
 @router.get("/asset-upload/webhook-token")
-def get_plex_webhook_token(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_plex_webhook_token(db: Session = Depends(get_db)) -> WebhookToken:
     """Return the webhook token (generating one on first read) and whether a password is set.
 
     The token only needs to be included in the webhook URL when an app password
@@ -1235,13 +1223,13 @@ def get_plex_webhook_token(db: Session = Depends(get_db)) -> Dict[str, Any]:
     try:
         token = get_or_create_webhook_token(db)
         db.commit()
-        return {"token": token, "password_set": is_password_set(db)}
+        return WebhookToken(token=token, password_set=is_password_set(db))
     except Exception as e:
         raise_internal_error("Failed to get plex webhook token", e)
 
 
 @router.post("/asset-upload/webhook-token/regenerate")
-def regenerate_plex_webhook_token(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def regenerate_plex_webhook_token(db: Session = Depends(get_db)) -> WebhookTokenReplaced:
     """Generate a fresh webhook token, invalidating the previous one.
 
     Existing Radarr/Sonarr webhook URLs using the old token must be updated.
@@ -1249,13 +1237,13 @@ def regenerate_plex_webhook_token(db: Session = Depends(get_db)) -> Dict[str, An
     try:
         token = regenerate_webhook_token(db)
         db.commit()
-        return {"success": True, "token": token, "password_set": is_password_set(db)}
+        return WebhookTokenReplaced(success=True, token=token, password_set=is_password_set(db))
     except Exception as e:
         raise_internal_error("Failed to regenerate plex webhook token", e)
 
 
 @router.get("/asset-upload/webhook-settings")
-def get_plex_webhook_settings(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_plex_webhook_settings(db: Session = Depends(get_db)) -> WebhookUploadSettings:
     """Get webhook settings for Plex auto-upload endpoint."""
     try:
         return build_webhook_settings_response(db)
@@ -1264,7 +1252,7 @@ def get_plex_webhook_settings(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
 
 @router.get("/asset-upload/manual-settings")
-def get_plex_manual_settings(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_plex_manual_settings(db: Session = Depends(get_db)) -> ManualUploadSettings:
     """Get persisted manual run options for the Asset Upload page."""
     try:
         return build_manual_settings_response(db)
@@ -1276,7 +1264,7 @@ def get_plex_manual_settings(db: Session = Depends(get_db)) -> Dict[str, Any]:
 def save_plex_manual_settings(
     payload: PlexManualSettingsRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> ManualUploadSettingsSaved:
     """Save persisted manual run options for the Asset Upload page."""
     try:
         upsert_setting(db, SETTING_ASSET_UPLOAD_MANUAL_DRY_RUN, bool_to_setting(payload.dry_run))
@@ -1306,10 +1294,7 @@ def save_plex_manual_settings(
         upsert_setting(db, SETTING_ASSET_UPLOAD_CARDS, bool_to_setting(payload.upload_cards))
         db.commit()
 
-        return {
-            "success": True,
-            **build_manual_settings_response(db),
-        }
+        return ManualUploadSettingsSaved(success=True, **build_manual_settings_response(db).model_dump())
     except Exception as e:
         db.rollback()
         raise_internal_error("Failed to save plex manual settings", e)
@@ -1319,7 +1304,7 @@ def save_plex_manual_settings(
 def save_plex_webhook_settings(
     payload: PlexWebhookSettingsRequest,
     db: Session = Depends(get_db)
-) -> Dict[str, Any]:
+) -> WebhookUploadSettingsSaved:
     """Save webhook settings for Plex auto-upload endpoint."""
     try:
         upsert_setting(db, SETTING_PLEX_WEBHOOK_ENABLED, bool_to_setting(payload.enabled))
@@ -1368,10 +1353,7 @@ def save_plex_webhook_settings(
 
         db.commit()
 
-        return {
-            "success": True,
-            **build_webhook_settings_response(db),
-        }
+        return WebhookUploadSettingsSaved(success=True, **build_webhook_settings_response(db).model_dump())
     except Exception as e:
         db.rollback()
         raise_internal_error("Failed to save plex webhook settings", e)
@@ -1469,7 +1451,7 @@ def get_plex_webhook_dedupe_entries(
 
 
 @router.get("/asset-upload/library-override")
-def get_asset_upload_library_override_settings(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_asset_upload_library_override_settings(db: Session = Depends(get_db)) -> UploadLibraryOverride:
     """Get Asset Upload page-specific library override settings and global library config."""
     try:
         override = load_asset_upload_library_override(db)
@@ -1482,7 +1464,7 @@ def get_asset_upload_library_override_settings(db: Session = Depends(get_db)) ->
 def save_asset_upload_library_override_settings(
     payload: PlexLibraryOverrideSettingsRequest,
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> UploadLibraryOverrideSaved:
     """Save Asset Upload page-specific library override settings."""
     try:
         normalized_payload = {
@@ -1492,10 +1474,7 @@ def save_asset_upload_library_override_settings(
         upsert_setting(db, SETTING_ASSET_UPLOAD_LIBRARY_OVERRIDE, json.dumps(normalized_payload))
         db.commit()
 
-        return {
-            "success": True,
-            **build_library_override_response(db, normalized_payload),
-        }
+        return UploadLibraryOverrideSaved(success=True, **build_library_override_response(db, normalized_payload).model_dump())
     except Exception as e:
         db.rollback()
         raise_internal_error("Failed to save asset upload library override settings", e)
