@@ -1014,7 +1014,7 @@ export interface IdarrCacheContext {
 }
 
 export interface IdarrCacheMaintenanceRequest {
-  action: 'clear_all' | 'prune_unmatched' | 'purge_stale' | 'prune_targeted' | 'prune_orphaned_scopes'
+  action: 'clear_all' | 'prune_unmatched' | 'purge_stale' | 'prune_targeted'
   days?: number | null
   title?: string | null
   asset_key?: string | null
@@ -1075,19 +1075,6 @@ export interface IdarrFlowJobConfigOutput {
   stop_on_error: boolean
   scope_indices: number[]
   sync_after_run: boolean
-}
-
-export interface IdarrGoneTargetsCleared {
-  success: true
-  action: 'prune_orphaned_scopes'
-  deleted: number
-  runs_deleted: number
-  cache_deleted: number
-  pending_deleted: number
-  settings_deleted: number
-  legacy_runs_deleted: number
-  orphaned_scopes: string[]
-  purged_items: IdarrPurgedTitle[]
 }
 
 export interface IdarrIgnoredTitle {
@@ -3334,7 +3321,7 @@ export interface ApiRoutes {
   'POST /api/drives/{drive_id}/unsubscribe': { path: { drive_id: number }; query?: { delete_files?: boolean }; response: DriveUnsubscribed }
   'GET /api/idarr/': { response: IdarrConfig }
   'POST /api/idarr/': { body: MakerIdarrConfig; response: Succeeded }
-  'POST /api/idarr/cache/maintenance': { body: IdarrCacheMaintenanceRequest; response: IdarrCacheCleaned | IdarrGoneTargetsCleared }
+  'POST /api/idarr/cache/maintenance': { body: IdarrCacheMaintenanceRequest; response: IdarrCacheCleaned }
   'GET /api/idarr/cache/stats': { query?: { sync_target_index?: number | null }; response: IdarrCacheStats }
   'GET /api/idarr/ignored-titles': { query?: { sync_target_index?: number | null }; response: IdarrIgnoredTitles }
   'POST /api/idarr/ignored-titles/add': { body: IdarrIgnoredTitleRequest; response: IdarrIgnoredTitleAdded }

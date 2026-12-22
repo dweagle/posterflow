@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 import pytest
 
+import api.idarr as idarr_api
 from models.idarr import IdarrAssetCache, IdarrPendingMatch, IdarrRun, build_idarr_scope_token
 from models.job import Job
 from models.setting import Setting
@@ -458,14 +459,24 @@ def test_clearing_out_sync_targets_that_are_gone_counts_each_thing_removed(clien
     _cache(test_db, "pending::alien::1979::scope=older", "Alien", 1979, kind="pending")
     _cache(test_db, f"movie::tmdb=949::scope={one}", "Heat", 1995)
 
-    assert _differences(client.post("/api/idarr/cache/maintenance", json={"action": "prune_orphaned_scopes"}).json(), {
-        "success": True, "action": "prune_orphaned_scopes", "deleted": 8, "runs_deleted": 3, "cache_deleted": 3, "pending_deleted": 1,
-        "settings_deleted": 1, "legacy_runs_deleted": 1, "orphaned_scopes": ["gone", "older"], "purged_items": [],
-    }) == []
-    assert _differences(client.post("/api/idarr/cache/maintenance", json={"action": "prune_orphaned_scopes"}).json(), {
-        "success": True, "action": "prune_orphaned_scopes", "deleted": 0, "runs_deleted": 0, "cache_deleted": 0, "pending_deleted": 0,
-        "settings_deleted": 0, "legacy_runs_deleted": 0, "orphaned_scopes": [], "purged_items": [],
-    }) == []
+    assert idarr_api._run_prune_orphaned_scopes(test_db) == idarr_api.GoneTargetsCleared(
+        deleted=8, runs_deleted=3, cache_deleted=3, pending_deleted=1, settings_deleted=1, legacy_runs_deleted=1, orphaned_scopes=["gone", "older"],
+    )
+    assert idarr_api._run_prune_orphaned_scopes(test_db) == idarr_api.GoneTargetsCleared(
+        deleted=0, runs_deleted=0, cache_deleted=0, pending_deleted=0, settings_deleted=0, legacy_runs_deleted=0, orphaned_scopes=[],
+    )
+    # The cleanup is no cache cleanup a call can ask for
+    assert client.post("/api/idarr/cache/maintenance", json={"action": "prune_orphaned_scopes", "sync_target_index": 0}).status_code == 422
+
+
+def test_saving_the_settings_clears_out_sync_targets_that_are_gone(client, test_db):
+    _cache(test_db, "movie::tmdb=949::scope=kept", "Heat", 1995)
+    _cache(test_db, "movie::tmdb=603::scope=gone", "The Matrix", 1999)
+
+    saved = client.post("/api/idarr/", json={"sync_targets": [{"personal_drive_id": "drive-1", "source_dir": "/srv/posters", "scope_token": "kept"}]})
+
+    assert saved.json() == {"success": True}
+    assert [row.asset_key for row in test_db.query(IdarrAssetCache).all()] == ["movie::tmdb=949::scope=kept"]
 
 
 # ---------------------------------------------------------------- taking the last run back

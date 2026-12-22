@@ -6,7 +6,7 @@ import time
 import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Literal
+from typing import Any, Dict, Literal, NamedTuple
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from core.config import settings as app_settings
 from core.logging import LogTags, log_debug, log_error, log_info, log_user_action, log_warning
 from api.idarr_models import (
-    CACHE_CLEANUPS, CLEAR_GONE_TARGETS, PENDING_ACTIONS, IdarrCacheCleaned, IdarrCacheStats, IdarrConfig, IdarrGoneTargetsCleared,
+    CACHE_CLEANUPS, PENDING_ACTIONS, IdarrCacheCleaned, IdarrCacheStats, IdarrConfig,
     IdarrIgnoredTitleAdded, IdarrIgnoredTitleRemoved, IdarrIgnoredTitles, IdarrIgnoredTitlesImported, IdarrIgnoredTitlesReplaced,
     IdarrLastRun, IdarrPendingCandidates, IdarrPendingCleared, IdarrPendingCount, IdarrPendingIgnored, IdarrPendingMatches, IdarrPendingResolved,
     IdarrPurgedTitle, IdarrRunResult, IdarrRunReverted, IdarrSourceFileArchived, MakerIdarrConfig,
@@ -64,7 +64,7 @@ class IdarrPendingIgnoreUploadRequest(BaseModel):
 
 
 class IdarrCacheMaintenanceRequest(BaseModel):
-    action: Literal[*CACHE_CLEANUPS, CLEAR_GONE_TARGETS]
+    action: Literal[*CACHE_CLEANUPS]
     days: int | None = None
     title: str | None = None
     asset_key: str | None = None
@@ -346,7 +346,18 @@ def _resolve_scope_token(db: Session, sync_target_index: int | None) -> str | No
     return scope_token
 
 
-def _run_prune_orphaned_scopes(db: Session) -> IdarrGoneTargetsCleared:
+# What clearing out sync targets that are gone removed
+class GoneTargetsCleared(NamedTuple):
+    deleted: int
+    runs_deleted: int
+    cache_deleted: int
+    pending_deleted: int
+    settings_deleted: int
+    legacy_runs_deleted: int
+    orphaned_scopes: list[str]
+
+
+def _run_prune_orphaned_scopes(db: Session) -> GoneTargetsCleared:
     """Remove cache, pending-match, and run records for scope tokens that no longer
     correspond to any sync target in the current Idarr configuration.
 
@@ -473,9 +484,7 @@ def _run_prune_orphaned_scopes(db: Session) -> IdarrGoneTargetsCleared:
         settings_deleted=settings_deleted,
     )
 
-    return IdarrGoneTargetsCleared(
-        success=True,
-        action=CLEAR_GONE_TARGETS,
+    return GoneTargetsCleared(
         deleted=total_deleted,
         runs_deleted=runs_deleted,
         cache_deleted=cache_deleted,
@@ -483,7 +492,6 @@ def _run_prune_orphaned_scopes(db: Session) -> IdarrGoneTargetsCleared:
         settings_deleted=settings_deleted,
         legacy_runs_deleted=legacy_runs_deleted,
         orphaned_scopes=orphaned_tokens,
-        purged_items=[],
     )
 
 
@@ -2433,12 +2441,8 @@ def get_maker_idarr_cache_stats(sync_target_index: int | None = None, db: Sessio
 @router.post("/cache/maintenance")
 def run_maker_idarr_cache_maintenance(
     payload: IdarrCacheMaintenanceRequest, db: Session = Depends(get_db),
-) -> IdarrCacheCleaned | IdarrGoneTargetsCleared:
+) -> IdarrCacheCleaned:
     """Run IDarr cache maintenance actions in dedicated cache table."""
-    # prune_orphaned_scopes is a global (cross-scope) operation — resolve and return early.
-    if payload.action == CLEAR_GONE_TARGETS:
-        return _run_prune_orphaned_scopes(db)
-
     scope_token = _resolve_scope_token(db, payload.sync_target_index)
     deleted = 0
     purged_items: list[IdarrPurgedTitle] = []

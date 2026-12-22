@@ -211,8 +211,7 @@ export type MakerIdarrIgnoredBulkPayload = Narrowed<IdarrIgnoredTitlesBulkReques
 
 export type MakerIdarrCacheStats = IdarrCacheStats
 
-// A cleanup of one sync target's cache, the kind this app asks for
-export type MakerIdarrCacheMaintenancePayload = Narrowed<IdarrCacheMaintenanceRequest, { action: IdarrCacheCleaned['action'] }>
+export type MakerIdarrCacheMaintenancePayload = IdarrCacheMaintenanceRequest
 
 export type MakerIdarrRevertPayload = IdarrRevertRequest
 
@@ -332,9 +331,8 @@ export const getMakerIdarrCacheStats = async (syncTargetIndex?: number): Promise
   return api('GET /api/idarr/cache/stats', { query: { sync_target_index: syncTargetIndex } })
 }
 
-// The route also clears out sync targets that are gone, with another answer. This app asks only for the cleanups of one target
 export const runMakerIdarrCacheMaintenance = async (payload: MakerIdarrCacheMaintenancePayload): Promise<IdarrCacheCleaned> => {
-  return api('POST /api/idarr/cache/maintenance', { body: payload }) as Promise<IdarrCacheCleaned>
+  return api('POST /api/idarr/cache/maintenance', { body: payload })
 }
 
 export const revertMakerIdarrLatestRun = async (payload: MakerIdarrRevertPayload = {}): Promise<IdarrRunReverted> => {

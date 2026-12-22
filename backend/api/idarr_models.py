@@ -10,9 +10,8 @@ from models.job import JOB_STATUSES
 from util.api_models import AS_BUILT
 from util.media_types import TITLE_TYPES
 
-# The cache cleanups that work on one sync target, and the one that clears out sync targets that are gone
+# The cache cleanups; each works on one sync target
 CACHE_CLEANUPS = ("clear_all", "prune_unmatched", "purge_stale", "prune_targeted")
-CLEAR_GONE_TARGETS = "prune_orphaned_scopes"
 # What can be done with a pending title
 PENDING_ACTIONS = ("resolve", "dismiss", "ignore")
 
@@ -302,19 +301,6 @@ class IdarrCacheCleaned(BaseModel):
     deleted: int
     remaining: int
     purged_items: List[IdarrPurgedTitle]  # the titles a targeted cleanup removed, 20 at most
-
-
-class IdarrGoneTargetsCleared(BaseModel):
-    success: Literal[True]
-    action: Literal[CLEAR_GONE_TARGETS]
-    deleted: int
-    runs_deleted: int
-    cache_deleted: int
-    pending_deleted: int
-    settings_deleted: int
-    legacy_runs_deleted: int
-    orphaned_scopes: List[str]
-    purged_items: List[IdarrPurgedTitle]
 
 
 # One file change of the run and what taking it back did; `from` and `to` are the move back
