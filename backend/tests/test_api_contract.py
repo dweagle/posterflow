@@ -10,7 +10,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 from typing_extensions import NotRequired, TypedDict, get_type_hints, is_typeddict
 
-from util.api_contract import LEFT_OUT, NOT_TYPED, NOT_YET_TYPED, OUTPUT, TYPED_ROUTERS, Unsupported, render, route_names, typed_routes
+from util.api_contract import NOT_TYPED, OUTPUT, TYPED_ROUTERS, Unsupported, render, route_names, typed_routes
 from util.api_models import AnswerModel
 
 FRONTEND = Path(__file__).resolve().parent.parent.parent / "frontend" / "src"
@@ -136,7 +136,7 @@ def _hand_written_addresses() -> list[str]:
     for path in sorted(FRONTEND.rglob("*.ts*")):
         if OUTPUT.parent in path.parents:
             continue
-        found += [f"{path.relative_to(FRONTEND).as_posix()}:{number}" for number in _hand_written(path.read_text().splitlines(), typed, LEFT_OUT)]
+        found += [f"{path.relative_to(FRONTEND).as_posix()}:{number}" for number in _hand_written(path.read_text().splitlines(), typed, NOT_TYPED)]
     return found
 
 
@@ -194,35 +194,13 @@ def test_a_route_left_out_has_no_type_and_its_address_may_be_written_by_hand():
     assert "DELETE" not in render([_things()], left_out)
 
 
-def test_a_router_joins_a_group_of_routes_at_a_time():
-    router = _things()
-    _no_return_type(router)
-    waiting = ["GET /api/things", "PATCH /api/things/{thing_id}"]
-
-    assert typed_routes([router], waiting) == ["DELETE /api/things/{thing_id}", "GET /api/things/{thing_id}/parts"]
-    text = render([router], waiting)
-    # A model only a waiting route uses is not written yet
-    assert "export interface Part {" in text and "export interface Thing {" not in text
-    with pytest.raises(Unsupported, match="GET /api/things: the route does not say what it answers"):
-        render([router], waiting[1:])
-
-
-def _routes_of_the_typed_routers() -> set[str]:
-    return {name for router in TYPED_ROUTERS for route in router.routes for name in route_names(route)}
-
-
 def test_every_route_left_out_is_a_typed_routers_own_and_one_the_writer_cannot_type():
-    assert set(NOT_TYPED) <= _routes_of_the_typed_routers()
+    every = {name for router in TYPED_ROUTERS for route in router.routes for name in route_names(route)}
+    assert set(NOT_TYPED) <= every
 
     for name in NOT_TYPED:
         with pytest.raises(Unsupported, match=re.escape(name)):
-            render(left_out=[other for other in LEFT_OUT if other != name])
-
-
-def test_every_route_waiting_its_turn_is_a_typed_routers_own_and_on_one_list_only():
-    assert set(NOT_YET_TYPED) <= _routes_of_the_typed_routers()
-    assert not set(NOT_YET_TYPED) & set(NOT_TYPED)
-    assert len(set(LEFT_OUT)) == len(LEFT_OUT)
+            render(left_out=[other for other in NOT_TYPED if other != name])
 
 
 def test_an_answer_model_has_a_field_with_a_default_as_always_there():
@@ -274,7 +252,7 @@ def _dicts_held(held: Any, seen: set[Any]) -> list[Any]:
 
 def test_a_dict_a_typed_route_answers_says_what_it_does_with_a_key_it_does_not_name():
     # Left unsaid, such a key is dropped in silence. A dict made from another does not take the other's setting
-    answers = [getattr(route, "response_model", None) for router in TYPED_ROUTERS for route in router.routes if not route_names(route) & set(LEFT_OUT)]
+    answers = [getattr(route, "response_model", None) for router in TYPED_ROUTERS for route in router.routes if not route_names(route) & set(NOT_TYPED)]
     seen: set[Any] = set()
     unsaid = {held.__name__ for answer in answers for held in _dicts_held(answer, seen) if "extra" not in getattr(held, "__pydantic_config__", {})}
     assert seen

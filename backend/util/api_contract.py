@@ -75,10 +75,6 @@ NOT_TYPED: tuple[str, ...] = (
     "GET /api/stats/artwork/{artwork_id}/image",
     "GET /api/stats/posters/{poster_id}/image",
 )
-# Routes of a typed router that wait their turn, so a big file can join a group of routes at a time. Until then the frontend writes their address itself
-NOT_YET_TYPED: tuple[str, ...] = ()
-# Every route of a typed router the writer leaves out, for good or for now
-LEFT_OUT = NOT_TYPED + NOT_YET_TYPED
 
 OUTPUT = Path(__file__).resolve().parents[2] / "frontend" / "src" / "api" / "generated" / "apiTypes.ts"
 HEADER = (
@@ -222,7 +218,7 @@ def _description(routers: Iterable[APIRouter], left_out: Iterable[str]) -> dict[
     return get_openapi(title="PosterFlow", version="0", routes=routes)
 
 
-def typed_routes(routers: Iterable[APIRouter] = TYPED_ROUTERS, left_out: Iterable[str] = LEFT_OUT) -> list[str]:
+def typed_routes(routers: Iterable[APIRouter] = TYPED_ROUTERS, left_out: Iterable[str] = NOT_TYPED) -> list[str]:
     """Every typed route by name, as "GET /api/...", in the order the frontend file lists them."""
     found = []
     for path, operations in sorted(_description(routers, left_out)["paths"].items()):
@@ -233,7 +229,7 @@ def typed_routes(routers: Iterable[APIRouter] = TYPED_ROUTERS, left_out: Iterabl
     return found
 
 
-def render(routers: Iterable[APIRouter] = TYPED_ROUTERS, left_out: Iterable[str] = LEFT_OUT) -> str:
+def render(routers: Iterable[APIRouter] = TYPED_ROUTERS, left_out: Iterable[str] = NOT_TYPED) -> str:
     """The frontend's types file for the typed routes."""
     routers, left_out = tuple(routers), tuple(left_out)
     description = _description(routers, left_out)
