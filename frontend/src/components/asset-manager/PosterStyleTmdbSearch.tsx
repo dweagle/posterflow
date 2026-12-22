@@ -10,7 +10,7 @@ import { useToast } from '../Toast'
 import CommunityStatusBadge from './CommunityStatusBadge'
 import ArrMissingBadge from './ArrMissingBadge'
 import CommunityRequestModal from './CommunityRequestModal'
-import { matchedByIdTooltip } from '../../utils/mediaServer'
+import { MATCHED_BY_ID_GENERIC } from '../../utils/mediaServer'
 
 type PosterStyleTmdbSearchProps = {
   item: FallbackItem
@@ -277,7 +277,7 @@ export default function PosterStyleTmdbSearch({ item, tmdbApiKeyConfigured, seas
                         {candidate.media_type}
                       </span>
                       {candidate.auto_matched && (
-                        <span className="tmdb-matched-badge" title={matchedByIdTooltip(null)}>
+                        <span className="tmdb-matched-badge" title={MATCHED_BY_ID_GENERIC}>
                           <Check size={11} /> Matched
                         </span>
                       )}

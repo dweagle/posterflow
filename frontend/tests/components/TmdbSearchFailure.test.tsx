@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import TmdbSearchFailure from '../../src/components/asset-manager/TmdbSearchFailure'
 import PosterStyleTmdbSearch from '../../src/components/asset-manager/PosterStyleTmdbSearch'
 import { tmdbSearchFailure } from '../../src/api/client'
+import { MATCHED_BY_ID_GENERIC } from '../../src/utils/mediaServer'
 
 const searchUnmatchedTmdb = vi.fn()
 
@@ -60,6 +61,16 @@ describe("the poster style popup's TMDB lookup", () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(searchUnmatchedTmdb).toHaveBeenCalledTimes(2)
     expect(screen.queryByText(/no tmdb results found/i)).toBeNull()
+  })
+
+  it('does not credit Radarr or Sonarr alone for a match by id: the row does not say where its id came from', async () => {
+    searchUnmatchedTmdb.mockResolvedValue({ candidates: [{ tmdb_id: 27205, tvdb_id: null, imdb_id: 'tt1375666', title: 'Inception', year: 2010, poster_url: null, overview: '', popularity: 1, media_type: 'movie', match_reason: 'id_exact', auto_matched: true }] })
+    const user = userEvent.setup()
+    render(<PosterStyleTmdbSearch item={{ ...item, tmdb_id: 27205 }} tmdbApiKeyConfigured />)
+
+    await user.click(screen.getByTitle('Search TMDB for this item'))
+    const badge = (await screen.findByText('Matched')).closest('.tmdb-matched-badge')
+    expect(badge?.getAttribute('title')).toBe(MATCHED_BY_ID_GENERIC)
   })
 
   it('searches again when a failed lookup is closed and opened', async () => {
