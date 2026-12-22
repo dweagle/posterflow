@@ -8,10 +8,18 @@ vi.mock('../../src/api/client', () => ({
 
 import { useIDarrResolverWorkflow } from '../../src/hooks/useIDarrResolverWorkflow'
 
-const item = (ids: MakerIdarrPendingItem['suggested_ids'], filesType: MakerIdarrPendingItem['files_type']): MakerIdarrPendingItem =>
-  ({ asset_key: 'pending::looneytunes::1929', title: 'Looney Tunes', year: 1929, type: 'pending', suggested_ids: ids, files_type: filesType })
+// A pending title as the list answers it, with the ids its files carry and the kind they are
+const item = (ids: Partial<MakerIdarrPendingItem['suggested_ids']>, filesType: MakerIdarrPendingItem['files_type']): MakerIdarrPendingItem => ({
+  asset_key: 'pending::looneytunes::1929', title: 'Looney Tunes', year: 1929, type: 'pending', created_at: null, updated_at: null,
+  suggested_ids: { tmdb_id: null, tvdb_id: null, imdb_id: null, ...ids },
+  cache_context: { matched: false, last_checked_at: null, candidate_refreshed_at: null },
+  preview_url: null, source_filenames: null, files_type: filesType, asset_subtype: null, pending_status: null,
+  conflict_files: null, conflict_file_tracked: null, conflict_target_name: null, conflict_file_previews: null,
+  pending_entry: { add_tmdb_url_here: '', google_search: '', files: '' }, pending_reason: null, candidates: [], resolution_history: [],
+  history: { unmatched_run_count: 1, last_unmatched_at: null },
+})
 
-async function open(ids: MakerIdarrPendingItem['suggested_ids'], filesType: MakerIdarrPendingItem['files_type'] = null) {
+async function open(ids: Partial<MakerIdarrPendingItem['suggested_ids']>, filesType: MakerIdarrPendingItem['files_type'] = null) {
   const set = {
     setResolverItem: vi.fn(), setResolverTmdbId: vi.fn(), setResolverTmdbType: vi.fn(), setResolverTvdbId: vi.fn(),
     setResolverImdbId: vi.fn(), setResolverCandidates: vi.fn(), setResolverCandidatesLoading: vi.fn(),

@@ -45,12 +45,12 @@ describe('TmdbItemCard description with hideTitle', () => {
   beforeEach(() => {
     mockedOverview.mockReset()
     mockedTvDetails.mockReset()
-    mockedTvDetails.mockResolvedValue({ season_count: 0, seasons: [], series_type: null, season_source: 'tmdb', tmdb_seasons: [], tvdb_seasons: [] })
+    mockedTvDetails.mockResolvedValue({ season_count: 0, seasons: [], series_type: null, season_source: 'tmdb', tmdb_found: true, tmdb_seasons: [], tvdb_seasons: [] })
   })
   afterEach(() => { cleanup() })
 
   it('shows a lazily fetched description when the item carried none', async () => {
-    mockedOverview.mockResolvedValue({ overview: 'A fetched synopsis.', poster_url: null, original_language: 'en' })
+    mockedOverview.mockResolvedValue({ overview: 'A fetched synopsis.', poster_url: null, original_language: 'en', anime: false })
     const { container } = mount()
 
     expect(await screen.findByText('A fetched synopsis.')).toBeTruthy()
@@ -88,11 +88,12 @@ describe('TmdbItemCard description with hideTitle', () => {
 const mockedTmdbImages = vi.mocked(getTmdbImages)
 const mockedTvdbImages = vi.mocked(getTvdbImages)
 const mockedAppleImages = vi.mocked(getAppleImages)
-const noImages = { posters: [], backdrops: [], logos: [] }
+const noImages = { posters: [], backdrops: [], logos: [], season_posters: null }
 const tvdbPoster = {
-  posters: [{ file_path: '/tvdb/p1.jpg', width: 680, height: 1000, language: 'en', vote_average: 0, url_thumb: 'https://x/t.jpg', url_full: 'https://x/f.jpg' }],
+  posters: [{ file_path: '/tvdb/p1.jpg', width: 680, height: 1000, language: 'en', vote_average: 0, url_thumb: 'https://x/t.jpg', url_full: 'https://x/f.jpg', origin: null }],
   backdrops: [],
   logos: [],
+  season_posters: null,
 }
 const withSources = { ...EMPTY_PSD_CONFIG, tvdbEnabled: true }
 
@@ -103,7 +104,7 @@ describe('TmdbItemCard gallery sources', () => {
     mockedTmdbImages.mockReset()
     mockedTvdbImages.mockReset()
     mockedAppleImages.mockReset()
-    mockedTvDetails.mockResolvedValue({ season_count: 0, seasons: [], series_type: null, season_source: 'tvdb', tmdb_seasons: [], tvdb_seasons: [] })
+    mockedTvDetails.mockResolvedValue({ season_count: 0, seasons: [], series_type: null, season_source: 'tvdb', tmdb_found: true, tmdb_seasons: [], tvdb_seasons: [] })
   })
   afterEach(() => { cleanup() })
 
@@ -126,9 +127,10 @@ describe('TmdbItemCard gallery sources', () => {
 
   it('browses only TMDB for a person, as photos, with no TV lookups for the show sharing its id', async () => {
     mockedTmdbImages.mockResolvedValue({
-      posters: [{ file_path: '/face.jpg', width: 1000, height: 1500, language: null, vote_average: 5, url_thumb: 'https://x/t.jpg', url_full: 'https://x/f.jpg' }],
+      posters: [{ file_path: '/face.jpg', width: 1000, height: 1500, language: null, vote_average: 5, url_thumb: 'https://x/t.jpg', url_full: 'https://x/f.jpg', origin: null }],
       backdrops: [],
       logos: [],
+      season_posters: null,
     })
     const { container } = render(
       <TmdbItemCard
@@ -227,6 +229,7 @@ describe('TmdbItemCard gallery sources', () => {
       posters: [],
       backdrops: [],
       logos: [{ file_path: '/l1.png', width: 800, height: 300, language: 'en', vote_average: 6, url_thumb: 'https://x/l.png', url_full: 'https://x/l.png', origin: 'The Avengers' }],
+      season_posters: null,
     })
     const { container } = render(
       <TmdbItemCard item={item({ tmdb_id: 86311, media_type: 'collection', title: 'The Avengers Collection', year: '' })} psdConfig={EMPTY_PSD_CONFIG} hideTitle hideOverview />,
@@ -242,7 +245,7 @@ describe('TmdbItemCard gallery sources', () => {
   })
 
   it('opens the gallery in the host\'s default language', async () => {
-    mockedTmdbImages.mockResolvedValue({ posters: [], backdrops: [], logos: [] })
+    mockedTmdbImages.mockResolvedValue(noImages)
     const { container } = render(
       <TmdbItemCard item={item({ tmdb_id: 153312, media_type: 'tv' })} psdConfig={EMPTY_PSD_CONFIG} hideTitle hideOverview defaultGalleryLanguage="all" />,
     )
@@ -256,8 +259,8 @@ describe('TmdbItemCard gallery sources', () => {
 
   it('lights up the badges of the highlighted language', async () => {
     const poster = (file_path: string, language: string | null) =>
-      ({ file_path, width: 680, height: 1000, language, vote_average: 0, url_thumb: `https://x${file_path}`, url_full: `https://x${file_path}` })
-    mockedTmdbImages.mockResolvedValue({ posters: [poster('/ko.jpg', 'ko'), poster('/en.jpg', 'en'), poster('/tl.jpg', null)], backdrops: [], logos: [] })
+      ({ file_path, width: 680, height: 1000, language, vote_average: 0, url_thumb: `https://x${file_path}`, url_full: `https://x${file_path}`, origin: null })
+    mockedTmdbImages.mockResolvedValue({ posters: [poster('/ko.jpg', 'ko'), poster('/en.jpg', 'en'), poster('/tl.jpg', null)], backdrops: [], logos: [], season_posters: null })
     const { container } = render(
       <TmdbItemCard item={item({ tmdb_id: 93405, media_type: 'tv' })} psdConfig={EMPTY_PSD_CONFIG} hideTitle hideOverview highlightLanguage="ko" />,
     )
@@ -298,7 +301,7 @@ describe('TmdbItemCard seasons tab', () => {
     mockedTvDetails.mockReset()
     mockedTmdbImages.mockReset()
     mockedSeasonImages.mockReset()
-    mockedTvDetails.mockResolvedValue({ season_count: 2, seasons: twoSeasons, series_type: null, season_source: 'tmdb', tmdb_seasons: twoSeasons, tvdb_seasons: [] })
+    mockedTvDetails.mockResolvedValue({ season_count: 2, seasons: twoSeasons, series_type: null, season_source: 'tmdb', tmdb_found: true, tmdb_seasons: twoSeasons, tvdb_seasons: [] })
     mockedSeasonImages.mockResolvedValue(noImages)
   })
   afterEach(() => { cleanup() })
@@ -352,7 +355,7 @@ describe('TmdbItemCard seasons tab', () => {
     const promise = new Promise<TmdbImagesResponse>((r) => { resolve = r })
     return { promise, resolve }
   }
-  const seasonPosters = (n: number): TmdbImagesResponse => ({ posters: [{ ...tvdbPoster.posters[0], file_path: `/tmdb/s${n}.jpg` }], backdrops: [], logos: [] })
+  const seasonPosters = (n: number): TmdbImagesResponse => ({ posters: [{ ...tvdbPoster.posters[0], file_path: `/tmdb/s${n}.jpg` }], backdrops: [], logos: [], season_posters: null })
 
   it('keeps the posters grid in view until the first season has loaded', async () => {
     mockedTmdbImages.mockResolvedValue(tvdbPoster)
@@ -429,16 +432,16 @@ describe('TmdbItemCard seasons tab', () => {
   })
 
   it('dims the tab once the details say the show has no seasons', async () => {
-    mockedTvDetails.mockResolvedValue({ season_count: 0, seasons: [], series_type: null, season_source: 'tmdb', tmdb_seasons: [], tvdb_seasons: [] })
+    mockedTvDetails.mockResolvedValue({ season_count: 0, seasons: [], series_type: null, season_source: 'tmdb', tmdb_found: true, tmdb_seasons: [], tvdb_seasons: [] })
     mockedTmdbImages.mockResolvedValue(tvdbPoster)
     const tab = await open(333004)
     await waitFor(() => expect(tab.disabled).toBe(true))
   })
 
-  it('dims the tab when a source has nothing at all for the title, even from an older server', async () => {
+  it('dims the tab when a source has nothing at all for the title and could not say which seasons it covers', async () => {
     mockedTmdbImages.mockResolvedValue(tvdbPoster)
     mockedAppleImages.mockReset()
-    mockedAppleImages.mockResolvedValue(noImages)   // no season_posters field at all
+    mockedAppleImages.mockResolvedValue(noImages)
     const { container } = render(<TmdbItemCard item={item({ tmdb_id: 333005 })} psdConfig={{ ...EMPTY_PSD_CONFIG, appleEnabled: true }} hideTitle hideOverview />)
     fireEvent.click(screen.getByRole('button', { name: /Browse images/ }))
     await waitFor(() => expect(container.querySelector('.tmdb-gallery-panel')).not.toBeNull())
@@ -454,7 +457,7 @@ describe('TmdbItemCard with a hidden poster style', () => {
   beforeEach(() => {
     mockedOverview.mockReset()
     mockedTvDetails.mockReset()
-    mockedTvDetails.mockResolvedValue({ season_count: 0, seasons: [], series_type: null, season_source: 'tmdb', tmdb_seasons: [], tvdb_seasons: [] })
+    mockedTvDetails.mockResolvedValue({ season_count: 0, seasons: [], series_type: null, season_source: 'tmdb', tmdb_found: true, tmdb_seasons: [], tvdb_seasons: [] })
     setHiddenPosterStylesCache(['MM2K'])
   })
   afterEach(() => {
@@ -501,7 +504,7 @@ describe('TmdbItemCard with CL2K hidden', () => {
   beforeEach(() => {
     mockedOverview.mockReset()
     mockedTvDetails.mockReset()
-    mockedTvDetails.mockResolvedValue({ season_count: 0, seasons: [], series_type: null, season_source: 'tmdb', tmdb_seasons: [], tvdb_seasons: [] })
+    mockedTvDetails.mockResolvedValue({ season_count: 0, seasons: [], series_type: null, season_source: 'tmdb', tmdb_found: true, tmdb_seasons: [], tvdb_seasons: [] })
     setHiddenPosterStylesCache(['CL2K'])
   })
   afterEach(() => {

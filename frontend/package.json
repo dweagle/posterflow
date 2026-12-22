@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "test": "vitest run --environment jsdom",
+    "test": "tsc -p tests && vitest run --environment jsdom",
     "test:watch": "vitest --environment jsdom",
     "preview": "vite preview",
     "smoke:backend": "cd .. && python3 -m compileall backend",

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, afterEach } from 'vitest'
+import { describe, expect, it, afterEach } from 'vitest'
 import { cleanup, render } from '@testing-library/react'
 import Toolbar from '../../src/components/Toolbar'
 

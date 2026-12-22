@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Overlays from '../../src/pages/Overlays'
+import type { OverlayDefinition, OverlayPlacement, OverlaysConfig } from '../../src/api/overlays'
 import { pick, picker, pickerOptions } from '../utils/listPicker'
 
 const mockShowToast = vi.fn()
@@ -52,7 +53,7 @@ vi.mock('../../src/api/overlays', async () => {
   }
 })
 
-const placement = {
+const placement: OverlayPlacement = {
   horizontal_align: 'center',
   horizontal_offset: 0,
   vertical_align: 'top',
@@ -137,7 +138,7 @@ const ratingType = {
     },
   ],
   variants: [{ key: 'top', label: 'Top (9.2)', group: 'tiers', item: 'top' }, { key: 'low', label: 'Low (4.3)', group: 'tiers', item: 'low' }, { key: 'sample', label: 'Audience sample', option: 'source', labels: { server_audience: 'Audience sample', tmdb: 'TMDB sample' } }],
-  default_placement: { ...placement, horizontal_align: 'right', vertical_align: 'bottom' },
+  default_placement: { ...placement, horizontal_align: 'right' as const, vertical_align: 'bottom' as const },
   default_options: { source: 'server_audience', hide_below: 0, tmdb_only: false, tiers: { top: { enabled: true, min: 9, back_color: '#0B6E0BFF' }, low: { enabled: true, min: 0, back_color: '#E23133FF' } } },
 }
 
@@ -145,7 +146,7 @@ const ratingType = {
 const stateLabels = () => pickerOptions('Preview State')
 const pickState = (label: string) => pick('Preview State', label)
 
-const baseConfig = () => ({
+const baseConfig = (): OverlaysConfig => ({
   enabled: false,
   all_libraries: true,
   libraries: [],
@@ -154,8 +155,8 @@ const baseConfig = () => ({
   badge_video_frames: true,
   prune_plex_uploads: true,
   types: {
-    status: { enabled: false, overlays: [{ name: 'Airing Status', enabled: true, all_libraries: true, libraries: [], borders: [], placement: { ...placement }, options: JSON.parse(JSON.stringify(statusType.default_options)) }] },
-    rating: { enabled: false, overlays: [{ name: 'Rating', enabled: true, all_libraries: true, libraries: [], borders: [], placement: { ...ratingType.default_placement }, options: JSON.parse(JSON.stringify(ratingType.default_options)) }] },
+    status: { enabled: false, overlays: [{ name: 'Airing Status', enabled: true, all_libraries: true, libraries: [], borders: [], canvas: 'poster', placement: { ...placement }, options: JSON.parse(JSON.stringify(statusType.default_options)) }] },
+    rating: { enabled: false, overlays: [{ name: 'Rating', enabled: true, all_libraries: true, libraries: [], borders: [], canvas: 'poster', placement: { ...ratingType.default_placement }, options: JSON.parse(JSON.stringify(ratingType.default_options)) }] },
   },
 })
 
@@ -499,7 +500,6 @@ describe('Overlays', () => {
   })
 
   it('disables the weight control for a font without variable weights', async () => {
-    const user = userEvent.setup()
     renderPage()
     await screen.findByRole('heading', { level: 2, name: 'Airing Status' })
     expect(picker('Weight').disabled).toBe(false)
@@ -657,7 +657,7 @@ describe('Overlays', () => {
       default_options: { fallback: 'server' },
     }
     const cfg = baseConfig()
-    cfg.types.streaming = { enabled: false, overlays: [{ name: 'Streaming', enabled: true, all_libraries: true, libraries: [], borders: [], placement: { ...placement }, options: { fallback: 'server' } }] }
+    cfg.types.streaming = { enabled: false, overlays: [{ name: 'Streaming', enabled: true, all_libraries: true, libraries: [], borders: [], canvas: 'poster', placement: { ...placement }, options: { fallback: 'server' } }] }
     const libraryConfigs = [
       { instance_name: 'main', libraries: [{ key: '1', title: 'Movies', type: 'movie', enabled: true }] },
       { instance_name: 'second', libraries: [{ key: 'm1', title: 'Films', type: 'movie', enabled: true }] },
@@ -1028,7 +1028,7 @@ describe('Overlays', () => {
       await user.click(screen.getAllByRole('button', { name: /^Save$/ })[0])
       await waitFor(() => expect(mockSaveOverlaysConfig).toHaveBeenCalledTimes(1))
       const [poster, card] = mockSaveOverlaysConfig.mock.calls[0][0].types.rating.overlays
-      expect(poster.canvas).toBeUndefined()
+      expect(poster.canvas).toBe('poster')
       expect(card).toMatchObject({ name: 'Rating Cards', canvas: 'card', all_libraries: false, libraries: ['srv:2'], borders: [] })
     })
 
@@ -1194,15 +1194,15 @@ describe('Overlays', () => {
         },
       ],
       variants: [{ key: '00000001', label: 'Badge 1' }],
-      default_placement: { ...placement, vertical_align: 'bottom' },
+      default_placement: { ...placement, vertical_align: 'bottom' as const },
       default_options: { badge: 'text', image_width: 200, movies: true, shows: true, apply_to_seasons: false, group: '', weight: 0,
         badges: [{ id: '00000001', name: 'Badge 1', enabled: true, text: 'CUSTOM', image: '', weight: 0, match: 'all', rules: [] }] },
     }
     const badge = (id: string, name: string, extra: Record<string, unknown> = {}) =>
       ({ id, name, enabled: true, text: name.toUpperCase(), image: '', weight: 0, match: 'all', rules: [] as unknown[], ...extra })
     // An overlay with one badge that says the overlay's name, unless it is given badges of its own.
-    const customOverlay = (name: string, extra: Record<string, unknown> = {}, badges = [badge('00000001', 'Badge 1', { text: name.toUpperCase() })]) => ({
-      name, enabled: true, all_libraries: true, libraries: [] as string[], borders: [] as string[], placement: { ...customType.default_placement },
+    const customOverlay = (name: string, extra: Partial<OverlayDefinition> = {}, badges = [badge('00000001', 'Badge 1', { text: name.toUpperCase() })]): OverlayDefinition => ({
+      name, enabled: true, all_libraries: true, libraries: [], borders: [], canvas: 'poster', placement: { ...customType.default_placement },
       options: { ...JSON.parse(JSON.stringify(customType.default_options)), badges }, ...extra,
     })
     const libraryConfigs = [{ instance_name: 'srv', libraries: [
@@ -1210,7 +1210,7 @@ describe('Overlays', () => {
       { key: '2', title: 'TV Shows', type: 'show', enabled: true },
     ] }]
     const load = (overlays: ReturnType<typeof customOverlay>[], statusOn = false, hasKey = true) => {
-      const cfg = baseConfig() as ReturnType<typeof baseConfig> & { types: Record<string, { enabled: boolean; overlays: unknown[] }> }
+      const cfg = baseConfig()
       cfg.types.custom = { enabled: true, overlays }
       cfg.types.status.enabled = statusOn
       mockGetOverlayTypes.mockResolvedValue({ types: [statusType, customType] })

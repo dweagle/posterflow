@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Tools from '../../src/pages/Tools'
+import type { ToolGroup, ToolInfo, ToolProfile } from '../../src/api/tools'
 
 const mockShowToast = vi.fn()
 const mockNavigate = vi.fn()
@@ -52,25 +53,25 @@ const renameDefaults = {
   count: 25, batch: false, tag_name: 'renamed', ignore_tag: 'rename-ignore', scope: 'files' as const, max_renames: 0, scan_to_limit: false, ignore_case: false, ignore_punctuation: false,
   allow_irregular: false, hold_tba: true, refresh_first: false, title_filter: '', notify: false, notify_all: false,
 }
-const ALL_KINDS = ['poster', 'background', 'logo', 'squareart']
-const one = (id: number, settings: Record<string, unknown>, instance: string | null = null) => [{ id, name: 'Default', instance, is_default: true, settings }]
-const groups = [
+const ALL_KINDS: ToolInfo['kinds'] = ['poster', 'background', 'logo', 'squareart']
+const one = (id: number, settings: ToolProfile['settings'], instance: string | null = null): ToolProfile[] => [{ id, name: 'Default', instance, is_default: true, settings }]
+const groups: ToolGroup[] = [
   { id: 'plex', label: 'Plex', instances: ['plex'], tools: [
-    { id: 'plex_cleanup', label: 'Clean up Plex uploads', description: 'Removes superseded uploads.', job_type: 'tools', group: 'plex', confirm: null, dry_run: true, kinds: ALL_KINDS, run_label: 'Clean', available: false, reason: 'Set the Plex Metadata folder for at least one server first.', profiles: one(1, { kinds: ALL_KINDS }), defaults: { kinds: ALL_KINDS } },
-    { id: 'plex_reset_posters', label: 'Reset Plex images', description: 'Puts images back.', job_type: 'tools', group: 'plex', confirm: 'Yes, reset them', dry_run: true, kinds: ALL_KINDS, run_label: 'Reset', available: true, reason: '', profiles: one(2, { kinds: ALL_KINDS, posterflow_only: false, check_all: false }), defaults: { kinds: ALL_KINDS, posterflow_only: false, check_all: false } },
+    { id: 'plex_cleanup', label: 'Clean up Plex uploads', description: 'Removes superseded uploads.', job_type: 'tools', group: 'plex', confirm: null, destructive: false, dry_run: true, kinds: ALL_KINDS, run_label: 'Clean', available: false, reason: 'Set the Plex Metadata folder for at least one server first.', per_instance: false, instances: ['plex'], active_job: null, profiles: one(1, { kinds: ALL_KINDS }), defaults: { kinds: ALL_KINDS } },
+    { id: 'plex_reset_posters', label: 'Reset Plex images', description: 'Puts images back.', job_type: 'tools', group: 'plex', confirm: 'Yes, reset them', destructive: true, dry_run: true, kinds: ALL_KINDS, run_label: 'Reset', available: true, reason: '', per_instance: false, instances: ['plex'], active_job: null, profiles: one(2, { kinds: ALL_KINDS, posterflow_only: false, check_all: false }), defaults: { kinds: ALL_KINDS, posterflow_only: false, check_all: false } },
   ] },
   { id: 'jellyfin', label: 'Jellyfin', instances: ['jf'], tools: [
-    { id: 'jellyfin_clean_image_cache', label: 'Clean Jellyfin image cache', description: 'Asks the server to clean its cache.', job_type: 'tools', group: 'jellyfin', confirm: null, dry_run: false, kinds: [], run_label: 'Run', available: true, reason: '', profiles: [], defaults: null },
-    { id: 'jellyfin_reset_posters', label: 'Reset Jellyfin images', description: 'Deletes images and refetches.', job_type: 'tools', group: 'jellyfin', confirm: 'Yes, reset them', dry_run: true, kinds: ['poster', 'background', 'logo'], run_label: 'Reset', available: true, reason: '', profiles: one(3, { kinds: ['poster', 'background', 'logo'], posterflow_only: false }), defaults: { kinds: ['poster', 'background', 'logo'], posterflow_only: false } },
+    { id: 'jellyfin_clean_image_cache', label: 'Clean Jellyfin image cache', description: 'Asks the server to clean its cache.', job_type: 'tools', group: 'jellyfin', confirm: null, destructive: false, dry_run: false, kinds: [], run_label: 'Run', available: true, reason: '', per_instance: false, instances: ['jf'], active_job: null, profiles: [], defaults: null },
+    { id: 'jellyfin_reset_posters', label: 'Reset Jellyfin images', description: 'Deletes images and refetches.', job_type: 'tools', group: 'jellyfin', confirm: 'Yes, reset them', destructive: true, dry_run: true, kinds: ['poster', 'background', 'logo'], run_label: 'Reset', available: true, reason: '', per_instance: false, instances: ['jf'], active_job: null, profiles: one(3, { kinds: ['poster', 'background', 'logo'], posterflow_only: false }), defaults: { kinds: ['poster', 'background', 'logo'], posterflow_only: false } },
   ] },
   { id: 'tofa', label: 'Tofa', instances: ['den'], tools: [
-    { id: 'tofa_reset_posters', label: 'Reset Tofa images', description: 'Puts images back to the ones Tofa picks.', job_type: 'tools', group: 'tofa', confirm: 'Yes, reset them', dry_run: true, kinds: ['poster', 'background', 'logo'], run_label: 'Reset', available: true, reason: '', profiles: one(7, { kinds: ['poster', 'background', 'logo'], posterflow_only: false }), defaults: { kinds: ['poster', 'background', 'logo'], posterflow_only: false } },
+    { id: 'tofa_reset_posters', label: 'Reset Tofa images', description: 'Puts images back to the ones Tofa picks.', job_type: 'tools', group: 'tofa', confirm: 'Yes, reset them', destructive: true, dry_run: true, kinds: ['poster', 'background', 'logo'], run_label: 'Reset', available: true, reason: '', per_instance: false, instances: ['den'], active_job: null, profiles: one(7, { kinds: ['poster', 'background', 'logo'], posterflow_only: false }), defaults: { kinds: ['poster', 'background', 'logo'], posterflow_only: false } },
   ] },
   { id: 'sonarr', label: 'Sonarr', instances: ['sonarr-1'], tools: [
-    { id: 'sonarr_rename', label: 'Rename Sonarr files', description: 'Asks Sonarr to rename drifted files.', job_type: 'tools', group: 'sonarr', confirm: 'Yes, rename them', dry_run: true, kinds: [], run_label: 'Run', available: true, reason: '', per_instance: true, instances: ['sonarr-1'], profiles: one(4, renameDefaults, 'sonarr-1'), defaults: renameDefaults },
+    { id: 'sonarr_rename', label: 'Rename Sonarr files', description: 'Asks Sonarr to rename drifted files.', job_type: 'tools', group: 'sonarr', confirm: 'Yes, rename them', destructive: true, dry_run: true, kinds: [], run_label: 'Run', available: true, reason: '', per_instance: true, instances: ['sonarr-1'], active_job: null, profiles: one(4, renameDefaults, 'sonarr-1'), defaults: renameDefaults },
   ] },
   { id: 'radarr', label: 'Radarr', instances: [], tools: [
-    { id: 'radarr_rename', label: 'Rename Radarr files', description: 'Asks Radarr to rename drifted files.', job_type: 'tools', group: 'radarr', confirm: 'Yes, rename them', dry_run: true, kinds: [], run_label: 'Run', available: false, reason: 'No Radarr instance is configured.', per_instance: true, instances: [] as string[], profiles: [] as ReturnType<typeof one>, defaults: renameDefaults },
+    { id: 'radarr_rename', label: 'Rename Radarr files', description: 'Asks Radarr to rename drifted files.', job_type: 'tools', group: 'radarr', confirm: 'Yes, rename them', destructive: true, dry_run: true, kinds: [], run_label: 'Run', available: false, reason: 'No Radarr instance is configured.', per_instance: true, instances: [], active_job: null, profiles: [], defaults: renameDefaults },
   ] },
 ]
 

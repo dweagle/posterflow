@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
@@ -31,23 +32,35 @@ const flowConfig = (
     cleanup_assets: { enabled: true, delete_unknown: false },
   }) as FlowConfig
 
-function renderTab(overrides: Record<string, unknown> = {}) {
-  const props = {
-    flowConfig: flowConfig(),
-    flowRunning: false,
-    savingFlowConfig: false,
-    hasUnsavedFlowChanges: false,
-    onChangeFlowConfig: vi.fn(),
-    onSaveFlowConfig: vi.fn(),
-    onRunFlow: vi.fn(),
-    idarrSyncTargets: [],
+function renderTab(overrides: Partial<ComponentProps<typeof FlowTab>> = {}) {
+  const props: ComponentProps<typeof FlowTab> = {
     workflows: [],
-    activeWorkflowId: null,
+    selectedWorkflowId: null,
+    workflowName: '',
+    flowConfig: flowConfig(),
+    flowResult: null,
+    hasUnsavedFlowChanges: false,
+    saving: false,
+    flowRunning: false,
+    idarrSyncTargets: [],
+    idarrShowInWorkflow: false,
+    idarrScopeError: false,
+    formatPercent: (percent) => `${percent}%`,
+    onSelectWorkflow: vi.fn(),
+    onChangeWorkflowName: vi.fn(),
+    onCreateWorkflow: vi.fn(),
+    onDeleteWorkflow: vi.fn(),
+    onSaveFlowConfig: vi.fn(),
+    onCancelFlowConfig: vi.fn(),
+    onRunFlow: vi.fn(),
+    onChangeFlowConfig: vi.fn(),
+    onChangeIdarrFlowConfig: vi.fn(),
+    onToggleIdarrScope: vi.fn(),
     ...overrides,
   }
   render(
     <MemoryRouter>
-      <FlowTab {...(props as never)} />
+      <FlowTab {...props} />
     </MemoryRouter>,
   )
   return props

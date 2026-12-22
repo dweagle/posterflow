@@ -26,6 +26,7 @@ function renderTab(cfg: PosterConfig = config()) {
       hasUnsavedChanges={false}
       saving={false}
       onSaveConfig={vi.fn()}
+      onCancelConfig={vi.fn()}
       onConfigChange={onConfigChange}
     />,
   )

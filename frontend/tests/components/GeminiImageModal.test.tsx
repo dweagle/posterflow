@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import GeminiImageModal from '../../src/components/maker-tools/GeminiImageModal'
-import { getGeminiPrompts, keepGeminiImage, runGeminiImageEdit } from '../../src/api/client'
+import { getGeminiPrompts, keepGeminiImage, runGeminiImageEdit, type GeminiImageResponse } from '../../src/api/client'
 
 vi.mock('../../src/api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/api/client')>()),
@@ -13,17 +13,17 @@ vi.mock('../../src/api/client', async (importOriginal) => ({
 const mockedRun = vi.mocked(runGeminiImageEdit)
 const mockedPrompts = vi.mocked(getGeminiPrompts)
 const mockedKeep = vi.mocked(keepGeminiImage)
-const image = { file_path: '/p.jpg', width: 2000, height: 3000, language: 'en', vote_average: 5, url_thumb: 'https://t/p.jpg', url_full: 'https://f/p.jpg' }
+const image = { file_path: '/p.jpg', width: 2000, height: 3000, language: 'en', vote_average: 5, url_thumb: 'https://t/p.jpg', url_full: 'https://f/p.jpg', origin: null }
 const item = { title: 'Fight Club', media_type: 'movie', year: '1999', tmdb_id: 550, tvdb_id: null, imdb_id: null }
 const prompts = {
   remove_text: { detailed: 'Built-in remove prompt.', simple: 'Remove text from this image' },
   extract_logo: { detailed: 'Built-in logo prompt.', simple: 'Pull the logo from this image.' },
 }
 
-const response = (overrides: Record<string, unknown> = {}) => ({
-  operation: 'remove_text' as const, ref: 'gemini:tmdb-550/poster-abcdefabcdef.jpg', file_url: '/api/maker-tools/gemini-image/file?ref=x',
+const response = (overrides: Partial<GeminiImageResponse> = {}): GeminiImageResponse => ({
+  operation: 'remove_text', ref: 'gemini:tmdb-550/poster-abcdefabcdef.jpg', file_url: '/api/maker-tools/gemini-image/file?ref=x',
   image_base64: 'AAAA', mime_type: 'image/jpeg', width: 2000, height: 3000,
-  output_width: 1365, output_height: 2048, model: 'gemini-nano-banana-2.1', image_size: '2K' as const,
+  output_width: 1365, output_height: 2048, model: 'gemini-nano-banana-2.1', image_size: '2K',
   elapsed_seconds: 12.3, filename: 'Fight Club (1999) {tmdb-550} - textless.jpg', ...overrides,
 })
 

@@ -7,6 +7,12 @@ import {
   parsePosterName,
   pinnedFileBadges,
 } from '../../src/utils/posterOverrideTarget'
+import type { PosterOverride, PosterOverridePayload } from '../../src/api/assetManager'
+
+// A pick as the server answers it once saved: every field there, the ones not sent left empty
+const saved = (id: number, sent: PosterOverridePayload): PosterOverride => ({
+  tmdb_id: null, tvdb_id: null, imdb_id: null, year: null, domain: 'poster', scope: 'slot', season: null, slot: null, file: null, ...sent, id,
+})
 
 describe('parsePosterName', () => {
   it.each([
@@ -26,7 +32,7 @@ describe('parsePosterName', () => {
 describe('libraryItemToTarget', () => {
   const item = {
     media_type: 'show' as const, title: 'Breaking Bad', year: 2008, tmdb_id: 1396, tvdb_id: 81189,
-    imdb_id: 'tt0903747', seasons: [0, 1], source: 'Sonarr',
+    imdb_id: 'tt0903747', seasons: [0, 1], source: 'Sonarr', poster_url: null, thumb_url: null,
   }
 
   it('carries the ids, the chosen season and the known seasons for shows only', () => {
@@ -42,7 +48,7 @@ describe('libraryItemToTarget', () => {
 })
 
 describe('overrideLabel / pinnedFileBadges', () => {
-  const base = { id: 1, media_type: 'show' as const, title: 'Breaking Bad', year: 2008, scope: 'slot' as const, drive_id: 'cl-1' }
+  const base = saved(1, { media_type: 'show', title: 'Breaking Bad', year: 2008, scope: 'slot', drive_id: 'cl-1' })
 
   it('names what an override is pinned to', () => {
     expect(overrideLabel({ ...base, season: 2 })).toBe('Breaking Bad (2008) - Season 2')
@@ -75,9 +81,9 @@ describe('overrideMatchesTarget / overridePayloadFor', () => {
   it('round-trips a payload back onto its target and keys by tmdb id first', () => {
     const target = libraryItemToTarget({
       media_type: 'show', title: 'Breaking Bad', year: 2008, tmdb_id: 1396, tvdb_id: 81189,
-      imdb_id: 'tt0903747', seasons: [1, 2], source: 'Sonarr',
+      imdb_id: 'tt0903747', seasons: [1, 2], source: 'Sonarr', poster_url: null, thumb_url: null,
     }, 2)
-    const payload = { id: 1, ...overridePayloadFor(target, pick) }
+    const payload = saved(1, overridePayloadFor(target, pick))
     expect(payload).toMatchObject({ scope: 'slot', domain: 'poster', season: 2, file: '/d/x.jpg', drive_id: 'cl-1' })
     expect(overrideMatchesTarget(payload, target)).toBe(true)
     expect(overrideMatchesTarget(payload, { ...target, season: null })).toBe(false)
@@ -87,10 +93,10 @@ describe('overrideMatchesTarget / overridePayloadFor', () => {
   it('maps an artwork pick to the artwork domain and the piece matching its type', () => {
     const target = libraryItemToTarget({
       media_type: 'show', title: 'Breaking Bad', year: 2008, tmdb_id: 1396, tvdb_id: null, imdb_id: null,
-      seasons: [1], source: 'Sonarr',
+      seasons: [1], source: 'Sonarr', poster_url: null, thumb_url: null,
     }, 1)
     const artPick = { ...pick, artwork_type: 'squareart' as const }
-    const payload = { id: 3, ...overridePayloadFor(target, artPick) }
+    const payload = saved(3, overridePayloadFor(target, artPick))
     expect(payload).toMatchObject({ domain: 'artwork', scope: 'slot', slot: 'square', season: null, file: '/d/x.jpg' })
     expect(overrideMatchesTarget(payload, { ...target, domain: 'artwork' }, 'square')).toBe(true)
     expect(overrideMatchesTarget(payload, { ...target, domain: 'artwork' }, 'logo')).toBe(false)
@@ -99,7 +105,7 @@ describe('overrideMatchesTarget / overridePayloadFor', () => {
 
   it('falls back to title + year without ids', () => {
     const target = { media_type: 'movie' as const, title: 'Heat', year: 1995 }
-    const payload = { id: 2, ...overridePayloadFor(target, pick) }
+    const payload = saved(2, overridePayloadFor(target, pick))
     expect(overrideMatchesTarget(payload, { ...target, title: 'heat ' })).toBe(true)
     expect(overrideMatchesTarget(payload, { ...target, year: 1996 })).toBe(false)
   })
@@ -128,8 +134,8 @@ describe('episode cards', () => {
     const pick = { poster_name: 'Andor (2022) - S01E02', drive_id: 'd', drive_name: 'D', file_path: '/d/cards/Andor (2022) - S01E02.jpg', artwork_type: 'card' as const }
     const payload = overridePayloadFor(target, pick)
     expect(payload).toMatchObject({ domain: 'artwork', scope: 'slot', slot: 'S01E02', season: null, media_type: 'show', file: pick.file_path })
-    expect(overrideLabel({ id: 1, ...payload })).toBe('Andor (2022) - Card S01E02')
-    expect(overrideMatchesTarget({ id: 1, ...payload }, target, 'S01E02')).toBe(true)
-    expect(overrideMatchesTarget({ id: 1, ...payload }, target, 'S01E03')).toBe(false)
+    expect(overrideLabel(saved(1, payload))).toBe('Andor (2022) - Card S01E02')
+    expect(overrideMatchesTarget(saved(1, payload), target, 'S01E02')).toBe(true)
+    expect(overrideMatchesTarget(saved(1, payload), target, 'S01E03')).toBe(false)
   })
 })

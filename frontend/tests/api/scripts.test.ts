@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { getAvailableScripts, getHooks, getScriptLogging, saveHooks, setScriptLogging } from '../../src/api/scripts'
 import { recordRequests } from './sentRequests'
 
-const HOOK = { enabled: true, script: 'notify.sh', run_when: 'scheduled', trigger_on: 'failure' }
+const HOOK = { enabled: true, script: 'notify.sh', run_when: 'scheduled', trigger_on: 'failure' } as const
 
 const requests = recordRequests()
 const calls = () => requests.sent.map((sent) => sent.call)

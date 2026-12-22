@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RuleEditor from '../../src/components/overlays/RuleEditor'
 import type { OverlayRule, OverlayRuleField } from '../../src/api/overlays'
 import { pick, picker, pickerOptions } from '../utils/listPicker'
+import { ruleField } from '../utils/ruleField'
 import { searchBox, searchCommit, searchOptions, searchPick, searchType } from '../utils/searchPicker'
 
 const mockGetRuleValues = vi.fn()
@@ -15,19 +16,19 @@ vi.mock('../../src/api/overlays', () => ({
 const HAS = [{ value: 'is', label: 'is' }, { value: 'is_not', label: 'is not' }]
 
 const specs: OverlayRuleField[] = [
-  { key: 'title', label: 'Title', group: 'Item', kind: 'text', ops: HAS, options: [], multi: true, help: 'The title as your media server has it.' },
-  { key: 'label', label: 'Label or tag', group: 'Media server', kind: 'tag', ops: HAS, options: [], multi: true, suggest: 'list' },
-  { key: 'radarr_tag', label: 'Radarr tag', group: 'Radarr and Sonarr', kind: 'tag', ops: HAS, options: [], multi: true, suggest: 'list' },
-  { key: 'sonarr_tag', label: 'Sonarr tag', group: 'Radarr and Sonarr', kind: 'tag', ops: HAS, options: [], multi: true, suggest: 'list' },
-  { key: 'original_language', label: 'Original language', group: 'TMDB', kind: 'text', ops: HAS, options: [], multi: true, suggest: 'list' },
-  { key: 'tmdb_keyword', label: 'TMDB keyword', group: 'TMDB', kind: 'tag', ops: HAS, options: [], multi: true, suggest: 'search', placeholder: 'based on novel or book' },
-  { key: 'released', label: 'Released', group: 'Item', kind: 'days', options: [],
-    ops: [{ value: 'within', label: 'in the last' }, { value: 'older', label: 'more than' }, { value: 'before', label: 'before' }, { value: 'after', label: 'after' }, { value: 'regex', label: 'matches (regex)' }] },
-  { key: 'tmdb_popular', label: 'Popular', group: 'TMDB charts', kind: 'number', ops: [{ value: 'lte', label: 'is in the top' }, { value: 'gt', label: 'is not in the top' }], options: [], start: 20, region: true },
-  { key: 'resolution', label: 'Resolution', group: 'Video and audio', kind: 'choice', ops: HAS, multi: true, options: [{ value: '4k', label: '4K' }, { value: '1080p', label: '1080p' }, { value: '720p', label: '720p' }] },
-  { key: 'tmdb_rating', label: 'TMDB score', group: 'TMDB', kind: 'number', ops: [{ value: 'gte', label: 'is at least' }, { value: 'lte', label: 'is at most' }], options: [], step: 0.1 },
-  { key: 'list', label: 'MDBList list', group: 'Lists', kind: 'tag', ops: [{ value: 'is', label: 'has the item' }, { value: 'is_not', label: 'does not have it' }], options: [], multi: true,
-    placeholder: 'https://mdblist.com/lists/name/list', pattern: '^https://mdblist\\.com/lists/[\\w.~-]+(/[\\w.~-]+){1,2}$' },
+  ruleField({ key: 'title', label: 'Title', group: 'Item', kind: 'text', ops: HAS, options: [], multi: true, help: 'The title as your media server has it.' }),
+  ruleField({ key: 'label', label: 'Label or tag', group: 'Media server', kind: 'tag', ops: HAS, options: [], multi: true, suggest: 'list' }),
+  ruleField({ key: 'radarr_tag', label: 'Radarr tag', group: 'Radarr and Sonarr', kind: 'tag', ops: HAS, options: [], multi: true, suggest: 'list' }),
+  ruleField({ key: 'sonarr_tag', label: 'Sonarr tag', group: 'Radarr and Sonarr', kind: 'tag', ops: HAS, options: [], multi: true, suggest: 'list' }),
+  ruleField({ key: 'original_language', label: 'Original language', group: 'TMDB', kind: 'text', ops: HAS, options: [], multi: true, suggest: 'list' }),
+  ruleField({ key: 'tmdb_keyword', label: 'TMDB keyword', group: 'TMDB', kind: 'tag', ops: HAS, options: [], multi: true, suggest: 'search', placeholder: 'based on novel or book' }),
+  ruleField({ key: 'released', label: 'Released', group: 'Item', kind: 'days', options: [],
+    ops: [{ value: 'within', label: 'in the last' }, { value: 'older', label: 'more than' }, { value: 'before', label: 'before' }, { value: 'after', label: 'after' }, { value: 'regex', label: 'matches (regex)' }] }),
+  ruleField({ key: 'tmdb_popular', label: 'Popular', group: 'TMDB charts', kind: 'number', ops: [{ value: 'lte', label: 'is in the top' }, { value: 'gt', label: 'is not in the top' }], options: [], start: 20, region: true }),
+  ruleField({ key: 'resolution', label: 'Resolution', group: 'Video and audio', kind: 'choice', ops: HAS, multi: true, options: [{ value: '4k', label: '4K' }, { value: '1080p', label: '1080p' }, { value: '720p', label: '720p' }] }),
+  ruleField({ key: 'tmdb_rating', label: 'TMDB score', group: 'TMDB', kind: 'number', ops: [{ value: 'gte', label: 'is at least' }, { value: 'lte', label: 'is at most' }], options: [], step: 0.1 }),
+  ruleField({ key: 'list', label: 'MDBList list', group: 'Lists', kind: 'tag', ops: [{ value: 'is', label: 'has the item' }, { value: 'is_not', label: 'does not have it' }], options: [], multi: true,
+    placeholder: 'https://mdblist.com/lists/name/list', pattern: '^https://mdblist\\.com/lists/[\\w.~-]+(/[\\w.~-]+){1,2}$' }),
 ]
 const modes = [{ value: 'all', label: 'All of them' }, { value: 'any', label: 'Any of them' }]
 

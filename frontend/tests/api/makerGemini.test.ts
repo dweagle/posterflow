@@ -36,7 +36,7 @@ describe('what the Gemini image calls send', () => {
     }
     requests.answer = result
     const item = { title: 'Fight Club', media_type: 'movie', year: '1999', tmdb_id: 550, tvdb_id: 9, imdb_id: 'tt0137523' }
-    const choices = { operation: 'remove_text' as const, imageSize: '4K' as const, model: 'gemini-nano-banana-3', prompt: 'No text.', season: 2, source: 'tvdb' as const }
+    const choices = { operation: 'remove_text' as const, imageSize: '4K' as const, model: 'gemini-nano-banana-3' as const, prompt: 'No text.', season: 2, source: 'tvdb' as const }
     expect(await runGeminiImageEdit(item, '/p.jpg', 'poster', choices)).toEqual(result)
 
     expect(requests.sent).toEqual([{

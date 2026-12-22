@@ -1,3 +1,4 @@
+import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -8,16 +9,17 @@ import PriorityHeader from '../../src/components/asset-manager/PriorityHeader'
  * scope is showing — only the panels below it swap. Save state is per-tab, so it's passed in.
  */
 
-function renderHeader(overrides: Record<string, unknown> = {}) {
-  const props = {
-    scope: 'posters' as const,
+function renderHeader(overrides: Partial<ComponentProps<typeof PriorityHeader>> = {}) {
+  const props: ComponentProps<typeof PriorityHeader> = {
+    scope: 'posters',
     onScopeChange: vi.fn(),
     saving: false,
     hasUnsavedChanges: false,
     onSave: vi.fn(),
+    onCancel: vi.fn(),
     ...overrides,
   }
-  render(<PriorityHeader {...(props as never)} />)
+  render(<PriorityHeader {...props} />)
   return props
 }
 

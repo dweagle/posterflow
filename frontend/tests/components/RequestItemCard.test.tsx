@@ -45,7 +45,7 @@ const mount = (overrides: Partial<React.ComponentProps<typeof RequestItemCard>> 
 describe('RequestItemCard original language', () => {
   beforeEach(() => {
     mockedOverview.mockReset()
-    mockedOverview.mockResolvedValue({ overview: '', poster_url: null, original_language: 'ko' })
+    mockedOverview.mockResolvedValue({ overview: '', poster_url: null, original_language: 'ko', anime: false })
   })
   afterEach(() => { cleanup() })
 

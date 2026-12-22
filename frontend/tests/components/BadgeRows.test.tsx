@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OptionFields from '../../src/components/overlays/OptionFields'
 import type { OverlayBadgeRow, OverlayField } from '../../src/api/overlays'
 import { pick } from '../utils/listPicker'
+import { ruleField } from '../utils/ruleField'
 
 const mockFetch = vi.fn()
 
@@ -21,12 +22,12 @@ const schema: OverlayField[] = [
     kind: 'badges', key: 'badges', label: 'Badges', kind_option: 'badge', max: 3, text_limit: 120, text_help: 'It can name values such as <<runtime>>.', help: 'Each badge has its own wording or image and its own conditions.',
     modes: [{ value: 'all', label: 'All of them' }, { value: 'any', label: 'Any of them' }],
     fields: [
-      { key: 'label', label: 'Label or tag', group: 'Media server', kind: 'tag', ops: HAS, options: [] },
-      { key: 'radarr_tag', label: 'Radarr tag', group: 'Radarr and Sonarr', kind: 'tag', ops: HAS, options: [] },
-      { key: 'tmdb_popular', label: 'Popular', group: 'TMDB charts', kind: 'number', ops: [{ value: 'lte', label: 'is in the top' }], options: [], region: true },
-      { key: 'released', label: 'Released', group: 'Item', kind: 'days', options: [],
-        ops: [{ value: 'within', label: 'in the last' }, { value: 'older', label: 'more than' }, { value: 'before', label: 'before' }, { value: 'regex', label: 'matches (regex)' }] },
-      { key: 'resolution', label: 'Resolution', group: 'Video and audio', kind: 'choice', ops: HAS, options: [{ value: '4k', label: '4K' }] },
+      ruleField({ key: 'label', label: 'Label or tag', group: 'Media server', kind: 'tag', ops: HAS, options: [] }),
+      ruleField({ key: 'radarr_tag', label: 'Radarr tag', group: 'Radarr and Sonarr', kind: 'tag', ops: HAS, options: [] }),
+      ruleField({ key: 'tmdb_popular', label: 'Popular', group: 'TMDB charts', kind: 'number', ops: [{ value: 'lte', label: 'is in the top' }], options: [], region: true }),
+      ruleField({ key: 'released', label: 'Released', group: 'Item', kind: 'days', options: [],
+        ops: [{ value: 'within', label: 'in the last' }, { value: 'older', label: 'more than' }, { value: 'before', label: 'before' }, { value: 'regex', label: 'matches (regex)' }] }),
+      ruleField({ key: 'resolution', label: 'Resolution', group: 'Video and audio', kind: 'choice', ops: HAS, options: [{ value: '4k', label: '4K' }] }),
     ],
   },
 ]

@@ -8,10 +8,16 @@ import { recordRequests } from './sentRequests'
 const requests = recordRequests()
 
 const tool = (id: string, label: string, profiles: ToolInfo['profiles']): ToolInfo => ({
-  id, label, description: '', job_type: 'tools', group: 'plex', confirm: null, dry_run: true, kinds: [], run_label: 'Run', per_instance: false, instances: ['plex-1'], available: true, reason: '',
+  id, label, description: '', job_type: 'tools', group: 'plex', confirm: null, destructive: false, dry_run: true, kinds: [], run_label: 'Run', per_instance: false, instances: ['plex-1'], available: true, reason: '',
   active_job: null, profiles, defaults: null,
 })
-const tools = [
+// An Arr renamer profile's settings. The schedule line reads none of them
+const renameSettings = {
+  count: 100, batch: false, tag_name: 'renamed', ignore_tag: '', scope: 'files' as const, max_renames: 0, scan_to_limit: false,
+  ignore_case: false, ignore_punctuation: false, allow_irregular: false, hold_tba: false, refresh_first: false, title_filter: '',
+  notify: false, notify_all: false,
+}
+const tools: ToolInfo[] = [
   tool('plex_reset', 'Reset Plex images', [
     { id: 1, name: 'Default', instance: null, is_default: true, settings: { kinds: ['poster'] } },
     { id: 2, name: 'Logos', instance: null, is_default: false, settings: { kinds: ['logo'] } },
@@ -19,9 +25,9 @@ const tools = [
   tool('plex_cleanup', 'Clean up Plex uploads', [{ id: 3, name: 'Default', instance: null, is_default: true, settings: { kinds: ['poster'] } }]),
   // An arr renamer: every instance has profiles of its own.
   { ...tool('radarr_rename', 'Rename Radarr files', [
-    { id: 5, name: 'Default', instance: 'Radarr', is_default: true, settings: {} },
-    { id: 6, name: 'Default', instance: 'Radarr 4k', is_default: true, settings: {} },
-    { id: 7, name: 'Slow', instance: 'Radarr 4k', is_default: false, settings: {} },
+    { id: 5, name: 'Default', instance: 'Radarr', is_default: true, settings: renameSettings },
+    { id: 6, name: 'Default', instance: 'Radarr 4k', is_default: true, settings: renameSettings },
+    { id: 7, name: 'Slow', instance: 'Radarr 4k', is_default: false, settings: renameSettings },
   ]), group: 'radarr', per_instance: true, instances: ['Radarr', 'Radarr 4k'] },
 ]
 
