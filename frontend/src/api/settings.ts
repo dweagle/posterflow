@@ -33,7 +33,6 @@ import type {
   IdarrPendingMatches,
   IdarrPendingResolveRequest,
   IdarrPendingResolved,
-  IdarrPurgedTitle,
   IdarrResolutionEvent,
   IdarrRevertRequest,
   IdarrRunOutcome,
@@ -215,8 +214,6 @@ export type MakerIdarrCacheStats = IdarrCacheStats
 // A cleanup of one sync target's cache, the kind this app asks for
 export type MakerIdarrCacheMaintenancePayload = Narrowed<IdarrCacheMaintenanceRequest, { action: IdarrCacheCleaned['action'] }>
 
-export type MakerIdarrPurgedCacheItem = IdarrPurgedTitle
-
 export type MakerIdarrRevertPayload = IdarrRevertRequest
 
 export interface MakerIdarrUploadResponse {
@@ -230,8 +227,6 @@ export interface MakerIdarrUploadResponse {
 
 // Per-file result of a targeted IDarr run (quick add / community drop).
 export type MakerIdarrRunOutcome = IdarrRunOutcome
-
-export type MakerIdarrRunOutcomeStatus = MakerIdarrRunOutcome['status']
 
 export type MakerIdarrRunResult = IdarrRunResult
 

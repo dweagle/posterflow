@@ -167,7 +167,7 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
 }
 const toolIcon = (tool: ToolInfo): LucideIcon => TOOL_ICONS[tool.id] ?? Hammer
 // A tool that asks first because it changes or removes things gets red buttons; one that only asks keeps the blue ones.
-const isDestructive = (tool: ToolInfo) => tool.destructive ?? Boolean(tool.confirm)
+const isDestructive = (tool: ToolInfo) => tool.destructive
 
 function Tools() {
   const { showToast } = useToast()

@@ -960,7 +960,6 @@ export function reminderToSearchResult(r: PosterReminder): TmdbSearchResult {
 // (a " - Collection" poster exported beside this title's own, never the requested one), `match`, `requested` (a poster the
 // request asks for) and `selected` (the newest export of a requested poster: what an upload sends unless changed)
 export type { PosterExportFile }
-export type PosterExportSource = PosterExportFile['source']
 // `seasons`: the season numbers the request asks for (0 = Specials)
 export type PosterExportListResponse = PosterExportList
 
