@@ -25,6 +25,7 @@ from dataclasses import dataclass, field as dc_field
 from datetime import date
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
+from core.app_timezone import today_in_app_tz
 from core.logging import LogTags, log_warning
 from services.tmdb import TMDB_LIST, TMDB_LIST_EXAMPLE, tmdb_list_address
 
@@ -583,7 +584,7 @@ def rule_holds(rule: Dict[str, Any], ctx: ItemContext, meta: Dict[str, Any], tod
     hit, unanswered = False, None
     for part in [rule, *(p for p in rule.get("also") or [] if isinstance(p, dict))]:
         try:
-            if _holds(spec, positive or op, part.get("value"), ctx, meta or {}, today or date.today(), str(part.get("instance") or ""), str(rule.get("region") or "")):
+            if _holds(spec, positive or op, part.get("value"), ctx, meta or {}, today or today_in_app_tz(), str(part.get("instance") or ""), str(rule.get("region") or "")):
                 hit = True
                 break
         except Unavailable as exc:

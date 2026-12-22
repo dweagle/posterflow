@@ -31,7 +31,6 @@ import tempfile
 import threading
 import time
 from contextlib import nullcontext
-from datetime import date
 from dataclasses import replace
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
@@ -39,6 +38,7 @@ from PIL import Image, ImageOps
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from core.app_timezone import today_in_app_tz
 from core.job_cancel import check_cancelled
 from core.logging import LogTags, log_debug, log_info, log_warning
 from models.overlay import OverlayItem
@@ -660,7 +660,7 @@ class ServerOverlayEngine:
     def _frame_ask_due(ctx: ItemContext, entry: Dict[str, Any]) -> bool:
         """Is the server asked now for a card of its own, for an episode badged on a frame? At
         every run while the episode is new or has no air date, then once in FRAME_RECHECK_DAYS."""
-        today, aired, asked = date.today(), _day(ctx.release_date), _day(entry.get("frame_asked"))
+        today, aired, asked = today_in_app_tz(), _day(ctx.release_date), _day(entry.get("frame_asked"))
         if aired is None or (today - aired).days <= FRAME_NEW_DAYS or asked is None:
             return True
         return not 0 <= (today - asked).days < FRAME_RECHECK_DAYS
@@ -1012,7 +1012,7 @@ class ServerOverlayEngine:
                 self._log_item(f"{label} | badged on a frame from the video, and {instance_name} has no {noun} of its own for it")
                 self._restore(instance_name, client, item, key, entry, label, dry_run, parent)
                 return
-            today = date.today().isoformat()
+            today = today_in_app_tz().isoformat()
             if fetched is None and not dry_run and entry.get("frame_asked") != today:
                 entry = {**entry, "frame_asked": today}
                 self._set_entry(key, entry)
@@ -1074,7 +1074,7 @@ class ServerOverlayEngine:
             "server_key": entry.get("server_key", "") if entry else "",
         }
         if on_frame:
-            record["frame_asked"] = date.today().isoformat()  # the server was just asked, and a frame is all it has
+            record["frame_asked"] = today_in_app_tz().isoformat()  # the server was just asked, and a frame is all it has
         if entry and not replaced and not lost and mode != "rebuild" and entry.get("composite_sha1") == composite_sha:
             # Same pixels as what is already on the server (a settings change that did not touch
             # this badge): no upload, no new poster entry on the server. A rebuild uploads anyway.

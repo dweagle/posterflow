@@ -27,19 +27,11 @@ from util.media_server.types import MediaServerItem
 TODAY = date.today()
 
 
-class _FileDay(date):
-    """Stands in for `date` in the overlay code, so its today is this file's TODAY."""
-
-    @classmethod
-    def today(cls):
-        return TODAY
-
-
 @pytest.fixture(autouse=True)
 def one_today(monkeypatch):
     """The overlay code and these tests count from the same day, even in a run that passes midnight."""
     for module in (finales_mod, rules_mod, server_mod, status_mod):
-        monkeypatch.setattr(module, "date", _FileDay)
+        monkeypatch.setattr(module, "today_in_app_tz", lambda: TODAY)
 
 
 def _iso(days: int) -> str:

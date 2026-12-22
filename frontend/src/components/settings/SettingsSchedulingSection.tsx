@@ -85,7 +85,7 @@ function SettingsSchedulingSection({
           <div className="setting-info">
             <label htmlFor="app-timezone">Schedule Timezone</label>
             <p className="setting-description">
-              Schedule times and the dashboard's daily counts use this timezone.
+              Schedule times, the dashboard's daily counts and the dates on overlays use this timezone.
               {effectiveTimezone && ` Schedules currently run in ${effectiveTimezone}.`}
               {effectiveTimezone && !sameTimeZone(browserZone, effectiveTimezone) && ` Your browser is in ${browserZone}.`}
             </p>

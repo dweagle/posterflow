@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.app_timezone import today_in_app_tz
+
 from ..base import (
     DEFAULT_PLACEMENT,
     ItemContext,
@@ -211,7 +213,8 @@ class StatusOverlay(OverlayType):
         key, _, flag = (variant or "").partition(":")
         if key not in _STATE_KEYS:
             key = "airing"
-        sample = date.today().replace(day=min(date.today().day, 28))
+        today = today_in_app_tz()
+        sample = today.replace(day=min(today.day, 28))
         return self._badge(key, options, sample if flag == "date" else None, today=None)
 
     @staticmethod
@@ -265,7 +268,7 @@ class StatusOverlay(OverlayType):
         tmdb = meta.get("tmdb") if isinstance(meta, dict) else None
         if not tmdb:
             return None
-        today = date.today()
+        today = today_in_app_tz()
         if ctx.media_type == MEDIA_MOVIE:
             release = _parse_date(tmdb.get("release_date"))
             if release and 0 <= (today - release).days <= int(options["new_days"]):

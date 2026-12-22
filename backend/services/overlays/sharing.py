@@ -19,10 +19,11 @@ import re
 import zipfile
 import zlib
 from copy import deepcopy
-from datetime import date
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
+
+from core.app_timezone import today_in_app_tz
 
 from . import images
 from .base import CANVAS_CARD, CANVAS_POSTER, OverlayType, canvas_of, normalize_placement
@@ -124,7 +125,7 @@ def build_export(config: Dict[str, Any], picks: Iterable[Tuple[str, int]], image
         if found:
             type_images[key] = [{"set": image_set, "key": name} for image_set, name, _path in found]
             files.update({f"images/{key}/{image_set}/{name}.png": path for image_set, name, path in found})
-    manifest = json.dumps({"format": FORMAT, "version": VERSION, "app": app, "created": date.today().isoformat(),
+    manifest = json.dumps({"format": FORMAT, "version": VERSION, "app": app, "created": today_in_app_tz().isoformat(),
                            "overlays": entries, "images": type_images}, indent=1).encode("utf-8")
     sizes = sum(path.stat().st_size for path in files.values())
     if len(manifest) > MAX_MANIFEST_BYTES or len(files) + 1 > MAX_ENTRIES or sizes + len(manifest) > MAX_FILE_BYTES:

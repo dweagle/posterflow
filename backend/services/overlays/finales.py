@@ -9,6 +9,7 @@ import json
 from datetime import date
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from core.app_timezone import today_in_app_tz
 from core.logging import LogTags, log_debug, log_warning
 
 Episode = Dict[str, Any]  # {"season": int, "episode": int, "air_date": "YYYY-MM-DD" | None, "finale": "season"|"midseason"|"series"|None}
@@ -182,7 +183,7 @@ class FinaleLookup:
     def finales(self, *, tvdb_id: Optional[int], tmdb_id: Optional[int], today: Optional[date] = None) -> Optional[Dict[str, Any]]:
         """The finale record for a show, or None when no source has it (TMDB inference then
         happens in the status type from the show record itself)."""
-        today = today or date.today()
+        today = today or today_in_app_tz()
         episodes, source = self._from_sonarr(tvdb_id, tmdb_id)
         if episodes is None:
             episodes, source = self._from_tvdb(tvdb_id)
