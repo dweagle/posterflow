@@ -13,15 +13,14 @@ import json
 import pytest
 
 from models.job import Job, JOB_STATUS_COMPLETED, update_job_state
-from models.setting import Setting
 from models.workflow import Workflow, get_workflow_config
 import modules.cleanup as cleanup_module
 import modules.flow as flow_module
 
 
-def _flow_config(test_db, sync_drives):
+def _flow_config(sync_drives):
     """Only the sync step runs; everything else is off."""
-    config = {
+    return {
         "sync_drives": sync_drives,
         "rename_assets": {"enabled": False, "stop_on_error": True},
         "detect_unmatched": {"enabled": False, "stop_on_error": True},
@@ -29,8 +28,6 @@ def _flow_config(test_db, sync_drives):
         "asset_upload": {"enabled": False, "stop_on_error": False},
         "cleanup_assets": {"enabled": False, "delete_unknown": False},
     }
-    test_db.add(Setting(key="poster_flow_config", value=json.dumps(config)))
-    test_db.commit()
 
 
 @pytest.fixture
@@ -51,46 +48,46 @@ def run_flow(test_db, monkeypatch):
     # The flow closes its own session in a finally; keep the test's alive.
     monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
 
-    def _go():
+    def _go(steps):
         job = Job(job_type="workflow", status="pending", progress=0, message="Queued")
         test_db.add(job)
         test_db.commit()
         test_db.refresh(job)
-        flow_module.run_flow_background_job(job.id, dry_run=False)
+        flow_module.run_flow_background_job(job.id, dry_run=False, config_override=steps)
         return test_db.query(Job).filter(Job.id == job.id).first()
 
     return {"go": _go, "ran": ran}
 
 
 def test_both_selected_syncs_poster_then_artwork_drives(test_db, run_flow):
-    _flow_config(test_db, {"enabled": True, "stop_on_error": True, "posters": True, "artwork": True})
+    steps = _flow_config({"enabled": True, "stop_on_error": True, "posters": True, "artwork": True})
 
-    job = run_flow["go"]()
+    job = run_flow["go"](steps)
 
     assert run_flow["ran"] == ["posters", "artwork"]
     assert job.status == "completed"
 
 
 def test_artwork_only_skips_the_poster_sync(test_db, run_flow):
-    _flow_config(test_db, {"enabled": True, "stop_on_error": True, "posters": False, "artwork": True})
+    steps = _flow_config({"enabled": True, "stop_on_error": True, "posters": False, "artwork": True})
 
-    run_flow["go"]()
+    run_flow["go"](steps)
 
     assert run_flow["ran"] == ["artwork"]
 
 
 def test_posters_only_skips_the_artwork_sync(test_db, run_flow):
-    _flow_config(test_db, {"enabled": True, "stop_on_error": True, "posters": True, "artwork": False})
+    steps = _flow_config({"enabled": True, "stop_on_error": True, "posters": True, "artwork": False})
 
-    run_flow["go"]()
+    run_flow["go"](steps)
 
     assert run_flow["ran"] == ["posters"]
 
 
 def test_step_disabled_syncs_nothing(test_db, run_flow):
-    _flow_config(test_db, {"enabled": False, "stop_on_error": True, "posters": True, "artwork": True})
+    steps = _flow_config({"enabled": False, "stop_on_error": True, "posters": True, "artwork": True})
 
-    run_flow["go"]()
+    run_flow["go"](steps)
 
     assert run_flow["ran"] == []
 
@@ -98,15 +95,15 @@ def test_step_disabled_syncs_nothing(test_db, run_flow):
 def test_config_saved_before_artwork_existed_keeps_syncing_posters_only(test_db, run_flow):
     """Old configs carry neither key. Artwork is opt-in (like the Asset Renamer's Include
     selector), so an existing workflow keeps doing exactly what it did before."""
-    _flow_config(test_db, {"enabled": True, "stop_on_error": True})
+    steps = _flow_config({"enabled": True, "stop_on_error": True})
 
-    run_flow["go"]()
+    run_flow["go"](steps)
 
     assert run_flow["ran"] == ["posters"]
 
 
 def test_artwork_sync_failure_stops_the_workflow_when_asked(test_db, monkeypatch):
-    _flow_config(test_db, {"enabled": True, "stop_on_error": True, "posters": False, "artwork": True})
+    steps = _flow_config({"enabled": True, "stop_on_error": True, "posters": False, "artwork": True})
 
     def _promote(db, job, child_id, lo, hi, msg, runner, *args):
         raise RuntimeError("rclone exploded")
@@ -120,7 +117,7 @@ def test_artwork_sync_failure_stops_the_workflow_when_asked(test_db, monkeypatch
     test_db.commit()
     test_db.refresh(job)
 
-    result = flow_module.run_flow_background_job(job.id, dry_run=False)
+    result = flow_module.run_flow_background_job(job.id, dry_run=False, config_override=steps)
 
     assert result["success"] is False
     assert [f["job"] for f in result["jobs_failed"]] == ["sync_artwork_drives"]
@@ -129,9 +126,9 @@ def test_artwork_sync_failure_stops_the_workflow_when_asked(test_db, monkeypatch
 # --- Asset cleanup gating (a sub-option of the Rename & Organize step) ---------------------
 
 
-def _cleanup_flow_config(test_db, rename_enabled, cleanup_enabled):
+def _cleanup_flow_config(rename_enabled, cleanup_enabled):
     """Only rename (+ its cleanup sub-option) is in play; every other step is off."""
-    config = {
+    return {
         "sync_drives": {"enabled": False, "stop_on_error": True, "posters": True, "artwork": False},
         "rename_assets": {"enabled": rename_enabled, "stop_on_error": True},
         "detect_unmatched": {"enabled": False, "stop_on_error": True},
@@ -139,8 +136,6 @@ def _cleanup_flow_config(test_db, rename_enabled, cleanup_enabled):
         "asset_upload": {"enabled": False, "stop_on_error": False},
         "cleanup_assets": {"enabled": cleanup_enabled, "delete_unknown": False},
     }
-    test_db.add(Setting(key="poster_flow_config", value=json.dumps(config)))
-    test_db.commit()
 
 
 @pytest.fixture
@@ -168,7 +163,7 @@ def run_flow_cleanup(test_db, monkeypatch):
     monkeypatch.setattr(flow_module, "SessionLocal", lambda: test_db)
     monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
 
-    def _go(steps=None):
+    def _go(steps):
         job = Job(job_type="workflow", status="pending", progress=0, message="Queued")
         test_db.add(job)
         test_db.commit()
@@ -180,9 +175,9 @@ def run_flow_cleanup(test_db, monkeypatch):
 
 
 def test_cleanup_runs_when_rename_is_enabled(test_db, run_flow_cleanup):
-    _cleanup_flow_config(test_db, rename_enabled=True, cleanup_enabled=True)
+    steps = _cleanup_flow_config(rename_enabled=True, cleanup_enabled=True)
 
-    calls = run_flow_cleanup()
+    calls = run_flow_cleanup(steps)
 
     assert len(calls) == 1, "cleanup should run once when rename is on and cleanup is checked"
 
@@ -208,9 +203,9 @@ def test_a_workflow_saved_before_the_cleanup_step_is_listed_as_it_runs(client, t
 def test_cleanup_reuses_the_renames_media_and_artwork_scan(test_db, run_flow_cleanup):
     """A workflow ran cleanup itself (the rename job skips its own), so it re-fetched media and
     re-walked every artwork drive — a second full scan and ~60k duplicate log lines."""
-    _cleanup_flow_config(test_db, rename_enabled=True, cleanup_enabled=True)
+    steps = _cleanup_flow_config(rename_enabled=True, cleanup_enabled=True)
 
-    calls = run_flow_cleanup()
+    calls = run_flow_cleanup(steps)
 
     passed = calls[0]["_kwargs"]
     assert passed["media_dict"] == {"movies": ["m"], "shows": [], "collections": []}
@@ -220,8 +215,8 @@ def test_cleanup_reuses_the_renames_media_and_artwork_scan(test_db, run_flow_cle
 def test_cleanup_is_skipped_when_rename_is_disabled(test_db, run_flow_cleanup):
     """The regression: cleanup_assets.enabled stays True in a stored config after rename is
     turned off (its checkbox is then hidden under the rename card), and it ran anyway."""
-    _cleanup_flow_config(test_db, rename_enabled=False, cleanup_enabled=True)
+    steps = _cleanup_flow_config(rename_enabled=False, cleanup_enabled=True)
 
-    calls = run_flow_cleanup()
+    calls = run_flow_cleanup(steps)
 
     assert calls == [], "cleanup must not run when the rename step is disabled"

@@ -54,7 +54,7 @@ from models.workflow import (
     list_workflows,
     get_workflow,
     get_workflow_config,
-    default_flow_config,
+    workflow_steps,
 )
 from modules.border import run_border_replacer_background_job
 from modules.unmatched import run_unmatched_detection_background_job
@@ -70,9 +70,10 @@ from services.border_replacer import (
     _rounded_box_mask,
     _hex_to_rgb,
 )
-from util.api_models import AnswerModel, JobStarted, Succeeded, job_started
+from util.api_models import JobStarted, Succeeded, job_started
 from util.media_types import LIBRARY_TYPES, MEDIA_GROUPS, TITLE_TYPES, TMDB_TITLE_TYPES
 from util.poster_styles import DRIVE_STYLES
+from util.workflow_steps import FlowConfig, new_workflow_steps
 
 router = APIRouter(prefix="/api/posterflow", tags=["asset-manager"])
 
@@ -121,50 +122,6 @@ class BorderReplacerRunRequest(BaseModel):
 class DrivePriority(BaseModel):
     drive_ids: List[int]
     enabled_styles: List[str]
-
-
-class FlowJobConfig(AnswerModel):
-    enabled: bool = True
-    stop_on_error: bool = True
-
-
-class SyncFlowJobConfig(AnswerModel):
-    """Sync Drives step. Poster and artwork drives are separate drive types. Artwork is
-    opt-in, matching the Asset Renamer's Include selector (which defaults to posters)."""
-    enabled: bool = True
-    stop_on_error: bool = True
-    posters: bool = True
-    artwork: bool = False
-
-
-class DetectFlowJobConfig(AnswerModel):
-    """Detect Unmatched step: one slot-aware pass over the Include selection, no per-asset toggle."""
-    enabled: bool = True
-    stop_on_error: bool = True
-
-
-class CleanupFlowJobConfig(AnswerModel):
-    enabled: bool = True
-    delete_unknown: bool = False
-
-
-class IdarrFlowJobConfig(AnswerModel):
-    enabled: bool = False
-    stop_on_error: bool = False
-    scope_indices: List[int] = Field(default_factory=list)
-    sync_after_run: bool = False
-
-
-class FlowConfig(AnswerModel):
-    """A workflow's steps: what a save may carry, and what is answered with every step filled in."""
-
-    idarr: IdarrFlowJobConfig = Field(default_factory=IdarrFlowJobConfig)
-    sync_drives: SyncFlowJobConfig = Field(default_factory=SyncFlowJobConfig)
-    rename_assets: FlowJobConfig = FlowJobConfig(enabled=True, stop_on_error=True)
-    detect_unmatched: DetectFlowJobConfig = Field(default_factory=DetectFlowJobConfig)
-    border_replacer: FlowJobConfig = FlowJobConfig(enabled=False, stop_on_error=True)
-    asset_upload: FlowJobConfig = FlowJobConfig(enabled=False, stop_on_error=False)
-    cleanup_assets: CleanupFlowJobConfig = Field(default_factory=CleanupFlowJobConfig)
 
 
 class FlowRunRequest(BaseModel):
@@ -1515,116 +1472,8 @@ def delete_manual_media(entry_id: int, db: Session = Depends(get_db)) -> ManualM
     return ManualMediaDeleted(success=True, deleted_id=entry_id)
 
 
-def _normalize_flow_config(parsed: Any) -> Dict[str, Any]:
-    """Every step of a saved workflow, as the page shows it. A run skips a step the workflow does not name, so it is shown as off."""
-    default_step_config: Dict[str, Dict[str, bool]] = {
-        "rename_assets": {"enabled": True, "stop_on_error": True},
-        "border_replacer": {"enabled": False, "stop_on_error": True},
-        "asset_upload": {"enabled": False, "stop_on_error": False},
-    }
-    default_idarr_config: Dict[str, Any] = {
-        "enabled": False,
-        "stop_on_error": False,
-        "scope_indices": [],
-        "sync_after_run": False,
-    }
-    default_cleanup_config: Dict[str, bool] = {"enabled": True, "delete_unknown": False}
-    default_sync_config: Dict[str, bool] = {
-        "enabled": True,
-        "stop_on_error": True,
-        "posters": True,
-        "artwork": False,
-    }
-    default_detect_config: Dict[str, bool] = {
-        "enabled": True,
-        "stop_on_error": True,
-    }
-
-    if not isinstance(parsed, dict):
-        return {
-            "idarr": dict(default_idarr_config),
-            "cleanup_assets": dict(default_cleanup_config),
-            "sync_drives": dict(default_sync_config),
-            "detect_unmatched": dict(default_detect_config),
-            **{k: dict(v) for k, v in default_step_config.items()},
-        }
-
-    # Forward-map legacy split rename steps (rename_posters / rename_artwork) → unified rename_assets.
-    if "rename_assets" not in parsed and ("rename_posters" in parsed or "rename_artwork" in parsed):
-        legacy_posters = parsed.get("rename_posters") if isinstance(parsed.get("rename_posters"), dict) else {}
-        legacy_artwork = parsed.get("rename_artwork") if isinstance(parsed.get("rename_artwork"), dict) else {}
-        parsed = {
-            **parsed,
-            "rename_assets": {
-                "enabled": bool(legacy_posters.get("enabled", False)) or bool(legacy_artwork.get("enabled", False)),
-                "stop_on_error": bool(legacy_posters.get("stop_on_error", True)),
-            },
-        }
-
-    def off(step: Dict[str, Any]) -> Dict[str, Any]:
-        return {**step, "enabled": False}
-
-    normalized: Dict[str, Any] = {"idarr": dict(default_idarr_config)}
-    idarr_value = parsed.get("idarr")
-    if isinstance(idarr_value, dict):
-        raw_indices = idarr_value.get("scope_indices") or []
-        normalized["idarr"] = {
-            "enabled": bool(idarr_value.get("enabled", False)),
-            "stop_on_error": bool(idarr_value.get("stop_on_error", False)),
-            "scope_indices": [int(i) for i in raw_indices if isinstance(i, int)],
-            "sync_after_run": bool(idarr_value.get("sync_after_run", False)),
-        }
-    for key in default_step_config.keys():
-        value = parsed.get(key)
-        if isinstance(value, dict):
-            normalized[key] = {
-                "enabled": bool(value.get("enabled", False)),
-                "stop_on_error": bool(value.get("stop_on_error", default_step_config[key]["stop_on_error"])),
-            }
-        else:
-            normalized[key] = off(default_step_config[key])
-    sync_value = parsed.get("sync_drives")
-    if isinstance(sync_value, dict):
-        normalized["sync_drives"] = {
-            "enabled": bool(sync_value.get("enabled", False)),
-            "stop_on_error": bool(sync_value.get("stop_on_error", True)),
-            # Configs saved before artwork drives existed have neither key. Posters
-            # default on (that's what the step always did); artwork is opt-in, matching
-            # the Asset Renamer's Include selector.
-            "posters": bool(sync_value.get("posters", True)),
-            "artwork": bool(sync_value.get("artwork", False)),
-        }
-    else:
-        normalized["sync_drives"] = off(default_sync_config)
-
-    detect_value = parsed.get("detect_unmatched")
-    if isinstance(detect_value, dict):
-        # One slot-aware pass covers posters AND artwork — no per-asset toggle here.
-        normalized["detect_unmatched"] = {
-            "enabled": bool(detect_value.get("enabled", False)),
-            "stop_on_error": bool(detect_value.get("stop_on_error", True)),
-        }
-    else:
-        normalized["detect_unmatched"] = off(default_detect_config)
-
-    cleanup_value = parsed.get("cleanup_assets")
-    if isinstance(cleanup_value, dict):
-        normalized["cleanup_assets"] = {
-            "enabled": bool(cleanup_value.get("enabled", False)),
-            "delete_unknown": bool(cleanup_value.get("delete_unknown", False)),
-        }
-    else:
-        normalized["cleanup_assets"] = off(default_cleanup_config)
-    return normalized
-
-
 def _workflow_to_response(wf: Workflow) -> WorkflowResponse:
-    try:
-        config = _normalize_flow_config(json.loads(wf.config))
-    except (ValueError, TypeError):
-        # Steps that cannot be read run as a new workflow's
-        config = _normalize_flow_config(None)
-    return WorkflowResponse(id=wf.id, name=wf.name, is_default=bool(wf.is_default), config=FlowConfig(**config))
+    return WorkflowResponse(id=wf.id, name=wf.name, is_default=bool(wf.is_default), config=FlowConfig(**workflow_steps(wf)))
 
 
 @router.get("/workflows")
@@ -1638,7 +1487,7 @@ def create_workflow(payload: WorkflowCreateRequest, db: Session = Depends(get_db
     if not name:
         raise HTTPException(status_code=400, detail="Workflow name is required")
     try:
-        config_data = payload.config.model_dump() if payload.config is not None else default_flow_config()
+        config_data = payload.config.model_dump() if payload.config is not None else new_workflow_steps()
         is_first = db.query(Workflow).count() == 0
         wf = Workflow(name=name, config=json.dumps(config_data), is_default=is_first)
         db.add(wf)

@@ -52,6 +52,7 @@ from modules.idarr import run_idarr_workflow_step
 from services.notifications import send_notification, send_workflow_summary, send_major_error_notification
 from core.hooks import run_post_job_hook, HOOK_KEY_WORKFLOW
 from services.overlays.config import load_config as load_overlays_config, overlays_active
+from util.workflow_steps import saved_steps
 
 
 def _create_child_job(db: Any, job_type: str, message: str) -> Job:
@@ -161,6 +162,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
         job_id: Workflow job id
         dry_run: Whether to run in dry run mode
         triggered_by: "manual" or "scheduled"
+        config_override: The workflow's steps as saved; a new workflow's when not given
     """
     db = SessionLocal()
 
@@ -187,34 +189,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
 
         check_cancelled(job_id)
 
-        flow_setting = get_setting(db, "poster_flow_config")
-
-        if config_override is not None:
-            flow_config = config_override
-        elif flow_setting:
-            flow_config = json.loads(flow_setting.value)
-        else:
-            flow_config = {
-                "sync_drives": {"enabled": True, "stop_on_error": True},
-                "rename_assets": {"enabled": True, "stop_on_error": True},
-                "detect_unmatched": {"enabled": True, "stop_on_error": True},
-                "border_replacer": {"enabled": False, "stop_on_error": True},
-                "asset_upload": {"enabled": False, "stop_on_error": False},
-                "cleanup_assets": {"enabled": True, "delete_unknown": False},
-            }
-
-        # Forward-map legacy split rename steps → unified rename_assets. The flow reads
-        # poster_flow_config raw (not through the API normalizer), so older stored configs
-        # would otherwise skip the rename step entirely.
-        if isinstance(flow_config, dict) and "rename_assets" not in flow_config and (
-            "rename_posters" in flow_config or "rename_artwork" in flow_config
-        ):
-            _lp = flow_config.get("rename_posters") or {}
-            _la = flow_config.get("rename_artwork") or {}
-            flow_config["rename_assets"] = {
-                "enabled": bool(_lp.get("enabled", False)) or bool(_la.get("enabled", False)),
-                "stop_on_error": bool(_lp.get("stop_on_error", True)),
-            }
+        flow_config = saved_steps(config_override)
 
         if dry_run:
             log_info(LogTags.WORKFLOW, "Dry run enabled - no changes will be made")
@@ -228,14 +203,14 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
 
         # Only enabled steps are counted/numbered, so the log reads "Step N/<enabled>"
         # and renumbers when a step (e.g. IDarr) is toggled off.
-        idarr_flow_cfg = flow_config.get("idarr", {})
+        idarr_flow_cfg = flow_config["idarr"]
         total_steps = sum(1 for enabled in (
-            idarr_flow_cfg.get("enabled", False),
-            flow_config.get("sync_drives", {}).get("enabled", False),
-            flow_config.get("rename_assets", {}).get("enabled", False),
-            flow_config.get("border_replacer", {}).get("enabled", False),
-            flow_config.get("asset_upload", {}).get("enabled", False),
-            flow_config.get("detect_unmatched", {}).get("enabled", False),
+            idarr_flow_cfg["enabled"],
+            flow_config["sync_drives"]["enabled"],
+            flow_config["rename_assets"]["enabled"],
+            flow_config["border_replacer"]["enabled"],
+            flow_config["asset_upload"]["enabled"],
+            flow_config["detect_unmatched"]["enabled"],
         ) if enabled)
         step = 0
         # Filled by the rename step with its media fetch + unfiltered artwork drive scan, so
@@ -243,7 +218,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
         rename_scan: dict[str, Any] = {}
 
         # ── IDarr ──────────────────────────────────────────────────────────
-        if idarr_flow_cfg.get("enabled", False):
+        if idarr_flow_cfg["enabled"]:
             step += 1
             log_step(LogTags.WORKFLOW, step, total_steps, "Running IDarr rename")
             update_job_state(db, job, progress=0, message=format_workflow_step(step, total_steps, "Running IDarr rename..."))
@@ -257,9 +232,9 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
                     if isinstance(idarr_cfg_parsed, dict) and isinstance(idarr_cfg_parsed.get("sync_targets"), list):
                         idarr_run_config = {
                             "idarr_config": idarr_cfg_parsed,
-                            "scope_indices": [int(i) for i in (idarr_flow_cfg.get("scope_indices") or []) if isinstance(i, (int, float))],
+                            "scope_indices": idarr_flow_cfg["scope_indices"],
                             "dry_run": dry_run,
-                            "sync_after_run": bool(idarr_flow_cfg.get("sync_after_run", False)),
+                            "sync_after_run": idarr_flow_cfg["sync_after_run"],
                         }
                         idarr_cfg_valid = True
                 except Exception:
@@ -300,7 +275,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
                     log_error(LogTags.WORKFLOW, f"IDarr step failed: {error_msg}\n{traceback.format_exc()}")
                     results["jobs_failed"].append({"job": "idarr", "error": error_msg, "child_job_id": idarr_child.id})
 
-                    if idarr_flow_cfg.get("stop_on_error", False):
+                    if idarr_flow_cfg["stop_on_error"]:
                         results["success"] = False
                         update_job_state(db, job, status=JOB_STATUS_FAILED, error=error_msg)
                         send_notification(
@@ -325,12 +300,10 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
             update_job_state(db, job, progress=15, message="IDarr skipped")
 
         # ── Sync Google Drives ─────────────────────────────────────────────
-        _sync_cfg = flow_config.get("sync_drives", {})
-        # The flow reads the stored config raw, so these defaults must match
-        # _normalize_flow_config's: posters on, artwork opt-in.
-        _sync_posters = bool(_sync_cfg.get("posters", True))
-        _sync_artwork = bool(_sync_cfg.get("artwork", False))
-        if _sync_cfg.get("enabled", False) and _sync_posters:
+        _sync_cfg = flow_config["sync_drives"]
+        _sync_posters = _sync_cfg["posters"]
+        _sync_artwork = _sync_cfg["artwork"]
+        if _sync_cfg["enabled"] and _sync_posters:
             step += 1
             log_step(LogTags.WORKFLOW, step, total_steps, "Syncing Google Drives")
             update_job_state(db, job, progress=15, message=format_workflow_step(step, total_steps, "Syncing Google Drives..."))
@@ -382,7 +355,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
                 log_error(LogTags.WORKFLOW, f"Sync drives failed: {error_msg}\n{traceback.format_exc()}")
                 results["jobs_failed"].append({"job": "sync_drives", "error": error_msg, "child_job_id": sync_child.id})
 
-                if flow_config.get("sync_drives", {}).get("stop_on_error", False):
+                if flow_config["sync_drives"]["stop_on_error"]:
                     results["success"] = False
                     update_job_state(db, job, status=JOB_STATUS_FAILED, error=error_msg)
                     send_notification(
@@ -404,7 +377,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
                         job_id=job_id,
                     )
                     return results
-        elif not _sync_cfg.get("enabled", False):
+        elif not _sync_cfg["enabled"]:
             log_info(LogTags.WORKFLOW, "Sync drives disabled - skipping")
             results["jobs_skipped"].append({"job": "sync_drives", "reason": "Disabled in configuration"})
             update_job_state(db, job, progress=40, message="Sync drives skipped")
@@ -419,7 +392,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
         # ── Sync Artwork Drives ───────────────────────────────────────────────
         # Separate drive type, separate table, separate job — but the same step, so the
         # rename step below organizes artwork that was just synced rather than stale files.
-        if _sync_cfg.get("enabled", False) and _sync_artwork:
+        if _sync_cfg["enabled"] and _sync_artwork:
             if not _sync_posters:
                 step += 1
                 log_step(LogTags.WORKFLOW, step, total_steps, "Syncing Google Drives")
@@ -470,7 +443,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
                 log_error(LogTags.WORKFLOW, f"Sync artwork drives failed: {error_msg}\n{traceback.format_exc()}")
                 results["jobs_failed"].append({"job": "sync_artwork_drives", "error": error_msg, "child_job_id": artwork_sync_child.id})
 
-                if _sync_cfg.get("stop_on_error", False):
+                if _sync_cfg["stop_on_error"]:
                     results["success"] = False
                     update_job_state(db, job, status=JOB_STATUS_FAILED, error=error_msg)
                     send_notification(
@@ -492,15 +465,15 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
                         job_id=job_id,
                     )
                     return results
-        elif _sync_cfg.get("enabled", False):
+        elif _sync_cfg["enabled"]:
             results["jobs_skipped"].append({"job": "sync_artwork_drives", "reason": "Artwork drives not selected"})
 
         # ── Rename & Organize Assets ──────────────────────────────────────────
         # One step runs the poster and/or artwork renamers per the shared Include
         # selection (asset_renamer_include), both using asset_renamer_libraries.
-        if flow_config.get("rename_assets", {}).get("enabled", False):
+        if flow_config["rename_assets"]["enabled"]:
             step += 1
-            _assets_stop_on_error = flow_config.get("rename_assets", {}).get("stop_on_error", True)
+            _assets_stop_on_error = flow_config["rename_assets"]["stop_on_error"]
             include = get_asset_include(db)
             log_step(LogTags.WORKFLOW, step, total_steps, "Renaming and organizing assets")
             update_job_state(db, job, progress=40, message=format_workflow_step(step, total_steps, "Renaming and organizing assets..."))
@@ -534,7 +507,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
                         "dry_run": dry_run,
                         "match_threshold": 0.8,
                         "auto_run_border": False,
-                        "skip_border_post_processing": flow_config.get("border_replacer", {}).get("enabled", False),
+                        "skip_border_post_processing": flow_config["border_replacer"]["enabled"],
                         "asset_folders": _asset_folders,
                         "library_setting_key": "asset_renamer_libraries",
                         "include": include,
@@ -607,7 +580,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
             update_job_state(db, job, progress=66, message="Rename assets skipped")
 
         # ── Border Replacer ─────────────────────────────────────────────────
-        if flow_config.get("border_replacer", {}).get("enabled", False):
+        if flow_config["border_replacer"]["enabled"]:
             step += 1
             log_step(LogTags.WORKFLOW, step, total_steps, "Applying borders to posters")
             update_job_state(db, job, progress=66, message=format_workflow_step(step, total_steps, "Applying borders to posters..."))
@@ -656,7 +629,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
                 log_error(LogTags.WORKFLOW, f"Border replacer failed: {error_msg}\n{traceback.format_exc()}")
                 results["jobs_failed"].append({"job": "border_replacer", "error": error_msg, "child_job_id": border_child.id})
 
-                if flow_config.get("border_replacer", {}).get("stop_on_error", False):
+                if flow_config["border_replacer"]["stop_on_error"]:
                     results["success"] = False
                     update_job_state(db, job, status=JOB_STATUS_FAILED, error=error_msg)
                     send_notification(
@@ -691,8 +664,8 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
         # Gated on rename: the UI nests the cleanup toggle under Rename & Organize, so a
         # stored cleanup_assets.enabled must not run on its own when rename is disabled.
         cleanup_embed = None
-        _rename_enabled = flow_config.get("rename_assets", {}).get("enabled", False)
-        if _rename_enabled and flow_config.get("cleanup_assets", {}).get("enabled", False):
+        _rename_enabled = flow_config["rename_assets"]["enabled"]
+        if _rename_enabled and flow_config["cleanup_assets"]["enabled"]:
             log_info(LogTags.WORKFLOW, "Running asset cleanup (post-rename/border)")
             update_job_state(db, job, message="Cleaning up orphaned asset folders...")
             try:
@@ -701,7 +674,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
                     db,
                     config_data={
                         "run_cleanup": True,
-                        "cleanup_delete_unknown": flow_config.get("cleanup_assets", {}).get("delete_unknown", False),
+                        "cleanup_delete_unknown": flow_config["cleanup_assets"]["delete_unknown"],
                     },
                     dry_run=dry_run,
                     triggered_by="workflow",
@@ -732,7 +705,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
                 }
 
         # ── Asset Upload ───────────────────────────────────────────────────────
-        if flow_config.get("asset_upload", {}).get("enabled", False):
+        if flow_config["asset_upload"]["enabled"]:
             badging = overlays_active(load_overlays_config(db))  # posters go up badged while overlays are on
             upload_label = "Asset upload" + (" + overlays" if badging else "")
             step += 1
@@ -802,7 +775,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
                 log_error(LogTags.WORKFLOW, f"Asset upload failed: {error_msg}\n{traceback.format_exc()}")
                 results["jobs_failed"].append({"job": "asset_upload", "error": error_msg, "child_job_id": plex_child.id})
 
-                if flow_config.get("asset_upload", {}).get("stop_on_error", False):
+                if flow_config["asset_upload"]["stop_on_error"]:
                     results["success"] = False
                     update_job_state(db, job, status=JOB_STATUS_FAILED, error=error_msg)
                     send_notification(
@@ -831,8 +804,8 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
 
         # ── Detect Unmatched ────────────────────────────────────────────────
         # One slot-aware pass covers posters AND artwork (no separate artwork detection).
-        _detect_cfg = flow_config.get("detect_unmatched", {})
-        if _detect_cfg.get("enabled", False):
+        _detect_cfg = flow_config["detect_unmatched"]
+        if _detect_cfg["enabled"]:
             step += 1
             log_step(LogTags.WORKFLOW, step, total_steps, "Detecting unmatched assets")
             update_job_state(db, job, progress=90, message=format_workflow_step(step, total_steps, "Detecting unmatched assets..."))
@@ -878,7 +851,7 @@ def run_flow_background_job(job_id: int, dry_run: bool = False, triggered_by: st
                 log_error(LogTags.WORKFLOW, f"Detect unmatched failed: {error_msg}\n{traceback.format_exc()}")
                 results["jobs_failed"].append({"job": "detect_unmatched", "error": error_msg, "child_job_id": unmatched_child.id})
 
-                if flow_config.get("detect_unmatched", {}).get("stop_on_error", False):
+                if flow_config["detect_unmatched"]["stop_on_error"]:
                     results["success"] = False
                     update_job_state(db, job, status=JOB_STATUS_FAILED, error=error_msg)
                     send_notification(

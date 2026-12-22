@@ -45,7 +45,6 @@ KNOWN_JOB_LISTS = {
     # the log tags of each job log, kept beside the tags themselves
     "core/logging.py": 2,
     # workflow steps, which are not jobs
-    "models/workflow.py": 1,
     "modules/flow.py": 1,
 }
 

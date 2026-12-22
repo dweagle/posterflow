@@ -1464,9 +1464,8 @@ def runs(monkeypatch):
 
 
 def test_running_a_workflow_answers_the_job_it_queued(client, test_db, runs):
-    saved = {"sync_drives": {"enabled": False, "stop_on_error": True}}
     _workflow(test_db, "Nightly", EVERY_STEP, default=True)
-    picked = _workflow(test_db, "Sync off", saved)
+    picked = _workflow(test_db, "Sync only", {"sync_drives": {"enabled": True, "stop_on_error": False}})
 
     started = client.post(f"{BASE}/flow/run", json={"dry_run": True, "workflow_id": picked.id})
     job = test_db.query(Job).one()
@@ -1474,8 +1473,9 @@ def test_running_a_workflow_answers_the_job_it_queued(client, test_db, runs):
         "success": True, "job_id": job.id, "status": "pending", "message": "Workflow queued in background. Monitor progress via job status.",
     }) == []
     assert (job.job_type, job.message, job.status) == ("workflow", "Workflow pending (dry run)...", "pending")
-    # The run is given the steps as the workflow keeps them, not as the list fills them in
-    assert runs == [(job.id, True, saved)]
+    # The run is given the steps the list shows for that workflow
+    assert runs == [(job.id, True, {**NO_STEP, "sync_drives": {"enabled": True, "stop_on_error": False, "posters": True, "artwork": False}})]
+    assert client.get(f"{BASE}/workflows").json()[1]["config"] == runs[0][2]
 
     again = client.post(f"{BASE}/flow/run", json={})
     assert (again.status_code, again.json()) == (409, {"detail": "Workflow is already running. Please wait for it to complete before starting another."})

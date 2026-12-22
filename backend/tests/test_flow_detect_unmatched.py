@@ -5,18 +5,15 @@ single unified detector (run_unmatched_detection_background_job), which handles 
 artwork in one pass.
 """
 
-import json
-
 import pytest
 
 from models.job import Job, JOB_STATUS_COMPLETED, JOB_STATUS_FAILED, update_job_state
-from models.setting import Setting
 import modules.flow as flow_module
 
 
-def _flow_config(test_db, detect_unmatched):
+def _flow_config(detect_unmatched):
     """Only the detect step runs; everything else is off."""
-    config = {
+    return {
         "sync_drives": {"enabled": False, "stop_on_error": True},
         "rename_assets": {"enabled": False, "stop_on_error": True},
         "detect_unmatched": detect_unmatched,
@@ -24,8 +21,6 @@ def _flow_config(test_db, detect_unmatched):
         "asset_upload": {"enabled": False, "stop_on_error": False},
         "cleanup_assets": {"enabled": False, "delete_unknown": False},
     }
-    test_db.add(Setting(key="poster_flow_config", value=json.dumps(config)))
-    test_db.commit()
 
 
 @pytest.fixture
@@ -42,30 +37,30 @@ def run_flow(test_db, monkeypatch):
     monkeypatch.setattr(flow_module, "SessionLocal", lambda: test_db)
     monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
 
-    def _go():
+    def _go(steps):
         job = Job(job_type="workflow", status="pending", progress=0, message="Queued")
         test_db.add(job)
         test_db.commit()
         test_db.refresh(job)
-        flow_module.run_flow_background_job(job.id, dry_run=False)
+        flow_module.run_flow_background_job(job.id, dry_run=False, config_override=steps)
         return test_db.query(Job).filter(Job.id == job.id).first()
 
     return {"go": _go, "ran": ran}
 
 
 def test_enabled_runs_one_unified_detect(test_db, run_flow):
-    _flow_config(test_db, {"enabled": True, "stop_on_error": True})
+    steps = _flow_config({"enabled": True, "stop_on_error": True})
 
-    job = run_flow["go"]()
+    job = run_flow["go"](steps)
 
     assert run_flow["ran"] == ["detect"]
     assert job.status == "completed"
 
 
 def test_disabled_detects_nothing(test_db, run_flow):
-    _flow_config(test_db, {"enabled": False, "stop_on_error": True})
+    steps = _flow_config({"enabled": False, "stop_on_error": True})
 
-    run_flow["go"]()
+    run_flow["go"](steps)
 
     assert run_flow["ran"] == []
 
@@ -73,9 +68,9 @@ def test_disabled_detects_nothing(test_db, run_flow):
 def test_legacy_posters_artwork_keys_are_ignored(test_db, run_flow):
     """Configs saved before the toggles were removed may still carry posters/artwork keys;
     they're ignored now — the step just runs the one unified detector."""
-    _flow_config(test_db, {"enabled": True, "stop_on_error": True, "posters": True, "artwork": False})
+    steps = _flow_config({"enabled": True, "stop_on_error": True, "posters": True, "artwork": False})
 
-    run_flow["go"]()
+    run_flow["go"](steps)
 
     assert run_flow["ran"] == ["detect"]
 
@@ -83,7 +78,7 @@ def test_legacy_posters_artwork_keys_are_ignored(test_db, run_flow):
 def test_detection_failure_stops_the_workflow_when_asked(test_db, monkeypatch):
     """Detection raises when nothing has been organized yet; with stop_on_error that must
     fail the run rather than be swallowed."""
-    _flow_config(test_db, {"enabled": True, "stop_on_error": True})
+    steps = _flow_config({"enabled": True, "stop_on_error": True})
 
     def _promote(db, job, child_id, lo, hi, msg, runner, *args):
         raise RuntimeError("Destination directory does not exist")
@@ -97,13 +92,32 @@ def test_detection_failure_stops_the_workflow_when_asked(test_db, monkeypatch):
     test_db.commit()
     test_db.refresh(job)
 
-    result = flow_module.run_flow_background_job(job.id, dry_run=False)
+    result = flow_module.run_flow_background_job(job.id, dry_run=False, config_override=steps)
 
     assert result["success"] is False
     assert [f["job"] for f in result["jobs_failed"]] == ["detect_unmatched"]
 
 
-def _summary_embeds(test_db, monkeypatch, *, stats=None, error=None):
+def test_a_step_saved_without_its_stop_choice_stops_the_run_as_a_new_one_would(test_db, monkeypatch):
+    def _promote(db, job, child_id, lo, hi, msg, runner, *args):
+        raise RuntimeError("Destination directory does not exist")
+
+    monkeypatch.setattr(flow_module, "_promote_child_progress_to_parent", _promote)
+    monkeypatch.setattr(flow_module, "SessionLocal", lambda: test_db)
+    monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
+
+    job = Job(job_type="workflow", status="pending", progress=0, message="Queued")
+    test_db.add(job)
+    test_db.commit()
+    test_db.refresh(job)
+
+    result = flow_module.run_flow_background_job(job.id, dry_run=False, config_override={"detect_unmatched": {"enabled": True}})
+
+    assert result["success"] is False
+    assert [f["job"] for f in result["jobs_failed"]] == ["detect_unmatched"]
+
+
+def _summary_embeds(test_db, monkeypatch, steps, *, stats=None, error=None):
     """Run the workflow with a stubbed detect child and return the summary embeds it sent."""
     def _promote(db, job, child_id, lo, hi, msg, runner, *args):
         child = db.query(Job).filter(Job.id == child_id).first()
@@ -123,18 +137,18 @@ def _summary_embeds(test_db, monkeypatch, *, stats=None, error=None):
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)
-    flow_module.run_flow_background_job(job.id, dry_run=False)
+    flow_module.run_flow_background_job(job.id, dry_run=False, config_override=steps)
     return sent
 
 
 def test_summary_section_reports_only_what_this_run_checked(test_db, monkeypatch):
-    _flow_config(test_db, {"enabled": True, "stop_on_error": True})
+    steps = _flow_config({"enabled": True, "stop_on_error": True})
     stats = {
         "artwork_missing": 5,
         "artwork": {"logo": {"missing": 2, "total": 10}, "card": {"missing": 3, "total": 40}},
     }
 
-    embeds = _summary_embeds(test_db, monkeypatch, stats=stats)
+    embeds = _summary_embeds(test_db, monkeypatch, steps, stats=stats)
 
     section = next(e for e in embeds if e["title"] == "Unmatched Assets Summary")
     assert section["description"] == "5 missing artwork"
@@ -143,9 +157,9 @@ def test_summary_section_reports_only_what_this_run_checked(test_db, monkeypatch
 
 
 def test_failed_detection_is_reported_as_an_error_section(test_db, monkeypatch):
-    _flow_config(test_db, {"enabled": True, "stop_on_error": False})
+    steps = _flow_config({"enabled": True, "stop_on_error": False})
 
-    embeds = _summary_embeds(test_db, monkeypatch, error="Destination directory does not exist")
+    embeds = _summary_embeds(test_db, monkeypatch, steps, error="Destination directory does not exist")
 
     titles = [e["title"] for e in embeds]
     assert "Unmatched Assets Summary" not in titles

@@ -837,8 +837,6 @@ def test_flow_module_delegates_to_module_runners(test_db, monkeypatch):
         "border_replacer": {"enabled": True, "stop_on_error": True},
         "detect_unmatched": {"enabled": True, "stop_on_error": True},
     }
-    test_db.add(Setting(key="poster_flow_config", value=json.dumps(flow_config)))
-
     workflow_job = Job(
         job_type="workflow",
         status="pending",
@@ -850,7 +848,7 @@ def test_flow_module_delegates_to_module_runners(test_db, monkeypatch):
     test_db.refresh(workflow_job)
     workflow_job_id = workflow_job.id
 
-    flow_module.run_flow_background_job(workflow_job_id, dry_run=False)
+    flow_module.run_flow_background_job(workflow_job_id, dry_run=False, config_override=flow_config)
 
     refreshed = test_db.query(Job).filter(Job.id == workflow_job_id).first()
     assert refreshed is not None
@@ -866,7 +864,7 @@ def test_flow_module_delegates_to_module_runners(test_db, monkeypatch):
 
 
 def test_flow_forward_maps_legacy_rename_posters_config(test_db, monkeypatch):
-    """A raw poster_flow_config with the legacy rename_posters key still runs the rename step."""
+    """Steps saved with the earlier rename_posters step still run the rename step."""
     import modules.flow as flow_module
 
     call_order: list[str] = []
@@ -893,13 +891,12 @@ def test_flow_forward_maps_legacy_rename_posters_config(test_db, monkeypatch):
 
     # Legacy config: rename_posters enabled, NO rename_assets key.
     legacy = {"rename_posters": {"enabled": True, "stop_on_error": True}}
-    test_db.add(Setting(key="poster_flow_config", value=json.dumps(legacy)))
     job = Job(job_type="workflow", status="pending", progress=0, message="Queued")
     test_db.add(job)
     test_db.commit()
     test_db.refresh(job)
 
-    flow_module.run_flow_background_job(job.id, dry_run=False)
+    flow_module.run_flow_background_job(job.id, dry_run=False, config_override=legacy)
 
     # Forward-map made rename_assets enabled → poster rename ran (default include = posters).
     assert "rename_posters" in call_order

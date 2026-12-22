@@ -203,7 +203,6 @@ def test_workflow_step_config_actually_places_artwork(test_db, artwork_env, monk
     upsert_setting(test_db, "poster_asset_folders", "true")
     upsert_setting(test_db, "poster_action_type", "copy")
     upsert_setting(test_db, "asset_renamer_include", json.dumps(["logo", "background", "squareart"]))
-    upsert_setting(test_db, "poster_flow_config", json.dumps({"rename_assets": {"enabled": True, "stop_on_error": True}}))
     test_db.commit()
 
     captured = {}
@@ -223,7 +222,8 @@ def test_workflow_step_config_actually_places_artwork(test_db, artwork_env, monk
     test_db.commit()
     test_db.refresh(workflow_job)
 
-    flow_module.run_flow_background_job(workflow_job.id, dry_run=False)
+    steps = {"rename_assets": {"enabled": True, "stop_on_error": True}}
+    flow_module.run_flow_background_job(workflow_job.id, dry_run=False, config_override=steps)
 
     assert "config" in captured, "workflow never dispatched a merged rename child job"
     # Real workflow runs cleanup at its own tail, so run the child as a workflow child.

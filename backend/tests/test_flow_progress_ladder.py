@@ -6,12 +6,9 @@ the next at the same number it finished on, and each child must be promoted acro
 a range starting where the previous step ended.
 """
 
-import json
-
 import pytest
 
 from models.job import Job, JOB_STATUS_COMPLETED, update_job_state
-from models.setting import Setting
 import modules.flow as flow_module
 
 PARENT_JOB_TYPE = "workflow"
@@ -53,13 +50,11 @@ def trace_progress(test_db, monkeypatch):
     monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
 
     def _go(config):
-        test_db.add(Setting(key="poster_flow_config", value=json.dumps(config)))
-        test_db.commit()
         job = Job(job_type=PARENT_JOB_TYPE, status="pending", progress=0, message="Queued")
         test_db.add(job)
         test_db.commit()
         test_db.refresh(job)
-        flow_module.run_flow_background_job(job.id, dry_run=False)
+        flow_module.run_flow_background_job(job.id, dry_run=False, config_override=config)
         return trace
 
     return _go

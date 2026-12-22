@@ -5,7 +5,7 @@ import json
 from models.drive import Drive
 from models.job import Job
 from models.setting import Setting
-from api.asset_manager import _normalize_flow_config
+from util.workflow_steps import saved_steps
 
 
 def _set_include(test_db, include):
@@ -155,19 +155,19 @@ def test_normalize_forward_maps_legacy_rename_keys():
         "rename_posters": {"enabled": True, "stop_on_error": True},
         "rename_artwork": {"enabled": False, "stop_on_error": False},
     }
-    n = _normalize_flow_config(legacy)
+    n = saved_steps(legacy)
     assert "rename_assets" in n
     assert n["rename_assets"]["enabled"] is True  # posters were on
     assert "rename_posters" not in n and "rename_artwork" not in n
 
 
 def test_normalize_forward_map_enabled_when_only_artwork_on():
-    n = _normalize_flow_config({"rename_artwork": {"enabled": True, "stop_on_error": False}})
+    n = saved_steps({"rename_artwork": {"enabled": True, "stop_on_error": False}})
     assert n["rename_assets"]["enabled"] is True
 
 
 def test_normalize_keeps_explicit_rename_assets():
-    n = _normalize_flow_config({"rename_assets": {"enabled": False, "stop_on_error": True}})
+    n = saved_steps({"rename_assets": {"enabled": False, "stop_on_error": True}})
     assert n["rename_assets"] == {"enabled": False, "stop_on_error": True}
 
 

@@ -5,24 +5,7 @@ from typing import Any, Dict, List, Optional
 import json
 from database import Base
 from util.utc_datetime import UTCDateTime
-
-
-# Canonical default workflow step configuration. Mirrors the FlowConfig defaults
-# used by the asset manager API and the flow executor.
-DEFAULT_FLOW_CONFIG: Dict[str, Any] = {
-    "idarr": {"enabled": False, "stop_on_error": False, "scope_indices": [], "sync_after_run": False},
-    "sync_drives": {"enabled": True, "stop_on_error": True},
-    "rename_assets": {"enabled": True, "stop_on_error": True},
-    "detect_unmatched": {"enabled": True, "stop_on_error": True},
-    "border_replacer": {"enabled": False, "stop_on_error": True},
-    "asset_upload": {"enabled": False, "stop_on_error": False},
-    "cleanup_assets": {"enabled": True, "delete_unknown": False},
-}
-
-
-def default_flow_config() -> Dict[str, Any]:
-    """Return a fresh deep copy of the default step configuration."""
-    return json.loads(json.dumps(DEFAULT_FLOW_CONFIG))
+from util.workflow_steps import new_workflow_steps, saved_steps
 
 
 class Workflow(Base):
@@ -56,23 +39,22 @@ def get_default_workflow(db: Session) -> Optional[Workflow]:
     return db.query(Workflow).order_by(Workflow.id.asc()).first()
 
 
-def get_workflow_config(db: Session, workflow_id: Optional[int] = None) -> Dict[str, Any]:
-    """Resolve the step config for a workflow.
+def workflow_steps(wf: Workflow) -> Dict[str, Any]:
+    """Every step of a saved workflow, as the page shows it and a run takes it."""
+    try:
+        saved = json.loads(wf.config)
+    except (ValueError, TypeError):
+        saved = None
+    return saved_steps(saved)
 
-    Falls back to the default workflow when workflow_id is None or not found,
-    and to the hardcoded defaults when no workflows exist at all.
-    """
+
+def get_workflow_config(db: Session, workflow_id: Optional[int] = None) -> Dict[str, Any]:
+    """The steps a run takes: the named workflow's, else the default workflow's, else a new workflow's."""
     wf: Optional[Workflow] = None
     if workflow_id is not None:
         wf = get_workflow(db, workflow_id)
     if wf is None:
         wf = get_default_workflow(db)
     if wf is None:
-        return default_flow_config()
-    try:
-        parsed = json.loads(wf.config)
-        if isinstance(parsed, dict):
-            return parsed
-    except (ValueError, TypeError):
-        pass
-    return default_flow_config()
+        return new_workflow_steps()
+    return workflow_steps(wf)
