@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle, Eye, Info, Plus, Trash2, Waves, X } from 'lucide-react'
+import { CheckCircle, Eye, Info, Plus, Trash2, Waves } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { FlowConfig, FlowResult, IdarrFlowJobConfig, MakerIdarrSyncTarget, Workflow } from '../../api/client'
@@ -20,7 +20,6 @@ type FlowTabProps = {
   idarrSyncTargets: MakerIdarrSyncTarget[]
   idarrShowInWorkflow: boolean
   idarrScopeError: boolean
-  formatPercent: (percent: number) => string
   onSelectWorkflow: (id: number) => void
   onChangeWorkflowName: (name: string) => void
   onCreateWorkflow: () => Promise<void> | void
@@ -46,7 +45,6 @@ function FlowTab({
   idarrSyncTargets,
   idarrShowInWorkflow,
   idarrScopeError,
-  formatPercent,
   onSelectWorkflow,
   onChangeWorkflowName,
   onCreateWorkflow,
@@ -397,59 +395,6 @@ function FlowTab({
                 <span>{flowResult.message}</span>
               </div>
               <p className="flow-job-meta">Job ID: {flowResult.job_id} • Monitor progress in Job Logs</p>
-            </div>
-          )}
-
-          {flowResult.jobs_run && flowResult.jobs_run.length > 0 && (
-            <div className="results-section">
-              <h4><CheckCircle size={16} /> Completed Jobs ({flowResult.jobs_run.length})</h4>
-              {flowResult.jobs_run.map((job, idx) => (
-                <div key={idx} className="result-item success compact">
-                  <strong>{job.job.replace(/_/g, ' ')}</strong>
-                  <span className="result-metrics">
-                    {job.drives_synced !== undefined && <span>{job.drives_synced} drives synced</span>}
-                    {job.stats && <span>{job.stats.total_matched || 0} posters organized</span>}
-                    {job.unmatched_count !== undefined && <span>{job.unmatched_count} unmatched found</span>}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {flowResult.jobs_skipped && flowResult.jobs_skipped.length > 0 && (
-            <div className="results-section">
-              <h4><AlertCircle size={16} /> Skipped Jobs ({flowResult.jobs_skipped.length})</h4>
-              {flowResult.jobs_skipped.map((job, idx) => (
-                <div key={idx} className="result-item skipped">
-                  <strong>{job.job.replace(/_/g, ' ')}</strong> - {job.reason}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {flowResult.jobs_failed && flowResult.jobs_failed.length > 0 && (
-            <div className="results-section">
-              <h4><X size={16} /> Failed Jobs ({flowResult.jobs_failed.length})</h4>
-              {flowResult.jobs_failed.map((job, idx) => (
-                <div key={idx} className="result-item error">
-                  <strong>{job.job.replace(/_/g, ' ')}</strong> - {job.error}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {flowResult.unmatched_detection && (
-            <div className="results-section">
-              <h4>Unmatched Summary</h4>
-              <div className="unmatched-summary">
-                <span>{flowResult.unmatched_detection.summary.grand_total.total} Total Items</span>
-                <span className="divider">•</span>
-                <span className={flowResult.unmatched_detection.summary.grand_total.unmatched > 0 ? 'missing' : 'complete'}>
-                  {flowResult.unmatched_detection.summary.grand_total.unmatched} Missing
-                </span>
-                <span className="divider">•</span>
-                <span>{formatPercent(flowResult.unmatched_detection.summary.grand_total.percent_complete)}% Complete</span>
-              </div>
             </div>
           )}
         </div>

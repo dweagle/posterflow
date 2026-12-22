@@ -262,31 +262,8 @@ export const searchArtwork = async (
 export type FlowConfig = FlowConfigOutput
 export type IdarrFlowJobConfig = IdarrFlowJobConfigOutput
 
-export interface FlowResult {
-  job_id: number
-  success: boolean
-  message?: string
-  jobs_run?: Array<{
-    job: string
-    success: boolean
-    drives_synced?: number | null
-    stats?: {
-      total_matched?: number
-      [key: string]: unknown
-    } | null
-    unmatched_count?: number | null
-    [key: string]: unknown
-  }>
-  jobs_skipped?: Array<{
-    job: string
-    reason: string
-  }>
-  jobs_failed?: Array<{
-    job: string
-    error: string
-  }>
-  unmatched_detection?: UnmatchedStats
-}
+// The workflow run the page started
+export type FlowResult = JobStarted
 
 export const runFlow = async (options?: FlowRunRequest): Promise<JobStarted> => {
   const payload: FlowRunRequest = {}

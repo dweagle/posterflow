@@ -768,7 +768,6 @@ function AssetManager() {
           idarrSyncTargets={idarrSyncTargets}
           idarrShowInWorkflow={idarrShowInWorkflow}
           idarrScopeError={idarrScopeError}
-          formatPercent={formatPercent}
           onSelectWorkflow={selectWorkflow}
           onChangeWorkflowName={handleWorkflowNameChange}
           onCreateWorkflow={createNewWorkflow}

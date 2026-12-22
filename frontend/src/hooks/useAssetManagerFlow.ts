@@ -266,14 +266,7 @@ export const useAssetManagerFlow = ({
         showToast(result.message || 'Workflow started in background. Check Job Logs for progress.', 'info')
         trackedWorkflowJobRef.current = result.job_id
 
-        setFlowResult({
-          job_id: result.job_id,
-          success: true,
-          message: result.message,
-          jobs_run: [],
-          jobs_skipped: [],
-          jobs_failed: [],
-        })
+        setFlowResult(result)
       } else {
         setFlowRunning(false)
         showToast('Failed to start workflow', 'error')

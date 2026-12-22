@@ -45,7 +45,6 @@ function renderTab(overrides: Partial<ComponentProps<typeof FlowTab>> = {}) {
     idarrSyncTargets: [],
     idarrShowInWorkflow: false,
     idarrScopeError: false,
-    formatPercent: (percent) => `${percent}%`,
     onSelectWorkflow: vi.fn(),
     onChangeWorkflowName: vi.fn(),
     onCreateWorkflow: vi.fn(),
@@ -139,5 +138,29 @@ describe('Workflow Asset Upload step', () => {
     await waitFor(() => expect(mockGetOverlaysConfig).toHaveBeenCalled())
     expect(screen.getByText('Asset Upload')).toBeTruthy()
     expect(screen.queryByText('Asset Upload + Overlays')).toBeNull()
+  })
+})
+
+describe('Workflow status', () => {
+  beforeEach(() => {
+    mockGetOverlaysConfig.mockResolvedValue({ config: { enabled: false, types: {} } })
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  it('shows nothing before a run is started', () => {
+    renderTab()
+
+    expect(screen.queryByText('Workflow Status')).toBeNull()
+  })
+
+  it('names the job a started run was queued as', () => {
+    renderTab({ flowResult: { success: true, job_id: 41, status: 'pending', message: 'Workflow queued in background.' } })
+
+    expect(screen.getByText('Workflow Status')).toBeTruthy()
+    expect(screen.getByText('Workflow queued in background.')).toBeTruthy()
+    expect(screen.getByText('Job ID: 41 • Monitor progress in Job Logs')).toBeTruthy()
   })
 })
