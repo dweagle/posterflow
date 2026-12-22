@@ -1,5 +1,5 @@
 import type { TitleType } from './mediaTypes'
-import type { ArtworkSearchType, CardSlot, LibraryItem, OverrideArtSlot, PosterOverride } from '../api/assetManager'
+import type { ArtworkSearchType, CardSlot, LibraryItem, OverrideArtSlot, PosterOverride, PosterOverridePayload } from '../api/assetManager'
 import { ID_PROVIDER_PATTERN } from './idProviders'
 
 export type ArtSlot = OverrideArtSlot
@@ -13,6 +13,8 @@ const CARD_SLOT_RE = /^S\d+E\d+$/
 const CARD_NAME_RE = /(?:\s*-\s*|_)S(\d+)E(\d+)\s*$/i
 
 export const isCardSlot = (slot: ArtSlot | null | undefined): slot is CardSlot => Boolean(slot && CARD_SLOT_RE.test(slot))
+// A saved pick's slot, which arrives as text, read as one of the app's names for it
+export const isArtSlot = (slot: string): slot is ArtSlot => CARD_SLOT_RE.test(slot) || Object.keys(ART_SLOT_LABELS).includes(slot)
 
 // 'S01E01' out of "Show (2020) {tvdb-1} - S01E01.jpg"; null when the name ends with no episode.
 export function cardSlotOf(name: string): CardSlot | null {
@@ -67,7 +69,7 @@ export function overrideLabel(ov: PosterOverride): string {
   if (ov.year) label += ` (${ov.year})`
   if ((ov.domain ?? 'poster') === 'artwork') {
     if (ov.scope === 'set') label += ' - Artwork set'
-    else if (ov.slot) label += ` - ${artSlotLabel(ov.slot)}`
+    else if (ov.slot && isArtSlot(ov.slot)) label += ` - ${artSlotLabel(ov.slot)}`
   } else if (ov.scope === 'set') {
     label += ' - Whole set'
   } else if (ov.season != null) {
@@ -155,7 +157,7 @@ export function overrideTargetLabel(t: OverrideTarget, slot?: ArtSlot | null): s
 
 // The stored slot override for this exact item: the poster/season slot, or (artwork) the
 // named piece — drive-level or file-level.
-export function overrideMatchesTarget(ov: PosterOverride, t: OverrideTarget, slot?: ArtSlot | null): boolean {
+export function overrideMatchesTarget(ov: PosterOverride, t: OverrideTarget, slot?: string | null): boolean {
   const domain = t.domain ?? 'poster'
   if ((ov.domain ?? 'poster') !== domain || ov.scope !== 'slot' || ov.media_type !== t.media_type) return false
   if (domain === 'artwork') {
@@ -166,7 +168,7 @@ export function overrideMatchesTarget(ov: PosterOverride, t: OverrideTarget, slo
   return sameItem(ov, t)
 }
 
-export function overridePayloadFor(t: OverrideTarget, pick: DrivePosterPick): Omit<PosterOverride, 'id'> {
+export function overridePayloadFor(t: OverrideTarget, pick: DrivePosterPick): PosterOverridePayload {
   const domain = pick.artwork_type ? 'artwork' : 'poster'
   return {
     media_type: t.media_type,

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from api.asset_upload_models import (
-    AssetUploadStarted, ManualUploadSettings, ManualUploadSettingsSaved, ServerSearchResults, UploadCacheCleared, UploadCachePage,
+    ManualUploadSettings, ManualUploadSettingsSaved, ServerSearchResults, UploadCacheCleared, UploadCachePage,
     UploadCacheSummary, UploadLibraryOverride, UploadLibraryOverrideSaved, WebhookDedupeCleared, WebhookDedupeEntries, WebhookStats,
     WebhookStatsReset, WebhookToken, WebhookTokenReplaced, WebhookUploadSettings, WebhookUploadSettingsSaved,
 )
@@ -30,7 +30,6 @@ from core.logging import (
 )
 from database import get_db
 from models.job import (
-    JOB_STATUS_PENDING,
     JOB_TYPE_ASSET_UPLOAD,
     JOB_TYPE_ASSET_UPLOAD_SINGLE,
     JOB_TYPE_ASSET_UPLOAD_WEBHOOK,
@@ -40,6 +39,7 @@ from models.job import (
 )
 from modules.flow import run_flow_background_job
 from models.setting import get_setting, upsert_setting
+from util.api_models import JobStarted, job_started
 from util.library_configs import media_libraries_only
 from util.media_server.instances import is_jellyfin_instance, is_tofa_instance, thumb_proxy_url
 from modules.upload import (
@@ -118,10 +118,6 @@ from modules.upload import (
 from util.media_types import LIBRARY_TYPES, TITLE_TYPES
 
 router = APIRouter(prefix="/api/posterflow", tags=["asset-upload"])
-
-
-def job_started_response(job_id: int, message: str) -> AssetUploadStarted:
-    return AssetUploadStarted(success=True, job_id=job_id, message=message, status=JOB_STATUS_PENDING)
 
 
 def log_job_queued(tag: str, label: str, job_id: int, suffix: str = "") -> None:
@@ -288,7 +284,7 @@ class AssetUploadSingleManualRequest(BaseModel):
 def run_asset_upload(
     payload: Optional[AssetUploadRunRequest] = None,
     db: Session = Depends(get_db)
-) -> AssetUploadStarted:
+) -> JobStarted:
     """
     Start manual asset upload job in background.
     Returns immediately with job_id while upload executes asynchronously.
@@ -349,7 +345,7 @@ def run_asset_upload(
             db=db,
         )
 
-        return job_started_response(
+        return job_started(
             job_id,
             "Asset upload queued in background. Monitor progress via job status.",
         )
@@ -555,7 +551,7 @@ def get_plex_thumb(
 def run_plex_single_manual_upload(
     payload: AssetUploadSingleManualRequest,
     db: Session = Depends(get_db),
-) -> AssetUploadStarted:
+) -> JobStarted:
     """Queue a manual single-poster asset upload, including webhook-style rename/border prep."""
     try:
         _media_type, _title, run_payload, item_label = normalize_single_manual_payload(payload)
@@ -577,7 +573,7 @@ def run_plex_single_manual_upload(
             db=db,
         )
 
-        return job_started_response(
+        return job_started(
             job_id,
             f"Manual single upload queued for {item_label}.",
         )

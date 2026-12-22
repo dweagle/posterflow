@@ -17,6 +17,10 @@ from datetime import datetime, timezone
 from difflib import SequenceMatcher
 
 from database import get_db
+from api.asset_manager_models import (
+    OVERRIDE_DOMAINS, OVERRIDE_SCOPES, BorderOverlay, BorderOverlayDeleted, BorderOverlays, LibrarySearchResults,
+    RenamerConfig, SavedPosterOverride,
+)
 from core.config import running_in_container
 from core.job_queue import job_queue
 from core.logging import LogTags, log_warning, log_error, log_user_action, log_info
@@ -65,6 +69,7 @@ from services.border_replacer import (
     _rounded_box_mask,
     _hex_to_rgb,
 )
+from util.api_models import JobStarted, Succeeded, job_started
 from util.media_types import LIBRARY_TYPES, MEDIA_GROUPS, TITLE_TYPES, TMDB_TITLE_TYPES
 from util.poster_styles import DRIVE_STYLES
 
@@ -116,8 +121,8 @@ def _require_existing_path(
         raise HTTPException(status_code=400, detail=missing_detail)
 
 
-class PosterConfig(BaseModel):
-    """Configuration for poster renaming."""
+class RenamerConfigRequest(BaseModel):
+    """What a save of the Asset Renamer's settings may carry."""
     destination: Optional[str] = None
     destination_dir: Optional[str] = None
     action_type: Optional[str] = "copy"
@@ -206,7 +211,7 @@ class WorkflowUpdateRequest(BaseModel):
 def run_border_replacer(
     payload: Optional[BorderReplacerRunRequest] = None,
     db: Session = Depends(get_db)
-) -> Dict[str, Any]:
+) -> JobStarted:
     """
     Start border replacer job in background.
     Returns immediately with job_id while border replacer executes asynchronously.
@@ -237,10 +242,7 @@ def run_border_replacer(
 
         job_queue.submit(run_border_replacer_background_job, job_id, job_id, dry_run, mode, db=db)
 
-        return job_started_response(
-            job_id,
-            "Border replacer queued in background. Monitor progress via job status.",
-        )
+        return job_started(job_id, "Border replacer queued in background. Monitor progress via job status.")
 
     except HTTPException:
         raise
@@ -308,9 +310,9 @@ def _load_preview_base(db: Session) -> Image.Image:
 
 
 @router.get("/border-replacer/overlays")
-def list_border_overlays() -> Dict[str, Any]:
+def list_border_overlays() -> BorderOverlays:
     """List available border-frame overlays from bundled presets and user uploads."""
-    overlays: List[Dict[str, str]] = []
+    overlays: List[BorderOverlay] = []
     seen: set[str] = set()
     # User dir first so user uploads shadow presets of the same name.
     for base, source in ((USER_OVERLAY_DIR, "user"), (BUNDLED_OVERLAY_DIR, "preset")):
@@ -321,10 +323,10 @@ def list_border_overlays() -> Dict[str, Any]:
                 if not fname.lower().endswith(".png") or fname in seen:
                     continue
                 seen.add(fname)
-                overlays.append({"name": fname, "source": source})
+                overlays.append(BorderOverlay(name=fname, source=source))
         except OSError:
             continue
-    return {"overlays": overlays}
+    return BorderOverlays(overlays=overlays)
 
 
 @router.get("/border-replacer/overlays/{name}/image")
@@ -376,7 +378,7 @@ async def upload_border_overlay(file: UploadFile = File(...)) -> Dict[str, Any]:
 
 
 @router.delete("/border-replacer/overlays/{name}")
-def delete_border_overlay(name: str) -> Dict[str, Any]:
+def delete_border_overlay(name: str) -> BorderOverlayDeleted:
     """Delete a user-uploaded overlay. Bundled presets are immutable."""
     safe = os.path.basename(name)
     user_path = USER_OVERLAY_DIR / safe
@@ -389,7 +391,7 @@ def delete_border_overlay(name: str) -> Dict[str, Any]:
     except OSError:
         raise HTTPException(status_code=500, detail="Failed to delete overlay")
     log_user_action(f"Deleted border overlay: {safe}")
-    return {"success": True, "deleted": safe}
+    return BorderOverlayDeleted(success=True, deleted=safe)
 
 
 @router.get("/border-replacer/preview")
@@ -458,7 +460,7 @@ def border_replacer_preview(
 
 
 @router.get("/config")
-def get_rename_config(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_rename_config(db: Session = Depends(get_db)) -> RenamerConfig:
     """
     Get Asset Renamer configuration.
     """
@@ -481,7 +483,7 @@ def get_rename_config(db: Session = Depends(get_db)) -> Dict[str, Any]:
         config["dry_run"] = False
         config["match_threshold"] = 0.8
 
-        return config
+        return RenamerConfig(**config)
 
     except Exception as e:
         log_error(LogTags.RENAMER, f"Error getting Asset Renamer config: {e}\n{traceback.format_exc()}")
@@ -490,9 +492,9 @@ def get_rename_config(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
 @router.post("/config")
 def save_rename_config(
-    config: PosterConfig,
+    config: RenamerConfigRequest,
     db: Session = Depends(get_db)
-) -> Dict[str, bool]:
+) -> Succeeded:
     """
     Save Asset Renamer configuration.
     """
@@ -511,7 +513,7 @@ def save_rename_config(
             upsert_setting(db, SETTING_POSTER_ASSET_FOLDERS, "true" if config.asset_folders else "false")
 
         db.commit()
-        return {"success": True}
+        return Succeeded(success=True)
 
     except Exception as e:
         db.rollback()
@@ -686,43 +688,43 @@ def _override_file_path(ov, roots: Dict[str, Dict[str, Path]]) -> Optional[str]:
     return str(root / ov.file) if root else None
 
 
-def _override_dict(ov, roots: Optional[Dict[str, Dict[str, Path]]] = None) -> Dict[str, Any]:
-    return {
-        "id": ov.id,
-        "media_type": ov.media_type,
-        "tmdb_id": ov.tmdb_id,
-        "tvdb_id": ov.tvdb_id,
-        "imdb_id": ov.imdb_id,
-        "title": ov.title,
-        "year": ov.year,
-        "domain": getattr(ov, "domain", None) or "poster",
-        "scope": ov.scope,
-        "season": ov.season,
-        "slot": ov.slot,
-        "drive_id": ov.drive_id,
-        "file": _override_file_path(ov, roots or {}),
-    }
+def _saved_override(ov, roots: Dict[str, Dict[str, Path]]) -> SavedPosterOverride:
+    return SavedPosterOverride(
+        id=ov.id,
+        media_type=ov.media_type,
+        tmdb_id=ov.tmdb_id,
+        tvdb_id=ov.tvdb_id,
+        imdb_id=ov.imdb_id,
+        title=ov.title,
+        year=ov.year,
+        domain=getattr(ov, "domain", None) or "poster",
+        scope=ov.scope,
+        season=ov.season,
+        slot=ov.slot,
+        drive_id=ov.drive_id,
+        file=_override_file_path(ov, roots),
+    )
 
 
 @router.get("/overrides")
-def list_poster_overrides(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
+def list_poster_overrides(db: Session = Depends(get_db)) -> List[SavedPosterOverride]:
     from models.poster_override import PosterOverride
     roots = _override_drive_roots(db)
-    return [_override_dict(ov, roots) for ov in db.query(PosterOverride).order_by(PosterOverride.id).all()]
+    return [_saved_override(ov, roots) for ov in db.query(PosterOverride).order_by(PosterOverride.id).all()]
 
 
 @router.post("/overrides")
-def upsert_poster_override(payload: PosterOverrideInput, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def upsert_poster_override(payload: PosterOverrideInput, db: Session = Depends(get_db)) -> SavedPosterOverride:
     """Create an override, or repoint the existing one for the same target (item + scope +
     season) at a different drive, or at one specific file on a drive."""
     from models.poster_override import PosterOverride
 
     roots = _override_drive_roots(db)
-    if payload.scope not in ("slot", "set"):
+    if payload.scope not in OVERRIDE_SCOPES:
         raise HTTPException(status_code=400, detail="scope must be 'slot' or 'set'")
     if payload.media_type not in TITLE_TYPES:
         raise HTTPException(status_code=400, detail="media_type must be movie, show or collection")
-    if payload.domain not in ("poster", "artwork"):
+    if payload.domain not in OVERRIDE_DOMAINS:
         raise HTTPException(status_code=400, detail="domain must be 'poster' or 'artwork'")
     if payload.domain == "artwork":
         is_card = bool(payload.slot and re.fullmatch(r"S\d+E\d+", payload.slot))
@@ -783,11 +785,11 @@ def upsert_poster_override(payload: PosterOverrideInput, db: Session = Depends(g
         db.add(ov)
     db.commit()
     db.refresh(ov)
-    return _override_dict(ov, roots)
+    return _saved_override(ov, roots)
 
 
 @router.delete("/overrides/{override_id}")
-def delete_poster_override(override_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def delete_poster_override(override_id: int, db: Session = Depends(get_db)) -> Succeeded:
     from models.poster_override import PosterOverride
 
     ov = db.query(PosterOverride).filter(PosterOverride.id == override_id).first()
@@ -795,11 +797,11 @@ def delete_poster_override(override_id: int, db: Session = Depends(get_db)) -> D
         raise HTTPException(status_code=404, detail="Override not found")
     db.delete(ov)
     db.commit()
-    return {"success": True}
+    return Succeeded(success=True)
 
 
 @router.get("/library-search")
-def search_library_items(q: str = "", limit: int = 50, refresh: bool = False, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def search_library_items(q: str = "", limit: int = 50, refresh: bool = False, db: Session = Depends(get_db)) -> LibrarySearchResults:
     """Title search over the library the Asset Renamer places for, for the "Use for…" poster
     pick. Blocking on purpose: the first hit fetches the media sources, later ones hit a cache."""
     from services.library_search import search_library
@@ -812,7 +814,7 @@ def search_library_items(q: str = "", limit: int = 50, refresh: bool = False, db
 
 
 @router.get("/priority")
-def get_drive_priority(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_drive_priority(db: Session = Depends(get_db)) -> DrivePriority:
     """
     Get drive priority configuration.
     """
@@ -821,15 +823,12 @@ def get_drive_priority(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
         if priority_setting:
             priority_data = json.loads(priority_setting.value)
-            return {
-                "drive_ids": priority_data.get("drive_ids", []),
-                "enabled_styles": priority_data.get("enabled_styles", list(DRIVE_STYLES))
-            }
+            return DrivePriority(
+                drive_ids=priority_data.get("drive_ids", []),
+                enabled_styles=priority_data.get("enabled_styles", list(DRIVE_STYLES)),
+            )
 
-        return {
-            "drive_ids": [],
-            "enabled_styles": list(DRIVE_STYLES)
-        }
+        return DrivePriority(drive_ids=[], enabled_styles=list(DRIVE_STYLES))
 
     except Exception as e:
         log_error(LogTags.RENAMER, f"Error getting drive priority: {e}\n{traceback.format_exc()}")
@@ -840,7 +839,7 @@ def get_drive_priority(db: Session = Depends(get_db)) -> Dict[str, Any]:
 def save_drive_priority(
     priority: DrivePriority,
     db: Session = Depends(get_db)
-) -> Dict[str, bool]:
+) -> Succeeded:
     """
     Save drive priority configuration.
     """
@@ -863,7 +862,7 @@ def save_drive_priority(
             styles=len(priority.enabled_styles)
         )
 
-        return {"success": True}
+        return Succeeded(success=True)
 
     except Exception as e:
         db.rollback()

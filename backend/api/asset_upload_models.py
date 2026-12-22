@@ -6,20 +6,10 @@ from pydantic import BaseModel, ConfigDict, with_config
 from typing_extensions import NotRequired, TypedDict
 
 from api.settings import SavedLibraryConfig
-from models.job import JobStatus
 from util.media_types import LIBRARY_TYPES
 
 # Rows the routes build as plain dicts. A key one leaves out stays left out, and a key no model names is refused
 _AS_BUILT = ConfigDict(extra="forbid")
-
-
-class AssetUploadStarted(BaseModel):
-    """An upload job put in the queue."""
-
-    success: Literal[True]
-    job_id: int
-    message: str
-    status: JobStatus
 
 
 @with_config(_AS_BUILT)

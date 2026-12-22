@@ -5,7 +5,7 @@ import type {
   AssetUploadInstanceRoutingSaved,
   AssetUploadRunRequest,
   AssetUploadSingleManualRequest,
-  AssetUploadStarted,
+  JobStarted,
   ManualUploadSettings,
   ManualUploadSettingsSaved,
   PlexLibraryOverrideSettingsRequest,
@@ -36,7 +36,7 @@ import type { LibraryType, TitleType } from '../utils/mediaTypes'
 
 export type AssetUploadRunOptions = AssetUploadRunRequest
 
-export type AssetUploadRunResponse = AssetUploadStarted
+export type AssetUploadRunResponse = JobStarted
 
 export type PlexSingleUploadPayload = AssetUploadSingleManualRequest
 

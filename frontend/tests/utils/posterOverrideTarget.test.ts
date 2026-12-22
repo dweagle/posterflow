@@ -49,6 +49,8 @@ describe('overrideLabel / pinnedFileBadges', () => {
     expect(overrideLabel({ ...base, season: 0 })).toBe('Breaking Bad (2008) - Specials')
     expect(overrideLabel({ ...base, scope: 'set' })).toBe('Breaking Bad (2008) - Whole set')
     expect(overrideLabel({ ...base, domain: 'artwork', slot: 'square' })).toBe('Breaking Bad (2008) - Square')
+    // A slot the app has no name for adds nothing
+    expect(overrideLabel({ ...base, domain: 'artwork', slot: 'banner' })).toBe('Breaking Bad (2008)')
     expect(overrideLabel({ ...base, year: null, title: 'Jump Street', media_type: 'collection' })).toBe('Jump Street')
   })
 

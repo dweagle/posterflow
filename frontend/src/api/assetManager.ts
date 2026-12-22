@@ -2,8 +2,12 @@ import type { LibraryType, MediaGroup, TitleType, TmdbType } from '../utils/medi
 import { tmdbPageUrl } from '../utils/tmdb'
 import axios from 'axios'
 import client, { API_URL, getData, postData, putData, deleteData } from './http'
-import type { ArtworkSearchItem, ArtworkSearchResponse, AssetRenameStarted, PosterSearchResponse } from './generated/apiTypes'
-import { api } from './typedApi'
+import type {
+  ArtworkSearchItem, ArtworkSearchResponse, AssetRenameStarted, BorderOverlay, BorderOverlayDeleted, BorderOverlays, BorderReplacerRunRequest,
+  DrivePriority, JobStarted, LibraryItem, LibrarySearchResults, PosterOverrideInput, PosterSearchResponse, RenamerConfig, SavedPosterOverride,
+  Succeeded,
+} from './generated/apiTypes'
+import { api, type Narrowed } from './typedApi'
 import type { JobStatus } from '../utils/jobStatuses'
 
 // Poster types and functions
@@ -11,21 +15,10 @@ import type { JobStatus } from '../utils/jobStatuses'
 // backend's actual one (default_destination) — native installs root it elsewhere.
 export const DEFAULT_POSTER_DESTINATION = '/config/posters/assets'
 
-export interface PosterConfig {
-  destination: string
-  default_destination?: string  // backend's blank-destination fallback, from GET /config
-  is_docker?: boolean  // install type, from GET /config — drives volume-vs-folder help text
-  asset_folders: boolean
-  dry_run: boolean
-  match_threshold: number
-  action_type: string  // 'copy', 'move', 'hardlink', or 'symlink'
-}
+// The Asset Renamer's settings as the page holds them: what was read, with the page's edits
+export type PosterConfig = RenamerConfig
 
-
-export interface DrivePriority {
-  drive_ids: number[]
-  enabled_styles: string[]
-}
+export type { DrivePriority }
 
 // An unmatched row that already has a placed folder detection can't use (yearless folder,
 // stale id tag, or a name it can't look up). The folder name is what needs fixing.
@@ -64,40 +57,30 @@ export interface UnmatchedStats {
 export type ArtworkSearchType = ArtworkSearchItem['artwork_type']
 
 export const getPosterConfig = async (): Promise<PosterConfig> => {
-  return getData('/api/posterflow/config')
+  return api('GET /api/posterflow/config')
 }
 
-export const savePosterConfig = async (config: PosterConfig) => {
-  return postData('/api/posterflow/config', config)
+export const savePosterConfig = async (config: PosterConfig): Promise<Succeeded> => {
+  return api('POST /api/posterflow/config', { body: config })
 }
 
 export const startAssetRename = async (dryRun: boolean = false): Promise<AssetRenameStarted> => {
   return api('POST /api/posterflow/asset-rename', { body: { dry_run: dryRun } })
 }
 
-export interface BorderReplacerRunOptions {
-  dry_run?: boolean
-}
+export type BorderReplacerRunOptions = Pick<BorderReplacerRunRequest, 'dry_run'>
 
-export const runBorderReplacer = async (options?: BorderReplacerRunOptions): Promise<{
-  success: boolean;
-  job_id: number;
-  status: string;
-  message: string;
-}> => {
+export const runBorderReplacer = async (options?: BorderReplacerRunOptions): Promise<JobStarted> => {
   const payload = options?.dry_run ? { dry_run: true } : undefined
-  return postData('/api/posterflow/border-replacer/run', payload)
+  return api('POST /api/posterflow/border-replacer/run', { body: payload })
 }
 
 // --- Border overlay frames (bundled presets + user uploads) ---
 
-export interface BorderOverlay {
-  name: string
-  source: 'preset' | 'user'
-}
+export type { BorderOverlay }
 
-export const listBorderOverlays = async (): Promise<{ overlays: BorderOverlay[] }> => {
-  return getData('/api/posterflow/border-replacer/overlays')
+export const listBorderOverlays = async (): Promise<BorderOverlays> => {
+  return api('GET /api/posterflow/border-replacer/overlays')
 }
 
 export const uploadBorderOverlay = async (
@@ -110,8 +93,8 @@ export const uploadBorderOverlay = async (
   })
 }
 
-export const deleteBorderOverlay = async (name: string): Promise<{ success: boolean; deleted: string }> => {
-  return deleteData(`/api/posterflow/border-replacer/overlays/${encodeURIComponent(name)}`)
+export const deleteBorderOverlay = async (name: string): Promise<BorderOverlayDeleted> => {
+  return api('DELETE /api/posterflow/border-replacer/overlays/{name}', { path: { name } })
 }
 
 export interface BorderPreviewParams {
@@ -157,11 +140,11 @@ export const fetchBorderPreview = async (params: BorderPreviewParams): Promise<B
 }
 
 export const getDrivePriority = async (): Promise<DrivePriority> => {
-  return getData('/api/posterflow/priority')
+  return api('GET /api/posterflow/priority')
 }
 
-export const saveDrivePriority = async (priority: DrivePriority) => {
-  return postData('/api/posterflow/priority', priority)
+export const saveDrivePriority = async (priority: DrivePriority): Promise<Succeeded> => {
+  return api('POST /api/posterflow/priority', { body: priority })
 }
 
 export const getUnmatchedStats = async (): Promise<UnmatchedStats> => {
@@ -638,52 +621,28 @@ export const getDriveImageUrl = (path: string): string =>
 export type CardSlot = `S${number}E${number}`
 export type OverrideArtSlot = 'logo' | 'background' | 'square' | CardSlot
 
-export interface PosterOverride {
-  id: number
+// A saved pick. Its file is the whole path of the one drive file to use, or null for the whole drive
+export type PosterOverride = SavedPosterOverride
+
+// A pick as the pages send it: for a kind of title, by the names the app has for what it covers
+export type PosterOverridePayload = Narrowed<PosterOverrideInput, {
   media_type: TitleType
-  tmdb_id?: number | null
-  tvdb_id?: number | null
-  imdb_id?: string | null
-  title: string
-  year?: number | null
-  domain?: 'poster' | 'artwork'
-  scope: 'slot' | 'set'
-  season?: number | null
+  domain?: PosterOverride['domain']
+  scope?: PosterOverride['scope']
   slot?: OverrideArtSlot | null
-  drive_id: string
-  // Slot-scope poster picks: the exact drive file to use (absolute path); null = the whole drive.
-  file?: string | null
-}
+}>
 
-// A library item the Asset Renamer places for (from its configured media sources).
-export interface LibraryItem {
-  media_type: TitleType
-  title: string
-  year: number | null
-  tmdb_id: number | null
-  tvdb_id: number | null
-  imdb_id: string | null
-  seasons: number[]
-  // The instance/library that supplied it, e.g. "Radarr" or "Plex (Movies)".
-  source: string
-  poster_url?: string | null
-  thumb_url?: string | null
-}
+export type { LibraryItem }
 
-export interface LibrarySearchResponse {
-  query: string
-  count: number
-  total: number
-  items: LibraryItem[]
-}
+export type LibrarySearchResponse = LibrarySearchResults
 
 // First call on a cold cache fetches the media sources (seconds); refresh forces that.
 export const searchLibraryItems = async (
   query: string,
   opts: { limit?: number; refresh?: boolean } = {},
 ): Promise<LibrarySearchResponse> => {
-  return getData('/api/posterflow/library-search', {
-    params: { q: query, limit: opts.limit ?? 50, ...(opts.refresh ? { refresh: 'true' } : {}) },
+  return api('GET /api/posterflow/library-search', {
+    query: { q: query, limit: opts.limit ?? 50, ...(opts.refresh ? { refresh: true } : {}) },
   })
 }
 
@@ -694,15 +653,15 @@ export interface CompareTarget {
 }
 
 export const getPosterOverrides = async (): Promise<PosterOverride[]> => {
-  return getData('/api/posterflow/overrides')
+  return api('GET /api/posterflow/overrides')
 }
 
-export const savePosterOverride = async (input: Omit<PosterOverride, 'id'>): Promise<PosterOverride> => {
-  return postData('/api/posterflow/overrides', input)
+export const savePosterOverride = async (input: PosterOverridePayload): Promise<PosterOverride> => {
+  return api('POST /api/posterflow/overrides', { body: input })
 }
 
 export const deletePosterOverride = async (id: number): Promise<void> => {
-  await deleteData<void>(`/api/posterflow/overrides/${id}`)
+  await api('DELETE /api/posterflow/overrides/{override_id}', { path: { override_id: id } })
 }
 
 // One drive's poster for an item/slot in the side-by-side compare view.

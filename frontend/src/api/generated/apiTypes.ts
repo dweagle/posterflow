@@ -423,13 +423,6 @@ export interface AssetUploadSingleManualRequest {
   rename_before_upload?: boolean
 }
 
-export interface AssetUploadStarted {
-  success: true
-  job_id: number
-  message: string
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled'
-}
-
 export interface AuthActionResult {
   message: string
 }
@@ -464,6 +457,25 @@ export interface BackupStorageSaved {
   path: string
   retention: number
   default_path: string
+}
+
+export interface BorderOverlay {
+  name: string
+  source: 'user' | 'preset'
+}
+
+export interface BorderOverlayDeleted {
+  success: true
+  deleted: string
+}
+
+export interface BorderOverlays {
+  overlays: BorderOverlay[]
+}
+
+export interface BorderReplacerRunRequest {
+  dry_run?: boolean
+  mode?: string | null
 }
 
 export interface ClaimDone {
@@ -710,6 +722,11 @@ export interface DriveDeleted {
   poster_records_deleted: number
   schedules_deleted: number
   files_deleted: boolean
+}
+
+export interface DrivePriority {
+  drive_ids: number[]
+  enabled_styles: string[]
 }
 
 export interface DriveSchema {
@@ -1293,6 +1310,13 @@ export interface JobSchema {
   completed_at: string | null
 }
 
+export interface JobStarted {
+  success: true
+  job_id: number
+  message: string
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled'
+}
+
 export interface KeptGeminiImage {
   ref: string
   role: 'poster' | 'background' | 'logo'
@@ -1322,6 +1346,26 @@ export interface LibrariesFound {
 export interface LibraryConfigSaved {
   message: string
   instance: string
+}
+
+export interface LibraryItem {
+  media_type: 'movie' | 'show' | 'collection'
+  title: string
+  year: number | null
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+  seasons: number[]
+  source: string
+  poster_url: string | null
+  thumb_url: string | null
+}
+
+export interface LibrarySearchResults {
+  query: string
+  count: number
+  total: number
+  items: LibraryItem[]
 }
 
 export interface LocalArtworkFile {
@@ -1992,6 +2036,21 @@ export interface PosterExportList {
   seasons: number[]
 }
 
+export interface PosterOverrideInput {
+  media_type: string
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  title: string
+  year?: number | null
+  domain?: string
+  scope?: string
+  season?: number | null
+  slot?: string | null
+  drive_id: string
+  file?: string | null
+}
+
 export interface PosterRequestPayload {
   tmdb_id?: number | null
   media_type: string
@@ -2113,6 +2172,25 @@ export interface RenameTagRequest {
   remove?: number[]
 }
 
+export interface RenamerConfig {
+  destination: string
+  default_destination: string
+  is_docker: boolean
+  action_type: string
+  asset_folders: boolean
+  dry_run: boolean
+  match_threshold: number
+}
+
+export interface RenamerConfigRequest {
+  destination?: string | null
+  destination_dir?: string | null
+  action_type?: string | null
+  asset_folders?: boolean | null
+  dry_run?: boolean | null
+  match_threshold?: number | null
+}
+
 export interface RevealSensitiveSettingRequest {
   setting_key: string
   field?: string | null
@@ -2154,6 +2232,22 @@ export interface SavedLibraryConfig {
 
 export interface SavedLibraryConfigs {
   configs: SavedLibraryConfig[]
+}
+
+export interface SavedPosterOverride {
+  id: number
+  media_type: 'movie' | 'show' | 'collection'
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+  title: string
+  year: number | null
+  domain: 'poster' | 'artwork'
+  scope: 'slot' | 'set'
+  season: number | null
+  slot: string | null
+  drive_id: string
+  file: string | null
 }
 
 export interface ScheduleCreate {
@@ -2272,6 +2366,10 @@ export interface StartIdarrSyncRequest {
 
 export interface StartSyncRequest {
   drive_id: number
+}
+
+export interface Succeeded {
+  success: true
 }
 
 export interface TextLogoFont {
@@ -2737,8 +2835,8 @@ export interface ApiRoutes {
   'GET /api/posterflow/asset-upload/manual-settings': { response: ManualUploadSettings }
   'POST /api/posterflow/asset-upload/manual-settings': { body: PlexManualSettingsRequest; response: ManualUploadSettingsSaved }
   'GET /api/posterflow/asset-upload/plex-search': { query: { q: string; media_type?: string | null; limit?: number }; response: ServerSearchResults }
-  'POST /api/posterflow/asset-upload/run': { body?: AssetUploadRunRequest | null; response: AssetUploadStarted }
-  'POST /api/posterflow/asset-upload/run-single': { body: AssetUploadSingleManualRequest; response: AssetUploadStarted }
+  'POST /api/posterflow/asset-upload/run': { body?: AssetUploadRunRequest | null; response: JobStarted }
+  'POST /api/posterflow/asset-upload/run-single': { body: AssetUploadSingleManualRequest; response: JobStarted }
   'GET /api/posterflow/asset-upload/upload-cache': { response: UploadCacheSummary }
   'POST /api/posterflow/asset-upload/upload-cache/clear': { body?: AssetUploadCacheClearRequest | null; response: UploadCacheCleared }
   'GET /api/posterflow/asset-upload/upload-cache/entries': { query?: { q?: string; limit?: number; offset?: number }; response: UploadCachePage }
@@ -2750,6 +2848,17 @@ export interface ApiRoutes {
   'POST /api/posterflow/asset-upload/webhook-stats/reset': { response: WebhookStatsReset }
   'GET /api/posterflow/asset-upload/webhook-token': { response: WebhookToken }
   'POST /api/posterflow/asset-upload/webhook-token/regenerate': { response: WebhookTokenReplaced }
+  'GET /api/posterflow/border-replacer/overlays': { response: BorderOverlays }
+  'DELETE /api/posterflow/border-replacer/overlays/{name}': { path: { name: string }; response: BorderOverlayDeleted }
+  'POST /api/posterflow/border-replacer/run': { body?: BorderReplacerRunRequest | null; response: JobStarted }
+  'GET /api/posterflow/config': { response: RenamerConfig }
+  'POST /api/posterflow/config': { body: RenamerConfigRequest; response: Succeeded }
+  'GET /api/posterflow/library-search': { query?: { q?: string; limit?: number; refresh?: boolean }; response: LibrarySearchResults }
+  'GET /api/posterflow/overrides': { response: SavedPosterOverride[] }
+  'POST /api/posterflow/overrides': { body: PosterOverrideInput; response: SavedPosterOverride }
+  'DELETE /api/posterflow/overrides/{override_id}': { path: { override_id: number }; response: Succeeded }
+  'GET /api/posterflow/priority': { response: DrivePriority }
+  'POST /api/posterflow/priority': { body: DrivePriority; response: Succeeded }
   'GET /api/schedules/': { query?: { job_type?: string | null }; response: ScheduleResponse[] }
   'POST /api/schedules/': { body: ScheduleCreate; response: ScheduleResponse }
   'GET /api/schedules/{schedule_id}': { path: { schedule_id: number }; response: ScheduleResponse }
