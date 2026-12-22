@@ -23,7 +23,7 @@ from services.artwork_sync import ArtworkSyncService, scan_artwork_keys
 from services.sync_base import clear_drive_sync_counters, drive_has_sync_counters
 from modules.artwork_sync import run_artwork_sync_task
 from modules.sync import run_sync_all_task
-from util.api_models import AnswerModel
+from util.api_models import AnswerModel, Succeeded
 from util.drive_priority import restore_drive_position, stash_drive_position
 
 router = APIRouter(prefix="/api/artwork-drives", tags=["artwork-drives"])
@@ -144,10 +144,6 @@ class ArtworkSyncStarted(BaseModel):
 
 class ArtworkDrivePriority(BaseModel):
     drive_ids: list[int]
-
-
-class ArtworkDrivePrioritySaved(BaseModel):
-    success: bool
 
 
 @router.get("/", response_model=List[ArtworkDriveSchema])
@@ -707,7 +703,7 @@ def get_artwork_drive_priority(db: Session = Depends(get_db)) -> ArtworkDrivePri
 
 
 @router.post("/priority")
-def save_artwork_drive_priority(priority: ArtworkDrivePriorityRequest, db: Session = Depends(get_db)) -> ArtworkDrivePrioritySaved:
+def save_artwork_drive_priority(priority: ArtworkDrivePriorityRequest, db: Session = Depends(get_db)) -> Succeeded:
     """Save the artwork drive priority order."""
     try:
         with _ARTWORK_PRIORITY_LOCK:
@@ -716,7 +712,7 @@ def save_artwork_drive_priority(priority: ArtworkDrivePriorityRequest, db: Sessi
             _save_removed_artwork_priority_map(db, {})
             db.commit()
         log_user_action(f"Updated artwork drive priority: {len(priority.drive_ids)} drives")
-        return ArtworkDrivePrioritySaved(success=True)
+        return Succeeded(success=True)
     except Exception as e:
         db.rollback()
         log_error(LogTags.DRIVES, f"Error saving artwork drive priority: {e}\n{traceback.format_exc()}")

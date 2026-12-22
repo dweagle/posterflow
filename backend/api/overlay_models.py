@@ -2,26 +2,25 @@
 
 from typing import Any, Dict, List, Literal
 
-from pydantic import BaseModel, ConfigDict, with_config
+from pydantic import BaseModel, with_config
 from typing_extensions import NotRequired, TypedDict
 
 from api.settings import SavedLibraryConfig
 from services.overlays.base import BACK_STYLES, BAND_CURVES, BAND_EDGES, CANVAS_CARD, CANVAS_POSTER, GRADIENT_MODES, H_ALIGNS, V_ALIGNS
 from services.poster_borders import HOLIDAY, RULE
+from util.api_models import AS_BUILT
 
-# The overlay types build these as plain dicts. A key one leaves out stays left out, and a key no model names is refused
-_AS_BUILT = ConfigDict(extra="forbid")
 # What an overlay badges: posters (measured in 1000x1500) or episode cards (1920x1080)
 OverlayCanvas = Literal[CANVAS_POSTER, CANVAS_CARD]
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlayChoice(TypedDict):
     value: str
     label: str
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlayRuleField(TypedDict):
     """One thing a condition can look at, with the comparisons it offers."""
 
@@ -43,14 +42,14 @@ class OverlayRuleField(TypedDict):
     offered: bool  # false = not offered for a new condition; one saved on it is still shown, so it can be removed
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlayToggle(TypedDict):
     key: str
     label: str
     help: NotRequired[str]
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlayFieldItem(TypedDict):
     """One row of a states table, with its own fields."""
 
@@ -60,7 +59,7 @@ class OverlayFieldItem(TypedDict):
     disabled_fields: NotRequired[List[str]]  # fields that never apply to the row (drawn grayed out)
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlayField(TypedDict):
     """One option of an overlay type, as the page draws it. A field carries only the keys its kind uses."""
 
@@ -101,7 +100,7 @@ class OverlayField(TypedDict):
     modes: NotRequired[List[OverlayChoice]]  # badges: the "all or any" choices
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlayVariant(TypedDict):
     """One badge a type can draw, for the preview's picker."""
 
@@ -114,7 +113,7 @@ class OverlayVariant(TypedDict):
     server: NotRequired[str]  # shown only while the overlay covers a media server of this kind
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlayPlacement(TypedDict):
     """Where a badge sits and how its text and backdrop are drawn, in px of its canvas."""
 
@@ -150,19 +149,19 @@ class OverlayPlacement(TypedDict):
     gradient_band_edge: NotRequired[Literal[*BAND_EDGES]]  # band on an episode card only: the edge it starts at. A poster's is always at the top
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlayPlacementLock(TypedDict):
     when: Dict[str, Any]
     note: str
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlayGroupOptions(TypedDict):
     group: str
     weight: str
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlayTypeInfo(TypedDict):
     """An overlay type as the page draws it."""
 
@@ -190,7 +189,7 @@ class OverlayTypes(BaseModel):
     types: List[OverlayTypeInfo]
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlayDefinition(TypedDict):
     """One named overlay of a type, with its own placement and options: for every selected library, or for the libraries it names."""
 
@@ -204,13 +203,13 @@ class OverlayDefinition(TypedDict):
     options: Dict[str, Any]
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlayTypeConfig(TypedDict):
     enabled: bool
     overlays: List[OverlayDefinition]
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlaysConfig(TypedDict):
     """The saved overlay settings."""
 
@@ -248,7 +247,7 @@ class OverlaysConfigSaved(BaseModel):
     badged_count: int
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class OverlayRuleValue(TypedDict):
     value: str
     label: str  # its name as the list shows it

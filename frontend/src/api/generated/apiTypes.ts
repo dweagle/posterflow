@@ -225,10 +225,6 @@ export interface ArtworkDrivePriorityRequest {
   drive_ids: number[]
 }
 
-export interface ArtworkDrivePrioritySaved {
-  success: boolean
-}
-
 export interface ArtworkDriveSchema {
   id: number
   name: string
@@ -989,10 +985,6 @@ export interface IdarrConfig {
   duplicates_retention_days: number
 }
 
-export interface IdarrConfigSaved {
-  success: true
-}
-
 export interface IdarrGoneTargetsCleared {
   success: true
   action: 'prune_orphaned_scopes'
@@ -1592,10 +1584,6 @@ export interface NewDrives {
   unseen_count: number
 }
 
-export interface NewDrivesUpdated {
-  success: boolean
-}
-
 export interface NotificationSettingsSaved {
   message: string
 }
@@ -2128,10 +2116,6 @@ export interface RecentUploadCacheEntry {
   server_libraries?: string[]
 }
 
-export interface ReminderDeleted {
-  success: boolean
-}
-
 export interface ReminderInput {
   kind?: string
   media_type: string
@@ -2500,10 +2484,6 @@ export interface ToolProfileCreateRequest {
   instance?: string | null
 }
 
-export interface ToolProfileDeleted {
-  success: boolean
-}
-
 export interface ToolProfileSchema {
   id: number
   name: string
@@ -2703,7 +2683,7 @@ export interface ApiRoutes {
   'GET /api/artwork-drives/': { response: ArtworkDriveSchema[] }
   'POST /api/artwork-drives/custom': { body: CustomArtworkDriveRequest; response: ArtworkDriveSchema }
   'GET /api/artwork-drives/priority': { response: ArtworkDrivePriority }
-  'POST /api/artwork-drives/priority': { body: ArtworkDrivePriorityRequest; response: ArtworkDrivePrioritySaved }
+  'POST /api/artwork-drives/priority': { body: ArtworkDrivePriorityRequest; response: Succeeded }
   'POST /api/artwork-drives/reload': { response: ArtworkDrivesReloaded | ArtworkDrivesReloadFailed }
   'POST /api/artwork-drives/sync-all': { response: ArtworkSyncStarted }
   'PATCH /api/artwork-drives/{drive_id}': { path: { drive_id: number }; body: ArtworkDriveUpdateRequest; response: ArtworkDriveSchema }
@@ -2741,15 +2721,15 @@ export interface ApiRoutes {
   'GET /api/drives/': { response: DriveSchema[] }
   'POST /api/drives/custom': { body: CustomDriveRequest; response: DriveSchema }
   'GET /api/drives/new': { response: NewDrives }
-  'POST /api/drives/new/dismiss': { response: NewDrivesUpdated }
-  'POST /api/drives/new/seen': { response: NewDrivesUpdated }
+  'POST /api/drives/new/dismiss': { response: Succeeded }
+  'POST /api/drives/new/seen': { response: Succeeded }
   'POST /api/drives/reload': { response: DrivesReloaded | DrivesReloadFailed }
   'PATCH /api/drives/{drive_id}': { path: { drive_id: number }; body: DriveUpdateRequest; response: DriveSchema }
   'DELETE /api/drives/{drive_id}': { path: { drive_id: number }; query?: { delete_files?: boolean; confirm?: boolean }; response: DriveDeleted }
   'POST /api/drives/{drive_id}/subscribe': { path: { drive_id: number }; query?: { add_to_priority?: boolean }; response: DriveSubscribed }
   'POST /api/drives/{drive_id}/unsubscribe': { path: { drive_id: number }; query?: { delete_files?: boolean }; response: DriveUnsubscribed }
   'GET /api/idarr/': { response: IdarrConfig }
-  'POST /api/idarr/': { body: MakerIdarrConfig; response: IdarrConfigSaved }
+  'POST /api/idarr/': { body: MakerIdarrConfig; response: Succeeded }
   'POST /api/idarr/cache/maintenance': { body: IdarrCacheMaintenanceRequest; response: IdarrCacheCleaned | IdarrGoneTargetsCleared }
   'GET /api/idarr/cache/stats': { query?: { sync_target_index?: number | null }; response: IdarrCacheStats }
   'GET /api/idarr/ignored-titles': { query?: { sync_target_index?: number | null }; response: IdarrIgnoredTitles }
@@ -2809,7 +2789,7 @@ export interface ApiRoutes {
   'GET /api/maker-tools/reminders': { response: ReminderOut[] }
   'POST /api/maker-tools/reminders': { body: ReminderInput; response: ReminderOut }
   'PUT /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; body: ReminderNoteInput; response: ReminderOut }
-  'DELETE /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; response: ReminderDeleted }
+  'DELETE /api/maker-tools/reminders/{reminder_id}': { path: { reminder_id: number }; response: Succeeded }
   'GET /api/maker-tools/tmdb/apple-storefront': { query: { tmdb_id: number; media_type: string }; response: TmdbAppleStorefront }
   'GET /api/maker-tools/tmdb/collection-movies': { query: { tmdb_id: number }; response: TmdbSearchResult[] }
   'GET /api/maker-tools/tmdb/images': { query: { tmdb_id: number; media_type: string; language?: string }; response: TmdbImagesResponse }
@@ -2911,7 +2891,7 @@ export interface ApiRoutes {
   'GET /api/tools/{tool_id}/arr-options': { path: { tool_id: string }; query: { instance: string }; response: ArrFilterOptions }
   'POST /api/tools/{tool_id}/profiles': { path: { tool_id: string }; body: ToolProfileCreateRequest; response: ToolProfileSchema }
   'PUT /api/tools/{tool_id}/profiles/{profile_id}': { path: { tool_id: string; profile_id: number }; body: ToolProfileUpdateRequest; response: ToolProfileSchema }
-  'DELETE /api/tools/{tool_id}/profiles/{profile_id}': { path: { tool_id: string; profile_id: number }; response: ToolProfileDeleted }
+  'DELETE /api/tools/{tool_id}/profiles/{profile_id}': { path: { tool_id: string; profile_id: number }; response: Succeeded }
   'POST /api/tools/{tool_id}/run': { path: { tool_id: string }; body?: ToolRunRequest | null; response: ToolRunQueued }
   'GET /api/tools/{tool_id}/tagged': { path: { tool_id: string }; query: { instance: string; tag: string }; response: ArrTaggedItems }
   'PUT /api/tools/{tool_id}/tagged': { path: { tool_id: string }; body: RenameTagRequest; response: ArrTagsChanged }

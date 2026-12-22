@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from core.logging import log_user_action
 from database import get_db
 from models.poster_reminder import PosterReminder
+from util.api_models import Succeeded
 from util.media_types import TMDB_TYPES
 
 router = APIRouter(prefix="/api/maker-tools/reminders", tags=["poster-reminders"])
@@ -50,10 +51,6 @@ class ReminderOut(BaseModel):
     note: str
     created_at: Optional[str]
     updated_at: Optional[str]
-
-
-class ReminderDeleted(BaseModel):
-    success: bool
 
 
 def _clean_note(note: Optional[str]) -> str:
@@ -158,11 +155,11 @@ def update_reminder_note(reminder_id: int, payload: ReminderNoteInput, db: Sessi
 
 
 @router.delete("/{reminder_id}")
-def delete_reminder(reminder_id: int, db: Session = Depends(get_db)) -> ReminderDeleted:
+def delete_reminder(reminder_id: int, db: Session = Depends(get_db)) -> Succeeded:
     reminder = db.query(PosterReminder).filter(PosterReminder.id == reminder_id).first()
     if not reminder:
         raise HTTPException(status_code=404, detail="Reminder not found")
     db.delete(reminder)
     db.commit()
     log_user_action(f"Removed reminder ({reminder.kind}): {reminder.title}")
-    return ReminderDeleted(success=True)
+    return Succeeded(success=True)

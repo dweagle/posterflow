@@ -2,17 +2,15 @@
 
 from typing import Dict, List, Literal
 
-from pydantic import BaseModel, ConfigDict, with_config
+from pydantic import BaseModel, with_config
 from typing_extensions import NotRequired, TypedDict
 
 from api.settings import SavedLibraryConfig
+from util.api_models import AS_BUILT
 from util.media_types import LIBRARY_TYPES
 
-# Rows the routes build as plain dicts. A key one leaves out stays left out, and a key no model names is refused
-_AS_BUILT = ConfigDict(extra="forbid")
 
-
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class ServerSearchItem(TypedDict):
     """A title a media server found, with what a single upload needs to find it again."""
 
@@ -28,7 +26,7 @@ class ServerSearchItem(TypedDict):
     thumb_url: str | None
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class ServerSearchResults(TypedDict):
     query: str
     count: int
@@ -155,7 +153,7 @@ class WebhookDedupeEntries(BaseModel):
     items: List[WebhookDedupeEntry]
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class UploadCacheEntry(TypedDict):
     """A file the upload cache holds, with where it was uploaded."""
 
@@ -167,7 +165,7 @@ class UploadCacheEntry(TypedDict):
     server_libraries: NotRequired[List[str]]  # its libraries named by server, once the servers' ids are known
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class RecentUploadCacheEntry(TypedDict):
     """One of the cache's newest files, as the cache keeps it."""
 

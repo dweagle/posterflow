@@ -14,7 +14,6 @@ import type {
   IdarrCacheMaintenanceRequest,
   IdarrCacheStats,
   IdarrCandidate,
-  IdarrConfigSaved,
   IdarrIgnoredTitle,
   IdarrIgnoredTitleAdded,
   IdarrIgnoredTitleRemoved,
@@ -49,6 +48,7 @@ import type {
   SaveLibraryConfigRequest,
   SavedLibrary,
   SensitiveSettingRevealed,
+  Succeeded,
 } from './generated/apiTypes'
 import { postData } from './http'
 import { api, type Narrowed, type Plain } from './typedApi'
@@ -275,7 +275,7 @@ export const getMakerIdarrConfig = async (): Promise<MakerIdarrConfig> => {
   return api('GET /api/idarr/')
 }
 
-export const saveMakerIdarrConfig = async (config: MakerIdarrConfig): Promise<IdarrConfigSaved> => {
+export const saveMakerIdarrConfig = async (config: MakerIdarrConfig): Promise<Succeeded> => {
   return api('POST /api/idarr/', { body: config })
 }
 

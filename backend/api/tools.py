@@ -21,6 +21,7 @@ from services.arr_upgrader import MODES, MONITORED, UNITS, arr_options
 from services.tool_profiles import create_profile, delete_profile, describe_profile, has_profiles, per_instance, run_settings, update_profile
 from services.plex_bundles import is_plex_metadata_root, load_plex_metadata_paths, plex_uploads_dir, resolve_plex_metadata_root, save_plex_metadata_paths
 from services.poster_tools import IMAGE_KINDS, PosterTools, instance_names
+from util.api_models import Succeeded
 from util.media_server.client import create_media_server_client
 
 router = APIRouter(prefix="/api/tools", tags=["tools"])
@@ -170,10 +171,6 @@ class ToolRunQueued(BaseModel):
     success: bool
     job_id: int
     message: str
-
-
-class ToolProfileDeleted(BaseModel):
-    success: bool
 
 
 class ArrTaggedItem(BaseModel):
@@ -338,7 +335,7 @@ def update_tool_profile(tool_id: str, profile_id: int, payload: ToolProfileUpdat
 
 
 @router.delete("/{tool_id}/profiles/{profile_id}")
-def delete_tool_profile(tool_id: str, profile_id: int, db: Session = Depends(get_db)) -> ToolProfileDeleted:
+def delete_tool_profile(tool_id: str, profile_id: int, db: Session = Depends(get_db)) -> Succeeded:
     tool = _profiled_tool(tool_id)
     row = _profile_of(db, tool, profile_id)
     name, owner = row.name, row.instance
@@ -347,7 +344,7 @@ def delete_tool_profile(tool_id: str, profile_id: int, db: Session = Depends(get
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     log_user_action(f"Deleted {tool.label} profile '{name}'" + (f" of {owner}" if owner else ""))
-    return ToolProfileDeleted(success=True)
+    return Succeeded(success=True)
 
 
 def _tag_target(db: Session, tool_id: str, instance: str, tag: str) -> tuple:

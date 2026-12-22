@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from core.config import settings as app_settings
 from core.logging import LogTags, log_debug, log_error, log_info, log_user_action, log_warning
 from api.idarr_models import (
-    CACHE_CLEANUPS, CLEAR_GONE_TARGETS, PENDING_ACTIONS, IdarrCacheCleaned, IdarrCacheStats, IdarrConfig, IdarrConfigSaved, IdarrGoneTargetsCleared,
+    CACHE_CLEANUPS, CLEAR_GONE_TARGETS, PENDING_ACTIONS, IdarrCacheCleaned, IdarrCacheStats, IdarrConfig, IdarrGoneTargetsCleared,
     IdarrIgnoredTitleAdded, IdarrIgnoredTitleRemoved, IdarrIgnoredTitles, IdarrIgnoredTitlesImported, IdarrIgnoredTitlesReplaced,
     IdarrLastRun, IdarrPendingCandidates, IdarrPendingCleared, IdarrPendingCount, IdarrPendingIgnored, IdarrPendingMatches, IdarrPendingResolved,
     IdarrPurgedTitle, IdarrRunResult, IdarrRunReverted, IdarrSourceFileArchived, MakerIdarrConfig,
@@ -31,6 +31,7 @@ from modules.idarr import run_idarr_file_upload_job
 from models.setting import Setting, get_setting, upsert_setting
 from services.artwork_sync import card_episode
 from services import tmdb
+from util.api_models import Succeeded
 from util.data.normalization import normalize_titles
 from util.image_types import SOURCE_EXTENSIONS
 from util.id_providers import ID_PROVIDER_PATTERN
@@ -838,7 +839,7 @@ def get_maker_idarr_config(db: Session = Depends(get_db)) -> IdarrConfig:
 
 
 @router.post("/")
-def save_maker_idarr_config(config: MakerIdarrConfig, db: Session = Depends(get_db)) -> IdarrConfigSaved:
+def save_maker_idarr_config(config: MakerIdarrConfig, db: Session = Depends(get_db)) -> Succeeded:
     """Save Maker Tools IDarr configuration."""
     try:
         incoming_payload = config.model_dump()
@@ -879,7 +880,7 @@ def save_maker_idarr_config(config: MakerIdarrConfig, db: Session = Depends(get_
         except Exception as prune_err:
             log_warning(LogTags.IDARR, f"Could not prune orphaned idarr scopes after config save: {prune_err}")
 
-        return IdarrConfigSaved(success=True)
+        return Succeeded(success=True)
     except Exception as e:
         db.rollback()
         log_error(LogTags.API, f"Failed to save maker idarr config: {e}\n{traceback.format_exc()}")

@@ -1,6 +1,6 @@
 import type {
-  ArtworkDriveDeleted, ArtworkDrivePriority, ArtworkDrivePrioritySaved, ArtworkDriveSchema, ArtworkDriveSubscribed, ArtworkDriveUnsubscribed,
-  ArtworkDriveUpdateRequest, ArtworkDrivesReloadFailed, ArtworkDrivesReloaded, ArtworkSyncStarted, CustomArtworkDriveRequest,
+  ArtworkDriveDeleted, ArtworkDrivePriority, ArtworkDriveSchema, ArtworkDriveSubscribed, ArtworkDriveUnsubscribed, ArtworkDriveUpdateRequest,
+  ArtworkDrivesReloadFailed, ArtworkDrivesReloaded, ArtworkSyncStarted, CustomArtworkDriveRequest, Succeeded,
 } from './generated/apiTypes'
 import { api } from './typedApi'
 import type { ArtworkType } from './artwork_unmatched'
@@ -86,6 +86,6 @@ export const getArtworkDrivePriority = async (): Promise<ArtworkDrivePriority> =
   return api('GET /api/artwork-drives/priority')
 }
 
-export const saveArtworkDrivePriority = async (driveIds: number[]): Promise<ArtworkDrivePrioritySaved> => {
+export const saveArtworkDrivePriority = async (driveIds: number[]): Promise<Succeeded> => {
   return api('POST /api/artwork-drives/priority', { body: { drive_ids: driveIds } })
 }

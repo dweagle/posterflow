@@ -7,10 +7,9 @@ from typing_extensions import NotRequired, TypedDict
 
 from models.artwork_drive import ARTWORK_TYPES
 from models.job import JOB_STATUSES
+from util.api_models import AS_BUILT
 from util.media_types import TITLE_TYPES
 
-# Rows the routes build or pass on as plain dicts. A key one leaves out stays left out, and a key no model names is refused
-_AS_BUILT = ConfigDict(extra="forbid")
 # The cache cleanups that work on one sync target, and the one that clears out sync targets that are gone
 CACHE_CLEANUPS = ("clear_all", "prune_unmatched", "purge_stale", "prune_targeted")
 CLEAR_GONE_TARGETS = "prune_orphaned_scopes"
@@ -36,7 +35,7 @@ class MakerIdarrConfig(BaseModel):
     duplicates_retention_days: int = 0   # auto-delete duplicates older than N days (0 = keep forever)
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class IdarrSyncTarget(TypedDict):
     """A drive IDarr works on, as the settings are read back."""
 
@@ -55,11 +54,7 @@ IdarrConfig = create_model("IdarrConfig", **{
 })
 
 
-class IdarrConfigSaved(BaseModel):
-    success: Literal[True]
-
-
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class IdarrLastRun(TypedDict, total=False):
     """A sync target's last run as it was saved. Empty when there is none."""
 
@@ -70,7 +65,7 @@ class IdarrLastRun(TypedDict, total=False):
     unmatched_count: int
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class IdarrRunOutcome(TypedDict):
     """What a quick add did with one file."""
 
@@ -100,7 +95,7 @@ class IdarrPendingCount(BaseModel):
     count: int  # across every sync target
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class IdarrMatchReason(TypedDict):
     """Why a candidate fits a title: 70 for the same name or 40 for a close one, and 30 for the same year."""
 
@@ -126,7 +121,7 @@ class IdarrCandidate(TypedDict):
     match_reason: IdarrMatchReason
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class IdarrResolutionEvent(TypedDict):
     """One thing done with a pending title, as it was saved."""
 
@@ -140,28 +135,28 @@ class IdarrResolutionEvent(TypedDict):
     tmdb_input: NotRequired[str | None]  # the TMDB address as typed; a resolve keeps it
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class IdarrSuggestedIds(TypedDict):
     tmdb_id: int | None
     tvdb_id: int | None
     imdb_id: str | None
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class IdarrCacheContext(TypedDict):
     matched: bool
     last_checked_at: str | None
     candidate_refreshed_at: str | None
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class IdarrPendingEntry(TypedDict):
     add_tmdb_url_here: str  # a TMDB address, "ignore", or these same words while nothing is filled in
     google_search: str
     files: str  # the title's first file, or empty
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class IdarrUnmatchedHistory(TypedDict):
     """How often the last 50 runs left the title unmatched."""
 
@@ -170,7 +165,7 @@ class IdarrUnmatchedHistory(TypedDict):
     source_path: NotRequired[str | None]  # the file the newest of those runs saw; there once a run has named the title
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class IdarrPendingItem(TypedDict):
     """A title waiting in the pending list, with what is saved about it."""
 
@@ -233,7 +228,7 @@ class IdarrPendingCandidates(BaseModel):
     resolution_history: List[IdarrResolutionEvent]
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class IdarrSourceFileArchived(TypedDict):
     """A source file set aside with the duplicates, or passed over when it is no longer there."""
 
@@ -243,7 +238,7 @@ class IdarrSourceFileArchived(TypedDict):
     skipped: NotRequired[Literal[True]]
 
 
-@with_config(_AS_BUILT)
+@with_config(AS_BUILT)
 class IdarrIgnoredTitle(TypedDict):
     """An ignored title as it is stored. The app writes the year and the time with every entry."""
 
@@ -323,7 +318,7 @@ class IdarrGoneTargetsCleared(BaseModel):
 
 
 # One file change of the run and what taking it back did; `from` and `to` are the move back
-IdarrRevertAction = with_config(_AS_BUILT)(TypedDict("IdarrRevertAction", {
+IdarrRevertAction = with_config(AS_BUILT)(TypedDict("IdarrRevertAction", {
     "operation": str | None,
     "status": Literal["reverted", "skipped", "error"],
     "reason": NotRequired[str],

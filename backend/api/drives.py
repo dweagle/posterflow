@@ -27,7 +27,7 @@ from services.sync_base import clear_drive_sync_counters, drive_has_sync_counter
 from services.new_drives import (
     clear_new_drives, forget_new_drives, load_new_drives, mark_new_drives_seen, record_new_drives,
 )
-from util.api_models import AnswerModel
+from util.api_models import AnswerModel, Succeeded
 from util.drive_priority import restore_drive_position, stash_drive_position
 from util.image_types import IMAGE_EXTENSIONS
 from util.poster_styles import CUSTOM_STYLE, DRIVE_STYLES
@@ -209,10 +209,6 @@ class NewDrives(BaseModel):
     unseen_count: int
 
 
-class NewDrivesUpdated(BaseModel):
-    success: bool
-
-
 class DriveSubscribed(BaseModel):
     message: str
     drive: DriveSchema
@@ -350,22 +346,22 @@ def list_new_drives(db: Session = Depends(get_db)) -> NewDrives:
 
 
 @router.post("/new/seen")
-def mark_new_drives_seen_route(db: Session = Depends(get_db)) -> NewDrivesUpdated:
+def mark_new_drives_seen_route(db: Session = Depends(get_db)) -> Succeeded:
     """The user opened the GDrives page: clear the sidebar badge, keep the New tags."""
     for domain in ("poster", "artwork"):
         mark_new_drives_seen(db, domain)
     db.commit()
-    return NewDrivesUpdated(success=True)
+    return Succeeded(success=True)
 
 
 @router.post("/new/dismiss")
-def dismiss_new_drives(db: Session = Depends(get_db)) -> NewDrivesUpdated:
+def dismiss_new_drives(db: Session = Depends(get_db)) -> Succeeded:
     """Drop every new-drive flag (badge and tags) at the user's request."""
     for domain in ("poster", "artwork"):
         clear_new_drives(db, domain)
     db.commit()
     log_user_action("Dismissed new community drive notices")
-    return NewDrivesUpdated(success=True)
+    return Succeeded(success=True)
 
 
 @router.post("/{drive_id}/subscribe")
