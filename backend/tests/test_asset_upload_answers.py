@@ -569,16 +569,15 @@ def test_the_upload_cache_names_each_files_libraries_by_server_once_the_servers_
     _three_uploads(test_db)
     _store(test_db, media_server_id_map=_SERVERS_BY_ID)
     by_server = [["Movies (Plex 'main')"], ["Films (Jellyfin)", "Plex 'main'"], []]
-    cache = client.get(f"{BASE}/upload-cache").json()
-    assert _differences(cache["entries"], [
+    newest = [
         {**_HEAT, "uploaded_to_rating_keys": ["101"], "file_hash": "f00d", "server_libraries": by_server[0]},
         {**_DARK, "uploaded_to_rating_keys": [], "server_libraries": by_server[1]},
         {**_ALIEN, "uploaded_to_rating_keys": [], "server_libraries": by_server[2]},
-    ]) == []
+    ]
+    assert _differences(client.get(f"{BASE}/upload-cache").json()["entries"], newest) == []
     listed = client.get(f"{BASE}/upload-cache/entries").json()
     assert _differences(listed["entries"], [{**entry, "server_libraries": names} for entry, names in zip([_HEAT, _DARK, _ALIEN], by_server)]) == []
-    # What a clear answers with names no server
-    assert _differences(client.post(f"{BASE}/upload-cache/clear", json={"file_path": "/posters/Nothing.jpg"}).json()["entries"], [_HEAT, _DARK, _ALIEN]) == []
+    assert _differences(client.post(f"{BASE}/upload-cache/clear", json={"file_path": "/posters/Nothing.jpg"}).json()["entries"], newest) == []
 
 
 def test_the_upload_cache_is_listed_a_page_at_a_time_and_searched_by_any_of_its_words(client, test_db):
@@ -596,19 +595,29 @@ def test_the_upload_cache_is_listed_a_page_at_a_time_and_searched_by_any_of_its_
     assert (listed(limit=0)["limit"], listed(limit=999)["limit"], listed(offset=-5)["offset"], listed(offset=7)["entries"]) == (1, 200, 0, [])
 
 
-def test_clearing_the_upload_cache_answers_how_many_files_went_and_all_that_is_left(client, test_db):
+def test_clearing_the_upload_cache_answers_how_many_files_went_and_the_cache_as_it_reads_now(client, test_db):
     _three_uploads(test_db)
+    left = [{**_DARK, "uploaded_to_rating_keys": []}, {**_ALIEN, "uploaded_to_rating_keys": []}]
 
     def cleared(**body):
         return client.post(f"{BASE}/upload-cache/clear", json=body or None).json()
 
     assert _differences(cleared(file_path=" /posters/Heat (1995).jpg "), {
-        "entries_count": 2, "total_library_refs": 2, "total_edition_refs": 0, "entries": [_DARK, _ALIEN],
+        "entries_count": 2, "total_library_refs": 2, "total_edition_refs": 0, "entries": left,
         "success": True, "removed": 1, "cleared_file_path": "/posters/Heat (1995).jpg",
     }) == []
     assert _differences(cleared(file_path="/posters/Nothing.jpg"), {
-        "entries_count": 2, "total_library_refs": 2, "total_edition_refs": 0, "entries": [_DARK, _ALIEN],
+        "entries_count": 2, "total_library_refs": 2, "total_edition_refs": 0, "entries": left,
         "success": True, "removed": 0, "cleared_file_path": "/posters/Nothing.jpg",
     }) == []
+    assert _differences(client.get(f"{BASE}/upload-cache").json(), {"entries_count": 2, "total_library_refs": 2, "total_edition_refs": 0, "entries": left}) == []
     assert _differences(cleared(), {**_NOTHING_UPLOADED, "success": True, "removed": 2, "cleared_file_path": None}) == []
     assert test_db.query(AssetUploadRecord).count() == 0
+
+
+def test_clearing_one_file_of_a_big_upload_cache_answers_only_its_ten_newest_files(client, test_db):
+    test_db.add_all([_uploaded(f"/posters/Movie {number}.jpg") for number in range(13)])
+    test_db.commit()
+    cleared = client.post(f"{BASE}/upload-cache/clear", json={"file_path": "/posters/Movie 12.jpg"}).json()
+    assert (cleared["removed"], cleared["entries_count"], cleared["total_library_refs"]) == (1, 12, 12)
+    assert [entry["file_path"] for entry in cleared["entries"]] == [f"/posters/Movie {number}.jpg" for number in range(2, 12)]

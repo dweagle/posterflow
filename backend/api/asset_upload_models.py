@@ -209,14 +209,10 @@ class UploadCachePage(BaseModel):
     entries: List[UploadCacheEntry]
 
 
-class UploadCacheCleared(BaseModel):
-    """What is left of the upload cache after a clear, every file of it."""
+class UploadCacheCleared(UploadCacheSummary):
+    """The upload cache as it reads after a clear."""
 
     success: Literal[True]
     removed: int
     cleared_file_path: str | None
-    entries_count: int
-    total_library_refs: int
-    total_edition_refs: int
-    entries: List[UploadCacheEntry]
 

@@ -1324,23 +1324,6 @@ def _build_cache_export_payload(cache: Dict[str, Dict[str, Any]]) -> Dict[str, A
     }
 
 
-def _build_cache_clear_response(
-    cache: Dict[str, Dict[str, Any]],
-    *,
-    removed: int,
-    cleared_file_path: Optional[str],
-) -> Dict[str, Any]:
-    summary = _cache_summary(cache)
-    summary.update(
-        {
-            "success": True,
-            "removed": removed,
-            "cleared_file_path": cleared_file_path,
-        }
-    )
-    return summary
-
-
 def _save_webhook_stats(db: Session, stats: Dict[str, Any], *, commit: bool = True) -> None:
     upsert_setting(db, SETTING_PLEX_WEBHOOK_STATS, json.dumps(stats))
     if commit:

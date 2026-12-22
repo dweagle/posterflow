@@ -66,7 +66,6 @@ from modules.upload import (
     SETTING_PLEX_WEBHOOK_RETRY_ATTEMPTS,
     SETTING_PLEX_WEBHOOK_RETRY_DELAY_SECONDS,
     _attach_server_labels as attach_server_labels,
-    _build_cache_clear_response as build_cache_clear_response,
     _build_cache_export_payload as build_cache_export_payload,
     _cache_summary as cache_summary,
     _fast_cache_summary as fast_cache_summary,
@@ -1317,12 +1316,7 @@ def clear_asset_upload_cache(
             db.query(AssetUploadRecord).delete()
         db.commit()
 
-        cache = load_asset_upload_file_cache(db)
-        return UploadCacheCleared(**build_cache_clear_response(
-            cache,
-            removed=removed,
-            cleared_file_path=target_file,
-        ))
+        return UploadCacheCleared(success=True, removed=removed, cleared_file_path=target_file, **fast_cache_summary(db))
     except Exception as e:
         db.rollback()
         raise_internal_error("Failed to clear asset upload file cache", e)

@@ -15,6 +15,7 @@ import type {
   ServerSearchItem,
   ServerSearchResults,
   UploadCacheCleared,
+  UploadCacheEntry,
   UploadCachePage,
   UploadCacheSummary,
   UploadLibraryOverride,
@@ -83,8 +84,10 @@ export const saveAssetUploadInstanceMap = async (map: AssetUploadInstanceMap): P
   return api('POST /api/settings/asset-upload-instance-map', { body: { map } })
 }
 
-// What the page keeps of the upload cache. The cache as read and as answered by a clear both fit
-export type AssetUploadCacheSummary = Pick<UploadCacheCleared, 'entries_count' | 'total_library_refs' | 'total_edition_refs' | 'entries'>
+export type AssetUploadCacheSummary = UploadCacheSummary
+
+// A file as the cache browser lists it
+export type AssetUploadCacheEntry = UploadCacheEntry
 
 export type AssetUploadCacheEntriesQuery = QueryOf<'GET /api/posterflow/asset-upload/upload-cache/entries'>
 

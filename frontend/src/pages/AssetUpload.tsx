@@ -19,6 +19,7 @@ import {
   PlexWebhookDedupeEntry,
   AssetUploadLibraryConfig,
   AssetUploadLibraryOverrideSettings,
+  AssetUploadCacheEntry,
   AssetUploadCacheSummary,
   getAssetUploadCache,
   getAssetUploadCacheEntries,
@@ -202,7 +203,7 @@ function AssetUpload() {
   const [showCacheBrowser, setShowCacheBrowser] = useState(false)
   const [showLibraryModal, setShowLibraryModal] = useState(false)
   const [cacheBrowserQuery, setCacheBrowserQuery] = useState('')
-  const [cacheBrowserEntries, setCacheBrowserEntries] = useState<AssetUploadCacheSummary['entries']>([])
+  const [cacheBrowserEntries, setCacheBrowserEntries] = useState<AssetUploadCacheEntry[]>([])
   const [cacheBrowserTotal, setCacheBrowserTotal] = useState(0)
   const [cacheBrowserOffset, setCacheBrowserOffset] = useState(0)
   const [cacheBrowserHasMore, setCacheBrowserHasMore] = useState(false)

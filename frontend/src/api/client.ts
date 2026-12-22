@@ -202,6 +202,7 @@ export {
 } from './assetManager'
 
 export {
+  type AssetUploadCacheEntry,
   type AssetUploadCacheSummary,
   type AssetUploadLibraryConfig,
   type AssetUploadLibraryOverrideSettings,

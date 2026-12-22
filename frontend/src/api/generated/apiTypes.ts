@@ -2442,13 +2442,13 @@ export interface UnknownInstanceToken {
 }
 
 export interface UploadCacheCleared {
-  success: true
-  removed: number
-  cleared_file_path: string | null
   entries_count: number
   total_library_refs: number
   total_edition_refs: number
-  entries: UploadCacheEntry[]
+  entries: RecentUploadCacheEntry[]
+  success: true
+  removed: number
+  cleared_file_path: string | null
 }
 
 export interface UploadCacheEntry {
