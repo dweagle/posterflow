@@ -622,6 +622,29 @@ class TestRendering:
         assert "monitored=None" not in section
         assert "state" not in section
 
+    def test_a_media_servers_record_prints_only_what_is_its_own(self):
+        """A server has no monitored, status or downloaded of its own: the text leaves them out, as the popup does."""
+        report = _base_report()
+        arr_record = report["library"]["records"][0]
+        report["library"]["records"] = [arr_record, {**arr_record, "instance": "Plex (TV)", "status": "continuing", "source": "plex"}]
+        section = render_match_report_text(report).split("LIBRARY RECORD")[1].split("ID CROSS-CHECK")[0]
+        arr, server = section.split("[Plex (TV)]")
+        assert "state    monitored=True, status=ended, downloaded, 1 season(s) with episodes" in arr
+        assert "state    1 season(s) with episodes" in server
+        assert not any(word in server for word in ("monitored", "status", "downloaded"))
+
+    def test_a_media_servers_movie_prints_no_state_line(self):
+        report = _base_report()
+        report["item"]["media_type"] = "movies"
+        movie = {**report["library"]["records"][0], "status": "released", "seasons_with_episodes": []}
+        report["library"]["records"] = [movie, {**movie, "instance": "Plex (Movies)", "source": "plex"},
+                                        {**movie, "instance": "Manual", "source": "manual"}]
+        section = render_match_report_text(report).split("LIBRARY RECORD")[1].split("ID CROSS-CHECK")[0]
+        arr, rest = section.split("[Plex (Movies)]")
+        server, manual = rest.split("[Manual]")
+        assert "state    monitored=True, status=released, downloaded" in arr
+        assert "state" not in server and "state" not in manual
+
     def test_renderer_shows_extras(self):
         report = _base_report(
             nonpriority_hits=[{"title": "RIPLEY", "year": 2024, "drive": "OtherDrive",

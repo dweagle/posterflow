@@ -1603,11 +1603,12 @@ def render_match_report_text(report: Dict[str, Any]) -> str:
             lines.append(f"    folder   {record['folder']}{year_note}")
         seasons = record.get("seasons_with_episodes") or []
         state_bits = []
-        if record.get("monitored") is not None:
+        own_state = not record.get("source")  # a media server's record has no monitored, status or downloaded of its own
+        if own_state and record.get("monitored") is not None:
             state_bits.append(f"monitored={record.get('monitored')}")
-        if record.get("status"):
+        if own_state and record.get("status"):
             state_bits.append(f"status={record['status']}")
-        if record.get("available") is not None:
+        if own_state and record.get("available") is not None:
             state_bits.append("downloaded" if record["available"] else "not downloaded")
         if report["item"]["media_type"] == "shows":
             state_bits.append(f"{len(seasons)} season(s) with episodes")
