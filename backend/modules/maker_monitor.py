@@ -534,6 +534,10 @@ def monitor_needed_count(db: Session) -> int:
     return max(0, total - quieted)
 
 
+# One alert change at a time: each rewrites the whole quiet list
+_QUIET_LOCK = threading.Lock()
+
+
 def set_monitor_alert(
     db: Session,
     *,
@@ -545,36 +549,37 @@ def set_monitor_alert(
     remind_days: int | None = None,
 ) -> MonitorAlert | None:
     """Dismiss a premiere's alert, hold it until some days before the premiere, or restore it. None when the last result has no such premiere waiting for a poster."""
-    key = _quiet_key(library_name, library_type, tmdb_id, season_number)
-    waiting = dict(_needed_shows(_get_monitor_last_result(db)))
-    show = waiting.get(key)
-    if show is None:
-        return None
+    with _QUIET_LOCK:
+        key = _quiet_key(library_name, library_type, tmdb_id, season_number)
+        waiting = dict(_needed_shows(_get_monitor_last_result(db)))
+        show = waiting.get(key)
+        if show is None:
+            return None
 
-    today = _monitor_today_local()
-    premiere = _parse_iso_date(show.get("date"))
-    quiet = _get_monitor_quiet(db)
-    if action == "restore":
-        quiet.pop(key, None)
-    elif action == "later":
-        if remind_days is None or remind_days < 1:
-            raise MonitorAlertRefused("Pick how many days before the premiere to be reminded")
-        if premiere is None or premiere - timedelta(days=remind_days) <= today:
-            raise MonitorAlertRefused("That reminder day has already passed")
-        quiet[key] = {"remind_days": remind_days, "date": premiere.isoformat()}
-    else:
-        quiet[key] = {"remind_days": None, "date": premiere.isoformat() if premiere else ""}
+        today = _monitor_today_local()
+        premiere = _parse_iso_date(show.get("date"))
+        quiet = _get_monitor_quiet(db)
+        if action == "restore":
+            quiet.pop(key, None)
+        elif action == "later":
+            if remind_days is None or remind_days < 1:
+                raise MonitorAlertRefused("Pick how many days before the premiere to be reminded")
+            if premiere is None or premiere - timedelta(days=remind_days) <= today:
+                raise MonitorAlertRefused("That reminder day has already passed")
+            quiet[key] = {"remind_days": remind_days, "date": premiere.isoformat()}
+        else:
+            quiet[key] = {"remind_days": None, "date": premiere.isoformat() if premiere else ""}
 
-    # A premiere that left the results is remembered for a while, in case a later run lists it again.
-    cutoff = today - timedelta(days=MAKER_MONITOR_QUIET_KEEP_DAYS)
-    quiet = {
-        kept: entry
-        for kept, entry in quiet.items()
-        if kept in waiting or (_parse_iso_date(entry.get("date")) or date.min) >= cutoff
-    }
-    upsert_setting(db, SETTING_MAKER_MONITOR_QUIET, json.dumps(quiet))
-    db.commit()
-    return _monitor_alert(quiet.get(key), premiere, today)
+        # A premiere that left the results is remembered for a while, in case a later run lists it again.
+        cutoff = today - timedelta(days=MAKER_MONITOR_QUIET_KEEP_DAYS)
+        quiet = {
+            kept: entry
+            for kept, entry in quiet.items()
+            if kept in waiting or (_parse_iso_date(entry.get("date")) or date.min) >= cutoff
+        }
+        upsert_setting(db, SETTING_MAKER_MONITOR_QUIET, json.dumps(quiet))
+        db.commit()
+        return _monitor_alert(quiet.get(key), premiere, today)
 
 
 def _scan_library(path: str, library_name: str) -> tuple[dict[str, set[int]], set[str], dict[str, int]]:

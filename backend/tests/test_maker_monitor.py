@@ -1,6 +1,7 @@
 """The Maker Monitor: its settings, its routes and job, the library scan, the premiere checks and what is kept between runs."""
 import json
 import os
+import threading
 import time
 from datetime import date, timedelta
 from unittest.mock import MagicMock, patch
@@ -423,6 +424,37 @@ def test_a_reminder_follows_the_premiere_when_its_date_moves(client, test_db):
 
     alerts, count = _alerts_on(client, date(2026, 7, 14))
     assert (alerts["Far"]["state"], alerts["Far"]["remind_on"], count) == ("later", "2026-07-23", 1)
+
+
+def test_two_alert_changes_made_at_once_are_both_kept(test_db, monkeypatch):
+    _alert_result(test_db)
+    read, go = threading.Event(), threading.Event()
+    read_quiet = maker_monitor._get_monitor_quiet
+
+    def held_after_the_first_read(db):
+        quiet = read_quiet(db)
+        if not read.is_set():
+            read.set()
+            go.wait(5)
+        return quiet
+
+    monkeypatch.setattr(maker_monitor, "_get_monitor_quiet", held_after_the_first_read)
+
+    def dismiss(tmdb_id, season):
+        maker_monitor.set_monitor_alert(test_db, library_name="My Drive", library_type="CL2K", tmdb_id=tmdb_id, season_number=season, action="dismiss")
+
+    first = threading.Thread(target=dismiss, args=("10", 2))
+    first.start()
+    assert read.wait(5)
+    second = threading.Thread(target=dismiss, args=("20", 5))
+    second.start()
+    second.join(0.3)  # it waits for the first change to be saved
+    go.set()
+    first.join(5)
+    second.join(5)
+
+    kept = json.loads(test_db.query(Setting).filter(Setting.key == SETTING_MAKER_MONITOR_QUIET).one().value)
+    assert sorted(json.loads(key)[2] for key in kept) == ["10", "20"]
 
 
 def test_an_alert_is_kept_per_drive(client, test_db):
