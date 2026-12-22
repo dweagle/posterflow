@@ -1031,6 +1031,8 @@ def build_match_report(
                 else bool(record.get("has_episodes")) if media_type == "shows"
                 else None
             ),
+            # Named for a media server's record, whose monitored and downloaded are not an Arr's
+            "source": record.get("source"),
             "alternate_titles": (record.get("alternate_titles") or [])[:8],
             "seasons_with_episodes": [s.get("season_number") for s in (record.get("seasons") or [])],
         })

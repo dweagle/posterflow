@@ -105,6 +105,21 @@ describe('MatchReportModal', () => {
     expect(screen.getByText(/not found by tmdb\/tvdb id or by title/)).toBeTruthy()
   })
 
+  it("leaves the state line off a media server's record, whose state is not an Arr's", async () => {
+    const { start, get } = await mocks()
+    const [record] = reportResponse.report.library.records
+    const fromServer = structuredClone(reportResponse)
+    fromServer.report.library.records = [{ ...record, instance: 'Plex (TV)', source: 'plex' }]
+    start.mockResolvedValue({ job_id: 7, message: '', status: 'pending' })
+    get.mockResolvedValue(jobStatus({ status: 'completed', progress: 100, result: fromServer }))
+
+    render(<MatchReportModal item={item} onClose={vi.fn()} pollIntervalMs={5} />)
+
+    await waitFor(() => expect(screen.getByText(/\[Plex \(TV\)\]/)).toBeTruthy())
+    expect(screen.getAllByText('ids', { selector: 'td' }).length).toBeGreaterThan(0)
+    expect(screen.queryAllByText('state', { selector: 'td' })).toEqual([])
+  })
+
   it('downloads the report file on click', async () => {
     const { start, get, download } = await mocks()
     start.mockResolvedValue({ job_id: 7, message: '', status: 'pending' })

@@ -936,6 +936,19 @@ class TestBuildReport:
         assert report["candidates"]["items"][0]["matched"] is True
         assert report["verdicts"][0]["code"] == "poster_available"
 
+    def test_a_record_from_a_media_server_names_its_source(self, test_db, monkeypatch):
+        """The popup leaves the state row off such a record: a server has no monitored or downloaded of its own."""
+        base = {"type": "movies", "title": "Heat", "year": 1995, "tmdb_id": 949, "imdb_id": None, "monitored": True,
+                "normalized_title": "heat", "alternate_titles": [], "normalized_alternate_titles": [], "has_file": True}
+        records = [{**base, "instance": "Radarr", "folder": "/movies/Heat (1995)", "status": "released"},
+                   {**base, "instance": "Plex (Movies)", "folder": "Heat (1995)", "source": "plex"}]
+        monkeypatch.setattr(match_report, "_fetch_library_records", lambda db, item: records)
+        monkeypatch.setattr(match_report, "_scan_source_drives", lambda db, **kw: ([], None, [], "no drives"))
+
+        report = build_match_report(test_db, {"media_type": "movies", "title": "Heat", "year": 1995, "tmdb_id": 949})
+
+        assert [(record["instance"], record["source"]) for record in report["library"]["records"]] == [("Radarr", None), ("Plex (Movies)", "plex")]
+
 
 class TestEndpoint:
     def test_endpoint_queues_the_report_job(self, client, monkeypatch):
