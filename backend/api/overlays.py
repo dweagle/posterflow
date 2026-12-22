@@ -13,6 +13,11 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from api.overlay_models import (
+    OverlayBorderChoice, OverlayExportOptions, OverlayFont, OverlayFonts, OverlayImage, OverlayImageList, OverlayImageRemoved,
+    OverlayRuleValues, OverlaysConfigSaved, OverlaysRunQueued, OverlaysSettings, OverlayTypes,
+)
+from api.settings import SavedLibraryConfig
 from database import get_db
 from core.job_queue import job_queue
 from core.logging import LogTags, log_error, log_user_action
@@ -63,31 +68,33 @@ class OverlayRunRequest(BaseModel):
 
 
 @router.get("/types")
-def list_overlay_types() -> Dict[str, Any]:
-    return {"types": describe_types()}
+def list_overlay_types() -> OverlayTypes:
+    return OverlayTypes(types=describe_types())
 
 
 @router.get("/config")
-def get_overlays_config(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_overlays_config(db: Session = Depends(get_db)) -> OverlaysSettings:
     config = load_config(db)
     instances = configured_instances(db)
     names = {inst["name"] for inst in instances}
-    return {
-        "config": config,
-        "has_tmdb_key": bool(tmdb.saved_key(db)),
+    return OverlaysSettings(
+        config=config,
+        has_tmdb_key=bool(tmdb.saved_key(db)),
         # Every enabled movie/show library the page can offer, grouped per media server.
-        "library_configs": [
-            {"instance_name": cfg.get("instance_name"),
-             "libraries": [lib for lib in (cfg.get("libraries") or []) if isinstance(lib, dict) and lib.get("enabled") and str(lib.get("type")) in LIBRARY_TYPES]}
+        library_configs=[
+            SavedLibraryConfig(
+                instance_name=cfg.get("instance_name"),
+                libraries=[lib for lib in (cfg.get("libraries") or []) if isinstance(lib, dict) and lib.get("enabled") and str(lib.get("type")) in LIBRARY_TYPES],
+            )
             for cfg in configured_libraries(db)
             if cfg.get("instance_name") in names
         ],
-        "badged_count": badged_count(db),
+        badged_count=badged_count(db),
         # The holidays and border rules of the Border Replacer an overlay can be linked to.
-        "borders": border_choices(db),
+        borders=[OverlayBorderChoice(**choice) for choice in border_choices(db)],
         # What kind of server each instance is: a card overlay that reaches Jellyfin shows where its episode list cuts a card.
-        "server_types": {inst["name"]: inst["type"] for inst in instances},
-    }
+        server_types={inst["name"]: inst["type"] for inst in instances},
+    )
 
 
 def _queue_run(db: Session, mode: str, dry_run: bool = False) -> int:
@@ -97,25 +104,25 @@ def _queue_run(db: Session, mode: str, dry_run: bool = False) -> int:
 
 
 @router.post("/config")
-def save_overlays_config(payload: Dict[str, Any], db: Session = Depends(get_db)) -> Dict[str, Any]:
+def save_overlays_config(payload: Dict[str, Any], db: Session = Depends(get_db)) -> OverlaysConfigSaved:
     """Save the settings. Switching overlays off does not touch the servers by itself — the
     Remove overlays button (or the workflow/schedule) uploads the clean posters again."""
     config = save_config(db, payload)
     prune_badges(config["types"].get(CUSTOM_KEY, {}).get("overlays") or [])
     enabled = [k for k, v in config["types"].items() if v.get("enabled")]
     log_user_action(f"Saved overlay settings (enabled: {'on' if config['enabled'] else 'off'}; types: {', '.join(enabled) or 'none'})")
-    return {"success": True, "config": config, "badged_count": badged_count(db)}
+    return OverlaysConfigSaved(success=True, config=config, badged_count=badged_count(db))
 
 
 @router.get("/rule-values/{field}")
-def get_rule_values(field: str, libraries: Optional[str] = None, q: Optional[str] = None, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_rule_values(field: str, libraries: Optional[str] = None, q: Optional[str] = None, db: Session = Depends(get_db)) -> OverlayRuleValues:
     """The values there are to pick from for a condition's field: the Arrs' tags, what the
     libraries named ("instance:key", comma separated) hold, TMDB's lists, or TMDB's keywords
     that fit `q`. A plain def: the sources are asked in the threadpool."""
     found = rule_values(db, field, [lib for lib in (libraries or "").split(",") if lib], q or "")
     if found is None:
         raise HTTPException(status_code=404, detail="This condition takes a typed value")
-    return {"field": field, **found}
+    return OverlayRuleValues(field=field, **found)
 
 
 def _font_weights(font_id: str) -> List[str]:
@@ -136,10 +143,10 @@ def _font_weights(font_id: str) -> List[str]:
 
 
 @router.get("/fonts")
-def list_overlay_fonts() -> Dict[str, List[dict]]:
+def list_overlay_fonts() -> OverlayFonts:
     """Fonts for the placement picker, each with its variable-font weights (empty = static,
     so the page disables the weight control)."""
-    return {"fonts": [{**f, "weights": _font_weights(f["id"])} for f in list_fonts()]}
+    return OverlayFonts(fonts=[OverlayFont(**font, weights=_font_weights(font["id"])) for font in list_fonts()])
 
 
 _IMAGE_MAX_BYTES = overlay_images.MAX_UPLOAD_BYTES
@@ -190,9 +197,9 @@ def _slug(name: str) -> str:
 
 
 @router.get("/export/options")
-def overlay_export_options() -> Dict[str, Any]:
+def overlay_export_options() -> OverlayExportOptions:
     """What an export can carry beside the overlays: per type, how many images the user replaced."""
-    return {"images": sharing.replaced_counts()}
+    return OverlayExportOptions(images=sharing.replaced_counts())
 
 
 @router.get("/export")
@@ -268,25 +275,25 @@ def _image_set(overlay_type, image_set: Optional[str]) -> str:
 
 
 @router.get("/images/{type_key}")
-def list_overlay_images(type_key: str, set: Optional[str] = None) -> Dict[str, Any]:
+def list_overlay_images(type_key: str, set: Optional[str] = None) -> OverlayImageList:
     """A type's image badges and where each one's file in a set comes from: custom (uploaded),
     bundled, or fallback (the set has none for it, so the default set's file is drawn). With no
     set named, the type's default set is listed."""
     overlay_type = _image_type(type_key)
     library, image_set = overlay_type.images, _image_set(overlay_type, set)
-    return {
-        "type": overlay_type.key,
-        "set": image_set,
-        "set_label": library.set_label(image_set),
-        "fallback_label": library.set_label(library.default_set),
-        "noun": library.noun,
-        "folder": str(library.config_dir / image_set),
-        "images": [
-            {"key": key, "label": label, "source": source, "custom": source == "custom"}
+    return OverlayImageList(
+        type=overlay_type.key,
+        set=image_set,
+        set_label=library.set_label(image_set),
+        fallback_label=library.set_label(library.default_set),
+        noun=library.noun,
+        folder=str(library.config_dir / image_set),
+        images=[
+            OverlayImage(key=key, label=label, source=source, custom=source == "custom")
             for key, label in overlay_type.image_items_in(image_set)
             for source in [overlay_type.image_source(key, image_set)]
         ],
-    }
+    )
 
 
 @router.get("/images/{type_key}/{key}")
@@ -323,7 +330,7 @@ def upload_overlay_image(type_key: str, key: str, set: Optional[str] = None, fil
 
 
 @router.delete("/images/{type_key}/{key}")
-def delete_overlay_image(type_key: str, key: str, set: Optional[str] = None) -> Dict[str, Any]:
+def delete_overlay_image(type_key: str, key: str, set: Optional[str] = None) -> OverlayImageRemoved:
     """Drop a badge's custom file in a set so the bundled one is drawn again."""
     overlay_type = _image_type(type_key)
     library, image_set = overlay_type.images, _image_set(overlay_type, set)
@@ -332,7 +339,7 @@ def delete_overlay_image(type_key: str, key: str, set: Optional[str] = None) -> 
     if target.is_file():
         target.unlink()
         log_user_action(f"Removed the custom {label} {overlay_type.label.lower()} {library.noun}, {library.set_label(image_set).lower()} set")
-    return {"success": True, "type": overlay_type.key, "key": key, "set": image_set, "custom": False}
+    return OverlayImageRemoved(success=True, type=overlay_type.key, key=key, set=image_set, custom=False)
 
 
 def _apply_saved_borders(db: Session, base, border: str = ""):
@@ -466,7 +473,7 @@ def overlay_preview(payload: OverlayPreviewRequest, db: Session = Depends(get_db
 
 
 @router.post("/run")
-def run_overlays(payload: Optional[OverlayRunRequest] = None, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def run_overlays(payload: Optional[OverlayRunRequest] = None, db: Session = Depends(get_db)) -> OverlaysRunQueued:
     """Queue an overlays run: badge the posters on the configured media servers."""
     dry_run = bool(payload.dry_run) if payload else False
     mode = (payload.mode if payload and payload.mode in ("full", "incremental", "rebuild", "restore") else None) or "incremental"
@@ -479,4 +486,4 @@ def run_overlays(payload: Optional[OverlayRunRequest] = None, db: Session = Depe
         raise HTTPException(status_code=400, detail="Enable overlays and save before running. Nothing is badged to remove.")
     job_id = _queue_run(db, mode, dry_run)
     log_user_action(f"Queued overlays run (job {job_id}, mode: {mode}{', dry run' if dry_run else ''})")
-    return {"success": True, "job_id": job_id, "message": "Overlays run queued. Monitor progress via job status."}
+    return OverlaysRunQueued(success=True, job_id=job_id, message="Overlays run queued. Monitor progress via job status.")

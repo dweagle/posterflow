@@ -8,6 +8,7 @@ import pytest
 from fastapi import APIRouter, Header, UploadFile
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
+from typing_extensions import NotRequired, TypedDict
 
 from util.api_contract import LEFT_OUT, NOT_TYPED, NOT_YET_TYPED, OUTPUT, TYPED_ROUTERS, Unsupported, render, route_names, typed_routes
 from util.api_models import AnswerModel
@@ -44,6 +45,24 @@ def _things() -> APIRouter:
 
     @router.delete("/{thing_id}", status_code=204)
     def remove(thing_id: int) -> None: ...
+
+    return router
+
+
+class Reading(TypedDict):
+    value: int | float
+    unit: NotRequired[str]
+
+
+class Gauge(BaseModel):
+    readings: List[Reading]
+
+
+def _gauges() -> APIRouter:
+    router = APIRouter(prefix="/api/gauges")
+
+    @router.get("")
+    def read() -> Gauge: ...
 
     return router
 
@@ -152,6 +171,12 @@ def test_models_become_types():
         "export interface Thing {\n  id: number\n  state: 'on' | 'off'\n  parts: Part[]\n  counts: Record<string, number>\n"
         "  extra: Record<string, unknown>\n  spare: Part | null\n}\n"
     ) in text
+
+
+def test_a_dict_with_named_keys_becomes_a_type_and_a_key_it_may_leave_out_is_optional():
+    text = render([_gauges()])
+    assert "export interface Reading {\n  value: number\n  unit?: string\n}\n" in text  # a whole number or a decimal is one `number`
+    assert "export interface Gauge {\n  readings: Reading[]\n}\n" in text
 
 
 def test_a_route_lists_its_path_query_body_and_answer():

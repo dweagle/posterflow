@@ -11,7 +11,7 @@ from typing import Any, Iterable
 from fastapi import APIRouter
 from fastapi.openapi.utils import get_openapi
 
-from api import artwork_drives, artwork_finder, asset_rename, auth, backup, community, community_maker, database, drives, job_logs, jobs, logs, maker_export, maker_gemini, maker_images, maker_monitor, maker_photoshop, maker_poster_check, maker_search, poster_reminders, schedules, scripts, settings, setup, stats, test, tools
+from api import artwork_drives, artwork_finder, asset_rename, auth, backup, community, community_maker, database, drives, job_logs, jobs, logs, maker_export, maker_gemini, maker_images, maker_monitor, maker_photoshop, maker_poster_check, maker_search, overlays, poster_reminders, schedules, scripts, settings, setup, stats, test, tools
 
 # The routers whose routes the frontend calls by type. A router joins by being listed here
 TYPED_ROUTERS: tuple[APIRouter, ...] = (
@@ -19,7 +19,7 @@ TYPED_ROUTERS: tuple[APIRouter, ...] = (
     maker_monitor.router, maker_images.router, job_logs.router, logs.router, scripts.router, auth.router,
     asset_rename.router, database.router, test.router, backup.router, maker_gemini.router, maker_photoshop.router, community_maker.router,
     stats.router, drives.router, artwork_drives.router, tools.router, community.router, maker_export.router, artwork_finder.router,
-    settings.router,
+    settings.router, overlays.router,
 )
 # Routes of a typed router that answer a file, take one, or pass on another service's answer. The frontend writes their address itself
 NOT_TYPED: tuple[str, ...] = (
@@ -51,6 +51,14 @@ NOT_TYPED: tuple[str, ...] = (
     "GET /api/maker-tools/tmdb/image-proxy",
     "POST /api/maker-tools/tmdb/psd-export",
     "GET /api/maker-tools/tvdb/image-proxy",
+    "POST /api/overlays/badges",
+    "GET /api/overlays/badges/{image_id}",
+    "GET /api/overlays/export",
+    "GET /api/overlays/images/{type_key}/{key}",
+    "POST /api/overlays/images/{type_key}/{key}",
+    "POST /api/overlays/import",
+    "POST /api/overlays/import/read",
+    "POST /api/overlays/preview",
     "POST /api/settings/service-account/upload",
     "GET /api/stats/artwork/{artwork_id}/image",
     "GET /api/stats/posters/{poster_id}/image",
@@ -105,7 +113,8 @@ def _ts(schema: dict[str, Any], where: str) -> str:
         return _literal(schema["const"])
     for choice in ("anyOf", "oneOf"):
         if choice in schema:
-            return " | ".join(_ts(option, where) for option in schema[choice])
+            # A whole number and a decimal are both `number`: each type is said once
+            return " | ".join(dict.fromkeys(_ts(option, where) for option in schema[choice]))
     if len(schema.get("allOf", ())) == 1:
         return _ts(schema["allOf"][0], where)
     kind = schema.get("type")

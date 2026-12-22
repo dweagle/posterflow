@@ -1154,6 +1154,270 @@ export interface OrphanedRecord {
   last_processed: string | null
 }
 
+export interface OverlayBorderChoice {
+  key: string
+  kind: 'holiday' | 'rule'
+  name: string
+  detail: string
+}
+
+export interface OverlayChoice {
+  value: string
+  label: string
+}
+
+export interface OverlayDefinition {
+  name: string
+  enabled: boolean
+  all_libraries: boolean
+  libraries: string[]
+  borders: string[]
+  canvas: 'poster' | 'card'
+  placement: OverlayPlacement
+  options: Record<string, unknown>
+}
+
+export interface OverlayExportOptions {
+  images: Record<string, number>
+}
+
+export interface OverlayField {
+  kind: 'number' | 'toggle' | 'text' | 'color' | 'select' | 'states' | 'images' | 'toggles' | 'pair' | 'badges'
+  key: string
+  label: string
+  help?: string
+  canvas?: 'poster' | 'card'
+  section?: string
+  compact?: boolean
+  in_text_card?: boolean | 'cell'
+  depends_on?: string
+  show_when?: Record<string, string | string[]>
+  disabled_when?: Record<string, string>
+  disabled_help?: string
+  min?: number
+  max?: number
+  step?: number
+  alpha?: boolean
+  optional?: boolean
+  options?: OverlayChoice[]
+  items?: OverlayFieldItem[]
+  item_label?: string
+  toggles?: OverlayToggle[]
+  split?: number | number[]
+  set_option?: string
+  noun?: string
+  set_map?: Record<string, string>
+  choices?: Record<string, OverlayChoice[]>
+  options_from?: string
+  pair?: OverlayField[]
+  kind_option?: string
+  text_help?: string
+  text_limit?: number
+  fields?: OverlayRuleField[]
+  modes?: OverlayChoice[]
+}
+
+export interface OverlayFieldItem {
+  key: string
+  label: string
+  fields: OverlayField[]
+  disabled_fields?: string[]
+}
+
+export interface OverlayFont {
+  id: string
+  label: string
+  source: 'config' | 'bundled'
+  weights: string[]
+}
+
+export interface OverlayFonts {
+  fonts: OverlayFont[]
+}
+
+export interface OverlayGroupOptions {
+  group: string
+  weight: string
+}
+
+export interface OverlayImage {
+  key: string
+  label: string
+  source: 'custom' | 'bundled' | 'fallback' | 'none'
+  custom: boolean
+}
+
+export interface OverlayImageList {
+  type: string
+  set: string
+  set_label: string
+  fallback_label: string
+  noun: string
+  folder: string
+  images: OverlayImage[]
+}
+
+export interface OverlayImageRemoved {
+  success: true
+  type: string
+  key: string
+  set: string
+  custom: false
+}
+
+export interface OverlayPlacement {
+  horizontal_align: 'left' | 'center' | 'right'
+  horizontal_offset: number
+  vertical_align: 'top' | 'center' | 'bottom'
+  vertical_offset: number
+  font: string
+  font_weight: string
+  font_size: number
+  font_color: string
+  letter_spacing: number
+  stroke_width: number
+  stroke_color: string
+  back_enabled: boolean
+  back_style: 'solid' | 'gradient' | 'band'
+  back_color: string
+  back_padding: number
+  back_min_width: number
+  back_max_width: number
+  back_radius: number
+  back_line_color: string
+  back_line_width: number
+  gradient_start: string
+  gradient_mode: 'linear' | 'center'
+  gradient_angle: number
+  gradient_spread: number
+  gradient_band_offset: number
+  gradient_band_height: number
+  gradient_band_left: number
+  gradient_band_right: number
+  gradient_band_curve: 'linear' | 'soft'
+  gradient_band_edge?: 'top' | 'bottom'
+}
+
+export interface OverlayPlacementLock {
+  when: Record<string, unknown>
+  note: string
+}
+
+export interface OverlayRuleField {
+  key: string
+  label: string
+  group: string
+  kind: 'tag' | 'text' | 'number' | 'days' | 'choice'
+  ops: OverlayChoice[]
+  options: OverlayChoice[]
+  help: string
+  placeholder: string
+  step: number
+  pattern: string
+  needs: string[]
+  suggest: '' | 'list' | 'search'
+  multi: boolean
+  start: number | string | null
+  region: boolean
+  offered: boolean
+}
+
+export interface OverlayRuleValue {
+  value: string
+  label: string
+  note?: string
+  instance?: string
+}
+
+export interface OverlayRuleValues {
+  field: string
+  values: OverlayRuleValue[]
+  unreachable: string[]
+}
+
+export interface OverlayRunRequest {
+  dry_run?: boolean
+  mode?: string | null
+}
+
+export interface OverlayToggle {
+  key: string
+  label: string
+  help?: string
+}
+
+export interface OverlayTypeConfig {
+  enabled: boolean
+  overlays: OverlayDefinition[]
+}
+
+export interface OverlayTypeInfo {
+  canvases: ('poster' | 'card')[]
+  card_schema: OverlayField[] | null
+  card_placement: OverlayPlacement | null
+  key: string
+  label: string
+  description: string
+  order: number
+  targets: string[]
+  needs: string[]
+  hidden_placement: string[]
+  hidden_placement_when: Record<string, Record<string, unknown>> | null
+  placement_lock: OverlayPlacementLock | null
+  multi: boolean
+  group_options: OverlayGroupOptions | null
+  schema: OverlayField[]
+  variants: OverlayVariant[]
+  default_placement: OverlayPlacement
+  default_options: Record<string, unknown>
+}
+
+export interface OverlayTypes {
+  types: OverlayTypeInfo[]
+}
+
+export interface OverlayVariant {
+  key: string
+  label: string
+  option?: string
+  labels?: Record<string, string>
+  group?: string
+  item?: string
+  server?: string
+}
+
+export interface OverlaysConfig {
+  enabled: boolean
+  all_libraries: boolean
+  libraries: string[]
+  badge_server_posters: boolean
+  badge_server_cards: boolean
+  badge_video_frames: boolean
+  prune_plex_uploads: boolean
+  types: Record<string, OverlayTypeConfig>
+}
+
+export interface OverlaysConfigSaved {
+  success: true
+  config: OverlaysConfig
+  badged_count: number
+}
+
+export interface OverlaysRunQueued {
+  success: true
+  job_id: number
+  message: string
+}
+
+export interface OverlaysSettings {
+  config: OverlaysConfig
+  has_tmdb_key: boolean
+  library_configs: SavedLibraryConfig[]
+  badged_count: number
+  borders: OverlayBorderChoice[]
+  server_types: Record<string, string>
+}
+
 export interface PhotoshopQueue {
   items: QueuedPsd[]
 }
@@ -1792,6 +2056,15 @@ export interface ApiRoutes {
   'GET /api/maker-tools/tv-details': { query?: { tmdb_id?: number; tvdb_id?: number }; response: TmdbTvDetails }
   'GET /api/maker-tools/tvdb/images': { query: { media_type: string; tvdb_id?: number; imdb_id?: string; language?: string }; response: TmdbImagesResponse }
   'GET /api/maker-tools/tvdb/season-images': { query: { tvdb_id: number; season_number: number; language?: string }; response: TmdbImagesResponse }
+  'GET /api/overlays/config': { response: OverlaysSettings }
+  'POST /api/overlays/config': { body: Record<string, unknown>; response: OverlaysConfigSaved }
+  'GET /api/overlays/export/options': { response: OverlayExportOptions }
+  'GET /api/overlays/fonts': { response: OverlayFonts }
+  'GET /api/overlays/images/{type_key}': { path: { type_key: string }; query?: { set?: string | null }; response: OverlayImageList }
+  'DELETE /api/overlays/images/{type_key}/{key}': { path: { type_key: string; key: string }; query?: { set?: string | null }; response: OverlayImageRemoved }
+  'GET /api/overlays/rule-values/{field}': { path: { field: string }; query?: { libraries?: string | null; q?: string | null }; response: OverlayRuleValues }
+  'POST /api/overlays/run': { body?: OverlayRunRequest | null; response: OverlaysRunQueued }
+  'GET /api/overlays/types': { response: OverlayTypes }
   'POST /api/posterflow/asset-rename': { body: AssetRenameRequest; response: AssetRenameStarted }
   'GET /api/schedules/': { query?: { job_type?: string | null }; response: ScheduleResponse[] }
   'POST /api/schedules/': { body: ScheduleCreate; response: ScheduleResponse }
