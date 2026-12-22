@@ -139,6 +139,29 @@ describe('PSD calls on a password-protected instance', () => {
   })
 })
 
+describe('exportToPsd download name', () => {
+  it('keeps the server name whole past a semicolon', async () => {
+    const http = await import('../../src/api/http')
+    const client = http.default
+    const originalAdapter = client.defaults.adapter
+    const name = 'Steins;Gate The Movie - Load Region of Déjà Vu (2013) {tmdb-225745} {imdb-tt2967286}.psd'
+    client.defaults.adapter = async (config) => ({
+      data: new Blob(['x']), status: 200, statusText: 'OK', config,
+      headers: { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${name}"` },
+    })
+    try {
+      const api = await import('../../src/api/makerTools')
+      const result = await api.exportToPsd(
+        { title: 'Steins;Gate The Movie - Load Region of Déjà Vu', year: '2013', poster_paths: [], backdrop_paths: [], logo_paths: [] },
+        'Steins;Gate The Movie - Load Region of Déjà Vu', '2013',
+      )
+      expect(result).toMatchObject({ mode: 'download', filename: name })
+    } finally {
+      client.defaults.adapter = originalAdapter
+    }
+  })
+})
+
 describe('poster reminder calls', () => {
   it('send the method, address and body each route takes', async () => {
     const http = await import('../../src/api/http')

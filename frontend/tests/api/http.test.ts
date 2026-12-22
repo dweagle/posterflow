@@ -134,6 +134,45 @@ describe('downloadFile', () => {
     expect(saved).toEqual([{ name: 'Show (2020) - logo.png', auth: 'Bearer pw' }])
   })
 
+  const steinsGate = 'Steins;Gate The Movie - Load Region of Déjà Vu (2013) {tmdb-225745} {imdb-tt2967286}'
+
+  it('keeps a quoted name whole past a semicolon', async () => {
+    serve(`attachment; filename="${steinsGate}.psd"`)
+    await downloadFile('/api/anything')
+    expect(saved[0].name).toBe(`${steinsGate}.psd`)
+  })
+
+  it('takes the full UTF-8 name over the plain one sent beside it', async () => {
+    serve("attachment; filename=\"Amlie (2001) {tmdb-194} - logo.png\"; filename*=UTF-8''Am%C3%A9lie%20%282001%29%20%7Btmdb-194%7D%20-%20logo.png")
+    await downloadFile('/api/anything')
+    expect(saved[0].name).toBe('Amélie (2001) {tmdb-194} - logo.png')
+  })
+
+  it('keeps a name sent both ways whole past a semicolon', async () => {
+    const plain = steinsGate.replace('Déjà', 'Dj')
+    serve(`attachment; filename="${plain}.jpg"; filename*=UTF-8''${encodeURIComponent(`${steinsGate}.jpg`)}`)
+    await downloadFile('/api/anything')
+    expect(saved[0].name).toBe(`${steinsGate}.jpg`)
+  })
+
+  it('uses the plain name when the UTF-8 one is badly encoded', async () => {
+    serve("attachment; filename=\"Show (2020).jpg\"; filename*=UTF-8''Show%E0%A4%A")
+    await downloadFile('/api/anything')
+    expect(saved[0].name).toBe('Show (2020).jpg')
+  })
+
+  it('reads a plain name as written, percent signs included', async () => {
+    serve('attachment; filename="Top 5%25 (2020).jpg"')
+    await downloadFile('/api/anything')
+    expect(saved[0].name).toBe('Top 5%25 (2020).jpg')
+  })
+
+  it('reads a name sent without quotes', async () => {
+    serve('attachment; filename=asset_upload_cache_export.json')
+    await downloadFile('/api/anything')
+    expect(saved[0].name).toBe('asset_upload_cache_export.json')
+  })
+
   it('lets a forced name win over the server name', async () => {
     serve('attachment; filename="server.log"')
     await downloadFile('/api/job-logs/workflow/run.log/download', { name: 'run.log' })

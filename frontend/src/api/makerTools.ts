@@ -1,4 +1,4 @@
-import client, { API_URL } from './http'
+import client, { API_URL, dispositionFilename } from './http'
 import type {
   AddArtworkRequest as AddArtworkBody,
   AddEpisodeCardRequest as AddEpisodeCardBody,
@@ -689,16 +689,8 @@ export const exportToPsd = async (
     // named identically to a saved export (ID-tagged the way IDarr would name it); fall back to
     // the tagless title/year when the header is absent.
     const safeName = titleForFilename.replace(/[<>:"/\\|?*]/g, '').trim()
-    let filename = yearForFilename ? `${safeName} (${yearForFilename}).psd` : `${safeName}.psd`
-    const disposition = (resp.headers['content-disposition'] as string | undefined) ?? ''
-    const dispositionMatch = disposition.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i)
-    if (dispositionMatch?.[1]) {
-      try {
-        filename = decodeURIComponent(dispositionMatch[1].trim())
-      } catch {
-        filename = dispositionMatch[1].trim()
-      }
-    }
+    const filename = dispositionFilename(resp.headers['content-disposition'])
+      ?? (yearForFilename ? `${safeName} (${yearForFilename}).psd` : `${safeName}.psd`)
     // The body is the PSD, so the cleared kept-Gemini refs ride in a header.
     const clearedHeader = (resp.headers['x-gemini-cleared'] as string | undefined) ?? ''
     const clearedRefs = clearedHeader.split(',').filter(Boolean).map((r) => decodeURIComponent(r))

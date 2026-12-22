@@ -110,15 +110,20 @@ export const deleteData = async <T>(url: string, config?: AxiosRequestConfig): P
   return response.data
 }
 
-const dispositionFilename = (header: unknown): string | undefined => {
-  const m = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i.exec(typeof header === 'string' ? header : '')
-  if (!m) return undefined
-  const raw = (m[1] || m[2]).trim()
-  try {
-    return decodeURIComponent(raw)
-  } catch {
-    return raw
+// The file name a Content-Disposition header carries: the UTF-8 form when there is one, else the plain one.
+export const dispositionFilename = (header: unknown): string | undefined => {
+  const value = typeof header === 'string' ? header : ''
+  const encoded = /filename\*\s*=\s*UTF-8''([^;\s]+)/i.exec(value)
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded[1])
+    } catch {
+      // badly encoded, so the plain name is the one to use
+    }
   }
+  // A quoted name runs to its closing quote, so a semicolon inside it is part of the name.
+  const plain = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(value)
+  return (plain?.[1] ?? plain?.[2])?.trim() || undefined
 }
 
 // Fetch a file through the client, so the app password goes with it, and save it.
