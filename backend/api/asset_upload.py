@@ -613,6 +613,22 @@ def get_asset_upload_source_image(
     return FileResponse(str(requested_path))
 
 
+def even_shares(found: list[int], limit: int) -> list[int]:
+    """How many of the limit each server gets: an even share, and what one leaves unused goes to those with more."""
+    shares = [0] * len(found)
+    left = limit
+    while left > 0:
+        wanting = [index for index, count in enumerate(found) if count > shares[index]]
+        if not wanting:
+            break
+        each = max(1, left // len(wanting))
+        for index in wanting:
+            take = min(each, found[index] - shares[index], left)
+            shares[index] += take
+            left -= take
+    return shares
+
+
 @router.get("/asset-upload/plex-search")
 def search_plex_items(
     q: str,
@@ -650,7 +666,7 @@ def search_plex_items(
         else:
             libtypes = list(TITLE_TYPES)
 
-        items: list[Dict[str, Any]] = []
+        found: list[list[Dict[str, Any]]] = []
         seen_keys: set[str] = set()
 
         for instance in plex_instances:
@@ -673,6 +689,7 @@ def search_plex_items(
                 log_error(LogTags.UPLOADER, f"Media server search: error searching on '{instance_name}': {e}")
                 continue
 
+            items: list[Dict[str, Any]] = []
             for result in results:
                 rating_key = result.item_id or None
                 item_key = f"{instance_name}:{rating_key}"
@@ -709,7 +726,11 @@ def search_plex_items(
 
                 if len(items) >= safe_limit:
                     break
+            found.append(items)
 
+        # The servers share the limit, so one with many matches leaves room for the others
+        shares = even_shares([len(items) for items in found], safe_limit)
+        items = [item for server_items, share in zip(found, shares) for item in server_items[:share]]
         return {"query": query, "count": len(items), "items": items}
 
     except HTTPException:

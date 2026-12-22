@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from api.asset_upload import even_shares
 from core.auth import set_password
 from models.drive import Drive
 from models.job import Job
@@ -109,7 +110,7 @@ class _Server:
         self.asked.append((query, media_types, limit))
         if self.error:
             raise self.error
-        return list(self.found)
+        return list(self.found)[:limit]
 
 
 def _servers(monkeypatch, db, **by_name):
@@ -172,10 +173,43 @@ def test_a_search_keeps_to_one_kind_and_skips_a_server_it_cannot_ask(client, tes
     test_db.commit()
 
     answer = _search(client, q="dark", media_type=" Show ", limit=2)
-    # The limit is each server's own: the second server still adds one
-    assert [(item["plex_instance"], item["title"]) for item in answer["items"]] == [("First", "Dark 0"), ("First", "Dark 1"), ("Second", "Dark 0")]
-    assert answer["count"] == 3 and found.asked == [("dark", ["show"], 2), ("dark", ["show"], 2)]
-    assert _search(client, q="dark", limit=0)["count"] == 2
+    assert [(item["plex_instance"], item["title"]) for item in answer["items"]] == [("First", "Dark 0"), ("Second", "Dark 0")]
+    assert answer["count"] == 2 and found.asked == [("dark", ["show"], 2), ("dark", ["show"], 2)]
+    assert _search(client, q="dark", limit=0)["count"] == 1
+
+
+def _titles(count):
+    return _Server([MediaServerItem(item_id=str(number), item_type="movie", title=f"Title {number}") for number in range(count)])
+
+
+def test_a_searchs_limit_is_shared_evenly_between_the_servers(client, test_db, monkeypatch):
+    def shared(limit=25, **by_name):
+        test_db.query(Setting).filter(Setting.key == "plex_instances").delete()
+        _servers(monkeypatch, test_db, **by_name)
+        answer = _search(client, q="the", limit=limit)
+        assert answer["count"] == len(answer["items"])
+        return [(item["plex_instance"], item["title"]) for item in answer["items"]]
+
+    def each(listed, *names):
+        return [sum(1 for name, _ in listed if name == wanted) for wanted in names]
+
+    assert each(shared(Plex=_titles(40), Jellyfin=_titles(40), Tofa=_titles(40)), "Plex", "Jellyfin", "Tofa") == [9, 8, 8]
+    assert each(shared(Plex=_titles(40), Tofa=_titles(40)), "Plex", "Tofa") == [13, 12]
+    assert each(shared(Plex=_titles(40)), "Plex") == [25]
+    # What one server leaves unused goes to those with more, and a search that fits is listed whole
+    assert each(shared(Plex=_titles(40), Jellyfin=_titles(1), Tofa=_titles(3)), "Plex", "Jellyfin", "Tofa") == [21, 1, 3]
+    assert each(shared(Plex=_titles(4), Jellyfin=_titles(4), Tofa=_titles(5)), "Plex", "Jellyfin", "Tofa") == [4, 4, 5]
+    # Each server's titles stay together, its first ones kept
+    assert shared(limit=4, Plex=_titles(3), Tofa=_titles(3)) == [("Plex", "Title 0"), ("Plex", "Title 1"), ("Tofa", "Title 0"), ("Tofa", "Title 1")]
+
+
+def test_even_shares_of_a_limit():
+    assert even_shares([], 25) == []
+    assert even_shares([0, 0], 25) == [0, 0]
+    assert even_shares([30, 30, 30], 25) == [9, 8, 8]
+    assert even_shares([30, 2, 30], 25) == [12, 2, 11]
+    # Fewer places than servers: the first servers get them
+    assert even_shares([5, 5, 5, 5], 2) == [1, 1, 0, 0]
 
 
 # ---------------------------------------------------------------- the webhook token
