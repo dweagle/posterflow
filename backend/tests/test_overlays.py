@@ -27,11 +27,15 @@ from util.media_server.types import MediaServerItem
 TODAY = date.today()
 
 
-@pytest.fixture(autouse=True)
-def one_today(monkeypatch):
-    """The overlay code and these tests count from the same day, even in a run that passes midnight."""
+def count_from_today(monkeypatch):
+    """The overlay code and the tests count from the same day, even in a run that passes midnight."""
     for module in (finales_mod, rules_mod, server_mod, status_mod):
         monkeypatch.setattr(module, "today_in_app_tz", lambda: TODAY)
+
+
+@pytest.fixture(autouse=True)
+def one_today(monkeypatch):
+    count_from_today(monkeypatch)
 
 
 def _iso(days: int) -> str:

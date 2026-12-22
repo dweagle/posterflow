@@ -7,7 +7,7 @@ import json
 import time
 import zipfile
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import timedelta
 from xml.etree.ElementTree import Element
 
 import pytest
@@ -29,10 +29,15 @@ from services.plex_bundles import plex_bundle_dir, plex_uploads_dir, prune_plex_
 from services.poster_tools import IMAGE_KINDS, RESET_DEFAULT_KINDS, PosterTools, kind_applies, server_kind
 from test_media_server_jellyfin import make_client as make_jellyfin
 from test_media_server_plex import FakeSection, _video, make_client as make_plex
-from test_overlays import INSTANCE, LIBRARIES, FakeClient, FakeMetadata, _engine, _item, _Resp, _sources, _state_items
+from test_overlays import INSTANCE, LIBRARIES, TODAY, FakeClient, FakeMetadata, _engine, _item, _Resp, _sources, _state_items, count_from_today
 from util.media_server.jellyfin import JellyfinClient
 from util.media_server.plex import PlexClient, bundle_identity
 from util.media_server.types import IMAGE_KIND_CARD, IMAGE_KIND_POSTER, MediaServerItem
+
+
+@pytest.fixture(autouse=True)
+def one_today(monkeypatch):
+    count_from_today(monkeypatch)
 
 
 @pytest.fixture
@@ -291,7 +296,7 @@ def test_episode_info_adds_the_episodes_name():
     assert _shown(info.resolve_variant("", {**opts, "name": "below"})) == "S02E05\n[Episode Title]"
     # The name is the server's as it stands, made up or not, whenever the episode airs: out long ago, still to come, or with no air date.
     aired, coming, undated = {"release_date": "2013-09-12"}, {"release_date": "2999-01-01"}, {}
-    for when in (aired, {"release_date": date.today().isoformat()}, coming, undated):
+    for when in (aired, {"release_date": TODAY.isoformat()}, coming, undated):
         for current in ("Episode 5", "episode #5", "Episode #2.5", "TBA", "tbd"):
             assert _shown(info.resolve(_ctx(episode_title=current, **when), opts, {})) == f"S02E05 · [{current}]"
     assert _shown(info.resolve(_ctx(episode_title="TBA", **coming), {**opts, "name": "above"}, {})) == "[TBA]\nS02E05"
@@ -1344,7 +1349,7 @@ def test_with_frames_off_a_badge_drawn_on_a_frame_moves_to_the_still_or_gives_th
 
 
 def _days_ago(days):
-    return (date.today() - timedelta(days=days)).isoformat()
+    return (TODAY - timedelta(days=days)).isoformat()
 
 
 def _frame_show(test_db, *, aired, cfg=None):
