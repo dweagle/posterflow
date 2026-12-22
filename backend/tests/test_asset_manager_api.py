@@ -691,27 +691,6 @@ def test_border_replacer_starts_successfully(client, test_db, monkeypatch, tmp_p
     assert json.loads(job.args) == {"args": [job.id, True, "incremental"], "kwargs": {}}
 
 
-def test_flow_config_round_trip(client):
-    """Flow config should save and then load with updated values."""
-    payload = {
-        "sync_drives": {"enabled": True, "stop_on_error": False},
-        "rename_posters": {"enabled": True, "stop_on_error": True},
-        "detect_unmatched": {"enabled": False, "stop_on_error": False},
-        "border_replacer": {"enabled": True, "stop_on_error": False},
-        "asset_upload": {"enabled": False, "stop_on_error": False},
-    }
-
-    save_response = client.post("/api/posterflow/flow/config", json=payload)
-    assert save_response.status_code == 200
-    assert save_response.json()["success"] is True
-
-    get_response = client.get("/api/posterflow/flow/config")
-    assert get_response.status_code == 200
-    data = get_response.json()
-    assert data["border_replacer"]["enabled"] is True
-    assert data["detect_unmatched"]["enabled"] is False
-
-
 def _flow_runs_queued(monkeypatch):
     """The workflow jobs the Run button hands to the queue, as (job id, dry run, config)."""
     queued = []
@@ -924,28 +903,6 @@ def test_flow_forward_maps_legacy_rename_posters_config(test_db, monkeypatch):
 
     # Forward-map made rename_assets enabled → poster rename ran (default include = posters).
     assert "rename_posters" in call_order
-
-
-def test_flow_config_save_returns_500_when_storage_fails(client, monkeypatch):
-    """Flow config save should return 500 when persistence layer raises."""
-    import api.asset_manager as asset_manager_module
-
-    def _fail_upsert(*_args, **_kwargs):
-        raise RuntimeError("simulated storage failure")
-
-    monkeypatch.setattr(asset_manager_module, "upsert_setting", _fail_upsert)
-
-    payload = {
-        "sync_drives": {"enabled": True, "stop_on_error": False},
-        "rename_posters": {"enabled": True, "stop_on_error": True},
-        "detect_unmatched": {"enabled": True, "stop_on_error": False},
-        "border_replacer": {"enabled": False, "stop_on_error": False},
-        "asset_upload": {"enabled": False, "stop_on_error": False},
-    }
-
-    response = client.post("/api/posterflow/flow/config", json=payload)
-    assert response.status_code == 500
-    assert "Error saving flow config" in response.json()["detail"]
 
 
 def test_flow_run_returns_500_and_releases_lock_when_create_job_fails(client, monkeypatch):

@@ -76,10 +76,7 @@ NOT_TYPED: tuple[str, ...] = (
     "GET /api/stats/posters/{poster_id}/image",
 )
 # Routes of a typed router that wait their turn, so a big file can join a group of routes at a time. Until then the frontend writes their address itself
-NOT_YET_TYPED: tuple[str, ...] = (
-    "GET /api/posterflow/flow/config",
-    "POST /api/posterflow/flow/config",
-)
+NOT_YET_TYPED: tuple[str, ...] = ()
 # Every route of a typed router the writer leaves out, for good or for now
 LEFT_OUT = NOT_TYPED + NOT_YET_TYPED
 

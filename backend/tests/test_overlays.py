@@ -1893,10 +1893,11 @@ def test_overlays_api_preview_never_queries_the_media_server_for_border_rules(cl
 
 def test_workflow_has_no_overlays_step(client, test_db):
     """Badges ride on Asset Upload now; a saved config that still names the old step is ignored."""
-    assert "overlays" not in client.get("/api/posterflow/flow/config").json()
-    body = {**client.get("/api/posterflow/flow/config").json(), "overlays": {"enabled": True, "stop_on_error": True}}
-    assert client.post("/api/posterflow/flow/config", json=body).json()["success"] is True
-    assert "overlays" not in client.get("/api/posterflow/flow/config").json()
+    made = client.post("/api/posterflow/workflows", json={"name": "Nightly"}).json()
+    assert "overlays" not in made["config"]
+    body = {"config": {**made["config"], "overlays": {"enabled": True, "stop_on_error": True}}}
+    assert "overlays" not in client.put(f"/api/posterflow/workflows/{made['id']}", json=body).json()["config"]
+    assert "overlays" not in client.get("/api/posterflow/workflows").json()[0]["config"]
 
 
 def test_overlays_job_is_a_noop_when_off_and_nothing_badged(test_db, isolated_overlay_files, monkeypatch):

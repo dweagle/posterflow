@@ -81,7 +81,6 @@ SETTING_POSTER_ASSET_FOLDERS = "poster_asset_folders"
 SETTING_ASSET_RENAMER_STATS = "asset_renamer_stats"
 SETTING_POSTER_DRIVE_PRIORITY = "poster_drive_priority"
 SETTING_BORDER_REPLACER_MODE = "border_replacer_mode"
-SETTING_POSTER_FLOW_CONFIG = "poster_flow_config"
 
 # One workflow from the Run button at a time: the job it last queued (id and start), held while that job waits or runs
 _flow_lock = threading.Lock()
@@ -1614,38 +1613,6 @@ def _normalize_flow_config(parsed: Any) -> Dict[str, Any]:
     else:
         normalized["cleanup_assets"] = dict(default_cleanup_config)
     return normalized
-
-
-@router.get("/flow/config")
-def get_flow_config(db: Session = Depends(get_db)) -> Dict[str, Any]:
-    try:
-        flow_setting = get_setting(db, SETTING_POSTER_FLOW_CONFIG)
-        parsed = json.loads(flow_setting.value) if flow_setting else {}
-        return _normalize_flow_config(parsed)
-
-    except Exception as e:
-        log_error(LogTags.WORKFLOW, f"Error getting flow config: {e}\n{traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail="Error getting flow config")
-
-
-@router.post("/flow/config")
-def save_flow_config(
-    flow_config: FlowConfig,
-    db: Session = Depends(get_db)
-) -> Dict[str, bool]:
-    try:
-        flow_data = flow_config.model_dump()
-
-        upsert_setting(db, SETTING_POSTER_FLOW_CONFIG, json.dumps(flow_data))
-
-        db.commit()
-        log_user_action("Saved flow configuration")
-        return {"success": True}
-
-    except Exception as e:
-        db.rollback()
-        log_error(LogTags.WORKFLOW, f"Error saving flow config: {e}\n{traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail="Error saving flow config")
 
 
 def _workflow_to_response(wf: Workflow) -> WorkflowResponse:
