@@ -1317,7 +1317,7 @@ def test_removing_manual_media_answers_the_id_it_removed(client, test_db):
 # ---------------------------------------------------------------- workflows
 
 
-# A workflow's steps when it says nothing of them
+# A new workflow's steps
 EVERY_STEP = {
     "idarr": {"enabled": False, "stop_on_error": False, "scope_indices": [], "sync_after_run": False},
     "sync_drives": {"enabled": True, "stop_on_error": True, "posters": True, "artwork": False},
@@ -1327,6 +1327,10 @@ EVERY_STEP = {
     "asset_upload": {"enabled": False, "stop_on_error": False},
     "cleanup_assets": {"enabled": True, "delete_unknown": False},
 }
+
+
+# The steps of a saved workflow that names none: a run skips each, so each is off
+NO_STEP = {step: {**values, "enabled": False} for step, values in EVERY_STEP.items()}
 
 
 def _steps(**said):
@@ -1354,9 +1358,11 @@ def test_workflows_are_listed_in_the_order_made_with_every_step_filled_in(client
     )
     rows = [
         _workflow(test_db, "Whole", whole, default=True),
-        _workflow(test_db, "Nothing said", {}),
+        _workflow(test_db, "No step named", {}),
         _workflow(test_db, "Unreadable", "not json"),
         _workflow(test_db, "A list", [1, 2]),
+        # Saved before the cleanup and IDarr steps existed
+        _workflow(test_db, "Before cleanup", {step: values for step, values in EVERY_STEP.items() if step not in ("cleanup_assets", "idarr")}),
         # As earlier versions kept them: the rename as two steps, detection with a pick per kind, steps with keys missing
         _workflow(test_db, "Earlier", {
             "rename_posters": {"enabled": False, "stop_on_error": False}, "rename_artwork": {"enabled": True},
@@ -1371,10 +1377,12 @@ def test_workflows_are_listed_in_the_order_made_with_every_step_filled_in(client
     listed = client.get(f"{BASE}/workflows")
     assert listed.status_code == 200 and _differences(listed.json(), [
         {"id": rows[0].id, "name": "Whole", "is_default": True, "config": whole},
-        {"id": rows[1].id, "name": "Nothing said", "is_default": False, "config": EVERY_STEP},
+        {"id": rows[1].id, "name": "No step named", "is_default": False, "config": NO_STEP},
+        # What cannot be read runs as a new workflow would
         {"id": rows[2].id, "name": "Unreadable", "is_default": False, "config": EVERY_STEP},
         {"id": rows[3].id, "name": "A list", "is_default": False, "config": EVERY_STEP},
-        {"id": rows[4].id, "name": "Earlier", "is_default": False, "config": _steps(
+        {"id": rows[4].id, "name": "Before cleanup", "is_default": False, "config": _steps(cleanup_assets={"enabled": False, "delete_unknown": False})},
+        {"id": rows[5].id, "name": "Earlier", "is_default": False, "config": _steps(
             rename_assets={"enabled": True, "stop_on_error": False},
             detect_unmatched={"enabled": False, "stop_on_error": False},
             cleanup_assets={"enabled": False, "delete_unknown": True},

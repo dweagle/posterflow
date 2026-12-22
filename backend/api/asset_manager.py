@@ -1516,7 +1516,7 @@ def delete_manual_media(entry_id: int, db: Session = Depends(get_db)) -> ManualM
 
 
 def _normalize_flow_config(parsed: Any) -> Dict[str, Any]:
-    """Coerce a raw stored flow config into the full, well-shaped step config."""
+    """Every step of a saved workflow, as the page shows it. A run skips a step the workflow does not name, so it is shown as off."""
     default_step_config: Dict[str, Dict[str, bool]] = {
         "rename_assets": {"enabled": True, "stop_on_error": True},
         "border_replacer": {"enabled": False, "stop_on_error": True},
@@ -1561,6 +1561,9 @@ def _normalize_flow_config(parsed: Any) -> Dict[str, Any]:
             },
         }
 
+    def off(step: Dict[str, Any]) -> Dict[str, Any]:
+        return {**step, "enabled": False}
+
     normalized: Dict[str, Any] = {"idarr": dict(default_idarr_config)}
     idarr_value = parsed.get("idarr")
     if isinstance(idarr_value, dict):
@@ -1575,15 +1578,15 @@ def _normalize_flow_config(parsed: Any) -> Dict[str, Any]:
         value = parsed.get(key)
         if isinstance(value, dict):
             normalized[key] = {
-                "enabled": bool(value.get("enabled", default_step_config[key]["enabled"])),
+                "enabled": bool(value.get("enabled", False)),
                 "stop_on_error": bool(value.get("stop_on_error", default_step_config[key]["stop_on_error"])),
             }
         else:
-            normalized[key] = dict(default_step_config[key])
+            normalized[key] = off(default_step_config[key])
     sync_value = parsed.get("sync_drives")
     if isinstance(sync_value, dict):
         normalized["sync_drives"] = {
-            "enabled": bool(sync_value.get("enabled", True)),
+            "enabled": bool(sync_value.get("enabled", False)),
             "stop_on_error": bool(sync_value.get("stop_on_error", True)),
             # Configs saved before artwork drives existed have neither key. Posters
             # default on (that's what the step always did); artwork is opt-in, matching
@@ -1592,17 +1595,17 @@ def _normalize_flow_config(parsed: Any) -> Dict[str, Any]:
             "artwork": bool(sync_value.get("artwork", False)),
         }
     else:
-        normalized["sync_drives"] = dict(default_sync_config)
+        normalized["sync_drives"] = off(default_sync_config)
 
     detect_value = parsed.get("detect_unmatched")
     if isinstance(detect_value, dict):
         # One slot-aware pass covers posters AND artwork — no per-asset toggle here.
         normalized["detect_unmatched"] = {
-            "enabled": bool(detect_value.get("enabled", True)),
+            "enabled": bool(detect_value.get("enabled", False)),
             "stop_on_error": bool(detect_value.get("stop_on_error", True)),
         }
     else:
-        normalized["detect_unmatched"] = dict(default_detect_config)
+        normalized["detect_unmatched"] = off(default_detect_config)
 
     cleanup_value = parsed.get("cleanup_assets")
     if isinstance(cleanup_value, dict):
@@ -1611,7 +1614,7 @@ def _normalize_flow_config(parsed: Any) -> Dict[str, Any]:
             "delete_unknown": bool(cleanup_value.get("delete_unknown", False)),
         }
     else:
-        normalized["cleanup_assets"] = dict(default_cleanup_config)
+        normalized["cleanup_assets"] = off(default_cleanup_config)
     return normalized
 
 
@@ -1619,7 +1622,8 @@ def _workflow_to_response(wf: Workflow) -> WorkflowResponse:
     try:
         config = _normalize_flow_config(json.loads(wf.config))
     except (ValueError, TypeError):
-        config = _normalize_flow_config({})
+        # Steps that cannot be read run as a new workflow's
+        config = _normalize_flow_config(None)
     return WorkflowResponse(id=wf.id, name=wf.name, is_default=bool(wf.is_default), config=FlowConfig(**config))
 
 

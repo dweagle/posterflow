@@ -14,6 +14,7 @@ import pytest
 
 from models.job import Job, JOB_STATUS_COMPLETED, update_job_state
 from models.setting import Setting
+from models.workflow import Workflow, get_workflow_config
 import modules.cleanup as cleanup_module
 import modules.flow as flow_module
 
@@ -167,12 +168,12 @@ def run_flow_cleanup(test_db, monkeypatch):
     monkeypatch.setattr(flow_module, "SessionLocal", lambda: test_db)
     monkeypatch.setattr(test_db, "close", lambda: None, raising=False)
 
-    def _go():
+    def _go(steps=None):
         job = Job(job_type="workflow", status="pending", progress=0, message="Queued")
         test_db.add(job)
         test_db.commit()
         test_db.refresh(job)
-        flow_module.run_flow_background_job(job.id, dry_run=False)
+        flow_module.run_flow_background_job(job.id, dry_run=False, config_override=steps)
         return cleanup_calls
 
     return _go
@@ -184,6 +185,24 @@ def test_cleanup_runs_when_rename_is_enabled(test_db, run_flow_cleanup):
     calls = run_flow_cleanup()
 
     assert len(calls) == 1, "cleanup should run once when rename is on and cleanup is checked"
+
+
+def test_a_workflow_saved_before_the_cleanup_step_is_listed_as_it_runs(client, test_db, run_flow_cleanup):
+    """A run skips a step the saved workflow does not name, so the page shows that step as off."""
+    saved = {
+        "sync_drives": {"enabled": False, "stop_on_error": True},
+        "rename_assets": {"enabled": True, "stop_on_error": True},
+        "detect_unmatched": {"enabled": False, "stop_on_error": True},
+        "border_replacer": {"enabled": False, "stop_on_error": True},
+        "asset_upload": {"enabled": False, "stop_on_error": False},
+    }
+    workflow = Workflow(name="Default", config=json.dumps(saved), is_default=True)
+    test_db.add(workflow)
+    test_db.commit()
+
+    listed = client.get("/api/posterflow/workflows").json()[0]["config"]
+    assert (listed["rename_assets"]["enabled"], listed["cleanup_assets"]) == (True, {"enabled": False, "delete_unknown": False})
+    assert run_flow_cleanup(get_workflow_config(test_db, workflow.id)) == []
 
 
 def test_cleanup_reuses_the_renames_media_and_artwork_scan(test_db, run_flow_cleanup):
