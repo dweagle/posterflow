@@ -77,10 +77,6 @@ NOT_TYPED: tuple[str, ...] = (
 )
 # Routes of a typed router that wait their turn, so a big file can join a group of routes at a time. Until then the frontend writes their address itself
 NOT_YET_TYPED: tuple[str, ...] = (
-    "GET /api/posterflow/auto-run-border",
-    "POST /api/posterflow/auto-run-border",
-    "GET /api/posterflow/auto-run-cleanup",
-    "POST /api/posterflow/auto-run-cleanup",
     "POST /api/posterflow/detect-unmatched",
     "GET /api/posterflow/flow/config",
     "POST /api/posterflow/flow/config",
@@ -88,7 +84,6 @@ NOT_YET_TYPED: tuple[str, ...] = (
     "GET /api/posterflow/manual-media",
     "POST /api/posterflow/manual-media",
     "DELETE /api/posterflow/manual-media/{entry_id}",
-    "GET /api/posterflow/scan",
     "GET /api/posterflow/stats",
     "GET /api/posterflow/stats/items",
     "GET /api/posterflow/unmatched-ignore-items",

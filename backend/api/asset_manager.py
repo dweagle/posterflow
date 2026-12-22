@@ -79,9 +79,6 @@ SETTING_POSTER_ACTION_TYPE = "poster_action_type"
 SETTING_POSTER_ASSET_FOLDERS = "poster_asset_folders"
 SETTING_ASSET_RENAMER_STATS = "asset_renamer_stats"
 SETTING_POSTER_DRIVE_PRIORITY = "poster_drive_priority"
-SETTING_AUTO_RUN_BORDER = "auto_run_border"
-SETTING_AUTO_RUN_CLEANUP = "auto_run_cleanup"
-SETTING_CLEANUP_DELETE_UNKNOWN = "cleanup_delete_unknown"
 SETTING_BORDER_REPLACER_MODE = "border_replacer_mode"
 SETTING_POSTER_FLOW_CONFIG = "poster_flow_config"
 
@@ -868,93 +865,6 @@ def save_drive_priority(
         db.rollback()
         log_error(LogTags.RENAMER, f"Error saving drive priority: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail="Error saving drive priority")
-
-
-@router.get("/auto-run-border")
-def get_auto_run_border(db: Session = Depends(get_db)) -> Dict[str, bool]:
-    """
-    Get auto-run border replacer setting.
-    """
-    try:
-        setting = get_setting(db, SETTING_AUTO_RUN_BORDER)
-        return {"enabled": setting.value.lower() == "true" if setting else False}
-    except Exception as e:
-        log_error(LogTags.RENAMER, f"Error getting auto-run border setting: {e}\n{traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail="Error getting auto-run border setting")
-
-
-@router.post("/auto-run-border")
-def save_auto_run_border(
-    enabled: bool,
-    db: Session = Depends(get_db)
-) -> Dict[str, bool]:
-    """
-    Save auto-run border replacer setting.
-    """
-    try:
-        upsert_setting(db, SETTING_AUTO_RUN_BORDER, "true" if enabled else "false")
-
-        db.commit()
-
-        log_user_action(
-            f"Auto-run border replacer {'enabled' if enabled else 'disabled'}",
-            setting_key=SETTING_AUTO_RUN_BORDER,
-            value=enabled
-        )
-
-        return {"success": True}
-    except Exception as e:
-        db.rollback()
-        log_error(LogTags.RENAMER, f"Error saving auto-run border setting: {e}\n{traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail="Error saving auto-run border setting")
-
-
-@router.get("/auto-run-cleanup")
-def get_auto_run_cleanup(db: Session = Depends(get_db)) -> Dict[str, bool]:
-    """Get the asset-cleanup toggle (and its delete-unknown sub-toggle)."""
-    try:
-        enabled_setting = get_setting(db, SETTING_AUTO_RUN_CLEANUP)
-        delete_unknown_setting = get_setting(db, SETTING_CLEANUP_DELETE_UNKNOWN)
-        return {
-            "enabled": enabled_setting.value.lower() == "true" if enabled_setting else True,
-            "delete_unknown": delete_unknown_setting.value.lower() == "true" if delete_unknown_setting else False,
-        }
-    except Exception as e:
-        log_error(LogTags.CLEANUP, f"Error getting auto-run cleanup setting: {e}\n{traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail="Error getting auto-run cleanup setting")
-
-
-@router.post("/auto-run-cleanup")
-def save_auto_run_cleanup(
-    enabled: bool,
-    delete_unknown: bool = False,
-    db: Session = Depends(get_db)
-) -> Dict[str, bool]:
-    """Save the asset-cleanup toggle (and its delete-unknown sub-toggle)."""
-    try:
-        upsert_setting(db, SETTING_AUTO_RUN_CLEANUP, "true" if enabled else "false")
-        upsert_setting(db, SETTING_CLEANUP_DELETE_UNKNOWN, "true" if delete_unknown else "false")
-        db.commit()
-        log_user_action(
-            f"Auto-run asset cleanup {'enabled' if enabled else 'disabled'}"
-            f"{' (delete unknown)' if delete_unknown else ''}",
-            setting_key=SETTING_AUTO_RUN_CLEANUP,
-            value=enabled,
-            delete_unknown=delete_unknown,
-        )
-        return {"success": True}
-    except Exception as e:
-        db.rollback()
-        log_error(LogTags.CLEANUP, f"Error saving auto-run cleanup setting: {e}\n{traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail="Error saving auto-run cleanup setting")
-
-
-@router.get("/scan")
-def scan_poster_directory(source_path: Optional[str] = None, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """
-    Scan poster directory (placeholder for future implementation).
-    """
-    return {"scanned": 0, "found": []}
 
 
 @router.get("/unmatched-stats")
