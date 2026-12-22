@@ -4,36 +4,35 @@ from unittest.mock import MagicMock, patch
 from services.discord_notifications import (
     DISCORD_NOTIFICATION_FEATURES,
     _format_title,
-    _is_valid_discord_webhook,
-    _normalize_features,
     _truncate,
     send_discord_notification,
 )
+from util.discord_settings import discord_features, is_discord_webhook
 
 
 # ---------------------------------------------------------------------------
-# _is_valid_discord_webhook
+# is_discord_webhook
 # ---------------------------------------------------------------------------
 
 
 def test_valid_discord_webhook_accepts_discord_url():
-    assert _is_valid_discord_webhook("https://discord.com/api/webhooks/123/abc") is True
+    assert is_discord_webhook("https://discord.com/api/webhooks/123/abc") is True
 
 
 def test_valid_discord_webhook_accepts_discordapp_url():
-    assert _is_valid_discord_webhook("https://discordapp.com/api/webhooks/123/abc") is True
+    assert is_discord_webhook("https://discordapp.com/api/webhooks/123/abc") is True
 
 
 def test_valid_discord_webhook_rejects_empty_string():
-    assert _is_valid_discord_webhook("") is False
+    assert is_discord_webhook("") is False
 
 
 def test_valid_discord_webhook_rejects_arbitrary_url():
-    assert _is_valid_discord_webhook("https://example.com/webhook") is False
+    assert is_discord_webhook("https://example.com/webhook") is False
 
 
 def test_valid_discord_webhook_rejects_none():
-    assert _is_valid_discord_webhook(None) is False  # type: ignore[arg-type]
+    assert is_discord_webhook(None) is False
 
 
 # ---------------------------------------------------------------------------
@@ -88,34 +87,34 @@ def test_format_title_does_not_double_prefix():
 
 
 # ---------------------------------------------------------------------------
-# _normalize_features
+# discord_features
 # ---------------------------------------------------------------------------
 
 
 def test_normalize_features_returns_all_keys_when_none():
-    result = _normalize_features(None)
+    result = discord_features(None)
     for key in DISCORD_NOTIFICATION_FEATURES:
         assert key in result
-        assert result[key]["enabled"] is False
+        assert result[key].enabled is False
 
 
 def test_normalize_features_merges_provided_values():
-    result = _normalize_features({"sync": {"enabled": True, "on_success": False}})
-    assert result["sync"]["enabled"] is True
-    assert result["sync"]["on_success"] is False
+    result = discord_features({"sync": {"enabled": True, "on_success": False}})
+    assert result["sync"].enabled is True
+    assert result["sync"].on_success is False
     # Other features should remain at defaults
-    assert result["workflow"]["enabled"] is False
+    assert result["workflow"].enabled is False
 
 
 def test_normalize_features_ignores_unknown_keys():
-    result = _normalize_features({"unknown_feature": {"enabled": True}})
+    result = discord_features({"unknown_feature": {"enabled": True}})
     assert "unknown_feature" not in result
 
 
 def test_normalize_features_handles_non_dict_feature_value():
     # A feature set to a non-dict value should be ignored (use defaults)
-    result = _normalize_features({"sync": "invalid"})
-    assert result["sync"]["enabled"] is False
+    result = discord_features({"sync": "invalid"})
+    assert result["sync"].enabled is False
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +155,7 @@ def _make_db_with_config(
         return setting
 
     db = MagicMock()
-    with patch("services.discord_notifications.get_setting", side_effect=mock_get_setting):
+    with patch("util.discord_settings.get_setting", side_effect=mock_get_setting):
         return db, mock_get_setting
 
 
@@ -168,7 +167,7 @@ def test_send_discord_notification_returns_false_when_disabled():
         s.value = "false" if key == "discord_notifications_enabled" else ""
         return s
 
-    with patch("services.discord_notifications.get_setting", side_effect=mock_get_setting):
+    with patch("util.discord_settings.get_setting", side_effect=mock_get_setting):
         result = send_discord_notification(
             db,
             feature_key="sync",
@@ -192,7 +191,7 @@ def test_send_discord_notification_returns_false_for_invalid_webhook():
             s.value = ""
         return s
 
-    with patch("services.discord_notifications.get_setting", side_effect=mock_get_setting):
+    with patch("util.discord_settings.get_setting", side_effect=mock_get_setting):
         result = send_discord_notification(
             db,
             feature_key="sync",
@@ -246,7 +245,7 @@ def test_send_discord_notification_posts_to_webhook_and_returns_true():
     mock_response = MagicMock()
     mock_response.status_code = 204
 
-    with patch("services.discord_notifications.get_setting", side_effect=mock_get_setting):
+    with patch("util.discord_settings.get_setting", side_effect=mock_get_setting):
         with patch("requests.post", return_value=mock_response) as mock_post:
             result = send_discord_notification(
                 db,
@@ -281,7 +280,7 @@ def test_send_discord_notification_returns_false_when_feature_disabled():
             return None
         return s
 
-    with patch("services.discord_notifications.get_setting", side_effect=mock_get_setting):
+    with patch("util.discord_settings.get_setting", side_effect=mock_get_setting):
         with patch("requests.post") as mock_post:
             result = send_discord_notification(
                 db,
@@ -844,7 +843,7 @@ def test_sender_keeps_every_field_of_a_full_upload_embed():
         }.get(key, "")
         return s
 
-    with patch("services.discord_notifications.get_setting", side_effect=mock_get_setting), \
+    with patch("util.discord_settings.get_setting", side_effect=mock_get_setting), \
          patch("services.discord_notifications.requests.post") as post:
         post.return_value = MagicMock(status_code=204)
         send_discord_notification(

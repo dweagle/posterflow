@@ -26,6 +26,7 @@ from services.apprise_notifications import (
     send_apprise_test_notification,
 )
 from services.discord_notifications import DISCORD_NOTIFICATION_FEATURES
+from util.discord_settings import DiscordNotificationFeatureConfig, DiscordNotificationSettings, discord_features, is_discord_webhook, saved_discord_settings
 from util.media_types import LIBRARY_TYPES
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -682,19 +683,6 @@ class NotificationTestSent(BaseModel):
     message: str
 
 
-class DiscordNotificationFeatureConfig(AnswerModel):
-    enabled: bool = False
-    on_success: bool = True
-    on_error: bool = True
-    include_summary: bool = True
-    include_details: bool = True
-    webhook_url: str = ""
-    mention: str = ""
-    mention_on_error: bool = True
-    mention_on_success: bool = False
-    mention_on_info: bool = False
-
-
 class DiscordNotificationConfigRequest(BaseModel):
     enabled: bool = False
     webhook_url: str = ""
@@ -703,55 +691,6 @@ class DiscordNotificationConfigRequest(BaseModel):
     mention_on_success: bool = False
     mention_on_info: bool = False
     features: Dict[str, DiscordNotificationFeatureConfig]
-
-
-class DiscordNotificationSettings(BaseModel):
-    enabled: bool
-    webhook_url: str  # the mask when one is saved
-    mention: str
-    mention_on_error: bool
-    mention_on_success: bool
-    mention_on_info: bool
-    features: Dict[str, DiscordNotificationFeatureConfig]
-
-
-def _default_discord_features() -> Dict[str, Dict[str, Any]]:
-    return {
-        key: DiscordNotificationFeatureConfig().model_dump()
-        for key in DISCORD_NOTIFICATION_FEATURES
-    }
-
-
-def _normalize_discord_features(features: Dict[str, Any] | None) -> Dict[str, Dict[str, Any]]:
-    normalized = _default_discord_features()
-    if not isinstance(features, dict):
-        return normalized
-
-    for key in DISCORD_NOTIFICATION_FEATURES:
-        candidate = features.get(key)
-        if isinstance(candidate, BaseModel):
-            candidate = candidate.model_dump()
-        elif hasattr(candidate, "dict") and callable(getattr(candidate, "dict")):
-            candidate = candidate.dict()
-        if not isinstance(candidate, dict):
-            continue
-        normalized_candidate: Dict[str, Any] | None = None
-        try:
-            normalized_candidate = DiscordNotificationFeatureConfig(**candidate).model_dump()
-        except Exception:
-            normalized_candidate = None
-        if normalized_candidate is None:
-            continue
-        normalized[key] = normalized_candidate
-
-    return normalized
-
-
-def _is_valid_discord_webhook(webhook_url: str) -> bool:
-    trimmed = webhook_url.strip()
-    return trimmed.startswith("https://discord.com/api/webhooks/") or trimmed.startswith(
-        "https://discordapp.com/api/webhooks/"
-    )
 
 
 def _mask_webhook(webhook_url: str) -> str:
@@ -763,62 +702,15 @@ def _mask_webhook(webhook_url: str) -> str:
 
 @router.get("/notifications/discord")
 def get_discord_notification_config(db: Session = Depends(get_db)) -> DiscordNotificationSettings:
-    """Get Discord notification configuration and per-feature toggles."""
-    enabled_raw = get_setting(db, "discord_notifications_enabled")
-    webhook_raw = get_setting(db, "discord_notifications_webhook_url")
-    features_raw = get_setting(db, "discord_notifications_features")
-    mention_raw = get_setting(db, "discord_notifications_mention")
-    mention_on_error_raw = get_setting(db, "discord_notifications_mention_on_error")
-    mention_on_success_raw = get_setting(db, "discord_notifications_mention_on_success")
-    mention_on_info_raw = get_setting(db, "discord_notifications_mention_on_info")
-
-    enabled = (
-        enabled_raw.value.strip().lower() == "true"
-        if enabled_raw and enabled_raw.value is not None
-        else False
-    )
-    webhook_url = webhook_raw.value if webhook_raw and webhook_raw.value else ""
-    mention = mention_raw.value.strip() if mention_raw and mention_raw.value else ""
-    mention_on_error = (
-        mention_on_error_raw.value.strip().lower() != "false"
-        if mention_on_error_raw and mention_on_error_raw.value
-        else True
-    )
-    mention_on_success = (
-        mention_on_success_raw.value.strip().lower() == "true"
-        if mention_on_success_raw and mention_on_success_raw.value
-        else False
-    )
-    mention_on_info = (
-        mention_on_info_raw.value.strip().lower() == "true"
-        if mention_on_info_raw and mention_on_info_raw.value
-        else False
-    )
-
-    features: Dict[str, Any] | None = None
-    if features_raw and features_raw.value:
-        try:
-            parsed = json.loads(features_raw.value)
-            if isinstance(parsed, dict):
-                features = parsed
-        except json.JSONDecodeError:
-            log_warning(LogTags.API, "Invalid JSON for discord_notifications_features; using defaults")
-
-    return DiscordNotificationSettings(
-        enabled=enabled,
-        webhook_url=MASKED_VALUE if webhook_url else webhook_url,
-        mention=mention,
-        mention_on_error=mention_on_error,
-        mention_on_success=mention_on_success,
-        mention_on_info=mention_on_info,
-        features={
-            fkey: DiscordNotificationFeatureConfig(**{
-                **fval,
-                "webhook_url": MASKED_VALUE if fval.get("webhook_url") else fval.get("webhook_url", ""),
-            })
-            for fkey, fval in _normalize_discord_features(features).items()
+    """The Discord settings as the page shows them: every webhook that is saved comes back as the mask."""
+    saved = saved_discord_settings(db)
+    return saved.model_copy(update={
+        "webhook_url": MASKED_VALUE if saved.webhook_url else "",
+        "features": {
+            key: feature.model_copy(update={"webhook_url": MASKED_VALUE if feature.webhook_url else ""})
+            for key, feature in saved.features.items()
         },
-    )
+    })
 
 
 @router.post("/notifications/discord")
@@ -828,43 +720,29 @@ def save_discord_notification_config(
 ) -> NotificationSettingsSaved:
     """Save Discord notification configuration and per-feature preferences."""
     webhook_url = payload.webhook_url.strip()
+    saved = saved_discord_settings(db)
 
-    # If the client sent back the masked placeholder, restore the real value from DB
+    # The page sends the mask back for a webhook it did not change: the saved one stays
     if webhook_url == MASKED_VALUE:
-        existing = get_setting(db, "discord_notifications_webhook_url")
-        webhook_url = existing.value.strip() if existing and existing.value else ""
+        webhook_url = saved.webhook_url
 
     if payload.enabled and not webhook_url:
         raise HTTPException(status_code=400, detail="Discord webhook URL is required when notifications are enabled")
 
-    if webhook_url and not _is_valid_discord_webhook(webhook_url):
+    if webhook_url and not is_discord_webhook(webhook_url):
         raise HTTPException(status_code=400, detail="Discord webhook URL must start with https://discord.com/api/webhooks/")
 
-    features = _normalize_discord_features(payload.features)
-
-    # Restore masked per-feature webhook URLs from the database
-    existing_features_setting = get_setting(db, "discord_notifications_features")
-    existing_features: Dict[str, Any] = {}
-    if existing_features_setting and existing_features_setting.value:
-        try:
-            parsed_existing = json.loads(existing_features_setting.value)
-            if isinstance(parsed_existing, dict):
-                existing_features = parsed_existing
-        except json.JSONDecodeError:
-            pass
-
-    for fkey, fval in features.items():
-        fwh = fval.get("webhook_url", "")
-        if fwh == MASKED_VALUE:
-            old_webhook = existing_features.get(fkey, {}).get("webhook_url", "")
-            fval["webhook_url"] = old_webhook
-        elif fwh and not _is_valid_discord_webhook(fwh):
+    features = discord_features(payload.features)
+    for fkey, feature in features.items():
+        if feature.webhook_url == MASKED_VALUE:
+            feature.webhook_url = saved.features[fkey].webhook_url
+        elif feature.webhook_url and not is_discord_webhook(feature.webhook_url):
             raise HTTPException(
                 status_code=400,
                 detail=f"Invalid Discord webhook URL for feature '{fkey}'",
             )
         else:
-            fval["webhook_url"] = fwh.strip() if fwh else ""
+            feature.webhook_url = feature.webhook_url.strip()
 
     upsert_setting(db, "discord_notifications_enabled", "true" if payload.enabled else "false")
     upsert_setting(db, "discord_notifications_webhook_url", webhook_url)
@@ -872,7 +750,7 @@ def save_discord_notification_config(
     upsert_setting(db, "discord_notifications_mention_on_error", "true" if payload.mention_on_error else "false")
     upsert_setting(db, "discord_notifications_mention_on_success", "true" if payload.mention_on_success else "false")
     upsert_setting(db, "discord_notifications_mention_on_info", "true" if payload.mention_on_info else "false")
-    upsert_setting(db, "discord_notifications_features", json.dumps(features))
+    upsert_setting(db, "discord_notifications_features", json.dumps({key: feature.model_dump() for key, feature in features.items()}))
 
     try:
         db.commit()
@@ -897,17 +775,16 @@ def test_discord_notification(
     """Send a test Discord notification to validate webhook settings."""
     webhook_url = payload.webhook_url.strip()
 
-    # If the client sent back the masked placeholder, restore the real value from DB
+    # The page sends the mask back for a webhook it did not change: the saved one is tested
     if webhook_url == MASKED_VALUE:
-        existing = get_setting(db, "discord_notifications_webhook_url")
-        webhook_url = existing.value.strip() if existing and existing.value else ""
+        webhook_url = saved_discord_settings(db).webhook_url
 
     if not webhook_url:
         raise HTTPException(status_code=400, detail="Discord webhook URL is required")
-    if not _is_valid_discord_webhook(webhook_url):
+    if not is_discord_webhook(webhook_url):
         raise HTTPException(status_code=400, detail="Discord webhook URL must start with https://discord.com/api/webhooks/")
 
-    enabled_features = [name for name, cfg in _normalize_discord_features(payload.features).items() if cfg.get("enabled")]
+    enabled_features = [name for name, feature in discord_features(payload.features).items() if feature.enabled]
 
     discord_payload = {
         "username": "PosterFlow",
