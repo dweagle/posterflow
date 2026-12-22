@@ -260,6 +260,27 @@ def test_an_answer_model_holds_no_dict_with_a_key_it_may_leave_out():
     assert found == set()
 
 
+def _dicts_held(held: Any, seen: set[Any]) -> list[Any]:
+    """Every dict with named keys a type holds at any depth: in a model, a list or a union, or in one another."""
+    model = isinstance(held, type) and not get_args(held) and issubclass(held, BaseModel)
+    if not (model or is_typeddict(held)):
+        return [found for part in get_args(held) for found in _dicts_held(part, seen)]
+    if held in seen:
+        return []
+    seen.add(held)
+    parts = [field.annotation for field in held.model_fields.values()] if model else get_type_hints(held).values()
+    return ([] if model else [held]) + [found for part in parts for found in _dicts_held(part, seen)]
+
+
+def test_a_dict_a_typed_route_answers_says_what_it_does_with_a_key_it_does_not_name():
+    # Left unsaid, such a key is dropped in silence. A dict made from another does not take the other's setting
+    answers = [getattr(route, "response_model", None) for router in TYPED_ROUTERS for route in router.routes if not route_names(route) & set(LEFT_OUT)]
+    seen: set[Any] = set()
+    unsaid = {held.__name__ for answer in answers for held in _dicts_held(answer, seen) if "extra" not in getattr(held, "__pydantic_config__", {})}
+    assert seen
+    assert unsaid == set()
+
+
 @pytest.mark.parametrize(
     ("build", "reason"),
     [

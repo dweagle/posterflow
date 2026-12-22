@@ -11,7 +11,7 @@ from typing import Any, Iterable
 from fastapi import APIRouter
 from fastapi.openapi.utils import get_openapi
 
-from api import artwork_drives, artwork_finder, asset_manager, asset_rename, asset_upload, auth, backup, community, community_maker, database, drives, idarr, job_logs, jobs, logs, maker_export, maker_gemini, maker_images, maker_monitor, maker_photoshop, maker_poster_check, maker_search, overlays, poster_reminders, schedules, scripts, settings, setup, stats, test, tools
+from api import artwork_drives, artwork_finder, artwork_unmatched, asset_manager, asset_rename, asset_upload, auth, backup, community, community_maker, database, drives, idarr, job_logs, jobs, logs, maker_export, maker_gemini, maker_images, maker_monitor, maker_photoshop, maker_poster_check, maker_search, overlays, poster_reminders, schedules, scripts, settings, setup, stats, test, tools
 
 # The routers whose routes the frontend calls by type. A router joins by being listed here
 TYPED_ROUTERS: tuple[APIRouter, ...] = (
@@ -19,7 +19,7 @@ TYPED_ROUTERS: tuple[APIRouter, ...] = (
     maker_monitor.router, maker_images.router, job_logs.router, logs.router, scripts.router, auth.router,
     asset_rename.router, database.router, test.router, backup.router, maker_gemini.router, maker_photoshop.router, community_maker.router,
     stats.router, drives.router, artwork_drives.router, tools.router, community.router, maker_export.router, artwork_finder.router,
-    settings.router, overlays.router, idarr.router, asset_upload.router, asset_manager.router,
+    settings.router, overlays.router, idarr.router, asset_upload.router, asset_manager.router, artwork_unmatched.router,
 )
 # Routes of a typed router that answer a file, take one, pass on another service's answer, or are another service's to call. The frontend writes their address itself
 NOT_TYPED: tuple[str, ...] = (
@@ -77,22 +77,12 @@ NOT_TYPED: tuple[str, ...] = (
 )
 # Routes of a typed router that wait their turn, so a big file can join a group of routes at a time. Until then the frontend writes their address itself
 NOT_YET_TYPED: tuple[str, ...] = (
-    "POST /api/posterflow/detect-unmatched",
     "GET /api/posterflow/flow/config",
     "POST /api/posterflow/flow/config",
     "POST /api/posterflow/flow/run",
     "GET /api/posterflow/manual-media",
     "POST /api/posterflow/manual-media",
     "DELETE /api/posterflow/manual-media/{entry_id}",
-    "GET /api/posterflow/stats",
-    "GET /api/posterflow/stats/items",
-    "GET /api/posterflow/unmatched-ignore-items",
-    "POST /api/posterflow/unmatched-ignore-items",
-    "POST /api/posterflow/unmatched-ignore-items/remove",
-    "POST /api/posterflow/unmatched-match-report",
-    "GET /api/posterflow/unmatched-match-report/{job_id}",
-    "GET /api/posterflow/unmatched-stats",
-    "POST /api/posterflow/unmatched-tmdb-search",
     "GET /api/posterflow/workflows",
     "POST /api/posterflow/workflows",
     "DELETE /api/posterflow/workflows/{workflow_id}",

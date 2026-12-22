@@ -3,12 +3,14 @@ import { tmdbPageUrl } from '../utils/tmdb'
 import axios from 'axios'
 import client, { API_URL, getData, postData, putData, deleteData } from './http'
 import type {
-  ArtworkSearchItem, ArtworkSearchResponse, AssetRenameStarted, BorderOverlay, BorderOverlayDeleted, BorderOverlays, BorderReplacerRunRequest,
-  DrivePriority, JobStarted, LibraryItem, LibrarySearchResults, PosterOverrideInput, PosterSearchResponse, RenamerConfig, SavedPosterOverride,
-  Succeeded,
+  ArtworkDriveUsage, ArtworkSearchItem, ArtworkSearchResponse, AssetRenameStarted, BorderOverlay, BorderOverlayDeleted, BorderOverlays,
+  BorderReplacerRunRequest, DrivePriority, DriveUsage as PosterDriveUsage, JobStarted, LibraryItem, LibrarySearchResults, MatchReportCandidate,
+  MatchReportRequest as MatchReportBody, MatchReportResult, MatchReportStatus, MatchReportVerdict, PosterOverrideInput, PosterSearchResponse,
+  RenamedArtwork, RenamedCards, RenamedPoster, RenamerConfig, RenameStats, RenameStatsItems, SavedPosterOverride, Succeeded, TmdbCandidate,
+  TmdbSearchResults, UnmatchedAttention, UnmatchedIgnoreItem as UnmatchedIgnoreBody, UnmatchedIgnoreList, UnmatchedResults,
+  UnmatchedTmdbSearchRequest,
 } from './generated/apiTypes'
 import { api, type Narrowed } from './typedApi'
-import type { JobStatus } from '../utils/jobStatuses'
 
 // Poster types and functions
 // Display fallback for the blank-destination default until GET /config reports the
@@ -20,39 +22,12 @@ export type PosterConfig = RenamerConfig
 
 export type { DrivePriority }
 
-// An unmatched row that already has a placed folder detection can't use (yearless folder,
-// stale id tag, or a name it can't look up). The folder name is what needs fixing.
-export interface UnmatchedAttention {
-  reason: 'yearless_folder' | 'stale_tag' | 'unfindable' | string
-  folder: string
-  message: string
-}
+// An unmatched row's attention note: it already has a placed folder detection can't use (yearless
+// folder, stale id tag, or a name it can't look up). The folder name is what needs fixing.
+export type { UnmatchedAttention }
 
-export interface UnmatchedStats {
-  summary: {
-    movies: { total: number; unmatched: number; percent_complete: number; released?: number; unreleased?: number; attention?: number }
-    shows: { total: number; unmatched: number; percent_complete: number; continuing?: number; upcoming?: number; attention?: number }
-    seasons: { total: number; unmatched: number; percent_complete: number }
-    collections: { total: number; unmatched: number; percent_complete: number; attention?: number }
-    // Episode cards only: the episodes the media servers list, and the ones with no card file.
-    episodes?: { total: number; unmatched: number; percent_complete: number }
-    grand_total: { total: number; unmatched: number; percent_complete: number; attention?: number }
-    by_library: {
-      [libraryName: string]: {
-        movies?: { total: number; unmatched: number; percent_complete: number }
-        shows?: { total: number; unmatched: number; percent_complete: number }
-        collections?: { total: number; unmatched: number; percent_complete: number; library_type?: string }
-        episodes?: { total: number; unmatched: number; percent_complete: number }
-      }
-    }
-  }
-  unmatched: {
-    movies: Array<{ title: string; year: number; instance: string; attention?: UnmatchedAttention | null; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null; poster_url?: string | null; thumb_url?: string | null; available?: boolean | null; source?: string | null; added?: string | null; release_date?: string | null }>
-    shows: Array<{ title: string; year: number; missing_seasons: number[]; missing_main_poster: boolean; missing_episodes?: string[]; episode_count?: number; instance: string; attention?: UnmatchedAttention | null; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null; poster_url?: string | null; thumb_url?: string | null; available?: boolean | null; source?: string | null; added?: string | null; release_date?: string | null }>
-    collections: Array<{ title: string; year: number; instance: string; attention?: UnmatchedAttention | null; tmdb_id?: number | null; tvdb_id?: number | null; imdb_id?: string | null; poster_url?: string | null; thumb_url?: string | null; available?: boolean | null; source?: string | null; added?: string | null; release_date?: string | null }>
-  }
-  last_run: string | null
-}
+// The last Unmatched run's counts and titles
+export type UnmatchedStats = UnmatchedResults
 
 export type ArtworkSearchType = ArtworkSearchItem['artwork_type']
 
@@ -148,53 +123,32 @@ export const saveDrivePriority = async (priority: DrivePriority): Promise<Succee
 }
 
 export const getUnmatchedStats = async (): Promise<UnmatchedStats> => {
-  return getData('/api/posterflow/unmatched-stats')
+  return api('GET /api/posterflow/unmatched-stats')
 }
 
-export const startUnmatchedDetection = async (): Promise<{ success: boolean; job_id: number; status: string; message: string }> => {
-  return postData('/api/posterflow/detect-unmatched')
+export const startUnmatchedDetection = async (): Promise<JobStarted> => {
+  return api('POST /api/posterflow/detect-unmatched')
 }
 
-// One entry on the unmatched ignore list — items the user hid from unmatched
+// One title on the unmatched ignore list, the titles hidden from unmatched
 // detection. Identified by ids when available, else title+year.
-export interface UnmatchedIgnoreItem {
-  media_type: TitleType
-  title: string
-  year?: number | null
-  tmdb_id?: number | null
-  tvdb_id?: number | null
-  imdb_id?: string | null
+export type UnmatchedIgnoreItem = Narrowed<UnmatchedIgnoreBody, { media_type: TitleType }>
+
+export const getUnmatchedIgnoreItems = async (): Promise<UnmatchedIgnoreList> => {
+  return api('GET /api/posterflow/unmatched-ignore-items')
 }
 
-export const getUnmatchedIgnoreItems = async (): Promise<{ items: UnmatchedIgnoreItem[] }> => {
-  return getData('/api/posterflow/unmatched-ignore-items')
+export const addUnmatchedIgnoreItem = async (item: UnmatchedIgnoreItem): Promise<UnmatchedIgnoreList> => {
+  return api('POST /api/posterflow/unmatched-ignore-items', { body: item })
 }
 
-export const addUnmatchedIgnoreItem = async (item: UnmatchedIgnoreItem): Promise<{ items: UnmatchedIgnoreItem[] }> => {
-  return postData('/api/posterflow/unmatched-ignore-items', item)
+export const removeUnmatchedIgnoreItem = async (item: UnmatchedIgnoreItem): Promise<UnmatchedIgnoreList> => {
+  return api('POST /api/posterflow/unmatched-ignore-items/remove', { body: item })
 }
 
-export const removeUnmatchedIgnoreItem = async (item: UnmatchedIgnoreItem): Promise<{ items: UnmatchedIgnoreItem[] }> => {
-  return postData('/api/posterflow/unmatched-ignore-items/remove', item)
-}
-
-export interface TmdbCandidate {
-  // null for a TVDB fallback row (source 'tvdb'): the show isn't on TMDB at all.
-  tmdb_id: number | null
-  tvdb_id: number | null
-  imdb_id: string | null
-  title: string
-  year: number | null
-  poster_url: string | null
-  overview: string
-  popularity: number
-  media_type: TitleType | 'person'
-  match_reason: string
-  // True when this candidate was resolved directly from a carried *arr id
-  // (exact, language-independent) rather than from the fuzzy title search.
-  auto_matched?: boolean
-  source?: 'tmdb' | 'tvdb'
-}
+// One search hit. Its tmdb_id is null for a TVDB fallback row (source 'tvdb'): the show isn't on TMDB at all.
+// auto_matched marks the hit found straight from a carried id, not from the title search.
+export type { TmdbCandidate }
 
 // Identity and link for a candidate: TMDB rows key on tmdb_id; TVDB fallback rows
 // (tmdb_id null) key on tvdb_id and link to TheTVDB.
@@ -223,211 +177,39 @@ export const tmdbSearchFailure = (err: unknown): string => {
   return typeof detail === 'string' && detail.trim() ? detail : 'The TMDB search failed. Try again.'
 }
 
-export const searchUnmatchedTmdb = async (params: {
-  title: string
-  year: number | null
-  type: TitleType | 'person'
-  // Authoritative refs from Plex/*arr; when present the backend resolves the
-  // exact TMDB entity by id and pins it to the top of the candidate list.
-  tmdb_id?: number | null
-  tvdb_id?: number | null
-  imdb_id?: string | null
-  // Shows TMDB doesn't know fall through to TheTVDB when a key is configured.
-  tvdb_fallback?: boolean
-}): Promise<{ candidates: TmdbCandidate[] }> => {
-  return postData('/api/posterflow/unmatched-tmdb-search', params)
+// A search as the pages send it. With ids from Plex or an Arr, the backend finds that exact title and lists
+// it first. With tvdb_fallback, a show TMDB doesn't know is looked up on TheTVDB when a key is saved.
+export type TmdbSearchParams = Narrowed<UnmatchedTmdbSearchRequest, { year: number | null; type: TitleType | 'person' }>
+
+export const searchUnmatchedTmdb = async (params: TmdbSearchParams): Promise<TmdbSearchResults> => {
+  return api('POST /api/posterflow/unmatched-tmdb-search', { body: params })
 }
 
 // ---------------------------------------------------------------------------
 // Unmatched match report ("why isn't this matching")
 // ---------------------------------------------------------------------------
 
-export interface MatchReportVerdict {
-  level: 'problem' | 'ok' | 'info'
-  code: string
-  message: string
-}
+export type { MatchReportCandidate, MatchReportVerdict }
 
-export interface MatchReportCandidate {
-  title: string | null
-  year: number | null
-  type?: string | null
-  tmdb_id: number | null
-  tvdb_id: number | null
-  imdb_id: string | null
-  drive: string | null
-  files: string[]
-  season_numbers: number[]
-  // True when the set includes a non-season (main poster) file.
-  has_main?: boolean
-  // Artwork reports only: which artwork types this box carries.
-  artwork_types?: string[] | null
-  // Tag-looking text the id parser rejected ("{tvdb-475672 }" etc.).
-  malformed_tags?: string[]
-  // Ids found on the files of an id-less nested asset (tag on the wrong level).
-  file_ids?: { tmdb_id: number | null; tvdb_id: number | null; imdb_id: string | null } | null
-  found_by: 'id' | 'title'
-  matched: boolean
-  reason: string
-  newest_file: string | null
-}
+export type MatchReportResponse = MatchReportResult
 
-export interface MatchReportLibraryRecord {
-  instance: string | null
-  title: string | null
-  year: number | null
-  folder: string | null
-  folder_has_year: boolean
-  tmdb_id: number | null
-  tvdb_id: number | null
-  imdb_id: string | null
-  monitored: boolean | null
-  // Radarr: tba/announced/incinemas/released — Sonarr: upcoming/continuing/ended.
-  status: string | null
-  // Movies: has_file; series: has_episodes; collections: null.
-  available: boolean | null
-  // "plex"/"jellyfin"/"tofa" for media-server-sourced records, "manual" for manual
-  // entries; absent for arr records (whose monitored/status/available are real)
-  source?: string | null
-  alternate_titles: string[]
-  seasons_with_episodes: number[]
-}
-
-// A resolved reference carries ids + title/year; otherwise `skipped`, `error`, or
-// `missing` (Plex: reachable but the item isn't in any library) says why.
-export interface MatchReportServerEntry {
-  instance?: string | null
-  type?: string | null
-  tmdb_id?: number | null
-  tvdb_id?: number | null
-  imdb_id?: string | null
-  title?: string | null
-  year?: number | null
-  library?: string | null
-  missing?: boolean
-  error?: string
-}
-
-export interface MatchReportReference {
-  tmdb_id?: number | null
-  tvdb_id?: number | null
-  imdb_id?: string | null
-  title?: string
-  year?: number | null
-  // Media server only: which library/instance the item was found in.
-  library?: string | null
-  instance?: string | null
-  type?: string | null
-  // Media server only: one outcome per configured server (found/missing/error).
-  servers?: MatchReportServerEntry[]
-  // TMDB/TVDB only: the source's alias list (capped; total says how many exist).
-  alternate_titles?: string[]
-  alternate_titles_total?: number
-  skipped?: string
-  error?: string
-  missing?: string
-}
-
-// The organized destination's folder for this item, parsed by the same scanner unmatched
-// detection uses, so the report can explain a placed poster that still reads as unmatched.
-export interface MatchReportPlaced {
-  layout: 'folders' | 'flat'
-  name: string
-  files: string[]
-  year: number | null
-  type: string | null
-  tmdb_id: number | null
-  tvdb_id: number | null
-  imdb_id: string | null
-  season_numbers: number[]
-  has_main: boolean
-  matched: boolean
-  reason: string
-  // Whether unmatched detection's lookup (tmdb/tvdb id or title prefix) would find this folder.
-  retrievable?: boolean | null
-  retrieved_by?: string | null
-  id_conflicts: string[]
-  siblings: string[]
-}
-
-export interface MatchReport {
-  generated_at: string
-  app_version: string
-  item: {
-    media_type: MediaGroup
-    title: string
-    year: number | null
-    tmdb_id: number | null
-    tvdb_id: number | null
-    imdb_id: string | null
-    missing_seasons: number[]
-    missing_main?: boolean
-    artwork_type?: 'logo' | 'background' | 'squareart' | null
-  }
-  verdicts: MatchReportVerdict[]
-  library: {
-    found: boolean
-    records: MatchReportLibraryRecord[]
-    effective_ids: { tmdb_id: number | null; tvdb_id: number | null; imdb_id: string | null }
-    // Instance the effective ids came from (Sonarr/Radarr/Plex as named in Settings),
-    // or "unmatched cache" when no live record was found.
-    ids_source: string
-    manual_entry: boolean
-    on_ignore_list: boolean
-  }
-  reference: { tmdb: MatchReportReference; tvdb: MatchReportReference; plex: MatchReportReference }
-  drives: {
-    scanned: { name: string; style_type: string; last_synced: string | null; missing: boolean }[]
-    total_assets: number
-    error: string | null
-  }
-  candidates: { considered: number; shown: number; omitted: number; id_pool?: number; items: MatchReportCandidate[] }
-  // Only-when-nothing-matched extras (also rendered in the text report).
-  nonpriority_hits?: { title: string | null; year: number | null; drive: string | null; reason: string; files: string[] }[]
-  unscannable?: { file: string; drive_dir: string; reason: string }[]
-  close_titles?: { title: string | null; year: number | null; similarity: number; files: string[] }[]
-  // null = nothing placed for this title (or an artwork report, which skips the check).
-  placed?: MatchReportPlaced | null
-}
-
-export interface MatchReportResponse {
-  report: MatchReport
-  report_text: string
-  filename: string
-}
-
-export interface MatchReportRequest {
+// What a report is asked for, by the names the app has for a group of titles and a kind of artwork
+export type MatchReportRequest = Narrowed<MatchReportBody, {
   media_type: MediaGroup
-  title: string
-  year?: number | null
-  tmdb_id?: number | null
-  tvdb_id?: number | null
-  imdb_id?: string | null
-  missing_seasons?: number[] | null
-  missing_main?: boolean
   artwork_type?: 'logo' | 'background' | 'squareart' | null
-}
+}>
 
-export interface MatchReportJobStatus {
-  job_id: number
-  // Job statuses plus "expired": the job finished but its report left the server's store.
-  status: JobStatus | 'expired'
-  progress: number
-  message: string | null
-  error: string | null
-  result: MatchReportResponse | null
-}
+// A report job's state. "expired" means the job finished but its report left the server's store
+export type MatchReportJobStatus = MatchReportStatus
 
 // The report runs as a background job (it rescans every priority drive, which outlives a
 // reverse proxy's request timeout on a big library); start it, then poll for the result.
-export const startUnmatchedMatchReport = async (
-  params: MatchReportRequest,
-): Promise<{ job_id: number; message: string; status: string }> => {
-  return postData('/api/posterflow/unmatched-match-report', params)
+export const startUnmatchedMatchReport = async (params: MatchReportRequest): Promise<JobStarted> => {
+  return api('POST /api/posterflow/unmatched-match-report', { body: params })
 }
 
 export const getUnmatchedMatchReport = async (jobId: number): Promise<MatchReportJobStatus> => {
-  return getData(`/api/posterflow/unmatched-match-report/${jobId}`)
+  return api('GET /api/posterflow/unmatched-match-report/{job_id}', { path: { job_id: jobId } })
 }
 
 // Save a generated report as a .txt download (dropped straight into Discord/forums).
@@ -594,20 +376,10 @@ export const deleteWorkflow = async (id: number): Promise<void> => {
   await deleteData<void>(`/api/posterflow/workflows/${id}`)
 }
 
-export interface FallbackItem {
-  title: string
-  year: number | null
-  type: TitleType
+// One renamed file as the usage views list it: a poster, or an artwork file under its slot
+export type FallbackItem = Omit<RenamedPoster, 'season'> & {
   season?: number | null
-  tmdb_id?: number | null
-  tvdb_id?: number | null
-  imdb_id?: string | null
-  poster_url?: string | null
-  available?: boolean | null
-  source?: string | null
-  drive_id?: string | null
   slot?: string | null
-  file?: string | null
   // Display-only source label, tagged when aggregating the All Drives view.
   drive_name?: string | null
   drive_style?: string | null
@@ -672,38 +444,29 @@ export interface CompareCandidate {
   used: boolean
 }
 
-export interface DriveUsage {
-  drive_id: string
-  name: string
-  style?: string
-  count: number
-  outranked?: number
-}
+// One drive's count as the usage views show it. Only a poster drive has a style
+export type DriveUsage = ArtworkDriveUsage & Partial<Pick<PosterDriveUsage, 'style'>>
 
-export interface PosterStyleStats {
-  style_counts: Record<string, number>
-  drive_usage?: DriveUsage[]
-  artwork_drive_usage?: DriveUsage[]
-}
+// The last rename's counts, by style and by drive
+export type PosterStyleStats = RenameStats
 
-// The last rename's per-item lists; megabytes on a big library, so only the views that show them fetch these
-export interface PosterStatsItems {
-  style_fallbacks: Record<string, FallbackItem[]>
-  drive_outranked: Record<string, FallbackItem[]>
+// The last rename's per-item lists, with every episode card an item of its own. Megabytes on a big
+// library, so only the views that show them fetch these
+export type PosterStatsItems = Omit<RenameStatsItems, 'artwork_drive_items' | 'artwork_drive_outranked'> & {
   artwork_drive_items: Record<string, FallbackItem[]>
   artwork_drive_outranked: Record<string, FallbackItem[]>
 }
 
 export const getPosterStats = async (): Promise<PosterStyleStats> => {
-  return getData('/api/posterflow/stats')
+  return api('GET /api/posterflow/stats')
 }
 
 // The report packs a season's episode cards into one entry: the show's details once, the
 // source `folder`, and `cards` = slot → file name. The views work with one item per card.
-export type PackedCards = FallbackItem & { folder: string; cards: Record<string, string> }
+export type PackedCards = RenamedCards
 
-export const unpackCards = (lists: Record<string, (FallbackItem | PackedCards)[]> | undefined): Record<string, FallbackItem[]> =>
-  Object.fromEntries(Object.entries(lists ?? {}).map(([driveId, listed]) => [driveId, listed.flatMap((entry): FallbackItem[] => {
+export const unpackCards = (lists: Record<string, (RenamedArtwork | PackedCards)[]>): Record<string, FallbackItem[]> =>
+  Object.fromEntries(Object.entries(lists).map(([driveId, listed]) => [driveId, listed.flatMap((entry): FallbackItem[] => {
     if (!('cards' in entry)) return [entry]
     const { folder, cards, ...show } = entry
     const slash = folder.includes('\\') ? '\\' : '/'
@@ -711,6 +474,6 @@ export const unpackCards = (lists: Record<string, (FallbackItem | PackedCards)[]
   })]))
 
 export const getPosterStatsItems = async (): Promise<PosterStatsItems> => {
-  const items = await getData<PosterStatsItems>('/api/posterflow/stats/items')
+  const items = await api('GET /api/posterflow/stats/items')
   return { ...items, artwork_drive_items: unpackCards(items.artwork_drive_items), artwork_drive_outranked: unpackCards(items.artwork_drive_outranked) }
 }

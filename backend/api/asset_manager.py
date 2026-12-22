@@ -19,7 +19,8 @@ from difflib import SequenceMatcher
 from database import get_db
 from api.asset_manager_models import (
     OVERRIDE_DOMAINS, OVERRIDE_SCOPES, BorderOverlay, BorderOverlayDeleted, BorderOverlays, LibrarySearchResults,
-    RenamerConfig, SavedPosterOverride,
+    MatchReportStatus, RenamerConfig, RenameStats, RenameStatsItems, SavedPosterOverride, TmdbSearchResults,
+    UnmatchedIgnoreList, UnmatchedResults,
 )
 from core.config import running_in_container
 from core.job_queue import job_queue
@@ -519,7 +520,7 @@ def save_rename_config(
 
 
 @router.get("/stats")
-def get_poster_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_poster_stats(db: Session = Depends(get_db)) -> RenameStats:
     """
     Get poster statistics from last rename operation, or scan organized folder if no stats stored.
     """
@@ -591,18 +592,18 @@ def get_poster_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
         unmatched_posters = max(0, total_posters - matched_posters)
 
-        return {
-            "total_posters": total_posters,
-            "matched_posters": matched_posters,
-            "unmatched_posters": unmatched_posters,
-            "collections": collections,
-            "movies": movies,
-            "shows": series,
-            "last_scan": last_scan.isoformat() if last_scan else None,
-            "style_counts": style_counts,
-            "drive_usage": drive_usage,
-            "artwork_drive_usage": artwork_drive_usage,
-        }
+        return RenameStats(
+            total_posters=total_posters,
+            matched_posters=matched_posters,
+            unmatched_posters=unmatched_posters,
+            collections=collections,
+            movies=movies,
+            shows=series,
+            last_scan=last_scan.isoformat() if last_scan else None,
+            style_counts=style_counts,
+            drive_usage=drive_usage,
+            artwork_drive_usage=artwork_drive_usage,
+        )
 
     except Exception as e:
         log_error(LogTags.RENAMER, f"Error getting poster stats: {e}\n{traceback.format_exc()}")
@@ -610,11 +611,11 @@ def get_poster_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
 
 # Per-item lists from the last rename; megabytes on a big library, so only the views that show them fetch these
-STATS_ITEM_LISTS = ("style_fallbacks", "drive_outranked", "artwork_drive_items", "artwork_drive_outranked")
+STATS_ITEM_LISTS = tuple(RenameStatsItems.__annotations__)
 
 
 @router.get("/stats/items")
-def get_poster_stats_items(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_poster_stats_items(db: Session = Depends(get_db)) -> RenameStatsItems:
     """Fallback, drive-item and outranked lists from the last rename, kept off /stats"""
     stats_setting = get_setting(db, SETTING_ASSET_RENAMER_STATS)
     stored: Dict[str, Any] = {}
@@ -868,7 +869,7 @@ def save_drive_priority(
 
 
 @router.get("/unmatched-stats")
-def get_unmatched_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_unmatched_stats(db: Session = Depends(get_db)) -> UnmatchedResults:
     """
     Get cached unmatched media statistics (per-item ignore list applied).
     """
@@ -891,30 +892,30 @@ class UnmatchedIgnoreItem(BaseModel):
 
 
 @router.get("/unmatched-ignore-items")
-def get_unmatched_ignore_items(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_unmatched_ignore_items(db: Session = Depends(get_db)) -> UnmatchedIgnoreList:
     """List items the user hid from unmatched detection."""
-    return {"items": UnmatchedAssetsService(db).get_ignore_items()}
+    return UnmatchedIgnoreList(items=UnmatchedAssetsService(db).get_ignore_items())
 
 
 @router.post("/unmatched-ignore-items")
-def add_unmatched_ignore_item(item: UnmatchedIgnoreItem, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def add_unmatched_ignore_item(item: UnmatchedIgnoreItem, db: Session = Depends(get_db)) -> UnmatchedIgnoreList:
     """Add an item to the unmatched ignore list; it disappears from unmatched stats immediately."""
     try:
         items = UnmatchedAssetsService(db).add_ignore_item(item.model_dump())
         log_user_action(f"Added '{item.title}' to unmatched ignore list")
-        return {"items": items}
+        return UnmatchedIgnoreList(items=items)
     except Exception as e:
         log_error(LogTags.UNMATCHED, f"Error adding ignore item: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail="Error adding item to ignore list")
 
 
 @router.post("/unmatched-ignore-items/remove")
-def remove_unmatched_ignore_item(item: UnmatchedIgnoreItem, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def remove_unmatched_ignore_item(item: UnmatchedIgnoreItem, db: Session = Depends(get_db)) -> UnmatchedIgnoreList:
     """Remove an item from the unmatched ignore list; it shows as unmatched again."""
     try:
         items = UnmatchedAssetsService(db).remove_ignore_item(item.model_dump())
         log_user_action(f"Removed '{item.title}' from unmatched ignore list")
-        return {"items": items}
+        return UnmatchedIgnoreList(items=items)
     except Exception as e:
         log_error(LogTags.UNMATCHED, f"Error removing ignore item: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail="Error removing item from ignore list")
@@ -936,7 +937,7 @@ class MatchReportRequest(BaseModel):
 
 
 @router.post("/unmatched-match-report")
-def unmatched_match_report(payload: MatchReportRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def unmatched_match_report(payload: MatchReportRequest, db: Session = Depends(get_db)) -> JobStarted:
     """Queue the single-item "why isn't this matching" report as a background job. The build
     pulls the library, probes TMDB/TVDB/media servers and rescans every priority drive, which
     takes minutes on a large library — past any reverse proxy's timeout — so the request
@@ -952,14 +953,14 @@ def unmatched_match_report(payload: MatchReportRequest, db: Session = Depends(ge
         job_id = job.id
         log_job_queued(LogTags.UNMATCHED, "Match report", job_id, f": {label}")
         job_queue.submit(run_match_report_background_job, job_id, job_id, item, db=db)
-        return job_started_response(job_id, "Match report queued in background.")
+        return job_started(job_id, "Match report queued in background.")
     except Exception as e:
         log_error(LogTags.UNMATCHED, f"Error starting match report: {e}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail="Error starting match report")
 
 
 @router.get("/unmatched-match-report/{job_id}")
-def unmatched_match_report_status(job_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def unmatched_match_report_status(job_id: int, db: Session = Depends(get_db)) -> MatchReportStatus:
     """Job status plus, once completed, the report payload. A completed job whose payload is
     past its hour reports status "expired"."""
     job = db.query(Job).filter(Job.id == job_id, Job.job_type == JOB_TYPE_MATCH_REPORT).first()
@@ -967,20 +968,13 @@ def unmatched_match_report_status(job_id: int, db: Session = Depends(get_db)) ->
         raise HTTPException(status_code=404, detail="Match report job not found")
     result = get_stored_match_report(job) if job.status == JOB_STATUS_COMPLETED else None
     status = "expired" if job.status == JOB_STATUS_COMPLETED and result is None else job.status
-    return {
-        "job_id": job.id,
-        "status": status,
-        "progress": job.progress,
-        "message": job.message,
-        "error": job.error,
-        "result": result,
-    }
+    return MatchReportStatus(job_id=job.id, status=status, progress=job.progress, message=job.message, error=job.error, result=result)
 
 
 @router.post("/detect-unmatched")
 def start_unmatched_detection(
     db: Session = Depends(get_db)
-) -> Dict[str, Any]:
+) -> JobStarted:
     """
     Start unmatched media detection in background.
     Returns immediately with job_id while detection executes asynchronously.
@@ -1006,10 +1000,7 @@ def start_unmatched_detection(
         # One slot-aware pass: a single Detect refreshes posters AND artwork (renamer parity).
         job_queue.submit(run_unmatched_detection_background_job, job_id, job_id, db=db)
 
-        return job_started_response(
-            job_id,
-            "Unmatched detection queued in background. Monitor progress via job status.",
-        )
+        return job_started(job_id, "Unmatched detection queued in background. Monitor progress via job status.")
 
     except HTTPException:
         raise
@@ -1219,7 +1210,7 @@ def _tmdb_search_failure(error: tmdb.TmdbError) -> str:
 
 
 @router.post("/unmatched-tmdb-search")
-def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+def search_unmatched_tmdb(payload: UnmatchedTmdbSearchRequest, db: Session = Depends(get_db)) -> TmdbSearchResults:
     """
     Search TMDB for candidates matching an unmatched media item.
     Returns up to 10 candidate results with title, year, poster URL, and TMDB link.

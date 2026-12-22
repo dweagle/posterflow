@@ -275,6 +275,13 @@ export interface ArtworkDriveUpdateRequest {
   synced_types?: string[] | null
 }
 
+export interface ArtworkDriveUsage {
+  drive_id: string
+  name: string
+  count: number
+  outranked: number
+}
+
 export interface ArtworkDrivesReloadFailed {
   success: false
   error: string
@@ -359,6 +366,14 @@ export interface ArtworkSubscribeRequest {
 export interface ArtworkSyncStarted {
   job_id: number
   message: string
+}
+
+export interface ArtworkUnmatchedResults {
+  logo: UnmatchedResults
+  background: UnmatchedResults
+  squareart: UnmatchedResults
+  card?: UnmatchedResults
+  last_run: string | null
 }
 
 export interface AssetRenameJob {
@@ -785,6 +800,14 @@ export interface DriveUpdateRequest {
   subscribed?: boolean | null
   sync_enabled?: boolean | null
   drive_id?: string | null
+}
+
+export interface DriveUsage {
+  drive_id: string
+  name: string
+  style: string
+  count: number
+  outranked: number
 }
 
 export interface DrivesReloadFailed {
@@ -1502,6 +1525,227 @@ export interface ManualUploadSettingsSaved {
   success: true
 }
 
+export interface MatchReport {
+  generated_at: string
+  app_version: string
+  item: MatchReportItem
+  library: MatchReportLibrary
+  reference: MatchReportReferences
+  placed: MatchReportPlaced | null
+  drives: MatchReportDrives
+  candidates: MatchReportCandidates
+  unscannable: MatchReportUnscannable[]
+  nonpriority_hits: MatchReportOtherDriveHit[]
+  close_titles: MatchReportCloseTitle[]
+  verdicts: MatchReportVerdict[]
+}
+
+export interface MatchReportCandidate {
+  title: string | null
+  year: number | null
+  type: string | null
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+  drive: string | null
+  files: string[]
+  season_numbers: number[]
+  has_main: boolean
+  malformed_tags: string[]
+  file_ids: MatchReportIds | null
+  found_by: 'id' | 'title'
+  matched: boolean
+  reason: string
+  newest_file: string | null
+  artwork_types: string[] | null
+}
+
+export interface MatchReportCandidates {
+  considered: number
+  shown: number
+  omitted: number
+  id_pool: number
+  items: MatchReportCandidate[]
+}
+
+export interface MatchReportCloseTitle {
+  title: string | null
+  year: number | null
+  similarity: number
+  files: string[]
+}
+
+export interface MatchReportDrive {
+  name: string
+  style_type: string
+  local_path: string
+  last_synced: string | null
+  missing: boolean
+}
+
+export interface MatchReportDrives {
+  scanned: MatchReportDrive[]
+  total_assets: number
+  error: string | null
+}
+
+export interface MatchReportIds {
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+}
+
+export interface MatchReportItem {
+  media_type: 'movies' | 'shows' | 'collections'
+  title: string
+  year: number | null
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+  missing_seasons: number[]
+  missing_main: boolean
+  artwork_type: 'logo' | 'background' | 'squareart' | null
+}
+
+export interface MatchReportLibrary {
+  found: boolean
+  records: MatchReportLibraryRecord[]
+  manual_entry: boolean
+  on_ignore_list: boolean
+  excluded_by: string[]
+  effective_ids: MatchReportIds
+  ids_source: string
+}
+
+export interface MatchReportLibraryRecord {
+  instance: string | null
+  title: string | null
+  year: number | null
+  folder: string | null
+  folder_has_year: boolean
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+  monitored: boolean | null
+  status: string | null
+  available: boolean | null
+  source: string | null
+  alternate_titles: string[]
+  seasons_with_episodes: number[]
+}
+
+export interface MatchReportOtherDriveHit {
+  title: string | null
+  year: number | null
+  drive: string | null
+  reason: string
+  files: string[]
+}
+
+export interface MatchReportPlaced {
+  layout: 'folders' | 'flat'
+  name: string
+  files: string[]
+  year: number | null
+  type: string | null
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+  season_numbers: number[]
+  has_main: boolean
+  matched: boolean
+  reason: string
+  retrievable: boolean
+  retrieved_by: string | null
+  id_conflicts: string[]
+  siblings: string[]
+}
+
+export interface MatchReportReference {
+  skipped?: string
+  error?: string
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  title?: string
+  year?: number | null
+  alternate_titles?: string[]
+  alternate_titles_total?: number
+}
+
+export interface MatchReportReferences {
+  tmdb: MatchReportReference
+  tvdb: MatchReportReference
+  plex: MatchReportServers
+}
+
+export interface MatchReportRequest {
+  media_type: string
+  title: string
+  year?: number | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  missing_seasons?: number[] | null
+  missing_main?: boolean
+  artwork_type?: string | null
+}
+
+export interface MatchReportResult {
+  report: MatchReport
+  report_text: string
+  filename: string
+}
+
+export interface MatchReportServer {
+  instance: string
+  type: string
+  error?: string
+  missing?: true
+  title?: string | null
+  year?: number | null
+  library?: string | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+}
+
+export interface MatchReportServers {
+  skipped?: string
+  error?: string
+  missing?: string
+  servers?: MatchReportServer[]
+  instance?: string
+  type?: string
+  title?: string | null
+  year?: number | null
+  library?: string | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+}
+
+export interface MatchReportStatus {
+  job_id: number
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'expired'
+  progress: number
+  message: string | null
+  error: string | null
+  result: MatchReportResult | null
+}
+
+export interface MatchReportUnscannable {
+  file: string
+  drive_dir: string
+  reason: string
+}
+
+export interface MatchReportVerdict {
+  level: 'problem' | 'ok' | 'info'
+  code: string
+  message: string
+}
+
 export interface MonitorAlert {
   state: 'on' | 'dismissed' | 'later'
   remind_on: string
@@ -2149,11 +2393,73 @@ export interface ReminderOut {
   updated_at: string | null
 }
 
+export interface RenameStats {
+  total_posters: number
+  matched_posters: number
+  unmatched_posters: number
+  collections: number
+  movies: number
+  shows: number
+  last_scan: string | null
+  style_counts: Record<string, number>
+  drive_usage: DriveUsage[]
+  artwork_drive_usage: ArtworkDriveUsage[]
+}
+
+export interface RenameStatsItems {
+  style_fallbacks: Record<string, RenamedPoster[]>
+  drive_outranked: Record<string, RenamedPoster[]>
+  artwork_drive_items: Record<string, (RenamedArtwork | RenamedCards)[]>
+  artwork_drive_outranked: Record<string, (RenamedArtwork | RenamedCards)[]>
+}
+
 export interface RenameTagRequest {
   instance: string
   tag: string
   add?: number[]
   remove?: number[]
+}
+
+export interface RenamedArtwork {
+  title: string
+  year: number | null
+  type: 'movie' | 'show' | 'collection'
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  poster_url?: string | null
+  available?: boolean | null
+  season: null
+  slot: string
+  file?: string
+}
+
+export interface RenamedCards {
+  title: string
+  year: number | null
+  type: 'movie' | 'show' | 'collection'
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  poster_url?: string | null
+  available?: boolean | null
+  season: number
+  folder: string
+  cards: Record<string, string>
+}
+
+export interface RenamedPoster {
+  title: string
+  year: number | null
+  type: 'movie' | 'show' | 'collection'
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  poster_url?: string | null
+  available?: boolean | null
+  season: number | null
+  drive_id?: string | null
+  file?: string
 }
 
 export interface RenamerConfig {
@@ -2390,6 +2696,21 @@ export interface TmdbAppleStorefront {
   sold_in: string[]
 }
 
+export interface TmdbCandidate {
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+  title: string
+  year: number | null
+  poster_url: string | null
+  overview: string
+  popularity: number
+  media_type: 'movie' | 'show' | 'collection' | 'person'
+  match_reason: string
+  auto_matched?: boolean
+  source?: 'tvdb'
+}
+
 export interface TmdbImage {
   file_path: string
   width: number
@@ -2426,6 +2747,10 @@ export interface TmdbSearchResult {
   imdb_id: string | null
   tvdb_id: number | null
   auto_matched: boolean
+}
+
+export interface TmdbSearchResults {
+  candidates: TmdbCandidate[]
 }
 
 export interface TmdbSeasonInfo {
@@ -2517,6 +2842,147 @@ export interface UnknownInstanceToken {
   count: number
   source: string
   last_seen: string
+}
+
+export interface UnmatchedAttention {
+  reason: string
+  folder: string
+  message: string
+}
+
+export interface UnmatchedCount {
+  total: number
+  unmatched: number
+  percent_complete: number
+}
+
+export interface UnmatchedCountWithAttention {
+  total: number
+  unmatched: number
+  percent_complete: number
+  attention?: number
+}
+
+export interface UnmatchedIgnoreEntry {
+  media_type: 'movie' | 'show' | 'collection'
+  title: string
+  year: number | null
+  tmdb_id: number | null
+  tvdb_id: number | null
+  imdb_id: string | null
+}
+
+export interface UnmatchedIgnoreItem {
+  media_type: string
+  title: string
+  year?: number | null
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+}
+
+export interface UnmatchedIgnoreList {
+  items: UnmatchedIgnoreEntry[]
+}
+
+export interface UnmatchedLibraryCollections {
+  total: number
+  unmatched: number
+  percent_complete: number
+  library_type?: string
+}
+
+export interface UnmatchedLibraryCounts {
+  movies?: UnmatchedCount
+  shows?: UnmatchedCount
+  collections?: UnmatchedLibraryCollections
+  episodes?: UnmatchedCount
+}
+
+export interface UnmatchedMovieCount {
+  total: number
+  unmatched: number
+  percent_complete: number
+  released: number
+  unreleased: number
+  attention?: number
+}
+
+export interface UnmatchedResults {
+  summary: UnmatchedSummary
+  unmatched: UnmatchedTitles
+  last_run: string | null
+}
+
+export interface UnmatchedShow {
+  title: string
+  year: number | null
+  instance: string
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  poster_url?: string | null
+  thumb_url?: string | null
+  available?: boolean | null
+  source?: string | null
+  added?: string | null
+  release_date?: string | null
+  attention?: UnmatchedAttention
+  missing_seasons: number[]
+  missing_main_poster: boolean
+  missing_episodes?: string[]
+  episode_count?: number
+}
+
+export interface UnmatchedShowCount {
+  total: number
+  unmatched: number
+  percent_complete: number
+  continuing: number
+  upcoming: number
+  attention?: number
+}
+
+export interface UnmatchedSummary {
+  movies: UnmatchedMovieCount
+  shows: UnmatchedShowCount
+  seasons: UnmatchedCount
+  collections: UnmatchedCountWithAttention
+  grand_total: UnmatchedCountWithAttention
+  by_library: Record<string, UnmatchedLibraryCounts>
+  episodes?: UnmatchedCount
+}
+
+export interface UnmatchedTitle {
+  title: string
+  year: number | null
+  instance: string
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  poster_url?: string | null
+  thumb_url?: string | null
+  available?: boolean | null
+  source?: string | null
+  added?: string | null
+  release_date?: string | null
+  attention?: UnmatchedAttention
+}
+
+export interface UnmatchedTitles {
+  movies: UnmatchedTitle[]
+  shows: UnmatchedShow[]
+  collections: UnmatchedTitle[]
+}
+
+export interface UnmatchedTmdbSearchRequest {
+  title: string
+  year?: number | null
+  type: string
+  tmdb_id?: number | null
+  tvdb_id?: number | null
+  imdb_id?: string | null
+  tvdb_fallback?: boolean
 }
 
 export interface UploadCacheCleared {
@@ -2809,6 +3275,7 @@ export interface ApiRoutes {
   'GET /api/overlays/rule-values/{field}': { path: { field: string }; query?: { libraries?: string | null; q?: string | null }; response: OverlayRuleValues }
   'POST /api/overlays/run': { body?: OverlayRunRequest | null; response: OverlaysRunQueued }
   'GET /api/overlays/types': { response: OverlayTypes }
+  'GET /api/posterflow/artwork-unmatched-stats': { response: ArtworkUnmatchedResults }
   'POST /api/posterflow/asset-rename': { body: AssetRenameRequest; response: AssetRenameStarted }
   'GET /api/posterflow/asset-upload/library-override': { response: UploadLibraryOverride }
   'POST /api/posterflow/asset-upload/library-override': { body: PlexLibraryOverrideSettingsRequest; response: UploadLibraryOverrideSaved }
@@ -2833,12 +3300,22 @@ export interface ApiRoutes {
   'POST /api/posterflow/border-replacer/run': { body?: BorderReplacerRunRequest | null; response: JobStarted }
   'GET /api/posterflow/config': { response: RenamerConfig }
   'POST /api/posterflow/config': { body: RenamerConfigRequest; response: Succeeded }
+  'POST /api/posterflow/detect-unmatched': { response: JobStarted }
   'GET /api/posterflow/library-search': { query?: { q?: string; limit?: number; refresh?: boolean }; response: LibrarySearchResults }
   'GET /api/posterflow/overrides': { response: SavedPosterOverride[] }
   'POST /api/posterflow/overrides': { body: PosterOverrideInput; response: SavedPosterOverride }
   'DELETE /api/posterflow/overrides/{override_id}': { path: { override_id: number }; response: Succeeded }
   'GET /api/posterflow/priority': { response: DrivePriority }
   'POST /api/posterflow/priority': { body: DrivePriority; response: Succeeded }
+  'GET /api/posterflow/stats': { response: RenameStats }
+  'GET /api/posterflow/stats/items': { response: RenameStatsItems }
+  'GET /api/posterflow/unmatched-ignore-items': { response: UnmatchedIgnoreList }
+  'POST /api/posterflow/unmatched-ignore-items': { body: UnmatchedIgnoreItem; response: UnmatchedIgnoreList }
+  'POST /api/posterflow/unmatched-ignore-items/remove': { body: UnmatchedIgnoreItem; response: UnmatchedIgnoreList }
+  'POST /api/posterflow/unmatched-match-report': { body: MatchReportRequest; response: JobStarted }
+  'GET /api/posterflow/unmatched-match-report/{job_id}': { path: { job_id: number }; response: MatchReportStatus }
+  'GET /api/posterflow/unmatched-stats': { response: UnmatchedResults }
+  'POST /api/posterflow/unmatched-tmdb-search': { body: UnmatchedTmdbSearchRequest; response: TmdbSearchResults }
   'GET /api/schedules/': { query?: { job_type?: string | null }; response: ScheduleResponse[] }
   'POST /api/schedules/': { body: ScheduleCreate; response: ScheduleResponse }
   'GET /api/schedules/{schedule_id}': { path: { schedule_id: number }; response: ScheduleResponse }

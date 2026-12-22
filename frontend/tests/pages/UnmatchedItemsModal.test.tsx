@@ -29,8 +29,8 @@ vi.mock('../../src/hooks/useCommunityClaimStatus', () => ({
 
 const posterStats = (): UnmatchedStats => ({
   summary: {
-    movies: { total: 10, unmatched: 1, percent_complete: 90 },
-    shows: { total: 5, unmatched: 1, percent_complete: 80 },
+    movies: { total: 10, unmatched: 1, percent_complete: 90, released: 9, unreleased: 1 },
+    shows: { total: 5, unmatched: 1, percent_complete: 80, continuing: 5, upcoming: 0 },
     seasons: { total: 8, unmatched: 1, percent_complete: 87.5 },
     collections: { total: 4, unmatched: 1, percent_complete: 75 },
     grand_total: { total: 19, unmatched: 4, percent_complete: 78.9 },

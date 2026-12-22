@@ -1,17 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import {
+  addUnmatchedIgnoreItem,
   deleteBorderOverlay,
   deletePosterOverride,
   getDrivePriority,
   getPosterConfig,
   getPosterOverrides,
+  getPosterStats,
+  getPosterStatsItems,
+  getUnmatchedIgnoreItems,
+  getUnmatchedMatchReport,
+  getUnmatchedStats,
   listBorderOverlays,
+  removeUnmatchedIgnoreItem,
   runBorderReplacer,
   saveDrivePriority,
   savePosterConfig,
   savePosterOverride,
   searchLibraryItems,
+  searchUnmatchedTmdb,
+  startUnmatchedDetection,
+  startUnmatchedMatchReport,
 } from '../../src/api/assetManager'
+import { getArtworkUnmatchedStats } from '../../src/api/artwork_unmatched'
 import { recordRequests } from './sentRequests'
 
 const requests = recordRequests()
@@ -112,6 +123,98 @@ describe('what the poster pick calls send', () => {
       'get /api/posterflow/library-search?q=heat&limit=50',
       'get /api/posterflow/library-search?q=the+matrix+%26+more&limit=5&refresh=true',
       'get /api/posterflow/library-search?q=&limit=0',
+    ])
+  })
+})
+
+describe('what the rename stats calls send', () => {
+  it('reads the counts, and the lists behind them with each packed episode card as its own item', async () => {
+    requests.answer = { total_posters: 3, matched_posters: 2, unmatched_posters: 1, collections: 0, movies: 1, shows: 1, last_scan: null, style_counts: { CL2K: 2 }, drive_usage: [], artwork_drive_usage: [] }
+    expect(await getPosterStats()).toEqual(requests.answer)
+    const title = { title: 'Dark', year: 2017, type: 'show' as const, tmdb_id: 70523, tvdb_id: 334824, imdb_id: null, poster_url: null, available: true }
+    const logo = { ...title, season: null, slot: 'logo', file: '/art/One/Dark (2017)/logo.png' }
+    const poster = { ...title, season: 2, drive_id: 'd2', file: '/drives/Two/Dark (2017) - Season 2.jpg' }
+    requests.answer = {
+      style_fallbacks: { MM2K: [poster] }, drive_outranked: {},
+      artwork_drive_items: { a1: [logo, { ...title, season: 1, folder: '/art/One/Dark (2017)', cards: { S01E01: 'S01E01.jpg', S01E02: 'S01E02.png' } }] },
+      artwork_drive_outranked: { a2: [{ ...title, season: 1, folder: 'D:\\art\\Dark (2017)', cards: { S01E03: 'S01E03.jpg' } }] },
+    }
+    expect(await getPosterStatsItems()).toEqual({
+      style_fallbacks: { MM2K: [poster] }, drive_outranked: {},
+      artwork_drive_items: { a1: [
+        logo,
+        { ...title, season: null, slot: 'S01E01', file: '/art/One/Dark (2017)/S01E01.jpg' },
+        { ...title, season: null, slot: 'S01E02', file: '/art/One/Dark (2017)/S01E02.png' },
+      ] },
+      artwork_drive_outranked: { a2: [{ ...title, season: null, slot: 'S01E03', file: 'D:\\art\\Dark (2017)\\S01E03.jpg' }] },
+    })
+
+    expect(requests.sent).toEqual([
+      { call: 'get /api/posterflow/stats', body: undefined },
+      { call: 'get /api/posterflow/stats/items', body: undefined },
+    ])
+  })
+})
+
+describe('what the unmatched calls send', () => {
+  const NOTHING = { total: 0, unmatched: 0, percent_complete: 100 }
+  const RESULTS = {
+    summary: { movies: { ...NOTHING, released: 0, unreleased: 0 }, shows: { ...NOTHING, continuing: 0, upcoming: 0 }, seasons: NOTHING, collections: NOTHING, grand_total: NOTHING, by_library: {} },
+    unmatched: { movies: [], shows: [], collections: [] },
+    last_run: null,
+  }
+
+  it('reads what the last detection found for posters and for artwork, and starts a detection with nothing', async () => {
+    requests.answer = RESULTS
+    expect(await getUnmatchedStats()).toEqual(RESULTS)
+    requests.answer = { logo: RESULTS, background: RESULTS, squareart: RESULTS, last_run: null }
+    expect(await getArtworkUnmatchedStats()).toEqual(requests.answer)
+    requests.answer = { success: true, job_id: 9, message: 'Unmatched detection queued in background. Monitor progress via job status.', status: 'pending' }
+    expect(await startUnmatchedDetection()).toEqual(requests.answer)
+
+    expect(requests.sent).toEqual([
+      { call: 'get /api/posterflow/unmatched-stats', body: undefined },
+      { call: 'get /api/posterflow/artwork-unmatched-stats', body: undefined },
+      { call: 'post /api/posterflow/detect-unmatched', body: undefined },
+    ])
+  })
+
+  it('reads the hidden titles, and hides or shows one as it was handed over', async () => {
+    const heat = { media_type: 'movie' as const, title: 'Heat', year: 1995, tmdb_id: 949, tvdb_id: null, imdb_id: 'tt0113277' }
+    const dark = { media_type: 'show' as const, title: 'Dark' }
+    requests.answer = { items: [heat] }
+    expect(await getUnmatchedIgnoreItems()).toEqual({ items: [heat] })
+    expect(await addUnmatchedIgnoreItem(heat)).toEqual({ items: [heat] })
+    expect(await removeUnmatchedIgnoreItem(dark)).toEqual({ items: [heat] })
+
+    expect(requests.sent).toEqual([
+      { call: 'get /api/posterflow/unmatched-ignore-items', body: undefined },
+      { call: 'post /api/posterflow/unmatched-ignore-items', body: heat },
+      { call: 'post /api/posterflow/unmatched-ignore-items/remove', body: dark },
+    ])
+  })
+
+  it('searches for a title with what it was handed, ids and all', async () => {
+    requests.answer = { candidates: [] }
+    expect(await searchUnmatchedTmdb({ title: 'Heat', year: 1995, type: 'movie' })).toEqual({ candidates: [] })
+    await searchUnmatchedTmdb({ title: 'Dark', year: null, type: 'show', tmdb_id: null, tvdb_id: 334824, imdb_id: 'tt5753856', tvdb_fallback: true })
+
+    expect(requests.sent).toEqual([
+      { call: 'post /api/posterflow/unmatched-tmdb-search', body: { title: 'Heat', year: 1995, type: 'movie' } },
+      { call: 'post /api/posterflow/unmatched-tmdb-search', body: { title: 'Dark', year: null, type: 'show', tmdb_id: null, tvdb_id: 334824, imdb_id: 'tt5753856', tvdb_fallback: true } },
+    ])
+  })
+
+  it('asks for a match report for one row and reads its job by id', async () => {
+    const row = { media_type: 'shows' as const, title: 'Dark', year: 2017, tmdb_id: null, tvdb_id: 334824, imdb_id: null, missing_seasons: [2], missing_main: false, artwork_type: 'logo' as const }
+    requests.answer = { success: true, job_id: 12, message: 'Match report queued in background.', status: 'pending' }
+    expect(await startUnmatchedMatchReport(row)).toEqual(requests.answer)
+    requests.answer = { job_id: 12, status: 'running', progress: 40, message: 'Scanning drive 2/44: Solen', error: null, result: null }
+    expect(await getUnmatchedMatchReport(12)).toEqual(requests.answer)
+
+    expect(requests.sent).toEqual([
+      { call: 'post /api/posterflow/unmatched-match-report', body: row },
+      { call: 'get /api/posterflow/unmatched-match-report/12', body: undefined },
     ])
   })
 })

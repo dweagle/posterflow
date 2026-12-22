@@ -31,8 +31,8 @@ const libraryConfigs: PlexLibraryConfig[] = [
 
 const statsWithResults = (): UnmatchedStats => ({
   summary: {
-    movies: { total: 10, unmatched: 2, percent_complete: 80 },
-    shows: { total: 5, unmatched: 1, percent_complete: 80 },
+    movies: { total: 10, unmatched: 2, percent_complete: 80, released: 9, unreleased: 1 },
+    shows: { total: 5, unmatched: 1, percent_complete: 80, continuing: 5, upcoming: 0 },
     seasons: { total: 8, unmatched: 3, percent_complete: 62.5 },
     collections: { total: 4, unmatched: 1, percent_complete: 75 },
     grand_total: { total: 19, unmatched: 4, percent_complete: 78.9 },
@@ -224,10 +224,10 @@ describe('UnmatchedTab (posters)', () => {
   it('renders episode cards as episodes missing a card, by show', async () => {
     const user = userEvent.setup()
     const cardStats = statsWithResults()
-    cardStats.summary.movies = { total: 0, unmatched: 0, percent_complete: 100 }
+    cardStats.summary.movies = { total: 0, unmatched: 0, percent_complete: 100, released: 0, unreleased: 0 }
     cardStats.summary.collections = { total: 0, unmatched: 0, percent_complete: 100 }
     cardStats.summary.seasons = { total: 0, unmatched: 0, percent_complete: 100 }
-    cardStats.summary.shows = { total: 2, unmatched: 1, percent_complete: 50 }
+    cardStats.summary.shows = { total: 2, unmatched: 1, percent_complete: 50, continuing: 2, upcoming: 0 }
     cardStats.summary.episodes = { total: 12, unmatched: 3, percent_complete: 75 }
     cardStats.unmatched = { movies: [], collections: [], shows: [
       { title: 'Andor', year: 2022, missing_seasons: [], missing_main_poster: false, missing_episodes: ['S01E02', 'S01E03', 'S02E01'], episode_count: 10, instance: 'sonarr' },
@@ -270,7 +270,7 @@ describe('UnmatchedTab (posters)', () => {
   it('settings view lists the ignored items with a remove control', async () => {
     const { getUnmatchedIgnoreItems } = await import('../../src/api/client')
     vi.mocked(getUnmatchedIgnoreItems).mockResolvedValueOnce({
-      items: [{ media_type: 'movie', title: 'Hidden Movie', year: 2020, tmdb_id: 7 }],
+      items: [{ media_type: 'movie', title: 'Hidden Movie', year: 2020, tmdb_id: 7, tvdb_id: null, imdb_id: null }],
     })
 
     renderTab({ settingsActive: true })

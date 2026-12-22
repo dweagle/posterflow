@@ -152,7 +152,7 @@ export default function PosterStyleTmdbSearch({ item, tmdbApiKeyConfigured, seas
               {item.type === 'movie' ? 'Movie' : item.type === 'collection' ? 'Collection' : 'Show'}
             </span>
             <CommunityStatusBadge status={claimStatus ?? null} />
-            <ArrMissingBadge available={item.available} source={item.source} />
+            <ArrMissingBadge available={item.available} />
           </div>
           <div className="unmatched-item-actions">
             <button
@@ -277,7 +277,7 @@ export default function PosterStyleTmdbSearch({ item, tmdbApiKeyConfigured, seas
                         {candidate.media_type}
                       </span>
                       {candidate.auto_matched && (
-                        <span className="tmdb-matched-badge" title={matchedByIdTooltip(item.source)}>
+                        <span className="tmdb-matched-badge" title={matchedByIdTooltip(null)}>
                           <Check size={11} /> Matched
                         </span>
                       )}

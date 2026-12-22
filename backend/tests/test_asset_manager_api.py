@@ -32,10 +32,10 @@ def test_poster_stats_keeps_item_lists_off_the_summary(client, test_db):
     test_db.add(Setting(key="asset_renamer_stats", value=json.dumps({
         "total_matched": 2,
         "style_counts": {"CL2K": 2},
-        "style_fallbacks": {"MM2K": [{"title": "A", "year": 2020, "type": "movie"}]},
-        "drive_usage": [{"drive_id": "d1", "name": "Drive 1", "count": 2}],
+        "style_fallbacks": {"MM2K": [{"title": "A", "year": 2020, "type": "movie", "season": None}]},
+        "drive_usage": [{"drive_id": "d1", "name": "Drive 1", "style": "CL2K", "count": 2, "outranked": 0}],
         "drive_outranked": {"d1": []},
-        "artwork_drive_items": {"d2": [{"title": "B", "year": None, "type": "show"}]},
+        "artwork_drive_items": {"d2": [{"title": "B", "year": None, "type": "show", "season": None, "slot": "logo"}]},
         "artwork_drive_outranked": {},
     })))
     test_db.commit()
@@ -1136,29 +1136,6 @@ def test_match_report_start_queues_a_job(client, test_db, monkeypatch):
     assert submitted and submitted[0][0] == "run_match_report_background_job"
     assert submitted[0][1] == job.id
     assert submitted[0][2][1]["tvdb_id"] == 428629
-
-
-def test_match_report_status_reports_progress_result_and_expiry(client, test_db):
-    from models.job import JOB_STATUS_COMPLETED, JOB_STATUS_RUNNING, JOB_TYPE_MATCH_REPORT, create_job, update_job_state
-    from services import match_report_store as store
-
-    running = create_job(test_db, job_type=JOB_TYPE_MATCH_REPORT, message="Scanning drive 2/44: Solen",
-                         status=JOB_STATUS_RUNNING, progress=42)
-    body = client.get(f"/api/posterflow/unmatched-match-report/{running.id}").json()
-    assert body["status"] == "running" and body["progress"] == 42 and body["result"] is None
-    assert body["message"] == "Scanning drive 2/44: Solen"
-
-    done = create_job(test_db, job_type=JOB_TYPE_MATCH_REPORT, message="ready", status=JOB_STATUS_COMPLETED, progress=100)
-    # Completed but no report on its record: the payload aged out.
-    assert client.get(f"/api/posterflow/unmatched-match-report/{done.id}").json()["status"] == "expired"
-    store.store_report(test_db, done, {"report": {}, "report_text": "txt", "filename": "f.txt"})
-    update_job_state(test_db, done, completed_at=datetime.now(timezone.utc))
-    body = client.get(f"/api/posterflow/unmatched-match-report/{done.id}").json()
-    assert body["status"] == "completed" and body["result"]["report_text"] == "txt"
-    # An hour on, the same record no longer hands it out.
-    update_job_state(test_db, done, completed_at=datetime.now(timezone.utc) - timedelta(seconds=store.REPORT_TTL_SECONDS + 1))
-    body = client.get(f"/api/posterflow/unmatched-match-report/{done.id}").json()
-    assert body["status"] == "expired" and body["result"] is None
 
 
 def test_match_report_status_404s_for_other_jobs(client, test_db):

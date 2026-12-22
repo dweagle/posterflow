@@ -332,7 +332,6 @@ function MatchReportModal({ item, onClose, pollIntervalMs = 1500 }: MatchReportM
                         <td className="match-report-mono">
                           {reference.skipped ? <span className="match-report-muted">skipped: {reference.skipped}</span>
                             : reference.error ? <span className="mr-problem">{reference.error}</span>
-                            : reference.missing ? <span className="match-report-muted">{reference.missing}</span>
                             : <><IdTags ids={reference} /> → {reference.title}{reference.year ? ` (${reference.year})` : ''}</>}
                         </td>
                       </tr>
