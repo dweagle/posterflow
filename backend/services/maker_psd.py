@@ -324,7 +324,26 @@ def build_psd(
     if valid_logo_count:
         log_info(LogTags.API, f"Injected {valid_logo_count} logo(s) into PSD")
 
+    return _as_file(psd)
+
+
+def _can_draw(psd) -> bool:
+    """Whether psd-tools can render this document here, told from one pixel of it: a layer can need a library this app does not ship."""
+    from psd_tools.composite import composite
+
+    try:
+        composite(psd, viewport=(0, 0, 1, 1))
+    except ImportError:
+        return False
+    return True
+
+
+def _as_file(psd) -> bytes:
+    """The document as a PSD file. A save redraws the stored preview from every layer; a document
+    that cannot be drawn here is written with the preview it has, which is what that save ends with."""
     buf = BytesIO()
-    psd.save(buf)
-    buf.seek(0)
-    return buf.read()
+    if _can_draw(psd):
+        psd.save(buf)
+    else:
+        psd._record.write(buf)
+    return buf.getvalue()

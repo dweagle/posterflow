@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from api.maker_export import _fetch_tmdb_image_bytes, _is_export_ref_valid
 from api.maker_shared import _content_disposition, _tmdb_raise_http
 from core.logging import LogTags, log_error, log_user_action, log_warning
+from core.process_memory import hand_back_memory
 from database import get_db
 from services import gemini_image, gemini_kept
 from util.image_sources import BROWSE_SOURCES
@@ -135,6 +136,8 @@ def gemini_image_edit(request: GeminiImageRequest, db: Session = Depends(get_db)
     except Exception as exc:
         log_error(LogTags.API, f"Gemini {operation} crashed for {request.path}: {exc}\n{traceback.format_exc()}")
         raise HTTPException(status_code=502, detail=f"Gemini call failed: {exc}")
+    finally:
+        hand_back_memory()
 
     # A logo takes the canonical " - logo.png" name; a redraw keeps the gallery name + " - textless".
     if operation == "extract_logo":

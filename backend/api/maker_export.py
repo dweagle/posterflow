@@ -18,6 +18,7 @@ from api.maker_shared import _content_disposition, _tmdb_raise_http
 from core.auth import mint_psd_access_token, verify_psd_access_token
 from core.config import settings as app_settings
 from core.logging import LogTags, log_error, log_info, log_user_action, log_warning
+from core.process_memory import hand_back_memory
 from database import get_db
 from models.setting import get_setting_value
 from services import apple_tv
@@ -310,6 +311,8 @@ def tmdb_psd_export(payload: PsdExportRequest, db: Session = Depends(get_db)):
     except Exception as exc:
         log_error(LogTags.API, f"Unhandled PSD export error: {exc}\n{traceback.format_exc()}")
         raise HTTPException(status_code=500, detail=f"PSD export failed: {exc}")
+    finally:
+        hand_back_memory()
 
 
 def _fetch_export_images(payload: PsdExportRequest, api_key: str) -> tuple[list[bytes], list[bytes], list[bytes]]:

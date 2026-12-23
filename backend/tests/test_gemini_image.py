@@ -322,6 +322,30 @@ def test_route_returns_inline_jpeg_with_textless_name(client, test_db):
                                    "prompt": None, "min_size": gi.POSTER_MIN_SIZE}
 
 
+def test_route_hands_freed_memory_back_once_the_edit_is_done_or_has_failed(client, test_db):
+    upsert_setting(test_db, "gemini_api_key", "k")
+    test_db.commit()
+    order = []
+
+    def edit(outcome):
+        with patch("api.maker_gemini._fetch_tmdb_image_bytes", return_value=_jpg((20, 30))), \
+             patch("services.gemini_image.remove_text", side_effect=outcome), \
+             patch("api.maker_gemini.hand_back_memory", side_effect=lambda: order.append("handed back")):
+            return client.post("/api/maker-tools/gemini-image", json={"path": "/p.jpg", "title": "Fight Club"})
+
+    def edited(*args, **kwargs):
+        order.append("edited")
+        return _result(_jpg((20, 30)), "image/jpeg", 20, 30)
+
+    def refused(*args, **kwargs):
+        order.append("refused")
+        raise gi.GeminiError("Gemini rate limit or quota hit (HTTP 429)", status=429)
+
+    assert edit(edited).status_code == 200
+    assert edit(refused).status_code == 429
+    assert order == ["edited", "handed back", "refused", "handed back"]
+
+
 def test_route_makes_logos_with_the_canonical_logo_name(client, test_db):
     upsert_setting(test_db, "gemini_api_key", "k")
     test_db.commit()

@@ -534,3 +534,50 @@ def test_place_logo_turns_the_logo_white_and_keeps_its_transparency():
     assert (img.size, left, top, density) == ((618, 154), 191, 1198, 0.5)
     assert img.convert("RGB").getextrema() == ((255, 255),) * 3
     assert (img.getpixel((0, 0))[3], img.getpixel((img.width - 1, 0))[3]) == (255, 0)
+
+
+# ---------------------------------------------------------------------------
+# The stored preview: redrawn where psd-tools can draw the document, never started where it cannot
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("template_name", ["default_template.psd", "default_template_mm2k.psd"])
+def test_build_psd_writes_the_file_a_plain_save_writes(template_name, monkeypatch):
+    from pathlib import Path
+    import services.maker_psd as _mt
+
+    def build() -> bytes:
+        return build_psd([_png_bytes((200, 0, 0), (200, 300))], [_png_bytes((10, 20, 30, 255), (400, 100), mode="RGBA")],
+                         template_path=Path(_mt.__file__).parent.parent / "assets" / template_name, title="Test Show", year="2026")
+
+    built = build()
+    monkeypatch.setattr(_mt, "_can_draw", lambda psd: True)  # always through psd.save()
+    assert built == build()
+
+
+def test_build_psd_never_renders_the_whole_of_a_document_it_cannot_draw(monkeypatch):
+    from pathlib import Path
+    from psd_tools import PSDImage
+    import services.maker_psd as _mt
+
+    asked = []
+
+    def cannot(group, *args, viewport=None, **kwargs):
+        asked.append(viewport)
+        raise ImportError("Gradient fills require: scipy")
+
+    monkeypatch.setattr("psd_tools.composite.composite", cannot)
+    built = build_psd([_png_bytes((200, 0, 0), (200, 300))], [],
+                      template_path=Path(_mt.__file__).parent.parent / "assets" / "default_template.psd", title="Test Show", year="2026")
+
+    assert asked == [(0, 0, 1, 1)]
+    assert [layer.name for layer in PSDImage.open(BytesIO(built)).find("POSTER")] == ["Test Show (2026)"]
+
+
+def test_build_psd_redraws_the_preview_of_a_document_it_can_draw():
+    from psd_tools import PSDImage
+
+    built = PSDImage.open(BytesIO(build_psd([_png_bytes((200, 0, 0), (200, 300))], [], title="Test Show", year="2026")))
+
+    # the stored preview, not a render of the layers
+    assert built.topil().convert("RGB").getpixel((500, 750)) == (200, 0, 0)

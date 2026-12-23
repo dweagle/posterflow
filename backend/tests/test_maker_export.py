@@ -153,6 +153,29 @@ def test_psd_export_image_fetch_failure_returns_502(client, test_db):
     assert response.status_code == 502
 
 
+def test_psd_export_hands_freed_memory_back_once_the_psd_is_built_or_the_build_has_failed(client, test_db):
+    _seed_tmdb_key(test_db)
+    order = []
+
+    def export(build):
+        with patch("api.maker_export._fetch_tmdb_image_bytes", return_value=_make_jpeg_bytes()), \
+             patch("api.maker_export.maker_psd.build_psd", side_effect=build), \
+             patch("api.maker_export.hand_back_memory", side_effect=lambda: order.append("handed back")):
+            return client.post("/api/maker-tools/tmdb/psd-export", json={"title": "Test", "year": "2026", "poster_paths": ["/p1.jpg"]})
+
+    def built(*args, **kwargs):
+        order.append("built")
+        return b"8BPS"
+
+    def failed(*args, **kwargs):
+        order.append("failed")
+        raise ValueError("no such layer")
+
+    assert export(built).status_code == 200
+    assert export(failed).status_code == 500
+    assert order == ["built", "handed back", "failed", "handed back"]
+
+
 def test_psd_export_without_psd_tools_says_so(client, test_db, monkeypatch):
     _seed_tmdb_key(test_db)
     monkeypatch.setitem(sys.modules, "psd_tools", None)
