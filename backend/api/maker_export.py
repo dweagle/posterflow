@@ -164,6 +164,7 @@ class PsdExportRequest(BaseModel):
     poster_paths: list[str] = []     # TMDB file_paths e.g. ["/abc.jpg"] — each becomes a separate pixel layer
     backdrop_paths: list[str] = []   # TMDB backdrop file_paths — fit-to-height, no crop, placed above the posters
     logo_paths: list[str] = []       # TMDB file_paths — each becomes a separate logo layer
+    logo_as_is: list[bool] = []      # Aligned to logo_paths — True keeps that logo's own colors instead of turning it white
     use_existing: bool = False       # When True: open existing PSD in export folder and inject layers into it
     confirm_overwrite: bool = False  # When True: proceed with a New Export even if a PSD for this title exists
     poster_layer_names: list[str] = []  # Per-poster layer names aligned to poster_paths — a tagged poster
@@ -315,21 +316,22 @@ def tmdb_psd_export(payload: PsdExportRequest, db: Session = Depends(get_db)):
         hand_back_memory()
 
 
-def _fetch_export_images(payload: PsdExportRequest, api_key: str) -> tuple[list[bytes], list[bytes], list[bytes]]:
+def _fetch_export_images(payload: PsdExportRequest, api_key: str) -> tuple[list[bytes], list[bytes], list[bytes], list[bool]]:
     """Download the selected poster/backdrop/logo images from whichever source each ref names.
 
-    Returns (posters, backdrops, logos); logo entries that fail SVG conversion are dropped.
+    Returns (posters, backdrops, logos, logo_as_is); logo entries that fail SVG conversion are dropped, with their as-is mark.
     """
     try:
         poster_bytes_list = [_fetch_tmdb_image_bytes(p, api_key) for p in payload.poster_paths]
         backdrop_bytes_list = [_fetch_tmdb_image_bytes(p, api_key) for p in payload.backdrop_paths]
-        logo_bytes_list = [b for p in payload.logo_paths if (b := _fetch_tmdb_image_bytes(p, api_key))]
+        as_is = payload.logo_as_is + [False] * len(payload.logo_paths)
+        logos = [(b, keep) for p, keep in zip(payload.logo_paths, as_is) if (b := _fetch_tmdb_image_bytes(p, api_key))]
     except HTTPException:
         raise
     except Exception as exc:
         log_error(LogTags.API, f"PSD export image fetch failed: {exc}\n{traceback.format_exc()}")
         raise HTTPException(status_code=502, detail=f"Failed to download image: {exc}")
-    return poster_bytes_list, backdrop_bytes_list, logo_bytes_list
+    return poster_bytes_list, backdrop_bytes_list, [b for b, _ in logos], [keep for _, keep in logos]
 
 
 def _resolve_new_export_template(db: Session, style: str = "CL2K") -> Path | None:
@@ -416,7 +418,7 @@ def _tmdb_psd_export_impl(payload: PsdExportRequest, db: Session) -> Response:
     api_key = tmdb.saved_key(db)
     if all_paths and not api_key:
         raise HTTPException(status_code=400, detail="TMDB API key not configured.")
-    poster_bytes_list, backdrop_bytes_list, logo_bytes_list = _fetch_export_images(payload, api_key)
+    poster_bytes_list, backdrop_bytes_list, logo_bytes_list, logo_as_is = _fetch_export_images(payload, api_key)
 
     # Pass through byte-for-byte.
     passthrough = template_path is not None and not all_paths
@@ -445,6 +447,7 @@ def _tmdb_psd_export_impl(payload: PsdExportRequest, db: Session) -> Response:
                 year=payload.year,
                 poster_layer_names=payload.poster_layer_names,
                 backdrop_layer_names=payload.backdrop_layer_names,
+                logo_as_is=logo_as_is,
             )
         except Exception as exc:
             log_error(LogTags.API, f"PSD build failed: {exc}\n{traceback.format_exc()}")

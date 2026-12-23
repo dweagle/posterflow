@@ -956,7 +956,7 @@ function MakerTools() {
                   </ul>
                   <p>To build a PSD file from the search results:</p>
                   <ul>
-                    <li><strong>Select images</strong> — click <strong>P</strong> on any poster to add it to your export, or <strong>L</strong> on a logo</li>
+                    <li><strong>Select images</strong> — click <strong>M</strong> on a movie poster or <strong>C</strong> on a collection poster to add it to your export with that tag. A show poster has <strong>S</strong> (show), <strong>CLS</strong> (complete limited series), <strong>0</strong> (Specials) and season numbers <strong>1</strong> to <strong>10</strong>. Logos use <strong>L</strong>. The tag button holds the other tags (later seasons, season years)</li>
                     <li><strong>Backdrops</strong> — switch to the Backdrops tab and click <strong>B</strong> to add a backdrop as a background layer (fit to height, no crop)</li>
                     <li><strong>Logo</strong> — switch to the Logos tab and click <strong>L</strong> to add a logo; it will be placed at the bottom, converted to white, and sized automatically based on its shape and density:
                       <ul>
@@ -966,6 +966,7 @@ function MakerTools() {
                         <li><strong>Hard limits</strong> — no logo will exceed 800px wide; tall logos are also capped in height to stay within the lower third of the canvas</li>
                       </ul>
                     </li>
+                    <li><strong>Logo as is</strong> — click <strong>O</strong> instead of <strong>L</strong> to keep the logo's own colors. It is sized and placed the same way</li>
                     <li><strong>Export PSD</strong> — two export buttons are always available in the gallery toolbar. Selecting images is optional — you can export a blank PSD or open an existing one without selecting anything:
                       <ul>
                         <li><strong>New Export</strong> — always creates a fresh PSD using your configured template (or the built-in default). With no images selected this gives you a blank template to start from. Any file in the export folder with the same name is overwritten from scratch.</li>

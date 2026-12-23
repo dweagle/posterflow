@@ -626,6 +626,31 @@
   z-index: 2;
 }
 
+/* Show posters: rows of tags down the tile. The thumbnail stays clickable around the buttons. */
+
+.tmdb-thumb-actions--stacked {
+  right: 4px;
+  flex-direction: column;
+  gap: 1px;
+  pointer-events: none;
+}
+
+/* Slightly shorter than the standard 24px, so four rows cover less of the poster. */
+
+.tmdb-thumb-actions--stacked button {
+  height: 22px;
+  pointer-events: auto;
+}
+
+.tmdb-thumb-actions-row {
+  display: flex;
+  gap: var(--sp-4);
+}
+
+.tmdb-thumb-seasons {
+  gap: var(--sp-2);
+}
+
 /* Per-poster tag popup — chip layout mirroring the Photopea plugin */
 
 .tmdb-tag-overlay {

@@ -141,6 +141,26 @@ const tileStyle = (img: TmdbImage, role: keyof typeof TILE_BOX): CSSProperties |
 // Apple TV keeps its own shapes; a background export folder expects 16:9, so its 4:3 hero can't go there.
 const isWidescreen = (img: TmdbImage): boolean => img.height > 0 && Math.abs(img.width / img.height - 16 / 9) < 0.01
 
+// One-click tags a poster tile carries in place of the plain P select, by media type.
+type QuickTag = { tag: string; label: string; title: string }
+const seasonQuickTags = (from: number): QuickTag[] =>
+  Array.from({ length: 5 }, (_, i) => from + i).map((n) => ({ tag: `s${n}`, label: String(n), title: `Tag as Season ${n}` }))
+const QUICK_TAGS: Record<string, { lead: QuickTag; second: QuickTag[]; seasonRows: QuickTag[][] }> = {
+  movie: { lead: { tag: 'main', label: 'M', title: 'Tag as the movie poster' }, second: [], seasonRows: [] },
+  collection: { lead: { tag: 'c', label: 'C', title: 'Tag as the collection poster' }, second: [], seasonRows: [] },
+  tv: {
+    lead: { tag: 'show', label: 'S', title: 'Tag as the show poster' },
+    second: [
+      { tag: 's0', label: '0', title: 'Tag as Specials (Season 0)' },
+      { tag: 'cls', label: 'CLS', title: 'Tag as the complete limited series poster' },
+    ],
+    seasonRows: [seasonQuickTags(1), seasonQuickTags(6)],
+  },
+}
+
+// What the tag button shows for a tag: S for show, M for main, a season as it is (s8), the rest in capitals.
+const tagLabel = (tag: string) => (tag === 'show' ? 'S' : tag === 'main' ? 'M' : /^s\d+$/.test(tag) ? tag : tag.toUpperCase())
+
 const EMPTY_IMAGES: TmdbImagesResponse = { posters: [], backdrops: [], logos: [], season_posters: null }
 
 // ---------------------------------------------------------------------------
@@ -274,6 +294,7 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
 
   // PSD export state
   const [psdSelection, setPsdSelection] = useState<{ posters: string[]; backdrops: string[]; logos: string[] }>({ posters: [], backdrops: [], logos: [] })
+  const [logoAsIs, setLogoAsIs] = useState<Record<string, true>>({})   // picked logos that keep their own colors
   const [psdExporting, setPsdExporting] = useState(false)
   const [psdNotFound, setPsdNotFound] = useState<{ expectedFilename: string } | null>(null)
   const [psdOverwriteConfirm, setPsdOverwriteConfirm] = useState<{ filename: string } | null>(null)
@@ -711,6 +732,7 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
       logos: prev.logos.filter((p) => !refs.includes(p)),
     }))
     setPosterTags((prev) => { const next = { ...prev }; refs.forEach((r) => { delete next[r] }); return next })
+    setLogoAsIs((prev) => { const next = { ...prev }; refs.forEach((r) => { delete next[r] }); return next })
   }, [])
 
   const handleGeminiRemove = useCallback(async (ref: string) => {
@@ -723,12 +745,8 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
     dropGeminiRefs([ref])
   }, [dropGeminiRefs, showToast])
 
-  const togglePsdSelection = useCallback((role: 'poster' | 'backdrop' | 'logo', filePath: string) => {
+  const togglePsdSelection = useCallback((role: 'poster' | 'backdrop', filePath: string) => {
     setPsdSelection((prev) => {
-      if (role === 'logo') {
-        const already = prev.logos.includes(filePath)
-        return { ...prev, logos: already ? prev.logos.filter((l) => l !== filePath) : [...prev.logos, filePath] }
-      }
       if (role === 'backdrop') {
         const already = prev.backdrops.includes(filePath)
         return { ...prev, backdrops: already ? prev.backdrops.filter((b) => b !== filePath) : [...prev.backdrops, filePath] }
@@ -737,6 +755,21 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
       return { ...prev, posters: already ? prev.posters.filter((p) => p !== filePath) : [...prev.posters, filePath] }
     })
   }, [])
+
+  // Pick a logo turned white, or as is with its own colors. The same pick again drops it; the other one switches it.
+  const toggleLogo = useCallback((filePath: string, asIs: boolean) => {
+    const drop = psdSelection.logos.includes(filePath) && !!logoAsIs[filePath] === asIs
+    setPsdSelection((prev) => ({
+      ...prev,
+      logos: drop ? prev.logos.filter((l) => l !== filePath) : prev.logos.includes(filePath) ? prev.logos : [...prev.logos, filePath],
+    }))
+    setLogoAsIs((prev) => {
+      const next = { ...prev }
+      if (asIs && !drop) next[filePath] = true
+      else delete next[filePath]
+      return next
+    })
+  }, [psdSelection.logos, logoAsIs])
 
   const handlePsdExport = useCallback(async (useExisting = false, confirmOverwrite = false) => {
     // No selection is required — a New Export yields a blank template, Use Existing opens the saved
@@ -756,6 +789,7 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
           poster_paths: psdSelection.posters,
           backdrop_paths: psdSelection.backdrops,
           logo_paths: psdSelection.logos,
+          logo_as_is: psdSelection.logos.map((p) => !!logoAsIs[p]),
           // Per-image tag names, aligned to poster_paths / backdrop_paths ('' = untagged → default name).
           poster_layer_names: posterLayerNames(psdSelection.posters, posterTags),
           backdrop_layer_names: posterLayerNames(psdSelection.backdrops, posterTags),
@@ -813,7 +847,7 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
     } finally {
       setPsdExporting(false)
     }
-  }, [item.title, item.year, item.tmdb_id, item.tvdb_id, item.imdb_id, item.media_type, exportStyle, psdSelection, posterTags, psdConfig.sameTab, psdEditor, showToast, dropGeminiRefs])
+  }, [item.title, item.year, item.tmdb_id, item.tvdb_id, item.imdb_id, item.media_type, exportStyle, psdSelection, posterTags, logoAsIs, psdConfig.sameTab, psdEditor, showToast, dropGeminiRefs])
 
   // Tag a specific poster with a plugin-convention name (s1/s0/main/show/c/cls/s<year>). Tagging just STORES the
   // name (and selects the poster); it's applied when the user later hits New/Use-Existing Export,
@@ -844,6 +878,7 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
   const handleClearPsdSelection = useCallback(() => {
     setPsdSelection({ posters: [], backdrops: [], logos: [] })
     setPosterTags({})
+    setLogoAsIs({})
     setTagTarget(null)
   }, [])
 
@@ -934,6 +969,79 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
       <span className={`tmdb-gallery-lang${match ? ' tmdb-gallery-lang--original' : ''}`} title={match ? 'Original language' : undefined}>
         {language.toUpperCase()}
       </span>
+    )
+  }
+
+  // Buttons over a gallery tile. A movie, show or collection poster takes its tag in one click; the rest keep the plain select.
+  const thumbActions = (img: TmdbImage, role: 'poster' | 'backdrop' | 'logo') => {
+    const path = img.file_path
+    const tag = posterTags[path]
+    const backdrop = role === 'backdrop'
+    const quick = role === 'poster' ? QUICK_TAGS[item.media_type] : undefined
+    const selIdx = psdSelection[role === 'poster' ? 'posters' : backdrop ? 'backdrops' : 'logos'].indexOf(path)
+    const isSelected = selIdx !== -1
+    const asIs = role === 'logo' && isSelected && !!logoAsIs[path]
+    const quickBtn = (q: QuickTag) => (
+      <button
+        key={q.tag}
+        type="button"
+        className={`tmdb-psd-select-btn tmdb-psd-select-btn--tag${q.label.length > 2 ? ' tmdb-psd-select-btn--small' : ''}${tag === q.tag ? ' selected' : ''}`}
+        aria-pressed={tag === q.tag}
+        onClick={() => (tag === q.tag ? handleUntag(path, false) : handleTag(path, q.tag, false))}
+        title={tag === q.tag ? 'Remove tag' : q.title}
+      >
+        {q.label}
+      </button>
+    )
+    const row = (
+      <>
+        {quick ? quickBtn(quick.lead) : (
+          <button
+            type="button"
+            className={`tmdb-psd-select-btn${isSelected && !asIs ? ' selected' : ''}`}
+            onClick={() => (role === 'logo' ? toggleLogo(path, false) : togglePsdSelection(role, path))}
+            title={isSelected && !asIs ? `Deselect ${role}` : role === 'poster' ? 'Select as Poster' : backdrop ? 'Select as Background' : 'Select as Logo, turned white'}
+          >
+            {isSelected && !asIs ? <span>{selIdx + 1}</span> : <span>{role === 'poster' ? 'P' : backdrop ? 'B' : 'L'}</span>}
+          </button>
+        )}
+        {role === 'logo' && (
+          <button
+            type="button"
+            className={`tmdb-psd-select-btn${asIs ? ' selected' : ''}`}
+            aria-pressed={asIs}
+            onClick={() => toggleLogo(path, true)}
+            title={asIs ? 'Deselect logo' : 'Select as Logo, as is in its own colors'}
+          >
+            O
+          </button>
+        )}
+        {role !== 'logo' && (
+          <button
+            type="button"
+            className={`tmdb-psd-tag-btn${tag ? ' tagged' : ''}${tag && tagLabel(tag).length === 3 ? ' tmdb-psd-tag-btn--small' : ''}`}
+            onClick={() => { setTagTarget({ path, backdrop }); setTagDecade(1) }}
+            title={tag ? `Tagged “${tag}” — click to change` : 'Tag this image as a poster variant (s1/s0/main/show/c/cls or a season year) for the plugin batch'}
+          >
+            {tag ? tagLabel(tag) : <Tag size={11} />}
+          </button>
+        )}
+        {role !== 'logo' && tag && (
+          <button type="button" className="tmdb-psd-untag-btn" onClick={() => handleUntag(path, backdrop)} title="Remove tag">
+            <Trash2 size={12} />
+          </button>
+        )}
+      </>
+    )
+    if (!quick || quick.seasonRows.length === 0) return <div className="tmdb-thumb-actions">{row}</div>
+    return (
+      <div className="tmdb-thumb-actions tmdb-thumb-actions--stacked">
+        <div className="tmdb-thumb-actions-row">{row}</div>
+        <div className="tmdb-thumb-actions-row">{quick.second.map(quickBtn)}</div>
+        {quick.seasonRows.map((seasons) => (
+          <div key={seasons[0].tag} className="tmdb-thumb-actions-row tmdb-thumb-seasons">{seasons.map(quickBtn)}</div>
+        ))}
+      </div>
     )
   }
 
@@ -1382,8 +1490,6 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
                           return (
                             <div className="tmdb-gallery-grid tmdb-gallery-grid--posters">
                               {sImgs.posters.map((img) => {
-                                const selIdx = psdSelection.posters.indexOf(img.file_path)
-                                const isSelected = selIdx !== -1
                                 return (
                                   <div key={img.file_path} className="tmdb-gallery-item">
                                     <div className="tmdb-gallery-thumb-wrapper">
@@ -1403,34 +1509,7 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
                                           </button>
                                         </>
                                       )}
-                                      <div className="tmdb-thumb-actions">
-                                        <button
-                                          type="button"
-                                          className={`tmdb-psd-select-btn${isSelected ? ' selected' : ''}`}
-                                          onClick={() => togglePsdSelection('poster', img.file_path)}
-                                          title={isSelected ? 'Deselect poster' : 'Select as Poster'}
-                                        >
-                                          {isSelected ? <span>{selIdx + 1}</span> : <span>P</span>}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className={`tmdb-psd-tag-btn${posterTags[img.file_path] ? ' tagged' : ''}`}
-                                          onClick={() => { setTagTarget({ path: img.file_path, backdrop: false }); setTagDecade(1) }}
-                                          title={posterTags[img.file_path] ? `Tagged “${posterTags[img.file_path]}” — click to change` : 'Tag this image as a poster variant (s1/s0/main/show/c/cls or a season year) for the plugin batch'}
-                                        >
-                                          {posterTags[img.file_path] ?? <Tag size={11} />}
-                                        </button>
-                                        {posterTags[img.file_path] && (
-                                          <button
-                                            type="button"
-                                            className="tmdb-psd-untag-btn"
-                                            onClick={() => handleUntag(img.file_path, false)}
-                                            title="Remove tag"
-                                          >
-                                            <Trash2 size={12} />
-                                          </button>
-                                        )}
-                                      </div>
+                                      {thumbActions(img, 'poster')}
                                     </div>
                                     <div className="tmdb-gallery-item-meta">
                                       <div className="tmdb-gallery-meta-row">
@@ -1463,12 +1542,6 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
                 <div className={`tmdb-gallery-grid tmdb-gallery-grid--${activeGalleryTab}`}>
                   {galleryImages[activeGalleryTab as 'posters' | 'backdrops' | 'logos'].map((img) => {
                     const role = activeGalleryTab === 'logos' ? 'logo' : activeGalleryTab === 'backdrops' ? 'backdrop' : 'poster'
-                    const selIdx = role === 'poster'
-                      ? psdSelection.posters.indexOf(img.file_path)
-                      : role === 'backdrop'
-                        ? psdSelection.backdrops.indexOf(img.file_path)
-                        : psdSelection.logos.indexOf(img.file_path)
-                    const isSelected = selIdx !== -1
                     return (
                       <div key={img.file_path} className="tmdb-gallery-item">
                         <div className="tmdb-gallery-thumb-wrapper">
@@ -1492,39 +1565,7 @@ export default function TmdbItemCard({ item, posterAvailability, posterAvailabil
                               </button>
                             </>
                           )}
-                          <div className="tmdb-thumb-actions">
-                            <button
-                              type="button"
-                              className={`tmdb-psd-select-btn${isSelected ? ' selected' : ''}`}
-                              onClick={() => togglePsdSelection(role, img.file_path)}
-                              title={isSelected ? `Deselect ${role}` : role === 'poster' ? 'Select as Poster' : role === 'backdrop' ? 'Select as Background' : 'Select as Logo'}
-                            >
-                              {isSelected
-                                ? <span>{selIdx + 1}</span>
-                                : <span>{role === 'poster' ? 'P' : role === 'backdrop' ? 'B' : 'L'}</span>
-                              }
-                            </button>
-                            {(role === 'poster' || role === 'backdrop') && (
-                              <button
-                                type="button"
-                                className={`tmdb-psd-tag-btn${posterTags[img.file_path] ? ' tagged' : ''}`}
-                                onClick={() => { setTagTarget({ path: img.file_path, backdrop: role === 'backdrop' }); setTagDecade(1) }}
-                                title={posterTags[img.file_path] ? `Tagged “${posterTags[img.file_path]}” — click to change` : 'Tag this image as a poster variant (s1/s0/main/show/c/cls or a season year) for the plugin batch'}
-                              >
-                                {posterTags[img.file_path] ?? <Tag size={11} />}
-                              </button>
-                            )}
-                            {(role === 'poster' || role === 'backdrop') && posterTags[img.file_path] && (
-                              <button
-                                type="button"
-                                className="tmdb-psd-untag-btn"
-                                onClick={() => handleUntag(img.file_path, role === 'backdrop')}
-                                title="Remove tag"
-                              >
-                                <Trash2 size={12} />
-                              </button>
-                            )}
-                          </div>
+                          {thumbActions(img, role)}
                         </div>
                         <div className="tmdb-gallery-item-meta">
                           <div className="tmdb-gallery-meta-row">

@@ -141,12 +141,14 @@ def _place_backdrop(pil: Image.Image, canvas_w: int, canvas_h: int) -> tuple[Ima
     return pil.resize((new_w, canvas_h), Image.LANCZOS), (canvas_w - new_w) // 2
 
 
-def _place_logo(pil: Image.Image, canvas_w: int, canvas_h: int) -> tuple[Image.Image, int, int, float]:
+def _place_logo(pil: Image.Image, canvas_w: int, canvas_h: int, as_is: bool = False) -> tuple[Image.Image, int, int, float]:
     """Density-size the logo and convert it to pure white keeping alpha, exactly as the export does.
-    Returns (image, left, top, density)."""
+    A logo taken as is keeps its own colors. Returns (image, left, top, density)."""
     density = _measure_logo_density(pil)
     w, h, left, top = compute_logo_geometry(pil.width, pil.height, canvas_w, canvas_h, density)
     pil = pil.resize((w, h), Image.LANCZOS)
+    if as_is:
+        return pil, left, top, density
     _, _, _, alpha = pil.split()
     white = Image.new("RGBA", pil.size, (255, 255, 255, 255))
     white.putalpha(alpha)
@@ -181,6 +183,7 @@ def build_psd(
     year: str = "",
     poster_layer_names: list[str] | None = None,
     backdrop_layer_names: list[str] | None = None,
+    logo_as_is: list[bool] | None = None,
 ) -> bytes:
     """
     Build a layered PSD in memory.
@@ -198,7 +201,7 @@ def build_psd(
     Each poster cover-fills the canvas by default (top-aligned, centered, never cropped —
     non-2:3 art overhangs the canvas). When fit_within_border=True, posters are cover-fit
     into the bordered box (25px sides, top y=25) down to the bottom guide instead.
-    The logo is bottom-anchored.
+    The logo is bottom-anchored and turned white, unless logo_as_is marks it (aligned to the logos) to keep its own colors.
     Backdrop images are scaled to fit the canvas height (no crop) and centred horizontally.
     """
     try:
@@ -284,6 +287,7 @@ def build_psd(
     # Inserted in reverse, each at the bottom of the LOGO group, so the last-picked ends up on top.
     # Without a LOGO group they go to the top of the document, the first-picked on top.
     valid_logo_count = 0
+    _as_is = logo_as_is or []
     for logo_idx, logo_bytes in enumerate(reversed(logo_bytes_list)):
         if not logo_bytes:
             continue
@@ -297,7 +301,9 @@ def build_psd(
         # Place Logo button mirrors this formula client-side (it can't reach this http API
         # from inside HTTPS Photopea) — keep the two in sync.
         src_w, src_h = logo_pil.width, logo_pil.height
-        logo_pil, logo_left, logo_top, logo_density = _place_logo(logo_pil, canvas_w, canvas_h)
+        orig_idx = len(logo_bytes_list) - 1 - logo_idx
+        as_is = orig_idx < len(_as_is) and _as_is[orig_idx]
+        logo_pil, logo_left, logo_top, logo_density = _place_logo(logo_pil, canvas_w, canvas_h, as_is)
         density_label = "sparse" if logo_density < 0.30 else ("dense" if logo_density > 0.60 else "normal")
         log_debug(LogTags.API, f"Logo source: {src_w}x{src_h}px  density={logo_density:.3f} ({density_label})")
 

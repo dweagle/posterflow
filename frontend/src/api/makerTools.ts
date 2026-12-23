@@ -604,6 +604,7 @@ export interface PsdExportRequest {
   poster_paths: string[]
   backdrop_paths: string[]
   logo_paths: string[]
+  logo_as_is?: boolean[]   // aligned to logo_paths: true keeps that logo's own colors instead of turning it white
   use_existing?: boolean
   confirm_overwrite?: boolean
   poster_layer_names?: string[]   // per-poster convention names aligned to poster_paths (s1/s0/main/show/c; '' = untagged)

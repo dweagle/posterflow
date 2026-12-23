@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import TmdbItemCard, { EMPTY_PSD_CONFIG } from '../../src/components/maker-tools/TmdbItemCard'
-import { getAppleImages, getSeasonImages, getTmdbImages, getTmdbOverview, getTvDetails, getTvdbImages } from '../../src/api/client'
+import { exportToPsd, getAppleImages, getSeasonImages, getTmdbImages, getTmdbOverview, getTvDetails, getTvdbImages } from '../../src/api/client'
 import type { TmdbImagesResponse } from '../../src/api/makerTools'
 import { resetHiddenPosterStylesCache, setHiddenPosterStylesCache } from '../../src/hooks/useHiddenPosterStyles'
 
@@ -16,6 +16,7 @@ vi.mock('../../src/api/client', async (importOriginal) => ({
   getFanartImages: vi.fn(),
   getAppleImages: vi.fn(),
   getKeptGeminiImages: vi.fn(async () => []),
+  exportToPsd: vi.fn(),
 }))
 vi.mock('../../src/components/Toast', () => ({ useToast: () => ({ showToast: vi.fn() }) }))
 vi.mock('../../src/components/PosterDriveSearchModal', () => ({ default: () => null }))
@@ -521,5 +522,161 @@ describe('TmdbItemCard with CL2K hidden', () => {
       expect(options.map((el) => el.textContent?.trim())).toEqual(['MM2K'])
       expect(options[0].classList.contains('active')).toBe(true)
     })
+  })
+})
+
+describe('TmdbItemCard poster tags on the tile', () => {
+  const mockedExport = vi.mocked(exportToPsd)
+  beforeEach(() => {
+    mockedOverview.mockReset()
+    mockedTvDetails.mockReset()
+    mockedTmdbImages.mockReset()
+    mockedSeasonImages.mockReset()
+    mockedExport.mockReset()
+    mockedTvDetails.mockResolvedValue({ season_count: 2, seasons: twoSeasons, series_type: null, season_source: 'tmdb', tmdb_found: true, tmdb_seasons: twoSeasons, tvdb_seasons: [] })
+    mockedTmdbImages.mockResolvedValue({ ...tvdbPoster, season_posters: [1] })
+  })
+  afterEach(() => { cleanup() })
+
+  const open = async (overrides: Record<string, unknown>) => {
+    const { container } = render(<TmdbItemCard item={item(overrides)} psdConfig={EMPTY_PSD_CONFIG} hideTitle hideOverview />)
+    fireEvent.click(screen.getByRole('button', { name: /Browse images/ }))
+    await waitFor(() => expect(container.querySelector('.tmdb-thumb-actions')).not.toBeNull())
+    return container
+  }
+  const labels = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll('.tmdb-thumb-actions .tmdb-psd-select-btn')).map((el) => el.textContent)
+  // The tag button can read the same as a one-click tag; only the one-click tag carries a pressed state.
+  const quick = (name: string) => screen.getAllByRole('button', { name }).find((el) => el.hasAttribute('aria-pressed')) as HTMLElement
+  const pressed = (name: string) => quick(name).getAttribute('aria-pressed')
+
+  it('tags a movie poster as main from M, and clears it on a second click', async () => {
+    const container = await open({ tmdb_id: 444001, media_type: 'movie' })
+    expect(labels(container)).toEqual(['M'])
+
+    fireEvent.click(quick('M'))
+    expect(pressed('M')).toBe('true')
+    expect(container.querySelector('.tmdb-psd-tag-btn')?.textContent).toBe('M')
+
+    fireEvent.click(quick('M'))
+    expect(pressed('M')).toBe('false')
+    expect(container.querySelector('.tmdb-psd-tag-btn.tagged')).toBeNull()
+  })
+
+  it('sends the tile tag with the export', async () => {
+    mockedExport.mockResolvedValue({ mode: 'exists', existingFilename: 'Heat (1995).psd' })
+    await open({ tmdb_id: 444002, media_type: 'movie', title: 'Heat', year: '1995' })
+
+    fireEvent.click(quick('M'))
+    fireEvent.click(screen.getByRole('button', { name: /New Export/ }))
+
+    await waitFor(() => expect(mockedExport).toHaveBeenCalledTimes(1))
+    expect(mockedExport.mock.calls[0][0]).toMatchObject({ poster_paths: ['/tvdb/p1.jpg'], poster_layer_names: ['main'] })
+  })
+
+  const showLabels = ['S', '0', 'CLS', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10']
+  const chip = (container: HTMLElement) => container.querySelector('.tmdb-psd-tag-btn')
+
+  it('offers S, then 0 and CLS, then seasons 1 to 10 on a show poster, one tag at a time', async () => {
+    const container = await open({ tmdb_id: 444003 })
+    expect(labels(container)).toEqual(showLabels)
+    expect(Array.from(container.querySelectorAll('.tmdb-thumb-actions-row')).map((row) => row.textContent)).toEqual(['S', '0CLS', '12345', '678910'])
+
+    fireEvent.click(quick('8'))
+    expect(pressed('8')).toBe('true')
+    expect(chip(container)?.textContent).toBe('s8')
+    expect(chip(container)?.classList.contains('tmdb-psd-tag-btn--small')).toBe(false)
+
+    fireEvent.click(quick('S'))
+    expect(pressed('S')).toBe('true')
+    expect(pressed('8')).toBe('false')
+    expect(chip(container)?.textContent).toBe('S')
+
+    fireEvent.click(quick('CLS'))
+    expect(pressed('CLS')).toBe('true')
+    expect(chip(container)?.textContent).toBe('CLS')
+    expect(chip(container)?.classList.contains('tmdb-psd-tag-btn--small')).toBe(true)
+
+    fireEvent.click(quick('0'))
+    expect(pressed('0')).toBe('true')
+    expect(chip(container)?.textContent).toBe('s0')
+  })
+
+  it('names the tag beside S and keeps the trash on a tagged show poster', async () => {
+    const container = await open({ tmdb_id: 444007 })
+    const firstRow = () => container.querySelector('.tmdb-thumb-actions-row') as HTMLElement
+
+    fireEvent.click(quick('3'))
+    expect(Array.from(firstRow().children).map((el) => el.className)).toEqual(['tmdb-psd-select-btn tmdb-psd-select-btn--tag', 'tmdb-psd-tag-btn tagged', 'tmdb-psd-untag-btn'])
+    expect(chip(container)?.textContent).toBe('s3')
+
+    fireEvent.click(container.querySelector('.tmdb-psd-untag-btn') as HTMLElement)
+    expect(pressed('3')).toBe('false')
+    expect(container.querySelector('.tmdb-psd-tag-btn.tagged')).toBeNull()
+    expect(container.querySelector('.tmdb-psd-untag-btn')).toBeNull()
+
+    fireEvent.click(chip(container) as HTMLElement)
+    fireEvent.click(screen.getByRole('button', { name: 'Specials' }))
+    expect(pressed('0')).toBe('true')
+    expect(chip(container)?.textContent).toBe('s0')
+  })
+
+  it('offers the same tags on a season poster', async () => {
+    mockedSeasonImages.mockResolvedValue(tvdbPoster)
+    const container = await open({ tmdb_id: 444004 })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Seasons' }))
+    await waitFor(() => expect(container.querySelector('.tmdb-season-chip.active')).not.toBeNull())
+    expect(labels(container)).toEqual(showLabels)
+  })
+
+  it('tags a collection poster as c from C', async () => {
+    const container = await open({ tmdb_id: 444005, media_type: 'collection' })
+    expect(labels(container)).toEqual(['C'])
+
+    fireEvent.click(quick('C'))
+    expect(pressed('C')).toBe('true')
+    expect(container.querySelector('.tmdb-psd-tag-btn')?.textContent).toBe('C')
+  })
+
+  it('picks a logo turned white from L or as is from O, and tells the export which', async () => {
+    mockedExport.mockRejectedValue(new Error('no export folder'))
+    const logo = { ...tvdbPoster.posters[0], file_path: '/l1.png', width: 800, height: 300 }
+    mockedTmdbImages.mockResolvedValue({ ...tvdbPoster, logos: [logo] })
+    const container = await open({ tmdb_id: 444009, media_type: 'movie' })
+    fireEvent.click(screen.getByRole('button', { name: /^Logos/ }))
+    await waitFor(() => expect(labels(container)).toEqual(['L', 'O']))
+    const exported = async () => {
+      const before = mockedExport.mock.calls.length
+      fireEvent.click(screen.getByRole('button', { name: /New Export/ }))
+      await waitFor(() => expect(mockedExport.mock.calls.length).toBe(before + 1))
+      await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: /New Export/ }).disabled).toBe(false))
+      const { logo_paths, logo_as_is } = mockedExport.mock.calls[before][0]
+      return { logo_paths, logo_as_is }
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'O' }))
+    expect(pressed('O')).toBe('true')
+    expect(await exported()).toEqual({ logo_paths: ['/l1.png'], logo_as_is: [true] })
+
+    fireEvent.click(screen.getByRole('button', { name: 'L' }))
+    expect(pressed('O')).toBe('false')
+    expect(labels(container)).toEqual(['1', 'O'])
+    expect(await exported()).toEqual({ logo_paths: ['/l1.png'], logo_as_is: [false] })
+
+    fireEvent.click(screen.getByRole('button', { name: '1' }))
+    expect(await exported()).toEqual({ logo_paths: [], logo_as_is: [] })
+  })
+
+  it('keeps the plain P select on a person photo and B on a show backdrop', async () => {
+    const backdrop = { ...tvdbPoster.posters[0], file_path: '/b1.jpg', width: 1920, height: 1080 }
+    mockedTmdbImages.mockResolvedValue({ ...tvdbPoster, backdrops: [backdrop] })
+    const person = await open({ tmdb_id: 444008, media_type: 'person' })
+    expect(labels(person)).toEqual(['P'])
+    cleanup()
+
+    const show = await open({ tmdb_id: 444006 })
+    fireEvent.click(screen.getByRole('button', { name: /^Backdrops/ }))
+    await waitFor(() => expect(labels(show)).toEqual(['B']))
   })
 })

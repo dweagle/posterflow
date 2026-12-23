@@ -536,6 +536,25 @@ def test_place_logo_turns_the_logo_white_and_keeps_its_transparency():
     assert (img.getpixel((0, 0))[3], img.getpixel((img.width - 1, 0))[3]) == (255, 0)
 
 
+def test_place_logo_as_is_keeps_the_logo_colors_at_the_same_size_and_place():
+    logo = Image.new("RGBA", (400, 100), (10, 20, 30, 0))
+    logo.paste((10, 20, 30, 255), (0, 0, 200, 100))
+    img, left, top, density = _place_logo(logo, 1000, 1500, as_is=True)
+    assert (img.size, left, top, density) == ((618, 154), 191, 1198, 0.5)
+    assert img.getpixel((0, 0)) == (10, 20, 30, 255)
+    assert img.getpixel((img.width - 1, 0))[3] == 0
+
+
+def test_build_psd_turns_white_only_the_logos_not_marked_as_is():
+    from psd_tools import PSDImage
+
+    red = _png_bytes((200, 0, 0, 255), (200, 80), mode="RGBA")
+    data = build_psd([], [red, red], title="Dune", year="2021", logo_as_is=[True, False])
+
+    colors = {layer.name: layer.topil().convert("RGB").getpixel((5, 5)) for layer in PSDImage.open(BytesIO(data)).descendants()}
+    assert colors == {"Dune (2021) - Logo 1": (200, 0, 0), "Dune (2021) - Logo 2": (255, 255, 255)}
+
+
 # ---------------------------------------------------------------------------
 # The stored preview: redrawn where psd-tools can draw the document, never started where it cannot
 # ---------------------------------------------------------------------------

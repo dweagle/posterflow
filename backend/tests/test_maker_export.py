@@ -198,12 +198,12 @@ def test_psd_export_hands_the_builder_everything_it_was_asked_for(client, test_d
          patch("services.maker_psd.build_psd", return_value=b"PSD") as build:
         response = client.post("/api/maker-tools/tmdb/psd-export", json={
             "title": "Test", "year": "2026", "poster_paths": ["/p1.jpg"], "backdrop_paths": ["/b1.jpg"], "logo_paths": ["/l1.png"],
-            "poster_layer_names": ["s1"], "backdrop_layer_names": ["s0"]})
+            "poster_layer_names": ["s1"], "backdrop_layer_names": ["s0"], "logo_as_is": [True]})
 
     assert (response.status_code, response.content) == (200, b"PSD")
     assert (build.call_args.args, build.call_args.kwargs) == (([b"poster"], [b"logo"]), {
         "backdrop_bytes_list": [b"backdrop"], "fit_within_border": True, "template_path": Path("/templates/own.psd"),
-        "title": "Test", "year": "2026", "poster_layer_names": ["s1"], "backdrop_layer_names": ["s0"]})
+        "title": "Test", "year": "2026", "poster_layer_names": ["s1"], "backdrop_layer_names": ["s0"], "logo_as_is": [True]})
 
 
 # ---------------------------------------------------------------------------
@@ -1380,7 +1380,16 @@ def test_a_logo_that_could_not_be_converted_is_left_out_of_the_export():
     payload = PsdExportRequest(title="Dune", poster_paths=["/p.jpg"], backdrop_paths=["/b.jpg"], logo_paths=["/broken.svg", "/l.png"])
 
     with patch("api.maker_export._fetch_tmdb_image_bytes", side_effect=lambda path, api_key: b"" if "broken" in path else path.encode()):
-        assert _fetch_export_images(payload, "key") == ([b"/p.jpg"], [b"/b.jpg"], [b"/l.png"])
+        assert _fetch_export_images(payload, "key") == ([b"/p.jpg"], [b"/b.jpg"], [b"/l.png"], [False])
+
+
+def test_a_logo_keeps_its_as_is_mark_when_one_before_it_is_left_out():
+    from api.maker_export import PsdExportRequest, _fetch_export_images
+
+    payload = PsdExportRequest(title="Dune", logo_paths=["/broken.svg", "/color.png", "/white.png"], logo_as_is=[False, True])
+
+    with patch("api.maker_export._fetch_tmdb_image_bytes", side_effect=lambda path, api_key: b"" if "broken" in path else path.encode()):
+        assert _fetch_export_images(payload, "key")[2:] == ([b"/color.png", b"/white.png"], [True, False])
 
 
 def test_resolve_new_export_template_falls_back_to_the_bundled_template_of_the_style(test_db):
