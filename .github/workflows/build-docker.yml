@@ -37,7 +37,8 @@ jobs:
 
       - name: Audit installed Python packages
         # Audits the resolved environment (pins + transitives), not just requirements.txt
-        run: python -m pip install pip-audit && python -m pip_audit --progress-spinner off
+        # CVE-2026-137940 (Pillow ImageMath integer divide, low): fixed in 13.1.0, due Jan 2 2027, and nothing here calls it. Drop the ignore with that bump.
+        run: python -m pip install pip-audit && python -m pip_audit --progress-spinner off --ignore-vuln CVE-2026-137940
 
       - name: Run backend tests
         env:

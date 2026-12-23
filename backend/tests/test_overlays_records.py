@@ -4,6 +4,7 @@ where each one belongs, and the stored TMDB answers as text until one is asked f
 import json
 import threading
 import time
+from contextlib import contextmanager
 from types import SimpleNamespace
 
 from sqlalchemy.exc import OperationalError
@@ -16,6 +17,7 @@ from services.overlays.metadata import MetadataProvider
 from services.overlays.records import BadgeRecords
 from test_overlays import FakeClient, FakeMetadata, _Resp, _engine, _seed_items, _state_items
 from test_overlays_side_by_side import Season, _side_by_side
+from util.side_by_side import SideBySide
 
 
 def _reads(records, monkeypatch):
@@ -298,6 +300,15 @@ def test_a_side_by_side_run_reads_the_table_one_worker_at_a_time(test_db, monkey
                 reading.pop()
         return watched
 
+    off_turn = SideBySide.off_turn
+
+    @contextmanager
+    def a_real_wait(side):
+        with off_turn(side):
+            time.sleep(0.005)  # as long as a server takes: another worker has the turn by then, on any Python
+            yield
+
+    monkeypatch.setattr(SideBySide, "off_turn", a_real_wait)
     monkeypatch.setattr(held, "_read", one_at_a_time(held._read))
     monkeypatch.setattr(held, "read_ahead", one_at_a_time(held.read_ahead))
     assert engine.run()["current"] == 8
