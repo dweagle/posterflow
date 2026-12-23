@@ -6,6 +6,30 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-23
+### Added
+- Maker Tools: a Monitor premiere can be dismissed, or held with Remind later until a week, 3 days or the day before it airs. Restore brings it back, and a quieted premiere leaves the count and the Discord summary.
+- Maker Tools: poster tiles tag in one click: M on movie posters, S, 0, CLS and seasons 1 to 10 on show posters, C on collection posters.
+- Maker Tools: a logo can be exported as is. An O button tag exports it in its original colors instead of white.
+- Overlays: an episode card overlay that reaches a Jellyfin library has a "Move badges inside the dotted lines on Jellyfin" box. Untick it to leave the badges where you put them.
+
+### Changed
+- Maker Tools: PSD exports and Gemini edits take less of the app's memory.
+
+### Fixed
+- Overlays: overlay dates count from the Schedule Timezone, so a status badge no longer says a show airs today on the wrong day.
+- Discord Notifications: "Ping on info" is saved and followed.
+- Asset Upload: the Single Poster search shares its 25 results evenly between servers.
+- Asset Upload: the recent list keeps its server names after the upload cache is cleared.
+- Asset Search: your own artwork drives are no longer hidden by the poster Custom filter.
+- Maker Tools: a browser download keeps its full name past a semicolon and keeps accented letters.
+- Maker Tools: a Maker search keeps a result when filling in its other ids fails.
+- Workflow: the page no longer shows a step as on when a run would skip it.
+- Match Report: a media server's record no longer shows a made-up "monitored · downloaded" state.
+- Asset Manager: the "Matched" tooltip no longer credits Radarr/Sonarr alone.
+- Settings: the database cleanup toast shows how many records were removed.
+- IDarr: asking for candidates with no TMDB key says where to add the key, and saving settings no longer reports a failure when only the cleanup after it went wrong.
+
 ## [0.23.0] - 2026-12-20
 ### Added
 - IDarr: an optional Recheck Limit caps how many titles a run rechecks against TMDB, the longest unchecked first. Blank by default, which keeps today's behavior.
