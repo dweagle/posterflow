@@ -154,6 +154,10 @@ def test_settings_keep_an_overlays_canvas():
     assert (posters["canvas"], posters["libraries"]) == ("poster", ["srv:2"]) and (cards["canvas"], cards["libraries"]) == ("card", ["srv:2"])
     assert more["libraries"] == ["srv:3"] and cards["borders"] == []  # a card has no border to be linked to
     assert cfg["types"]["status"]["overlays"][0]["canvas"] == "poster" and cfg["types"]["episode_info"]["overlays"][0]["canvas"] == "card"
+    # A card overlay is kept inside a server's cropped view until it says no; a poster overlay has nothing to say.
+    assert (cards["keep_in_crop"], more["keep_in_crop"]) == (True, True) and "keep_in_crop" not in posters
+    left = _config({"rating": [{"name": "Cards", "canvas": "card", "keep_in_crop": False}, {"name": "Posters", "keep_in_crop": False}]})
+    assert left["types"]["rating"]["overlays"][0]["keep_in_crop"] is False and "keep_in_crop" not in left["types"]["rating"]["overlays"][1]
     # A card's placement starts from the type's card placement, and reaches across the card's width.
     assert cards["placement"]["horizontal_align"] == "left" and posters["placement"]["horizontal_align"] == "right"
     wide = {"horizontal_offset": 1700, "back_min_width": 1500}
@@ -162,7 +166,7 @@ def test_settings_keep_an_overlays_canvas():
 
 
 def test_a_card_overlay_travels_as_a_card_overlay():
-    cfg = _config({"rating": [_card("rating", "Scores")], "episode_info": [_card("episode_info", "Numbers")]})
+    cfg = _config({"rating": [_card("rating", "Scores")], "episode_info": [_card("episode_info", "Numbers", keep_in_crop=False)]})
     data, names = sharing.build_export(cfg, [("rating", 0), ("episode_info", 0)])
     assert names == ["Scores", "Numbers"]
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
@@ -171,6 +175,7 @@ def test_a_card_overlay_travels_as_a_card_overlay():
         taken = found.take([0, 1])["overlays"]
     assert [(t["type"], t["overlay"]["canvas"], t["overlay"]["enabled"]) for t in taken] == [("rating", "card", False), ("episode_info", "card", False)]
     assert taken[0]["overlay"]["placement"]["horizontal_align"] == "left"
+    assert [t["overlay"]["keep_in_crop"] for t in taken] == [True, False]   # whether it is kept inside a server's crop travels with it
 
 
 # ── an episode's context and what the types make of it ───────────────────────
@@ -1110,6 +1115,42 @@ def test_cards_on_a_server_that_crops_them_fit_a_long_name_inside_the_crop(test_
     first.flush()
     plex_first.card_crop = JellyfinClient.card_crop
     assert _engine(test_db, plex_first, FakeMetadata({}), corner).run()["refreshed"] == 3
+
+
+def test_a_card_overlay_that_is_not_kept_in_the_crop_stays_where_it_was_put(test_db, isolated_overlay_files):
+    info = get_type("episode_info")
+
+    def corner(**over):
+        return _config({"episode_info": [_card("episode_info", options={**info.default_options(), "name": "after"}, **over)]})
+
+    def first_lines():
+        return [entry["sig"].split("\n")[0] for entry in _state_items(test_db).values()]
+
+    # On a server that shows the whole card: this is what "where it was put" looks like.
+    whole = CardClient()
+    engine = _engine(test_db, whole, FakeMetadata({}), corner())
+    assert engine.run()["applied"] == 3
+    engine.flush()
+    as_put = {iid: raw for iid, raw in whole.uploads}
+    assert len(as_put) == 3 and all(line.endswith("|fit=35") for line in first_lines())
+    # The same cards on a server that crops them, by an overlay that says to leave its badges: nothing moves, nothing goes up.
+    whole.card_crop = JellyfinClient.card_crop
+    uploaded = len(whole.uploads)
+    engine = _engine(test_db, whole, FakeMetadata({}), corner(keep_in_crop=False))
+    assert engine.run()["current"] == 3 and len(whole.uploads) == uploaded
+    engine.flush()
+    assert all(line.endswith("|fit=35") for line in first_lines())
+    # Ticked again, every card moves in and is uploaded again; unticked once more, each is back to the picture it had.
+    engine = _engine(test_db, whole, FakeMetadata({}), corner())
+    assert engine.run()["refreshed"] == 3
+    engine.flush()
+    moved = dict(whole.uploads[uploaded:])
+    assert all(line.endswith("|fit=35|crop=218") for line in first_lines()) and all(moved[iid] != as_put[iid] for iid in as_put)
+    uploaded = len(whole.uploads)
+    engine = _engine(test_db, whole, FakeMetadata({}), corner(keep_in_crop=False))
+    assert engine.run()["refreshed"] == 3
+    engine.flush()
+    assert dict(whole.uploads[uploaded:]) == as_put and all(line.endswith("|fit=35") for line in first_lines())
 
 
 def test_a_card_is_measured_in_its_own_space():

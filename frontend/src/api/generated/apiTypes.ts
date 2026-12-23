@@ -1999,6 +1999,7 @@ export interface OverlayDefinition {
   libraries: string[]
   borders: string[]
   canvas: 'poster' | 'card'
+  keep_in_crop?: boolean
   placement: OverlayPlacement
   options: Record<string, unknown>
 }

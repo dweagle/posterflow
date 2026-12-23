@@ -177,7 +177,7 @@ _SAVE = {
         "rating": {"enabled": True, "overlays": [
             {"name": "Posters"},
             {"name": "Cards", "canvas": "card", "placement": {"gradient_band_edge": "bottom", "horizontal_offset": 1500}},
-            {"name": "Plain cards", "canvas": "card"},
+            {"name": "Plain cards", "canvas": "card", "keep_in_crop": False},
         ]},
     },
 }
@@ -208,6 +208,8 @@ def test_saving_the_settings_answers_with_what_was_stored(client, test_db):
     assert set(cards["placement"]) == _PLACEMENT_KEYS | {"gradient_band_edge"}
     assert (cards["placement"]["gradient_band_edge"], cards["placement"]["horizontal_offset"]) == ("bottom", 1500)
     assert plain["placement"] == get_type("rating").card_placement()
+    # A card overlay says whether its badges are kept inside a server's cropped view of a card; a poster overlay does not.
+    assert (cards["keep_in_crop"], plain["keep_in_crop"]) == (True, False) and "keep_in_crop" not in posters and "keep_in_crop" not in winter
     assert set(plain["placement"]) == _PLACEMENT_KEYS
     # ... and the settings read answers with the same thing. A card saved with no placement gets its band's edge on that read.
     plain["placement"]["gradient_band_edge"] = "top"

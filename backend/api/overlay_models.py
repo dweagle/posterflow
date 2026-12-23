@@ -199,6 +199,7 @@ class OverlayDefinition(TypedDict):
     libraries: List[str]  # "instance:key" each
     borders: List[str]  # linked to these holidays and border rules, it is used only on posters with their border
     canvas: OverlayCanvas
+    keep_in_crop: NotRequired[bool]  # a card overlay: its badges are moved inside what a server's cropped view of a card shows
     placement: OverlayPlacement
     options: Dict[str, Any]
 

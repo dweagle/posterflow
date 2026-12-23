@@ -1085,6 +1085,40 @@ describe('Overlays', () => {
       await waitFor(() => expect(lines()).toHaveLength(4))
     })
 
+    it('lets a card overlay that reaches Jellyfin say its badges stay where they were put', async () => {
+      const user = userEvent.setup()
+      const both = [...libraryConfigs, { instance_name: 'jelly', libraries: [{ key: 'tv', title: 'Jelly TV', type: 'show', enabled: true }] }]
+      mockGetOverlayTypes.mockResolvedValue({ types: [statusType, cardRating, episodeInfo] })
+      mockGetOverlaysConfig.mockResolvedValue({ config: cardConfig(), has_tmdb_key: true, library_configs: both, badged_count: 0, server_types: { srv: 'plex', jelly: 'jellyfin' } })
+      mockFetchOverlayPreview.mockResolvedValue({ blob: new Blob(['x']), rect: { x: 35, y: 35, w: 300, h: 100 }, text: '8.4' })
+      renderPage()
+      await screen.findByRole('heading', { level: 2, name: 'Airing Status' })
+      await user.click(screen.getByRole('tab', { name: /Rating/ }))
+      const box = () => screen.queryByLabelText('Move badges inside the dotted lines on Jellyfin') as HTMLInputElement | null
+      // A poster overlay has no such box: a poster is not cropped.
+      expect(box()).toBeNull()
+      await user.click(screen.getByRole('button', { name: /Add Card Overlay/ }))
+      // A new card overlay is moved in, as before: the box starts ticked and the note says what that does.
+      await screen.findByText(/Jellyfin\u2019s episode list shows only the middle of a card/)
+      expect(box()?.checked).toBe(true)
+      expect(screen.getByText(/Posterflow moves this overlay\u2019s badges in so they stay 35 px inside the dotted lines/)).toBeTruthy()
+      await user.click(box()!)
+      expect(box()?.checked).toBe(false)
+      expect(screen.getByText(/this overlay\u2019s badges stay where you put them on Jellyfin too/)).toBeTruthy()
+      expect(screen.queryByText(/Posterflow moves this overlay\u2019s badges in/)).toBeNull()
+
+      await user.click(screen.getAllByRole('button', { name: /^Save$/ })[0])
+      await waitFor(() => expect(mockSaveOverlaysConfig).toHaveBeenCalledTimes(1))
+      const [poster, card] = mockSaveOverlaysConfig.mock.calls[0][0].types.rating.overlays
+      expect(card).toMatchObject({ canvas: 'card', keep_in_crop: false })
+      expect(poster).not.toHaveProperty('keep_in_crop')
+
+      // Named for the Plex library alone, it reaches no Jellyfin card: the box goes with the note.
+      await user.click(within(panel()).getByLabelText('All libraries'))
+      await user.click(within(panel()).getByLabelText(/TV Shows/))
+      await waitFor(() => expect(box()).toBeNull())
+    })
+
     it('offers only card overlays on a type that badges cards alone', async () => {
       const user = userEvent.setup()
       await openRating(user)

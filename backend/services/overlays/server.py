@@ -55,7 +55,7 @@ from util.media_server.instances import TAGGED_IMAGE_SERVERS, instance_type
 from util.posters.scanner import card_numbers, is_side_image
 from util.side_by_side import WORKERS, SideBySide
 
-from .base import CANVAS_CARD, CANVAS_POSTER, CANVAS_SIZES, TARGET_EPISODE, ItemContext, OverlayBadge, OverlayType, canvas_of, cjk_face, is_wide
+from .base import CANVAS_CARD, CANVAS_POSTER, CANVAS_SIZES, TARGET_EPISODE, ItemContext, OverlayBadge, OverlayType, canvas_of, cjk_face, is_wide, keeps_in_crop
 from .config import overlay_signature
 from .finales import FinaleLookup
 from .lookups import Lookups
@@ -582,7 +582,7 @@ class ServerOverlayEngine:
             if badge is None:
                 continue
             crop = int(getattr(ctx.client, "card_crop", 0) or 0) if ctx.canvas == CANVAS_CARD else 0
-            if crop:  # the server shows only the card's middle: the badge is drawn inside that
+            if crop and keeps_in_crop(cfg):  # the server shows only the card's middle: the badge is drawn inside that, unless its overlay says to leave it
                 badge = replace(badge, side_crop=crop)
             if not (badge.cjk and badge.cjk[0]) and any(is_wide(ch) for ch in badge.text or ""):
                 face = self._library_face(ctx)  # Chinese, Japanese or Korean text: written the way the library's language writes it

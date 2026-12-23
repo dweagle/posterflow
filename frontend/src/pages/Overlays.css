@@ -1524,6 +1524,20 @@
   background: radial-gradient(circle at center, var(--color-warning-strong) 0 1.2px, transparent 1.6px) center top / 3px 8px repeat-y;
 }
 
+/* The overlay's switch for being moved inside those lines: as wide as its words, never the row. */
+.overlay-crop-toggle {
+  align-self: flex-start;
+  color: var(--color-text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.overlay-crop-toggle input[type='checkbox'] {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+}
+
 .overlay-crop-note {
   margin: 0;
   color: var(--color-text-secondary);

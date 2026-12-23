@@ -47,9 +47,11 @@ type Props = {
   // What the overlay badges: a card overlay is previewed on the sample episode card, in its own space.
   canvas?: OverlayCanvas
   // Lines where some view cuts the canvas's sides off (a server that shows only the middle of a
-  // card). A badge snaps just inside the first one; `cropNote` says under the preview what they are.
+  // card). A badge snaps just inside the first one; `cropNote` says under the preview what they are,
+  // and `cropToggle` is the overlay's own switch for being moved inside them.
   sideCrops?: SideCrop[]
   cropNote?: string
+  cropToggle?: { label: string; checked: boolean; onChange: (checked: boolean) => void }
 }
 
 // Where a badge of size (w, h) at reference position (x, y) lands as align+offset.
@@ -99,7 +101,7 @@ const placementAfterDrop = (p: OverlayPlacement, rect: Rect, x: number, y: numbe
 // The sample poster with the overlay rendered by the backend, plus a drag handle over the
 // badge so the user can position it directly (arrow keys nudge by 1px, shift = 10px). The
 // other overlays' badges get handles too: dragging one moves that overlay.
-function OverlayPreview({ type, variant, placement, options, onPlacementChange, enabled = true, large = false, others = [], labels = {}, onLayerPlacementChange, refreshKey = 0, border, canvas = 'poster', sideCrops = [], cropNote }: Props) {
+function OverlayPreview({ type, variant, placement, options, onPlacementChange, enabled = true, large = false, others = [], labels = {}, onLayerPlacementChange, refreshKey = 0, border, canvas = 'poster', sideCrops = [], cropNote, cropToggle }: Props) {
   const ref = CANVAS_SIZES[canvas]
   const card = canvas === 'card'
   const snapCrop = sideCrops[0]?.px ?? 0
@@ -334,6 +336,12 @@ function OverlayPreview({ type, variant, placement, options, onPlacementChange, 
         )}
       </div>
       <div className="overlay-preview-caption">{loading ? 'Rendering…' : !enabled ? 'Switched off: nothing is drawn for this overlay' : text ? '' : 'Nothing to draw for this state'}</div>
+      {cropToggle && (
+        <label className="checkbox-label overlay-crop-toggle">
+          <input type="checkbox" checked={cropToggle.checked} onChange={(e) => cropToggle.onChange(e.target.checked)} />
+          {cropToggle.label}
+        </label>
+      )}
       {cropNote && <p className="overlay-crop-note">{cropNote}</p>}
     </div>
   )

@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 from core.app_timezone import today_in_app_tz
 
 from . import images
-from .base import CANVAS_CARD, CANVAS_POSTER, OverlayType, canvas_of, normalize_placement
+from .base import CANVAS_CARD, CANVAS_POSTER, OverlayType, canvas_of, keeps_in_crop, normalize_placement
 from .registry import all_types, get_type
 from .types.custom import KEY as CUSTOM_KEY, MAX_BADGES, badge_file, store_badge
 
@@ -112,6 +112,8 @@ def build_export(config: Dict[str, Any], picks: Iterable[Tuple[str, int]], image
         options = _shareable(overlay.get("options"))
         entries.append({"type": key, "name": str(overlay.get("name") or otype.label), "canvas": canvas_of(overlay),
                         "placement": dict(overlay.get("placement") or {}), "options": options})
+        if canvas_of(overlay) == CANVAS_CARD:
+            entries[-1]["keep_in_crop"] = keeps_in_crop(overlay)
         if key == CUSTOM_KEY:
             files.update({f"images/{key}/{image_id}.png": path for image_id in _image_ids(options) for path in [badge_file(image_id)] if path is not None})
     if not entries:
@@ -303,6 +305,7 @@ class OverlayImport:
             overlays.append({"type": otype.key, "overlay": {
                 "name": str(entry.get("name") or "").strip()[:60] or otype.label,
                 "enabled": False, "all_libraries": True, "libraries": [], "borders": [], "canvas": canvas, "placement": placement, "options": kept,
+                **({"keep_in_crop": keeps_in_crop(entry)} if canvas == CANVAS_CARD else {}),
             }})
         stored: Dict[str, int] = {}
         for key in dict.fromkeys(str(k) for k in image_types):

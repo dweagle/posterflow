@@ -6,7 +6,8 @@ overlay naming its library, else one set to all libraries; none = no badge of th
 `multi` type (custom badges) draws every one of its overlays that covers the item's library.
 
 An overlay badges posters or episode cards (`canvas`): the two are told apart everywhere, so a
-library may be named by one poster overlay and one card overlay of a type.
+library may be named by one poster overlay and one card overlay of a type. A card overlay also
+says whether its badges are moved inside a server's cropped view of a card (`keep_in_crop`).
 
 An overlay may be linked to holidays and border rules of the Border Replacer (`borders`, see
 services/poster_borders.py): it then applies only to posters whose border came from one of
@@ -25,7 +26,7 @@ from models.setting import get_setting_value, upsert_setting
 
 from services.poster_borders import normalize_border_keys
 
-from .base import CANVAS_CARD, CANVAS_POSTER, normalize_placement
+from .base import CANVAS_CARD, CANVAS_POSTER, keeps_in_crop, normalize_placement
 from .registry import all_types
 
 SETTING_OVERLAYS_CONFIG = "overlays_config"
@@ -103,7 +104,7 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
             libs = sorted(libs)
             all_libraries = raw_overlay.get("all_libraries", not libs)
             o_enabled = raw_overlay.get("enabled", True)
-            overlays.append({
+            overlay = {
                 "name": str(raw_overlay.get("name") or "").strip()[:60] or f"{otype.label} {n}",
                 "enabled": o_enabled if isinstance(o_enabled, bool) else str(o_enabled).lower() != "false",
                 "all_libraries": all_libraries if isinstance(all_libraries, bool) else str(all_libraries).lower() == "true",
@@ -112,7 +113,10 @@ def normalize_config(raw: Any) -> Dict[str, Any]:
                 "canvas": canvas,
                 "placement": normalize_placement(raw_overlay.get("placement"), otype.placement_for(canvas), canvas),
                 "options": otype.normalize_options(raw_overlay.get("options")),
-            })
+            }
+            if canvas == CANVAS_CARD:  # no server crops a poster
+                overlay["keep_in_crop"] = keeps_in_crop(raw_overlay)
+            overlays.append(overlay)
         base["types"][key] = {
             "enabled": t_enabled if isinstance(t_enabled, bool) else str(t_enabled).lower() == "true",
             "overlays": overlays,

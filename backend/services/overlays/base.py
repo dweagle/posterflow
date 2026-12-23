@@ -43,6 +43,13 @@ def canvas_of(overlay: Any) -> str:
     return CANVAS_CARD if isinstance(overlay, dict) and overlay.get("canvas") == CANVAS_CARD else CANVAS_POSTER
 
 
+def keeps_in_crop(overlay: Any) -> bool:
+    """Are a card overlay's badges moved inside what a server's cropped view of a card shows
+    (MediaServerClient.card_crop)? Yes, unless the overlay says no."""
+    value = overlay.get("keep_in_crop", True) if isinstance(overlay, dict) else True
+    return value if isinstance(value, bool) else str(value).lower() != "false"
+
+
 H_ALIGNS = ("left", "center", "right")
 V_ALIGNS = ("top", "center", "bottom")
 

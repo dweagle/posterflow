@@ -84,9 +84,13 @@ const overlaysFor = (info: OverlayTypeInfo, t: OverlayTypeConfig | undefined, li
 // desktop or TV (19.5vw x 13vw, background-size cover), which cuts 150 px of a 1920 px card off
 // each side, and a 22vw x 16vw box at 64em and narrower, which cuts 218 px.
 const JELLYFIN_CARD_CROPS = [{ px: 150 }, { px: 218, faint: true }]
+const JELLYFIN_CROP_LABEL = 'Move badges inside the dotted lines on Jellyfin'
 const JELLYFIN_CROP_NOTE = 'Jellyfin\u2019s episode list shows only the middle of a card. It cuts 150 px off each side (dashed lines), and 218 px on phones and narrow windows (dotted lines). '
-  + 'Its other views show the whole card. On a Jellyfin server Posterflow moves each badge in so it stays 35 px inside the dotted lines, and a long episode name gets smaller to fit there. '
+  + 'Its other views show the whole card. '
+// The rest of the note says what the overlay's own switch does: ticked (the default) or not.
+const JELLYFIN_CROP_KEPT = 'On a Jellyfin server Posterflow moves this overlay\u2019s badges in so they stay 35 px inside the dotted lines, and a long episode name gets smaller to fit there. '
   + 'Plex shows the whole card, so badges stay where you put them.'
+const JELLYFIN_CROP_LEFT = 'Unticked, this overlay\u2019s badges stay where you put them on Jellyfin too, so its episode list cuts off whatever is outside the lines.'
 
 // What an overlay of a type can badge ('poster' alone for a type that says nothing).
 const canvasesOf = (info: OverlayTypeInfo): OverlayCanvas[] => (info.canvases?.length ? info.canvases : ['poster'])
@@ -470,6 +474,7 @@ function Overlays() {
   // A card overlay that reaches a Jellyfin library: its preview shows where Jellyfin's episode list cuts a card.
   const reachesJellyfin = isCard && coveredLibraries.some((l) =>
     serverTypes[l.instance] === 'jellyfin' && (currentCfg?.all_libraries ? current?.multi || [-1, overlayIndex].includes(namedBy(l.fullKey)) : currentCfg?.libraries.includes(l.fullKey)))
+  const keepsInCrop = currentCfg?.keep_in_crop !== false  // moved inside those lines on Jellyfin unless the overlay says no
   const borderName = (key: string) => borderChoices.find((c) => sameBorder(c.key, key))?.name ?? key.slice(key.indexOf(':') + 1)
   // Links to a holiday or rule that is no longer in the Border Replacer: shown so they can be unticked.
   const goneBorders = (currentCfg?.borders ?? []).filter((b) => !borderChoices.some((c) => sameBorder(c.key, b)))
@@ -487,6 +492,7 @@ function Overlays() {
       libraries: [],
       borders: [],
       canvas: onCanvas,
+      ...(card ? { keep_in_crop: true } : {}),
       placement: { ...(card ? info.card_placement ?? info.default_placement : info.default_placement) },
       options: JSON.parse(JSON.stringify(info.default_options)) as Record<string, unknown>,
     }
@@ -858,7 +864,8 @@ function Overlays() {
                   refreshKey={assetVersion}
                   border={previewBorder && !isCard ? { key: previewBorder.key, name: previewBorder.name } : undefined}
                   sideCrops={reachesJellyfin ? JELLYFIN_CARD_CROPS : undefined}
-                  cropNote={reachesJellyfin ? JELLYFIN_CROP_NOTE : undefined}
+                  cropNote={reachesJellyfin ? JELLYFIN_CROP_NOTE + (keepsInCrop ? JELLYFIN_CROP_KEPT : JELLYFIN_CROP_LEFT) : undefined}
+                  cropToggle={reachesJellyfin ? { label: JELLYFIN_CROP_LABEL, checked: keepsInCrop, onChange: (v) => updateOverlay(current.key, { keep_in_crop: v }) } : undefined}
                 />
                 <div className="overlay-panels">
                   {/* One grid cell: the preview card stacked on the Position card (which fills the rest of the row's height). */}
