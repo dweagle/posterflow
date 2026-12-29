@@ -4,3 +4,13 @@ author. Kometa is MIT licensed: see ../LICENSE-Kometa.txt.
 
 color/tofa.png and white/tofa.png: made for PosterFlow from Tofa's own logo (the logo.svg a Tofa server
 serves) with its name set in Inter. The logo belongs to Tofa Software and is used with their permission.
+
+color/nrk-tv.png and white/nrk-tv.png: NRK's "NRK TV" wordmark (public domain, from Wikimedia Commons,
+File:NRK_TV_logo.svg), set in white on the logo frame.
+
+color/tv2-play.png and white/tv2-play.png: TV 2's "2 Play" logo (File:TV_2_Play_Logo.png on Wikimedia Commons,
+by TV 2 AS, CC BY-SA 4.0), cut out of its purple background: white, and in a lighter TV 2 purple for the color set.
+These two files are shared under the same license.
+
+color/viaplay.png and white/viaplay.png: Kometa's Viaplay network logos (see above), with the strokes thickened to
+match the weight of the other logos.
