@@ -58,9 +58,12 @@ PROVIDER_DEFS = [
     ("itvx", "ITVX", "41, 2300, 598", 20, False),
     ("my5", "My5", "333", 20, False),
     ("now", "NOW", "39, 591", 20, False),
+    ("nrk-tv", "NRK TV", "442", 20, False),
     ("stan", "Stan", "21", 20, False),
     ("trutv", "truTV", "507", 20, False),
     ("tubitv", "Tubi", "73", 20, False),
+    ("tv2-play", "TV 2 Play", "431", 20, False),
+    ("viaplay", "Viaplay", "76", 20, False),
     ("youtube", "YouTube", "192, 188, 235", 20, False),
     ("plex", "Plex", "538, 2077", 15, False),
 ]
